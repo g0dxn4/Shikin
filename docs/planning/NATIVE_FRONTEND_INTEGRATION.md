@@ -48,7 +48,7 @@ No new SQL `ALTER`, `DROP`, data `DELETE`, reset, seed-on-startup, or schema-ver
 | Settings                   | Settings and extensions pages                                                                                            | Native preferences/capabilities presentation; all actual configuration/data-management actions retained                                                       |
 | Translation                | Existing EN/ES page namespaces plus common shell namespace                                                               | Translate new labels without replacing existing vocabulary or losing namespaces                                                                               |
 | Tests                      | Existing page/component/store/theme tests; navigation/responsive/layout/transactions E2E; preservation regression        | Update presentation assertions while retaining business/protection assertions                                                                                 |
-| Design instructions        | `DESIGN.md`, design section of `CLAUDE.md`                                                                               | Establish approved HTML/native production system as source of truth; retire conflicting forced-dark/glass guidance                                            |
+| Design instructions        | `DESIGN.md`, design section of `AGENTS.md`                                                                               | Establish approved HTML/native production system as source of truth; retire conflicting forced-dark/glass guidance                                            |
 
 ## Route coverage and group ownership
 

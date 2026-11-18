@@ -61,7 +61,11 @@ docs/references/
 .worktrees/
 .ava/
 .cortexkit/
+.unknot/
 .playwright-mcp/
+
+# Tandem project notes (local-only by owner choice)
+/.tandem/
 
 # Package manager
 .pnpm-store/

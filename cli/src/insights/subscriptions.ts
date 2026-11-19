@@ -1,3 +1,4 @@
+import type { SubscriptionEstimateCycle } from '@shikin/finance-core'
 import {
   query,
   readSubscriptionEstimate,
@@ -5,9 +6,20 @@ import {
   toDisplayAmount,
   summarizeCurrencyTotals,
   subscriptionEquivalentAmounts,
-  type SubscriptionBillingCycle,
+  subscriptionTotalAmounts,
   type SubscriptionRow,
 } from './shared.js'
+
+const INCOMPLETE_TOTALS_MESSAGE =
+  'Some totals are unavailable because a subscription has an invalid stored amount or billing cycle; see totalsByCurrency.'
+
+/** Known totals first, largest first; an unknown (null) total sorts last. */
+function byCurrencyThenMonthlyTotal(
+  a: { currency: string; monthlyTotal: number | null },
+  b: { currency: string; monthlyTotal: number | null }
+) {
+  return a.currency.localeCompare(b.currency) || (b.monthlyTotal ?? -1) - (a.monthlyTotal ?? -1)
+}
 
 export async function listSubscriptionsSummary(activeOnly: boolean) {
   const rows = query<SubscriptionRow>(
@@ -20,36 +32,35 @@ export async function listSubscriptionsSummary(activeOnly: boolean) {
      ORDER BY s.next_billing_date ASC, s.name ASC`
   )
 
-  const subscriptions = rows.map((row) => {
-    const { monthlyAmount, yearlyAmount } = subscriptionEquivalentAmounts(
-      row.amount,
-      row.billing_cycle
-    )
-    return {
-      id: row.id,
-      name: row.name,
-      amount: toDisplayAmount(row.amount),
-      currency: row.currency,
-      billingCycle: row.billing_cycle,
-      nextBillingDate: row.next_billing_date,
-      isActive: row.is_active === 1,
-      category: row.category_name ?? UNCATEGORIZED,
-      account: row.account_name,
-      monthlyAmount,
-      yearlyAmount,
-    }
-  })
-
-  const currencyTotals = summarizeCurrencyTotals(subscriptions)
+  const subscriptions = rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    amount: toDisplayAmount(row.amount),
+    currency: row.currency,
+    billingCycle: row.billing_cycle,
+    nextBillingDate: row.next_billing_date,
+    isActive: row.is_active === 1,
+    category: row.category_name ?? UNCATEGORIZED,
+    account: row.account_name,
+    ...subscriptionEquivalentAmounts(row),
+  }))
+  // Cancelled subscriptions are listed but never enter a total.
+  const activeRows = rows.filter((row) => row.is_active === 1)
+  const currencyTotals = summarizeCurrencyTotals(activeRows)
+  const inactiveCount = rows.length - activeRows.length
+  const countLabel =
+    inactiveCount > 0
+      ? `${rows.length} subscription(s) (${activeRows.length} active)`
+      : `${rows.length} subscription(s)`
 
   return {
     success: true,
-    mainConversion: readSubscriptionEstimate(rows),
+    mainConversion: readSubscriptionEstimate(activeRows),
     subscriptions,
     summary: {
       count: subscriptions.length,
-      activeCount: subscriptions.filter((row) => row.isActive).length,
-      inactiveCount: subscriptions.filter((row) => !row.isActive).length,
+      activeCount: activeRows.length,
+      inactiveCount,
       monthlyTotal: currencyTotals.monthlyTotal,
       yearlyTotal: currencyTotals.yearlyTotal,
       totalsByCurrency: currencyTotals.totalsByCurrency,
@@ -57,11 +68,15 @@ export async function listSubscriptionsSummary(activeOnly: boolean) {
     message:
       subscriptions.length === 0
         ? 'No subscriptions found.'
-        : currencyTotals.isSingleCurrency &&
-            currencyTotals.monthlyTotal !== null &&
-            currencyTotals.yearlyTotal !== null
-          ? `${subscriptions.length} subscription(s), about ${currencyTotals.singleCurrency} ${currencyTotals.monthlyTotal.toFixed(2)} per month and ${currencyTotals.singleCurrency} ${currencyTotals.yearlyTotal.toFixed(2)} per year.`
-          : `${subscriptions.length} subscription(s) across ${currencyTotals.totalsByCurrency.length} currencies. See totalsByCurrency for exact monthly and yearly breakdowns.`,
+        : activeRows.length === 0
+          ? `${countLabel}; cancelled subscriptions are not counted in totals.`
+          : !currencyTotals.complete
+            ? `${countLabel}. ${INCOMPLETE_TOTALS_MESSAGE}`
+            : currencyTotals.isSingleCurrency &&
+                currencyTotals.monthlyTotal !== null &&
+                currencyTotals.yearlyTotal !== null
+              ? `${countLabel}, about ${currencyTotals.singleCurrency} ${currencyTotals.monthlyTotal.toFixed(2)} per month and ${currencyTotals.singleCurrency} ${currencyTotals.yearlyTotal.toFixed(2)} per year.`
+              : `${countLabel} across ${currencyTotals.totalsByCurrency.length} currencies. See totalsByCurrency for exact monthly and yearly breakdowns.`,
   }
 }
 
@@ -76,76 +91,49 @@ export async function getSubscriptionSpendingSummary() {
      ORDER BY s.name ASC`
   )
 
-  const categoryMap = new Map<
+  const categoryGroups = new Map<string, { currency: string; rows: SubscriptionRow[] }>()
+  const cycleGroups = new Map<
     string,
-    { currency: string; count: number; monthlyTotal: number; yearlyTotal: number }
-  >()
-  const cycleMap = new Map<
-    string,
-    {
-      currency: string
-      billingCycle: SubscriptionBillingCycle
-      count: number
-      monthlyTotal: number
-    }
+    { currency: string; billingCycle: SubscriptionEstimateCycle; rows: SubscriptionRow[] }
   >()
 
   for (const row of rows) {
     const category = row.category_name ?? UNCATEGORIZED
-    const { monthlyAmount, yearlyAmount } = subscriptionEquivalentAmounts(
-      row.amount,
-      row.billing_cycle
-    )
     const categoryKey = `${row.currency}:${category}`
     const cycleKey = `${row.currency}:${row.billing_cycle}`
 
-    const categoryTotals = categoryMap.get(categoryKey) ?? {
-      currency: row.currency,
-      count: 0,
-      monthlyTotal: 0,
-      yearlyTotal: 0,
-    }
-    categoryTotals.count += 1
-    categoryTotals.monthlyTotal += monthlyAmount
-    categoryTotals.yearlyTotal += yearlyAmount
-    categoryMap.set(categoryKey, categoryTotals)
+    const categoryGroup = categoryGroups.get(categoryKey) ?? { currency: row.currency, rows: [] }
+    categoryGroup.rows.push(row)
+    categoryGroups.set(categoryKey, categoryGroup)
 
-    const cycleTotals = cycleMap.get(cycleKey) ?? {
+    const cycleGroup = cycleGroups.get(cycleKey) ?? {
       currency: row.currency,
       billingCycle: row.billing_cycle,
-      count: 0,
-      monthlyTotal: 0,
+      rows: [],
     }
-    cycleTotals.count += 1
-    cycleTotals.monthlyTotal += monthlyAmount
-    cycleMap.set(cycleKey, cycleTotals)
+    cycleGroup.rows.push(row)
+    cycleGroups.set(cycleKey, cycleGroup)
   }
 
-  const categories = [...categoryMap.entries()]
-    .map(([key, totals]) => ({
+  const categories = [...categoryGroups.entries()]
+    .map(([key, group]) => ({
       category: key.split(':').slice(1).join(':'),
-      currency: totals.currency,
-      count: totals.count,
-      monthlyTotal: Math.round(totals.monthlyTotal * 100) / 100,
-      yearlyTotal: Math.round(totals.yearlyTotal * 100) / 100,
+      currency: group.currency,
+      count: group.rows.length,
+      ...subscriptionTotalAmounts(group.rows),
     }))
-    .sort((a, b) => a.currency.localeCompare(b.currency) || b.monthlyTotal - a.monthlyTotal)
+    .sort(byCurrencyThenMonthlyTotal)
 
-  const billingCycles = [...cycleMap.entries()]
-    .map(([, totals]) => ({
-      currency: totals.currency,
-      billingCycle: totals.billingCycle,
-      count: totals.count,
-      monthlyTotal: Math.round(totals.monthlyTotal * 100) / 100,
+  const billingCycles = [...cycleGroups.values()]
+    .map((group) => ({
+      currency: group.currency,
+      billingCycle: group.billingCycle,
+      count: group.rows.length,
+      monthlyTotal: subscriptionTotalAmounts(group.rows).monthlyTotal,
     }))
-    .sort((a, b) => a.currency.localeCompare(b.currency) || b.monthlyTotal - a.monthlyTotal)
+    .sort(byCurrencyThenMonthlyTotal)
 
-  const currencyTotals = summarizeCurrencyTotals(
-    rows.map((row) => ({
-      currency: row.currency,
-      ...subscriptionEquivalentAmounts(row.amount, row.billing_cycle),
-    }))
-  )
+  const currencyTotals = summarizeCurrencyTotals(rows)
 
   return {
     success: true,
@@ -161,8 +149,10 @@ export async function getSubscriptionSpendingSummary() {
     message:
       rows.length === 0
         ? 'No active subscriptions found.'
-        : currencyTotals.isSingleCurrency && currencyTotals.monthlyTotal !== null
-          ? `${rows.length} active subscription(s), costing about ${currencyTotals.singleCurrency} ${currencyTotals.monthlyTotal.toFixed(2)} per month.`
-          : `${rows.length} active subscription(s) across ${currencyTotals.totalsByCurrency.length} currencies. See totalsByCurrency for exact totals.`,
+        : !currencyTotals.complete
+          ? `${rows.length} active subscription(s). ${INCOMPLETE_TOTALS_MESSAGE}`
+          : currencyTotals.isSingleCurrency && currencyTotals.monthlyTotal !== null
+            ? `${rows.length} active subscription(s), costing about ${currencyTotals.singleCurrency} ${currencyTotals.monthlyTotal.toFixed(2)} per month.`
+            : `${rows.length} active subscription(s) across ${currencyTotals.totalsByCurrency.length} currencies. See totalsByCurrency for exact totals.`,
   }
 }

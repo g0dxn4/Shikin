@@ -52,18 +52,32 @@ export interface ScopedEstimateIssue {
   message: string
 }
 
-function ratio(amount: number, numerator: bigint, denominator: bigint): number {
+const SUBSCRIPTION_CYCLE_DAYS: Readonly<Record<SubscriptionEstimateCycle, number>> = {
+  weekly: 7,
+  monthly: 30,
+  quarterly: 90,
+  yearly: 365,
+}
+function assertEstimateAmount(amount: number) {
   if (!Number.isSafeInteger(amount) || amount < 0)
     throw new Error('Estimate amounts require non-negative safe integer centavos.')
+}
+function assertSubscriptionCycle(cycle: string): asserts cycle is SubscriptionEstimateCycle {
+  if (!Object.prototype.hasOwnProperty.call(SUBSCRIPTION_CYCLE_DAYS, cycle))
+    throw new Error('Unsupported subscription cycle.')
+}
+function ratio(amount: number, numerator: bigint, denominator: bigint): number {
+  assertEstimateAmount(amount)
   // Exact positive half-up equivalent of the existing Math.round frequency policy.
   const value = (BigInt(amount) * numerator * 2n + denominator) / (denominator * 2n)
   const result = Number(value)
   if (!Number.isSafeInteger(result)) throw new RangeError('Estimate exceeds safe integer centavos.')
   return result
 }
-/** Port of bills.monthlyEquivalent and subscriptionEquivalentAmounts, with exact rational cents.
+/** The one per-row monthly/yearly equivalent for recurring bills and subscriptions, in exact
+ * rational cents rounded half-up per row.
  * Source policies intentionally differ: rules use 30 / 4.345 / 2.1725; subscriptions use 52 weeks/year.
- * Yearly rule equivalents use 12 unrounded monthly equivalents, not 12 rounded amounts.
+ * Yearly equivalents use the unrounded monthly equivalent, never 12 rounded monthly amounts.
  */
 export function recurringEquivalentCentavos(
   amount: number,
@@ -80,11 +94,7 @@ export function recurringEquivalentCentavos(
   }
   if (source !== 'recurring_rule' && source !== 'subscription')
     throw new Error('Unsupported estimate source.')
-  if (
-    source === 'subscription' &&
-    !['weekly', 'monthly', 'quarterly', 'yearly'].includes(frequency)
-  )
-    throw new Error('Unsupported subscription cycle.')
+  if (source === 'subscription') assertSubscriptionCycle(frequency)
   const factor =
     source === 'subscription' && frequency === 'weekly'
       ? ([52n, 12n] as const)
@@ -93,6 +103,34 @@ export function recurringEquivalentCentavos(
   return {
     monthlyCentavos: ratio(amount, factor[0], factor[1]),
     yearlyCentavos: ratio(amount, factor[0] * 12n, factor[1]),
+  }
+}
+/** Forecast run-rate, fractional centavos per day (a rate, never stored or shown unrounded).
+ * Policy: weekly /7, monthly /30, quarterly /90, yearly /365, so a 30-day forecast of a monthly
+ * subscription carries exactly one payment. Throws like recurringEquivalentCentavos. */
+export function subscriptionDailyRateCentavos(
+  amountCentavos: number,
+  cycle: SubscriptionEstimateCycle
+): number {
+  assertSubscriptionCycle(cycle)
+  assertEstimateAmount(amountCentavos)
+  return amountCentavos / SUBSCRIPTION_CYCLE_DAYS[cycle]
+}
+/** The one subscription totals policy: monthly and yearly totals are the sums of the per-row
+ * rounded recurringEquivalentCentavos (so listed rows add up), the daily rate the sum of
+ * per-row rates. Rows must share one currency (native or already converted). Throws on any
+ * row the per-row rule rejects; a caller reports that total as unknown, never 0. */
+export function totalSubscriptionEquivalents(
+  rows: readonly { amountCentavos: number; cycle: SubscriptionEstimateCycle }[]
+): { monthlyCentavos: number; yearlyCentavos: number; dailyRateCentavos: number } {
+  const equivalents = rows.map((row) => ({
+    ...recurringEquivalentCentavos(row.amountCentavos, row.cycle, 'subscription'),
+    dailyRateCentavos: subscriptionDailyRateCentavos(row.amountCentavos, row.cycle),
+  }))
+  return {
+    monthlyCentavos: sumScopedCentavos(equivalents.map((row) => row.monthlyCentavos)),
+    yearlyCentavos: sumScopedCentavos(equivalents.map((row) => row.yearlyCentavos)),
+    dailyRateCentavos: equivalents.reduce((sum, row) => sum + row.dailyRateCentavos, 0),
   }
 }
 export interface ScopedEstimateAllocation {

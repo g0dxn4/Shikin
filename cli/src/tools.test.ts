@@ -2042,7 +2042,7 @@ describe('CLI tool validation regressions', () => {
     })
   })
 
-  it('aggregates subscription equivalents before rounding totals', async () => {
+  it('totals subscription equivalents as the sum of the listed per-row amounts', async () => {
     mockQuery.mockReturnValueOnce([
       {
         id: 'sub-1',
@@ -2081,8 +2081,11 @@ describe('CLI tool validation regressions', () => {
 
     const result = await listSubscriptions.execute({ activeOnly: true })
 
+    expect(result.subscriptions.map((row: { monthlyAmount: number }) => row.monthlyAmount)).toEqual(
+      [3.33, 3.33, 3.33]
+    )
     expect(result.summary).toMatchObject({
-      monthlyTotal: 10,
+      monthlyTotal: 9.99,
       yearlyTotal: 120,
     })
   })

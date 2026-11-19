@@ -1,3 +1,9 @@
+import {
+  recurringEquivalentCentavos,
+  subscriptionDailyRateCentavos,
+  totalSubscriptionEquivalents,
+  type SubscriptionEstimateCycle,
+} from '@shikin/finance-core'
 import { writeAuditLog } from '../tools/shared.js'
 import { readBudgetSpending, readConvertedCashFlow } from '../reporting-read.js'
 import { readCurrentAmounts, sumCentavos } from '../dated-read.js'
@@ -21,7 +27,6 @@ export { dayjs, query, generateId, formatMoney, noteExists, writeNote }
 
 export const UNCATEGORIZED = 'Uncategorized'
 
-export type SubscriptionBillingCycle = 'weekly' | 'monthly' | 'quarterly' | 'yearly'
 export type RecapType = 'weekly' | 'monthly'
 export type HealthTrend = 'improving' | 'declining' | 'stable'
 type HealthGrade = 'A' | 'B' | 'C' | 'D' | 'F'
@@ -38,7 +43,7 @@ export type SubscriptionRow = {
   name: string
   amount: number
   currency: string
-  billing_cycle: SubscriptionBillingCycle
+  billing_cycle: SubscriptionEstimateCycle
   next_billing_date: string
   is_active: number
   category_name: string | null
@@ -109,32 +114,6 @@ export type HealthSubscore = {
   tip: string
 }
 
-function getMonthlyMultiplier(cycle: SubscriptionBillingCycle): number {
-  switch (cycle) {
-    case 'weekly':
-      return 52 / 12
-    case 'monthly':
-      return 1
-    case 'quarterly':
-      return 1 / 3
-    case 'yearly':
-      return 1 / 12
-  }
-}
-
-function getYearlyMultiplier(cycle: SubscriptionBillingCycle): number {
-  switch (cycle) {
-    case 'weekly':
-      return 52
-    case 'monthly':
-      return 12
-    case 'quarterly':
-      return 4
-    case 'yearly':
-      return 1
-  }
-}
-
 export function toDisplayAmount(centavos: number): number {
   return Math.round(fromCentavos(centavos) * 100) / 100
 }
@@ -163,29 +142,58 @@ export function calculateStdDev(values: number[]): { mean: number; stdDev: numbe
   return { mean, stdDev: Math.sqrt(variance) }
 }
 
-export function summarizeCurrencyTotals(
-  rows: Array<{ currency: string; monthlyAmount: number; yearlyAmount: number }>
-) {
-  const totals = new Map<string, { monthlyTotal: number; yearlyTotal: number }>()
-  for (const row of rows) {
-    const existing = totals.get(row.currency) ?? { monthlyTotal: 0, yearlyTotal: 0 }
-    existing.monthlyTotal += row.monthlyAmount
-    existing.yearlyTotal += row.yearlyAmount
-    totals.set(row.currency, existing)
-  }
+type SubscriptionCostRow = Pick<SubscriptionRow, 'amount' | 'billing_cycle'>
 
-  const totalsByCurrency = [...totals.entries()]
-    .map(([currency, values]) => ({
-      currency,
-      monthlyTotal: Math.round(values.monthlyTotal * 100) / 100,
-      yearlyTotal: Math.round(values.yearlyTotal * 100) / 100,
-    }))
-    .sort((a, b) => a.currency.localeCompare(b.currency))
+/** A subscription the finance-core rule rejects (for example a negative stored amount). */
+const INVALID_SUBSCRIPTION_ESTIMATE = 'invalid_subscription_estimate' as const
+
+/** finance-core's per-row rule at the display boundary: whole centavos as decimals.
+ * A row the rule rejects is unknown (null), never 0. */
+export function subscriptionEquivalentAmounts(row: SubscriptionCostRow) {
+  try {
+    const equivalent = recurringEquivalentCentavos(row.amount, row.billing_cycle, 'subscription')
+    return {
+      monthlyAmount: fromCentavos(equivalent.monthlyCentavos),
+      yearlyAmount: fromCentavos(equivalent.yearlyCentavos),
+    }
+  } catch {
+    return { monthlyAmount: null, yearlyAmount: null }
+  }
+}
+
+/** finance-core's totals policy for rows in one currency; unknown if any row is rejected. */
+export function subscriptionTotalAmounts(rows: readonly SubscriptionCostRow[]) {
+  try {
+    const totals = totalSubscriptionEquivalents(
+      rows.map((row) => ({ amountCentavos: row.amount, cycle: row.billing_cycle }))
+    )
+    return {
+      monthlyTotal: fromCentavos(totals.monthlyCentavos),
+      yearlyTotal: fromCentavos(totals.yearlyCentavos),
+    }
+  } catch {
+    return { monthlyTotal: null, yearlyTotal: null }
+  }
+}
+
+/** Native totals per currency; callers pass only active subscriptions. */
+export function summarizeCurrencyTotals(
+  rows: ReadonlyArray<SubscriptionCostRow & { currency: string }>
+) {
+  const totalsByCurrency = [...new Set(rows.map((row) => row.currency))]
+    .sort((a, b) => a.localeCompare(b))
+    .map((currency) => {
+      const totals = subscriptionTotalAmounts(rows.filter((row) => row.currency === currency))
+      return totals.monthlyTotal === null
+        ? { currency, ...totals, reason: INVALID_SUBSCRIPTION_ESTIMATE }
+        : { currency, ...totals }
+    })
 
   const isSingleCurrency = totalsByCurrency.length === 1
 
   return {
     totalsByCurrency,
+    complete: totalsByCurrency.every((totals) => totals.monthlyTotal !== null),
     isSingleCurrency,
     singleCurrency: isSingleCurrency ? (totalsByCurrency[0]?.currency ?? null) : null,
     monthlyTotal: isSingleCurrency ? (totalsByCurrency[0]?.monthlyTotal ?? null) : null,
@@ -193,36 +201,10 @@ export function summarizeCurrencyTotals(
   }
 }
 
-export function subscriptionEquivalentAmounts(
-  amount: number,
-  billingCycle: SubscriptionBillingCycle
-) {
-  return {
-    monthlyAmount: fromCentavos(amount * getMonthlyMultiplier(billingCycle)),
-    yearlyAmount: fromCentavos(amount * getYearlyMultiplier(billingCycle)),
-  }
-}
-
 export function uniqueCurrencies(...groups: Array<Array<{ currency: string }>>): string[] {
   return [
     ...new Set(groups.flatMap((group) => group.map((row) => row.currency).filter(Boolean))),
   ].sort((a, b) => a.localeCompare(b))
-}
-
-export function getDailySubscriptionCost(
-  amount: number,
-  billingCycle: SubscriptionBillingCycle
-): number {
-  switch (billingCycle) {
-    case 'weekly':
-      return amount / 7
-    case 'monthly':
-      return amount / 30
-    case 'quarterly':
-      return amount / 90
-    case 'yearly':
-      return amount / 365
-  }
 }
 
 export function buildCashFlowForecast(
@@ -362,44 +344,49 @@ export function readSubscriptionEstimate(
       currency: row.currency.trim().toUpperCase(),
     }))
   )
+  const known: SubscriptionCostRow[] = []
+  const invalidSubscriptionIds: string[] = []
   const estimates = rows.map((row) => {
     const converted = conversion.converted.find((item) => item.id === row.id)
     const amount = converted?.amountCentavos ?? null
+    const equivalent =
+      amount === null
+        ? { monthlyAmount: null, yearlyAmount: null }
+        : subscriptionEquivalentAmounts({ amount, billing_cycle: row.billing_cycle })
+    let dailyCostCentavos: number | null = null
+    if (amount !== null && equivalent.monthlyAmount === null) invalidSubscriptionIds.push(row.id)
+    else if (amount !== null) {
+      known.push({ amount, billing_cycle: row.billing_cycle })
+      dailyCostCentavos = subscriptionDailyRateCentavos(amount, row.billing_cycle)
+    }
     return {
       id: row.id,
       billingCycle: row.billing_cycle,
       amountCentavos: amount,
-      monthlyAmount:
-        amount === null
-          ? null
-          : subscriptionEquivalentAmounts(amount, row.billing_cycle).monthlyAmount,
-      yearlyAmount:
-        amount === null
-          ? null
-          : subscriptionEquivalentAmounts(amount, row.billing_cycle).yearlyAmount,
-      dailyCostCentavos:
-        amount === null ? null : getDailySubscriptionCost(amount, row.billing_cycle),
+      ...equivalent,
+      dailyCostCentavos,
     }
   })
-  const knownMonthlyTotal =
+  const knownTotals =
     conversion.toCurrency === null
       ? null
-      : Math.round(estimates.reduce((sum, row) => sum + (row.monthlyAmount ?? 0), 0) * 100) / 100
-  const knownYearlyTotal =
-    conversion.toCurrency === null
-      ? null
-      : Math.round(estimates.reduce((sum, row) => sum + (row.yearlyAmount ?? 0), 0) * 100) / 100
+      : totalSubscriptionEquivalents(
+          known.map((row) => ({ amountCentavos: row.amount, cycle: row.billing_cycle }))
+        )
+  const invalid = invalidSubscriptionIds.length > 0
+  const complete = conversion.complete && !invalid
   return {
     ...conversion,
+    complete,
+    reason: conversion.reason ?? (invalid ? INVALID_SUBSCRIPTION_ESTIMATE : null),
+    ...(invalid ? { invalidSubscriptionIds } : {}),
     policy: 'planning_estimate_today' as const,
     estimates,
-    monthlyTotal: conversion.complete ? knownMonthlyTotal : null,
-    yearlyTotal: conversion.complete ? knownYearlyTotal : null,
-    knownMonthlyTotal,
-    knownYearlyTotal,
-    dailyCostCentavos: conversion.complete
-      ? estimates.reduce((sum, row) => sum + row.dailyCostCentavos!, 0)
-      : null,
+    monthlyTotal: complete && knownTotals ? fromCentavos(knownTotals.monthlyCentavos) : null,
+    yearlyTotal: complete && knownTotals ? fromCentavos(knownTotals.yearlyCentavos) : null,
+    knownMonthlyTotal: knownTotals ? fromCentavos(knownTotals.monthlyCentavos) : null,
+    knownYearlyTotal: knownTotals ? fromCentavos(knownTotals.yearlyCentavos) : null,
+    dailyCostCentavos: complete && knownTotals ? knownTotals.dailyRateCentavos : null,
   }
 }
 

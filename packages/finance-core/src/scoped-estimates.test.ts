@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   projectScopedRecurringEstimate,
   recurringEquivalentCentavos,
+  subscriptionDailyRateCentavos,
+  totalSubscriptionEquivalents,
   type ScopedEstimateDataset,
 } from './scoped-estimates.js'
 
@@ -183,6 +185,93 @@ describe('separate read-only current-definition recurring estimates', () => {
     expect(() =>
       recurringEquivalentCentavos(Number.MAX_SAFE_INTEGER, 'daily', 'recurring_rule')
     ).toThrow('Estimate exceeds safe integer centavos.')
+  })
+  it.each([
+    ['weekly', 1000 / 7],
+    ['monthly', 1000 / 30],
+    ['quarterly', 1000 / 90],
+    ['yearly', 1000 / 365],
+  ] as const)('keeps the %s subscription forecast run-rate policy', (cycle, rate) => {
+    expect(subscriptionDailyRateCentavos(1000, cycle)).toBe(rate)
+  })
+  it.each([-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+    'rejects invalid subscription amount %s in every subscription rule',
+    (amount) => {
+      const message = 'Estimate amounts require non-negative safe integer centavos.'
+      expect(() => recurringEquivalentCentavos(amount, 'monthly', 'subscription')).toThrow(message)
+      expect(() => subscriptionDailyRateCentavos(amount, 'monthly')).toThrow(message)
+      expect(() =>
+        totalSubscriptionEquivalents([
+          { amountCentavos: 1000, cycle: 'monthly' },
+          { amountCentavos: amount, cycle: 'monthly' },
+        ])
+      ).toThrow(message)
+    }
+  )
+  it.each(['bogus', 'daily', 'biweekly', 'toString'])(
+    'rejects unknown subscription cycle %s the same way in every subscription rule',
+    (cycle) => {
+      const unknown = cycle as 'monthly'
+      const message = 'Unsupported subscription cycle.'
+      expect(() => recurringEquivalentCentavos(1000, unknown, 'subscription')).toThrow(message)
+      expect(() => subscriptionDailyRateCentavos(1000, unknown)).toThrow(message)
+      expect(() =>
+        totalSubscriptionEquivalents([{ amountCentavos: 1000, cycle: unknown }])
+      ).toThrow(message)
+    }
+  )
+  it('totals subscriptions as the sum of per-row rounded equivalents (probe P)', () => {
+    const rows = (['weekly', 'monthly', 'quarterly', 'yearly'] as const).map((cycle) => ({
+      amountCentavos: 1000,
+      cycle,
+    }))
+    const perRow = rows.map((row) =>
+      recurringEquivalentCentavos(row.amountCentavos, row.cycle, 'subscription')
+    )
+    expect(perRow.map((row) => row.monthlyCentavos)).toEqual([4333, 1000, 333, 83])
+    expect(perRow.map((row) => row.yearlyCentavos)).toEqual([52000, 12000, 4000, 1000])
+    const total = totalSubscriptionEquivalents(rows)
+    expect(total).toEqual({
+      monthlyCentavos: 5749,
+      yearlyCentavos: 69000,
+      dailyRateCentavos: 1000 / 7 + 1000 / 30 + 1000 / 90 + 1000 / 365,
+    })
+    expect(Math.round(total.dailyRateCentavos * 30)).toBe(5701)
+  })
+  it('totals three quarterly subscriptions as their listed rows, not the exact total (probe Q)', () => {
+    expect(
+      totalSubscriptionEquivalents(
+        Array.from({ length: 3 }, () => ({ amountCentavos: 1000, cycle: 'quarterly' as const }))
+      )
+    ).toEqual({
+      monthlyCentavos: 999,
+      yearlyCentavos: 12000,
+      dailyRateCentavos: 1000 / 90 + 1000 / 90 + 1000 / 90,
+    })
+    expect(totalSubscriptionEquivalents([])).toEqual({
+      monthlyCentavos: 0,
+      yearlyCentavos: 0,
+      dailyRateCentavos: 0,
+    })
+  })
+  it('matches the scoped recurring estimate subscription subtotal', () => {
+    const data = dataset()
+    const subscriptions = (['weekly', 'monthly', 'quarterly', 'yearly'] as const).map(
+      (billing_cycle, index) => ({
+        ...data.subscriptions[0]!,
+        id: `s${index}`,
+        amount: 1000,
+        billing_cycle,
+      })
+    )
+    const total = totalSubscriptionEquivalents(
+      subscriptions.map((row) => ({ amountCentavos: row.amount, cycle: row.billing_cycle }))
+    )
+    expect(project({ ...data, subscriptions }).subscriptions).toMatchObject({
+      complete: true,
+      monthlyCentavos: total.monthlyCentavos,
+      yearlyCentavos: total.yearlyCentavos,
+    })
   })
   it('exposes unresolved scope and limits FX authority to direct manual asOf rates', () => {
     expect(project(dataset(), { categoryIds: ['gone'] }).recurringRules).toMatchObject({

@@ -1,6 +1,7 @@
 import { query } from '@/lib/database'
 import dayjs from 'dayjs'
 import { convertCentavosAsOf } from '@shikin/finance-core/fx'
+import { subscriptionDailyRateCentavos, type SubscriptionEstimateCycle } from '@shikin/finance-core'
 import {
   captureReportingContext,
   assertReportingContextCurrent,
@@ -50,7 +51,7 @@ export type CashFlowForecast = {
 interface SubscriptionRow {
   amount: number
   currency: string
-  billing_cycle: string
+  billing_cycle: SubscriptionEstimateCycle
 }
 
 export interface ForecastScope {
@@ -134,26 +135,14 @@ export async function generateCashFlowForecast(
 
   let dailySubscriptionCost = 0
   for (const sub of subscriptions) {
-    if (sub.amount < 0) {
+    try {
+      dailySubscriptionCost += subscriptionDailyRateCentavos(
+        convert(sub.amount, sub.currency),
+        sub.billing_cycle
+      )
+    } catch {
+      // A rejected amount or unknown cycle is an unknown cost, never a zero one.
       complete = false
-      continue
-    }
-    const amount = convert(sub.amount, sub.currency)
-    switch (sub.billing_cycle) {
-      case 'weekly':
-        dailySubscriptionCost += amount / 7
-        break
-      case 'monthly':
-        dailySubscriptionCost += amount / 30
-        break
-      case 'quarterly':
-        dailySubscriptionCost += amount / 90
-        break
-      case 'yearly':
-        dailySubscriptionCost += amount / 365
-        break
-      default:
-        complete = false
     }
   }
 

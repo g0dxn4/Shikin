@@ -1,3 +1,4 @@
+import { recurringEquivalentCentavos, totalSubscriptionEquivalents } from '@shikin/finance-core'
 import {
   z,
   query,
@@ -138,23 +139,6 @@ function currencyTotalsSnapshot(totals: Map<string, number>) {
 
 function addCurrencyTotal(totals: Map<string, number>, currency: string, amountCentavos: number) {
   totals.set(currency, (totals.get(currency) ?? 0) + amountCentavos)
-}
-
-function monthlySubscriptionCentavos(
-  amountCentavos: number,
-  cycle: SubscriptionContextRow['billing_cycle']
-) {
-  switch (cycle) {
-    case 'weekly':
-      return Math.round((amountCentavos * 52) / 12)
-    case 'quarterly':
-      return Math.round(amountCentavos / 3)
-    case 'yearly':
-      return Math.round(amountCentavos / 12)
-    case 'monthly':
-    default:
-      return amountCentavos
-  }
 }
 
 function getAccountsContext(redacted: boolean) {
@@ -317,25 +301,64 @@ function getSubscriptionsContext(redacted: boolean, warnings: ContextWarning[]) 
      WHERE s.is_active = 1
      ORDER BY s.next_billing_date ASC, s.name ASC, s.id ASC`
   )
-  const monthlyTotals = new Map<string, number>()
-  const yearlyTotals = new Map<string, number>()
-  for (const subscription of subscriptions) {
-    const monthlyCentavos = monthlySubscriptionCentavos(
-      subscription.amount,
-      subscription.billing_cycle
-    )
-    addCurrencyTotal(monthlyTotals, subscription.currency, monthlyCentavos)
-    addCurrencyTotal(yearlyTotals, subscription.currency, monthlyCentavos * 12)
-  }
+  const equivalents = new Map(
+    subscriptions.map((subscription) => {
+      try {
+        return [
+          subscription.id,
+          recurringEquivalentCentavos(
+            subscription.amount,
+            subscription.billing_cycle,
+            'subscription'
+          ),
+        ] as const
+      } catch {
+        return [subscription.id, null] as const
+      }
+    })
+  )
+  const invalidIds = subscriptions
+    .filter((subscription) => equivalents.get(subscription.id) === null)
+    .map((subscription) => subscription.id)
+  if (invalidIds.length > 0)
+    warnings.push({
+      section: 'subscriptions',
+      severity: 'warning',
+      message: `Active subscription(s) ${invalidIds.join(', ')} have an invalid stored amount or billing cycle; their equivalents and their currency's totals are unavailable, not zero.`,
+    })
+  // One totals policy (finance-core): per-currency sums of the per-row equivalents.
+  const totals = [...new Set(subscriptions.map((subscription) => subscription.currency))]
+    .sort((a, b) => a.localeCompare(b))
+    .map((currency) => {
+      const rows = subscriptions.filter((subscription) => subscription.currency === currency)
+      if (rows.some((subscription) => equivalents.get(subscription.id) === null))
+        return { currency, monthlyCentavos: null, yearlyCentavos: null }
+      const { monthlyCentavos, yearlyCentavos } = totalSubscriptionEquivalents(
+        rows.map((subscription) => ({
+          amountCentavos: subscription.amount,
+          cycle: subscription.billing_cycle,
+        }))
+      )
+      return { currency, monthlyCentavos, yearlyCentavos }
+    })
+  const totalsSnapshot = (field: 'monthlyCentavos' | 'yearlyCentavos') =>
+    totals.map((total) => {
+      const amountCentavos = total[field]
+      return amountCentavos === null
+        ? {
+            currency: total.currency,
+            amount: null,
+            amountCentavos: null,
+            reason: 'invalid_subscription_estimate' as const,
+          }
+        : { currency: total.currency, amount: fromCentavos(amountCentavos), amountCentavos }
+    })
 
   return {
     available: true,
     count: subscriptions.length,
     active: subscriptions.slice(0, ASSISTANT_CONTEXT_ITEM_LIMIT).map((subscription) => {
-      const monthlyCentavos = monthlySubscriptionCentavos(
-        subscription.amount,
-        subscription.billing_cycle
-      )
+      const equivalent = equivalents.get(subscription.id) ?? null
       return {
         id: subscription.id,
         name: redactText(subscription.name, redacted),
@@ -348,18 +371,18 @@ function getSubscriptionsContext(redacted: boolean, warnings: ContextWarning[]) 
         currency: subscription.currency,
         billingCycle: subscription.billing_cycle,
         nextBillingDate: subscription.next_billing_date,
-        monthlyEquivalent: fromCentavos(monthlyCentavos),
-        monthlyEquivalentCentavos: monthlyCentavos,
-        yearlyEquivalent: fromCentavos(monthlyCentavos * 12),
-        yearlyEquivalentCentavos: monthlyCentavos * 12,
+        monthlyEquivalent: equivalent && fromCentavos(equivalent.monthlyCentavos),
+        monthlyEquivalentCentavos: equivalent && equivalent.monthlyCentavos,
+        yearlyEquivalent: equivalent && fromCentavos(equivalent.yearlyCentavos),
+        yearlyEquivalentCentavos: equivalent && equivalent.yearlyCentavos,
         url: redactText(subscription.url, redacted),
         notes: redactText(subscription.notes, redacted),
       }
     }),
     summary: {
       activeCount: subscriptions.length,
-      monthlyTotalsByCurrency: currencyTotalsSnapshot(monthlyTotals),
-      yearlyTotalsByCurrency: currencyTotalsSnapshot(yearlyTotals),
+      monthlyTotalsByCurrency: totalsSnapshot('monthlyCentavos'),
+      yearlyTotalsByCurrency: totalsSnapshot('yearlyCentavos'),
     },
   }
 }

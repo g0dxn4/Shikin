@@ -1,12 +1,14 @@
-import { CASH_FLOW_SQL } from '@shikin/finance-core'
+import {
+  CASH_FLOW_SQL,
+  subscriptionDailyRateCentavos,
+  type SubscriptionEstimateCycle,
+} from '@shikin/finance-core'
 import {
   dayjs,
   query,
   readSubscriptionEstimate,
   uniqueCurrencies,
-  getDailySubscriptionCost,
   buildCashFlowForecast,
-  type SubscriptionBillingCycle,
 } from './shared.js'
 import { readCurrentAmounts } from '../dated-read.js'
 import { reportingReadFailure, readConvertedCashFlow } from '../reporting-read.js'
@@ -38,7 +40,7 @@ export async function generateCashFlowForecastSummary(days: number) {
     id: string
     currency: string
     amount: number
-    billing_cycle: SubscriptionBillingCycle
+    billing_cycle: SubscriptionEstimateCycle
   }>(
     'SELECT id, amount, UPPER(TRIM(currency)) AS currency, billing_cycle FROM subscriptions WHERE is_active = 1'
   )
@@ -85,13 +87,32 @@ export async function generateCashFlowForecastSummary(days: number) {
     averageByCurrency.set(row.currency, current)
   }
   const subscriptionCostByCurrency = new Map<string, number>()
+  const invalidSubscriptionIds: string[] = []
   for (const subscription of subscriptions) {
+    let dailyRate: number
+    try {
+      dailyRate = subscriptionDailyRateCentavos(subscription.amount, subscription.billing_cycle)
+    } catch {
+      invalidSubscriptionIds.push(subscription.id)
+      continue
+    }
     subscriptionCostByCurrency.set(
       subscription.currency,
-      (subscriptionCostByCurrency.get(subscription.currency) ?? 0) +
-        getDailySubscriptionCost(subscription.amount, subscription.billing_cycle)
+      (subscriptionCostByCurrency.get(subscription.currency) ?? 0) + dailyRate
     )
   }
+  // A subscription the rule rejects is an unknown cost, never a zero one: no native projection.
+  if (invalidSubscriptionIds.length > 0)
+    return {
+      success: true,
+      complete: false,
+      reason: 'invalid_subscription_estimate' as const,
+      invalidSubscriptionIds: invalidSubscriptionIds.sort(),
+      mainConversion,
+      forecast: null,
+      forecastsByCurrency: [],
+      message: `Forecast unavailable: subscription(s) ${invalidSubscriptionIds.join(', ')} have an invalid stored amount or billing cycle.`,
+    }
 
   if (currencies.length <= 1) {
     // An empty ledger has no currency rows: project zeros instead of inventing a currency label.

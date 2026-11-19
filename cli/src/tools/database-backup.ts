@@ -1,4 +1,4 @@
-import { z, boundedText, type ToolDefinition } from './shared.js'
+import { z, applyGateFields, boundedText, resolveApplyGate, type ToolDefinition } from './shared.js'
 import { backupDatabase, restoreDatabase } from '../database.js'
 
 function databaseOperationError(error: unknown, fallbackReason: string): Record<string, unknown> {
@@ -73,26 +73,20 @@ export const restoreDatabaseTool: ToolDefinition = {
       'Path to a Shikin SQLite backup file to restore',
       4096
     ),
-    apply: z.boolean().optional().describe('Apply the restore after validation'),
-    dryRun: z
-      .boolean()
-      .optional()
-      .describe('Legacy preview flag. Explicit false still applies for one compatibility cycle.'),
+    ...applyGateFields('restore', { apply: 'Apply the restore after validation' }),
   }),
   execute: async ({ file, apply, dryRun }) => {
-    if (apply === true && dryRun === true) {
-      return {
-        success: false,
-        reason: 'restore_apply_conflict',
-        message: 'Use either apply:true or dryRun:true, not both.',
+    const gate = resolveApplyGate(
+      { apply, dryRun },
+      {
+        conflictReason: 'restore_apply_conflict',
+        legacyWarning: 'dryRun:false is deprecated; use apply:true for future restores.',
       }
-    }
-
-    const legacyApply = apply !== true && dryRun === false
-    const shouldApply = apply === true || legacyApply
+    )
+    if (!gate.success) return gate
 
     try {
-      const restore = await restoreDatabase({ sourcePath: file, dryRun: !shouldApply })
+      const restore = await restoreDatabase({ sourcePath: file, dryRun: !gate.apply })
       const rollbackPath = !restore.dryRun ? restore.rollbackPath : undefined
       return {
         success: true,
@@ -100,9 +94,7 @@ export const restoreDatabaseTool: ToolDefinition = {
         requiresApply: restore.dryRun,
         sourcePath: restore.sourcePath,
         ...(rollbackPath ? { rollbackPath } : {}),
-        ...(legacyApply
-          ? { warning: 'dryRun:false is deprecated; use apply:true for future restores.' }
-          : {}),
+        ...(gate.warning ? { warning: gate.warning } : {}),
         restore,
         message: restore.dryRun
           ? `Validated database backup ${restore.sourcePath}; no restore was applied. Re-run with apply:true to restore it.`

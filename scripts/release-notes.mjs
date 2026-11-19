@@ -4,7 +4,8 @@ import { randomBytes } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
+import { isDirectExecution } from './is-direct-execution.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '..')
@@ -107,11 +108,6 @@ async function main() {
   }
 
   process.stdout.write(`${body}\n`)
-}
-
-export function isDirectExecution(importMetaUrl, entryPoint = process.argv[1]) {
-  if (!entryPoint) return false
-  return pathToFileURL(path.resolve(entryPoint)).href === importMetaUrl
 }
 
 if (isDirectExecution(import.meta.url)) {

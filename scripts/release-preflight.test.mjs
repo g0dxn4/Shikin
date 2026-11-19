@@ -1,11 +1,8 @@
 // @vitest-environment node
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import {
-  isDirectExecution,
-  parseApplicationVersion,
-  validateReleaseVersions,
-} from './release-preflight.mjs'
+import { isDirectExecution } from './is-direct-execution.mjs'
+import { parseApplicationVersion, validateReleaseVersions } from './release-preflight.mjs'
 
 const syncedVersions = {
   'package.json': '1.0.10',

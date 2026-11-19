@@ -332,6 +332,8 @@ TZ=Pacific/Pago_Pago pnpm test:run
 
 `src/test/hermetic-env.ts` runs before other Vitest setup or test imports. It clears inherited `SHIKIN_*`, XDG/Windows storage roots and Vite bridge overrides, gives each test file its own temporary `HOME`, and removes it after the tests. It checks the temporary root (including its resolved symlink target) and refuses a test home overlapping a protected ledger derived from the OS account or the incoming storage environment. Child processes inherit the scrubbed environment; set intentional overrides only after setup and point them at scratch directories. Never opt into real browser data to run tests.
 
+Vitest creates its own temporary directories under the inherited `TMPDIR` before setup runs. If `TMPDIR` points inside a Shikin data folder, the guard stops the run before any test resolves or opens a real ledger, but empty directories can remain there. Keep `TMPDIR` outside all Shikin data folders.
+
 ### Test File Location
 
 Tests live next to the code they test in `__tests__/` directories:

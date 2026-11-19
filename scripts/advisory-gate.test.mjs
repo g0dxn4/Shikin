@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { symlinkSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { evaluate, report } from './advisory-gate.mjs'
 
@@ -166,6 +167,38 @@ describe('advisory CLI (offline)', () => {
     const { stdout, status } = invoke('--self-check')
     expect(status).toBe(0)
     expect(stdout.trim()).toMatch(/^Advisory gate rules v\d+$/)
+  })
+
+  it('runs through a symlinked checkout and a relative entry path', () => {
+    const checkout = dirname(dirname(script))
+    const linked = join(process.env.HOME, 'linked-checkout')
+    symlinkSync(checkout, linked, 'junction')
+    for (const entry of [join(linked, 'scripts', 'advisory-gate.mjs'), relative(checkout, script)]) {
+      const { status, stdout } = spawnSync(process.execPath, [entry, '--self-check'], {
+        cwd: checkout,
+        encoding: 'utf8',
+      })
+      expect(status).toBe(0)
+      expect(stdout.trim()).toMatch(/^Advisory gate rules v\d+$/)
+    }
+  })
+
+  it('does not run main on import', () => {
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `await import(${JSON.stringify(pathToFileURL(script).href)})`,
+        '--',
+        'importer.mjs',
+        '--self-check',
+      ],
+      { encoding: 'utf8' }
+    )
+    expect(status).toBe(0)
+    expect(stdout).toBe('')
+    expect(stderr).toBe('')
   })
 
   it('rejects unknown flags', () => {

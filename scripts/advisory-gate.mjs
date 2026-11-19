@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { isDirectExecution } from './release-preflight.mjs'
+import { isDirectExecution } from './is-direct-execution.mjs'
 
 // Release matrix: the Ubuntu/Windows host defaults and both explicit Darwin targets.
 const targets = [

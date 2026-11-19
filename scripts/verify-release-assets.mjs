@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { isDirectExecution } from './is-direct-execution.mjs'
 
 export const REQUIRED_PLATFORMS = [
   'darwin-aarch64',
@@ -234,11 +234,6 @@ function main() {
   } finally {
     rmSync(downloadDir, { recursive: true, force: true })
   }
-}
-
-export function isDirectExecution(importMetaUrl, entryPoint = process.argv[1]) {
-  if (!entryPoint) return false
-  return pathToFileURL(path.resolve(entryPoint)).href === importMetaUrl
 }
 
 if (isDirectExecution(import.meta.url)) {

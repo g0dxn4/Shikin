@@ -2,7 +2,8 @@
 
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
+import { isDirectExecution } from './is-direct-execution.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '..')
@@ -277,11 +278,6 @@ async function main() {
   if (tagVersion) {
     ok(`Git tag version matches release files (${tagVersion})`)
   }
-}
-
-export function isDirectExecution(importMetaUrl, entryPoint = process.argv[1]) {
-  if (!entryPoint) return false
-  return pathToFileURL(path.resolve(entryPoint)).href === importMetaUrl
 }
 
 if (isDirectExecution(import.meta.url)) {

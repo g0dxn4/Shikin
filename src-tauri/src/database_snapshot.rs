@@ -19,9 +19,8 @@ use serde::Serialize;
 use sqlx::{Connection, Executor};
 use tauri::Manager;
 
-use super::{
-    backup_suffix, ensure_private_dir, open_sqlite_connection_at_path, set_private_file_mode,
-};
+use super::database_transactions::open_sqlite_connection_at_path;
+use super::{backup_suffix, ensure_private_dir, set_private_file_mode};
 
 const BACKUP_BUSY_RETRIES: usize = 100;
 const BACKUP_BUSY_DELAY: Duration = Duration::from_millis(25);
@@ -324,7 +323,7 @@ pub(crate) async fn shikin_db_create_snapshot(app: tauri::AppHandle) -> Result<S
 #[tauri::command]
 pub(crate) async fn shikin_db_restore_snapshot(
     app: tauri::AppHandle,
-    state: tauri::State<'_, super::ShikinDbState>,
+    state: tauri::State<'_, super::database_transactions::ShikinDbState>,
     candidate_path: String,
 ) -> Result<SnapshotRestoreResult, String> {
     let guard = state.inner.lock().await;

@@ -2129,3 +2129,1478 @@ describe('scoped budget CLI structured arguments', () => {
     expect(log).toHaveBeenCalled()
   })
 })
+
+describe('CLI argument parsing characterization', () => {
+  // Pins the current behavior of the validate argument parser, Commander tool
+  // invocation and the natural-language record parser so refactors stay pure moves.
+  const FIXED_NOW = new Date(2026, 2, 10, 12, 0, 0)
+
+  function createParseDemoTool() {
+    return {
+      name: 'parse-demo',
+      description: 'Parser characterization tool',
+      schema: z.object({
+        amount: z.number().optional(),
+        note: z.string().optional(),
+        type: z.string().optional(),
+        active: z.boolean().optional(),
+        dryRun: z.boolean().default(false),
+        splits: z.array(z.object({ amount: z.number(), note: z.string() })).optional(),
+      }),
+      execute: vi.fn(async (input: Record<string, unknown>) => ({ success: true, input })),
+    }
+  }
+
+  async function runCli(
+    tools: Array<ReturnType<typeof createParseDemoTool>>,
+    argv: string[],
+    options: { captureCommanderErrors?: boolean } = {}
+  ) {
+    const stdout: unknown[] = []
+    const stderr: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((text) => {
+      stdout.push(JSON.parse(String(text)))
+    })
+    const program = createProgram(tools)
+    if (options.captureCommanderErrors) {
+      for (const command of [program, ...program.commands]) {
+        command.exitOverride().configureOutput({
+          writeErr: (text) => stderr.push(text),
+          writeOut: (text) => stderr.push(`OUT:${text}`),
+        })
+      }
+    }
+
+    let thrown: { code: string; exitCode: number; message: string } | null = null
+    try {
+      await program.parseAsync(['node', 'shikin', ...argv])
+    } catch (error) {
+      const failure = error as { code: string; exitCode: number; message: string }
+      thrown = { code: failure.code, exitCode: failure.exitCode, message: failure.message }
+    }
+
+    return { stdout, stderr, thrown, exitCode: process.exitCode }
+  }
+
+  describe('validate argument parser', () => {
+    const cases: Array<{
+      label: string
+      args: string[]
+      outcome: 'quiet' | { input: Record<string, unknown> } | { failure: Record<string, unknown> }
+    }> = [
+      {
+        label: 'inline decimal amount',
+        args: ['--amount=12.5'],
+        outcome: { input: { amount: 12.5, dryRun: false } },
+      },
+      {
+        label: 'inline value keeps later equals signs',
+        args: ['--note=a=b'],
+        outcome: { input: { note: 'a=b', dryRun: false } },
+      },
+      {
+        label: 'negative amount as next token',
+        args: ['--amount', '-5'],
+        outcome: { input: { amount: -5, dryRun: false } },
+      },
+      {
+        label: 'padded numeric string',
+        args: ['--amount', ' 12 '],
+        outcome: { input: { amount: 12, dryRun: false } },
+      },
+      {
+        label: 'quoted value with spaces and padding',
+        args: ['--note', '  two words  '],
+        outcome: { input: { note: '  two words  ', dryRun: false } },
+      },
+      {
+        label: 'repeated option keeps the last value',
+        args: ['--type', 'first', '--type', 'second'],
+        outcome: { input: { type: 'second', dryRun: false } },
+      },
+      {
+        label: 'boolean false token',
+        args: ['--active', 'false'],
+        outcome: { input: { active: false, dryRun: false } },
+      },
+      {
+        label: 'boolean FALSE token',
+        args: ['--active', 'FALSE'],
+        outcome: { input: { active: false, dryRun: false } },
+      },
+      {
+        label: 'boolean inline false',
+        args: ['--active=false'],
+        outcome: { input: { active: false, dryRun: false } },
+      },
+      {
+        label: 'boolean followed by an option',
+        args: ['--active', '--type', 'x'],
+        outcome: { input: { type: 'x', active: true, dryRun: false } },
+      },
+      {
+        label: 'boolean with a non-boolean next token',
+        args: ['--active', 'maybe'],
+        outcome: {
+          failure: {
+            code: 'COMMAND_ERROR',
+            message: 'Unexpected positional argument "maybe". Use --option value pairs.',
+          },
+        },
+      },
+      {
+        label: 'negation of a non-boolean',
+        args: ['--no-amount'],
+        outcome: {
+          failure: { code: 'COMMAND_ERROR', message: 'Unknown option --no-amount for parse-demo.' },
+        },
+      },
+      {
+        label: 'missing value at the end',
+        args: ['--amount'],
+        outcome: { failure: { code: 'COMMAND_ERROR', message: 'Missing value for --amount.' } },
+      },
+      {
+        label: 'missing value before another option',
+        args: ['--amount', '--type', 'x'],
+        outcome: { failure: { code: 'COMMAND_ERROR', message: 'Missing value for --amount.' } },
+      },
+      {
+        label: 'unknown inline option',
+        args: ['--bogus=1'],
+        outcome: {
+          failure: { code: 'COMMAND_ERROR', message: 'Unknown option --bogus for parse-demo.' },
+        },
+      },
+      {
+        label: 'positional argument',
+        args: ['stray'],
+        outcome: {
+          failure: {
+            code: 'COMMAND_ERROR',
+            message: 'Unexpected positional argument "stray". Use --option value pairs.',
+          },
+        },
+      },
+      {
+        label: 'double dash before options',
+        args: ['--', '--amount', '5'],
+        outcome: { input: { amount: 5, dryRun: false } },
+      },
+      {
+        label: 'double dash after options',
+        args: ['--amount', '5', '--'],
+        outcome: {
+          failure: { code: 'COMMAND_ERROR', message: 'Unknown option -- for parse-demo.' },
+        },
+      },
+      {
+        label: 'valid splits JSON',
+        args: ['--splits', '[{"amount":"12.5","note":"x"}]'],
+        outcome: { input: { dryRun: false, splits: [{ amount: 12.5, note: 'x' }] } },
+      },
+      {
+        label: 'malformed splits JSON',
+        args: ['--splits', '[{"amount":10,}]'],
+        outcome: {
+          failure: {
+            code: 'COMMAND_ERROR',
+            message: 'Invalid JSON for --splits. Provide valid JSON for structured options.',
+          },
+        },
+      },
+      {
+        label: 'non-JSON splits',
+        args: ['--splits', 'not json'],
+        outcome: {
+          failure: {
+            code: 'VALIDATION_ERROR',
+            message: 'Validation error',
+            issues: [
+              {
+                code: 'invalid_type',
+                expected: 'array',
+                received: 'string',
+                path: ['splits'],
+                message: 'Expected array, received string',
+              },
+            ],
+          },
+        },
+      },
+      {
+        label: 'output flags mixed with target options',
+        args: ['--amount', '5', '--json', '--quiet'],
+        outcome: 'quiet',
+      },
+      {
+        label: 'pretty flag mixed with target options',
+        args: ['--pretty', '--amount', '5'],
+        outcome: { input: { amount: 5, dryRun: false } },
+      },
+      {
+        label: 'redacted flag mixed with target options',
+        args: ['--amount', '5', '--redacted'],
+        outcome: { input: { amount: 5, dryRun: false } },
+      },
+      {
+        label: 'defaulted boolean flag',
+        args: ['--dry-run'],
+        outcome: { input: { dryRun: true } },
+      },
+      {
+        label: 'defaulted boolean inline value',
+        args: ['--dry-run=false'],
+        outcome: { input: { dryRun: false } },
+      },
+    ]
+
+    it.each(cases)('$label', async ({ args, outcome }) => {
+      const tool = createParseDemoTool()
+
+      const result = await runCli([tool], ['validate', 'parse-demo', ...args])
+
+      expect(tool.execute).not.toHaveBeenCalled()
+      if (outcome === 'quiet') {
+        expect(result.stdout).toEqual([])
+        expect(result.exitCode).toBeUndefined()
+      } else if ('input' in outcome) {
+        expect(result.stdout).toEqual([
+          {
+            success: true,
+            command: 'parse-demo',
+            validationScope: 'schema',
+            input: outcome.input,
+            message:
+              'parse-demo input is schema-valid. No domain checks ran and no changes were made.',
+          },
+        ])
+        expect(result.exitCode).toBeUndefined()
+      } else {
+        expect(result.stdout).toEqual([{ success: false, ...outcome.failure }])
+        expect(result.exitCode).toBe(1)
+      }
+      expect(close).toHaveBeenCalledTimes(1)
+    })
+
+    it('resolves the list-transactions alias to query-transactions', async () => {
+      const tool = {
+        name: 'query-transactions',
+        description: 'Query transactions',
+        schema: z.object({ limit: z.number().optional() }),
+        execute: vi.fn(async () => ({ success: true })),
+      }
+
+      const result = await runCli(
+        [tool as unknown as ReturnType<typeof createParseDemoTool>],
+        ['validate', 'list-transactions', '--limit', '5']
+      )
+
+      expect(tool.execute).not.toHaveBeenCalled()
+      expect(result.stdout).toEqual([
+        {
+          success: true,
+          command: 'query-transactions',
+          validationScope: 'schema',
+          input: { limit: 5 },
+          message:
+            'query-transactions input is schema-valid. No domain checks ran and no changes were made.',
+        },
+      ])
+      expect(result.exitCode).toBe(undefined)
+    })
+
+    it('reports unknown target commands with a discovery hint', async () => {
+      const result = await runCli([createParseDemoTool()], ['validate', 'nope'])
+
+      expect(result.stdout).toEqual([
+        {
+          success: false,
+          code: 'UNKNOWN_COMMAND',
+          message: 'Command nope was not found.',
+          hint: 'Run shikin tools --pretty to list available commands.',
+        },
+      ])
+      expect(result.exitCode).toBe(1)
+    })
+
+    it('prints compact JSON when --json is mixed in with the target options', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+
+      await createProgram([createParseDemoTool()]).parseAsync([
+        'node',
+        'shikin',
+        'validate',
+        'parse-demo',
+        '--amount',
+        '5',
+        '--json',
+      ])
+
+      expect(logSpy.mock.calls.map((call) => call[0])).toEqual([
+        JSON.stringify({
+          success: true,
+          command: 'parse-demo',
+          validationScope: 'schema',
+          input: { amount: 5, dryRun: false },
+          message:
+            'parse-demo input is schema-valid. No domain checks ran and no changes were made.',
+        }),
+      ])
+    })
+  })
+
+  describe('Commander tool invocation', () => {
+    const cases: Array<{
+      label: string
+      args: string[]
+      executed: unknown[]
+      stdout: unknown[]
+      stderr: string[]
+      thrown: { code: string; exitCode: number; message: string } | null
+      exitCode: number | undefined
+    }> = [
+      {
+        label: 'padded amount',
+        args: ['--amount', ' 12 '],
+        executed: [{ amount: 12, dryRun: false }],
+        stdout: [{ success: true, input: { amount: 12, dryRun: false } }],
+        stderr: [],
+        thrown: null,
+        exitCode: undefined,
+      },
+      {
+        label: 'empty amount',
+        args: ['--amount', ''],
+        executed: [],
+        stdout: [
+          {
+            success: false,
+            code: 'VALIDATION_ERROR',
+            message: 'Validation error',
+            issues: [
+              {
+                code: 'invalid_type',
+                expected: 'number',
+                received: 'string',
+                path: ['amount'],
+                message: 'Expected number, received string',
+              },
+            ],
+          },
+        ],
+        stderr: [],
+        thrown: null,
+        exitCode: 1,
+      },
+      {
+        label: 'non-numeric amount',
+        args: ['--amount', 'abc'],
+        executed: [],
+        stdout: [
+          {
+            success: false,
+            code: 'VALIDATION_ERROR',
+            message: 'Validation error',
+            issues: [
+              {
+                code: 'invalid_type',
+                expected: 'number',
+                received: 'nan',
+                path: ['amount'],
+                message: 'Expected number, received nan',
+              },
+            ],
+          },
+        ],
+        stderr: [],
+        thrown: null,
+        exitCode: 1,
+      },
+      {
+        label: 'negative amount',
+        args: ['--amount', '-5'],
+        executed: [{ amount: -5, dryRun: false }],
+        stdout: [{ success: true, input: { amount: -5, dryRun: false } }],
+        stderr: [],
+        thrown: null,
+        exitCode: undefined,
+      },
+      {
+        label: 'equals-prefixed amount',
+        args: ['--amount', '=7'],
+        executed: [],
+        stdout: [
+          {
+            success: false,
+            code: 'VALIDATION_ERROR',
+            message: 'Validation error',
+            issues: [
+              {
+                code: 'invalid_type',
+                expected: 'number',
+                received: 'nan',
+                path: ['amount'],
+                message: 'Expected number, received nan',
+              },
+            ],
+          },
+        ],
+        stderr: [],
+        thrown: null,
+        exitCode: 1,
+      },
+      {
+        label: 'inline amount',
+        args: ['--amount=7.5'],
+        executed: [{ amount: 7.5, dryRun: false }],
+        stdout: [{ success: true, input: { amount: 7.5, dryRun: false } }],
+        stderr: [],
+        thrown: null,
+        exitCode: undefined,
+      },
+      {
+        label: 'repeated flag keeps the last value',
+        args: ['--amount', '1', '--amount', '2'],
+        executed: [{ amount: 2, dryRun: false }],
+        stdout: [{ success: true, input: { amount: 2, dryRun: false } }],
+        stderr: [],
+        thrown: null,
+        exitCode: undefined,
+      },
+      {
+        label: 'unknown flag',
+        args: ['--bogus', '1'],
+        executed: [],
+        stdout: [],
+        stderr: ["error: unknown option '--bogus'\n"],
+        thrown: {
+          code: 'commander.unknownOption',
+          exitCode: 1,
+          message: "error: unknown option '--bogus'",
+        },
+        exitCode: undefined,
+      },
+      {
+        label: 'double dash then flag',
+        args: ['--', '--amount', '5'],
+        executed: [],
+        stdout: [],
+        stderr: ["error: too many arguments for 'parse-demo'. Expected 0 arguments but got 2.\n"],
+        thrown: {
+          code: 'commander.excessArguments',
+          exitCode: 1,
+          message: "error: too many arguments for 'parse-demo'. Expected 0 arguments but got 2.",
+        },
+        exitCode: undefined,
+      },
+      {
+        label: 'flag then double dash',
+        args: ['--amount', '5', '--'],
+        executed: [{ amount: 5, dryRun: false }],
+        stdout: [{ success: true, input: { amount: 5, dryRun: false } }],
+        stderr: [],
+        thrown: null,
+        exitCode: undefined,
+      },
+      {
+        label: 'boolean flag then value',
+        args: ['--active', 'false'],
+        executed: [{ active: false, dryRun: false }],
+        stdout: [{ success: true, input: { active: false, dryRun: false } }],
+        stderr: [],
+        thrown: null,
+        exitCode: undefined,
+      },
+      {
+        label: 'defaulted boolean',
+        args: ['--dry-run'],
+        executed: [{ dryRun: true }],
+        stdout: [{ success: true, input: { dryRun: true } }],
+        stderr: [],
+        thrown: null,
+        exitCode: undefined,
+      },
+      {
+        label: 'padded structured value',
+        args: ['--splits', ' [{"amount":"1","note":"x"}] '],
+        executed: [{ dryRun: false, splits: [{ amount: 1, note: 'x' }] }],
+        stdout: [{ success: true, input: { dryRun: false, splits: [{ amount: 1, note: 'x' }] } }],
+        stderr: [],
+        thrown: null,
+        exitCode: undefined,
+      },
+    ]
+
+    it.each(cases)('$label', async ({ args, executed, stdout, stderr, thrown, exitCode }) => {
+      const tool = createParseDemoTool()
+
+      const result = await runCli([tool], ['parse-demo', ...args], {
+        captureCommanderErrors: true,
+      })
+
+      expect(tool.execute.mock.calls.map((call) => call[0])).toEqual(executed)
+      expect(result.stdout).toEqual(stdout)
+      expect(result.stderr).toEqual(stderr)
+      expect(result.thrown).toEqual(thrown)
+      expect(result.exitCode).toBe(exitCode)
+    })
+  })
+
+  describe('natural-language record parser', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    const cases: Array<{
+      label: string
+      args: string[]
+      stdout: unknown[]
+      exitCode: number | undefined
+    }> = [
+      {
+        label: 'negative decimal amount',
+        args: ['spent -12.50 on coffee'],
+        stdout: [
+          {
+            success: true,
+            parsed: {
+              raw: 'spent -12.50 on coffee',
+              amount: -12.5,
+              currency: null,
+              type: 'expense',
+              description: 'spent on coffee',
+              category: null,
+              account: null,
+              date: '2026-03-10',
+              confidence: 0.75,
+              confidenceLabel: 'medium',
+              parseWarnings: [
+                {
+                  type: 'date_defaulted_to_today',
+                  message: 'No explicit date was found; today was selected by default.',
+                },
+              ],
+              ambiguityReasons: [],
+              candidates: {
+                amounts: [
+                  {
+                    start: 6,
+                    end: 13,
+                    amount: -12.5,
+                    currency: null,
+                    token: '-12.50',
+                    selected: true,
+                  },
+                ],
+                types: [{ type: 'expense', term: 'spent', selected: true }],
+                dates: [
+                  {
+                    start: 0,
+                    end: 0,
+                    date: '2026-03-10',
+                    source: 'default',
+                    kind: 'default_today',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: true, type: true, date: false, category: false, account: false },
+            },
+            suggestedCommand: {
+              command: 'add-transaction',
+              args: {
+                amount: -12.5,
+                type: 'expense',
+                description: 'spent on coffee',
+                date: '2026-03-10',
+              },
+            },
+          },
+        ],
+        exitCode: undefined,
+      },
+      {
+        label: 'european thousands and decimals',
+        args: ['spent 1.234,56 EUR on rent'],
+        stdout: [
+          {
+            success: true,
+            parsed: {
+              raw: 'spent 1.234,56 EUR on rent',
+              amount: 1234.56,
+              currency: 'EUR',
+              type: 'expense',
+              description: 'spent on rent',
+              category: null,
+              account: null,
+              date: '2026-03-10',
+              confidence: 0.8,
+              confidenceLabel: 'high',
+              parseWarnings: [
+                {
+                  type: 'date_defaulted_to_today',
+                  message: 'No explicit date was found; today was selected by default.',
+                },
+              ],
+              ambiguityReasons: [],
+              candidates: {
+                amounts: [
+                  {
+                    start: 6,
+                    end: 18,
+                    amount: 1234.56,
+                    currency: 'EUR',
+                    token: '1.234,56',
+                    selected: true,
+                  },
+                ],
+                types: [{ type: 'expense', term: 'spent', selected: true }],
+                dates: [
+                  {
+                    start: 0,
+                    end: 0,
+                    date: '2026-03-10',
+                    source: 'default',
+                    kind: 'default_today',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: true, type: true, date: false, category: false, account: false },
+            },
+            suggestedCommand: {
+              command: 'add-transaction',
+              args: {
+                amount: 1234.56,
+                type: 'expense',
+                description: 'spent on rent',
+                date: '2026-03-10',
+              },
+            },
+          },
+        ],
+        exitCode: undefined,
+      },
+      {
+        label: 'comma thousands',
+        args: ['paid 1,234 for rent'],
+        stdout: [
+          {
+            success: true,
+            parsed: {
+              raw: 'paid 1,234 for rent',
+              amount: 1234,
+              currency: null,
+              type: 'expense',
+              description: 'paid for rent',
+              category: null,
+              account: null,
+              date: '2026-03-10',
+              confidence: 0.75,
+              confidenceLabel: 'medium',
+              parseWarnings: [
+                {
+                  type: 'date_defaulted_to_today',
+                  message: 'No explicit date was found; today was selected by default.',
+                },
+              ],
+              ambiguityReasons: [],
+              candidates: {
+                amounts: [
+                  {
+                    start: 5,
+                    end: 11,
+                    amount: 1234,
+                    currency: null,
+                    token: '1,234',
+                    selected: true,
+                  },
+                ],
+                types: [{ type: 'expense', term: 'paid', selected: true }],
+                dates: [
+                  {
+                    start: 0,
+                    end: 0,
+                    date: '2026-03-10',
+                    source: 'default',
+                    kind: 'default_today',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: true, type: true, date: false, category: false, account: false },
+            },
+            suggestedCommand: {
+              command: 'add-transaction',
+              args: {
+                amount: 1234,
+                type: 'expense',
+                description: 'paid for rent',
+                date: '2026-03-10',
+              },
+            },
+          },
+        ],
+        exitCode: undefined,
+      },
+      {
+        label: 'comma decimals',
+        args: ['paid 1,23 for gum'],
+        stdout: [
+          {
+            success: true,
+            parsed: {
+              raw: 'paid 1,23 for gum',
+              amount: 1.23,
+              currency: null,
+              type: 'expense',
+              description: 'paid for gum',
+              category: null,
+              account: null,
+              date: '2026-03-10',
+              confidence: 0.75,
+              confidenceLabel: 'medium',
+              parseWarnings: [
+                {
+                  type: 'date_defaulted_to_today',
+                  message: 'No explicit date was found; today was selected by default.',
+                },
+              ],
+              ambiguityReasons: [],
+              candidates: {
+                amounts: [
+                  {
+                    start: 5,
+                    end: 10,
+                    amount: 1.23,
+                    currency: null,
+                    token: '1,23',
+                    selected: true,
+                  },
+                ],
+                types: [{ type: 'expense', term: 'paid', selected: true }],
+                dates: [
+                  {
+                    start: 0,
+                    end: 0,
+                    date: '2026-03-10',
+                    source: 'default',
+                    kind: 'default_today',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: true, type: true, date: false, category: false, account: false },
+            },
+            suggestedCommand: {
+              command: 'add-transaction',
+              args: {
+                amount: 1.23,
+                type: 'expense',
+                description: 'paid for gum',
+                date: '2026-03-10',
+              },
+            },
+          },
+        ],
+        exitCode: undefined,
+      },
+      {
+        label: 'ISO date',
+        args: ['paid 10 for lunch 2026-02-03'],
+        stdout: [
+          {
+            success: true,
+            parsed: {
+              raw: 'paid 10 for lunch 2026-02-03',
+              amount: 10,
+              currency: null,
+              type: 'expense',
+              description: 'paid for lunch',
+              category: null,
+              account: null,
+              date: '2026-02-03',
+              confidence: 0.8,
+              confidenceLabel: 'high',
+              parseWarnings: [],
+              ambiguityReasons: [],
+              candidates: {
+                amounts: [
+                  { start: 5, end: 8, amount: 10, currency: null, token: '10', selected: true },
+                ],
+                types: [{ type: 'expense', term: 'paid', selected: true }],
+                dates: [
+                  {
+                    start: 18,
+                    end: 28,
+                    date: '2026-02-03',
+                    source: '2026-02-03',
+                    kind: 'iso',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: true, type: true, date: true, category: false, account: false },
+            },
+            suggestedCommand: {
+              command: 'add-transaction',
+              args: {
+                amount: 10,
+                type: 'expense',
+                description: 'paid for lunch',
+                date: '2026-02-03',
+              },
+            },
+          },
+        ],
+        exitCode: undefined,
+      },
+      {
+        label: 'yesterday',
+        args: ['paid 10 for lunch yesterday'],
+        stdout: [
+          {
+            success: true,
+            parsed: {
+              raw: 'paid 10 for lunch yesterday',
+              amount: 10,
+              currency: null,
+              type: 'expense',
+              description: 'paid for lunch',
+              category: null,
+              account: null,
+              date: '2026-03-09',
+              confidence: 0.8,
+              confidenceLabel: 'high',
+              parseWarnings: [],
+              ambiguityReasons: [],
+              candidates: {
+                amounts: [
+                  { start: 5, end: 8, amount: 10, currency: null, token: '10', selected: true },
+                ],
+                types: [{ type: 'expense', term: 'paid', selected: true }],
+                dates: [
+                  {
+                    start: 18,
+                    end: 27,
+                    date: '2026-03-09',
+                    source: 'yesterday',
+                    kind: 'relative',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: true, type: true, date: true, category: false, account: false },
+            },
+            suggestedCommand: {
+              command: 'add-transaction',
+              args: {
+                amount: 10,
+                type: 'expense',
+                description: 'paid for lunch',
+                date: '2026-03-09',
+              },
+            },
+          },
+        ],
+        exitCode: undefined,
+      },
+      {
+        label: 'ayer',
+        args: ['pagué 10 por almuerzo ayer'],
+        stdout: [
+          {
+            success: true,
+            parsed: {
+              raw: 'pagué 10 por almuerzo ayer',
+              amount: 10,
+              currency: null,
+              type: 'expense',
+              description: 'pagué por almuerzo',
+              category: null,
+              account: null,
+              date: '2026-03-09',
+              confidence: 0.8,
+              confidenceLabel: 'high',
+              parseWarnings: [],
+              ambiguityReasons: [],
+              candidates: {
+                amounts: [
+                  { start: 6, end: 9, amount: 10, currency: null, token: '10', selected: true },
+                ],
+                types: [{ type: 'expense', term: 'pague', selected: true }],
+                dates: [
+                  {
+                    start: 22,
+                    end: 26,
+                    date: '2026-03-09',
+                    source: 'ayer',
+                    kind: 'relative',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: true, type: true, date: true, category: false, account: false },
+            },
+            suggestedCommand: {
+              command: 'add-transaction',
+              args: {
+                amount: 10,
+                type: 'expense',
+                description: 'pagué por almuerzo',
+                date: '2026-03-09',
+              },
+            },
+          },
+        ],
+        exitCode: undefined,
+      },
+      {
+        label: 'mañana',
+        args: ['pagué 10 por almuerzo mañana'],
+        stdout: [
+          {
+            success: true,
+            parsed: {
+              raw: 'pagué 10 por almuerzo mañana',
+              amount: 10,
+              currency: null,
+              type: 'expense',
+              description: 'pagué por almuerzo mañana',
+              category: null,
+              account: null,
+              date: '2026-03-10',
+              confidence: 0.75,
+              confidenceLabel: 'medium',
+              parseWarnings: [
+                {
+                  type: 'date_defaulted_to_today',
+                  message: 'No explicit date was found; today was selected by default.',
+                },
+              ],
+              ambiguityReasons: [],
+              candidates: {
+                amounts: [
+                  { start: 6, end: 9, amount: 10, currency: null, token: '10', selected: true },
+                ],
+                types: [{ type: 'expense', term: 'pague', selected: true }],
+                dates: [
+                  {
+                    start: 0,
+                    end: 0,
+                    date: '2026-03-10',
+                    source: 'default',
+                    kind: 'default_today',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: true, type: true, date: false, category: false, account: false },
+            },
+            suggestedCommand: {
+              command: 'add-transaction',
+              args: {
+                amount: 10,
+                type: 'expense',
+                description: 'pagué por almuerzo mañana',
+                date: '2026-03-10',
+              },
+            },
+          },
+        ],
+        exitCode: undefined,
+      },
+      {
+        label: 'March 5',
+        args: ['paid 10 for lunch March 5'],
+        stdout: [
+          {
+            success: true,
+            parsed: {
+              raw: 'paid 10 for lunch March 5',
+              amount: 10,
+              currency: null,
+              type: 'expense',
+              description: 'paid for lunch',
+              category: null,
+              account: null,
+              date: '2026-03-05',
+              confidence: 0.8,
+              confidenceLabel: 'high',
+              parseWarnings: [],
+              ambiguityReasons: [],
+              candidates: {
+                amounts: [
+                  { start: 5, end: 8, amount: 10, currency: null, token: '10', selected: true },
+                ],
+                types: [{ type: 'expense', term: 'paid', selected: true }],
+                dates: [
+                  {
+                    start: 18,
+                    end: 25,
+                    date: '2026-03-05',
+                    source: 'March 5',
+                    kind: 'month_day',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: true, type: true, date: true, category: false, account: false },
+            },
+            suggestedCommand: {
+              command: 'add-transaction',
+              args: {
+                amount: 10,
+                type: 'expense',
+                description: 'paid for lunch',
+                date: '2026-03-05',
+              },
+            },
+          },
+        ],
+        exitCode: undefined,
+      },
+      {
+        label: '5 de marzo',
+        args: ['pagué 10 por almuerzo 5 de marzo'],
+        stdout: [
+          {
+            success: true,
+            parsed: {
+              raw: 'pagué 10 por almuerzo 5 de marzo',
+              amount: 10,
+              currency: null,
+              type: 'expense',
+              description: 'pagué por almuerzo',
+              category: null,
+              account: null,
+              date: '2026-03-05',
+              confidence: 0.8,
+              confidenceLabel: 'high',
+              parseWarnings: [],
+              ambiguityReasons: [],
+              candidates: {
+                amounts: [
+                  { start: 6, end: 9, amount: 10, currency: null, token: '10', selected: true },
+                ],
+                types: [{ type: 'expense', term: 'pague', selected: true }],
+                dates: [
+                  {
+                    start: 22,
+                    end: 32,
+                    date: '2026-03-05',
+                    source: '5 de marzo',
+                    kind: 'month_day',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: true, type: true, date: true, category: false, account: false },
+            },
+            suggestedCommand: {
+              command: 'add-transaction',
+              args: {
+                amount: 10,
+                type: 'expense',
+                description: 'pagué por almuerzo',
+                date: '2026-03-05',
+              },
+            },
+          },
+        ],
+        exitCode: undefined,
+      },
+      {
+        label: 'Feb 30',
+        args: ['paid 10 for lunch Feb 30'],
+        stdout: [
+          {
+            success: true,
+            parsed: {
+              raw: 'paid 10 for lunch Feb 30',
+              amount: 10,
+              currency: null,
+              type: 'expense',
+              description: 'paid for lunch Feb 30',
+              category: null,
+              account: null,
+              date: '2026-03-10',
+              confidence: 0.6,
+              confidenceLabel: 'medium',
+              parseWarnings: [
+                {
+                  type: 'multiple_amounts',
+                  message: 'Multiple possible amounts were found; the first amount was selected.',
+                },
+                {
+                  type: 'date_defaulted_to_today',
+                  message: 'No explicit date was found; today was selected by default.',
+                },
+              ],
+              ambiguityReasons: ['multiple_amounts'],
+              candidates: {
+                amounts: [
+                  { start: 5, end: 8, amount: 10, currency: null, token: '10', selected: true },
+                  { start: 22, end: 24, amount: 30, currency: null, token: '30', selected: false },
+                ],
+                types: [{ type: 'expense', term: 'paid', selected: true }],
+                dates: [
+                  {
+                    start: 0,
+                    end: 0,
+                    date: '2026-03-10',
+                    source: 'default',
+                    kind: 'default_today',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: true, type: true, date: false, category: false, account: false },
+            },
+            suggestedCommand: {
+              command: 'add-transaction',
+              args: {
+                amount: 10,
+                type: 'expense',
+                description: 'paid for lunch Feb 30',
+                date: '2026-03-10',
+              },
+            },
+          },
+        ],
+        exitCode: undefined,
+      },
+      {
+        label: 'several amounts',
+        args: ['paid 10 and 20 for lunch'],
+        stdout: [
+          {
+            success: true,
+            parsed: {
+              raw: 'paid 10 and 20 for lunch',
+              amount: 10,
+              currency: null,
+              type: 'expense',
+              description: 'paid and 20 for lunch',
+              category: null,
+              account: null,
+              date: '2026-03-10',
+              confidence: 0.6,
+              confidenceLabel: 'medium',
+              parseWarnings: [
+                {
+                  type: 'multiple_amounts',
+                  message: 'Multiple possible amounts were found; the first amount was selected.',
+                },
+                {
+                  type: 'date_defaulted_to_today',
+                  message: 'No explicit date was found; today was selected by default.',
+                },
+              ],
+              ambiguityReasons: ['multiple_amounts'],
+              candidates: {
+                amounts: [
+                  { start: 5, end: 8, amount: 10, currency: null, token: '10', selected: true },
+                  { start: 12, end: 15, amount: 20, currency: null, token: '20', selected: false },
+                ],
+                types: [{ type: 'expense', term: 'paid', selected: true }],
+                dates: [
+                  {
+                    start: 0,
+                    end: 0,
+                    date: '2026-03-10',
+                    source: 'default',
+                    kind: 'default_today',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: true, type: true, date: false, category: false, account: false },
+            },
+            suggestedCommand: {
+              command: 'add-transaction',
+              args: {
+                amount: 10,
+                type: 'expense',
+                description: 'paid and 20 for lunch',
+                date: '2026-03-10',
+              },
+            },
+          },
+        ],
+        exitCode: undefined,
+      },
+      {
+        label: 'no amount',
+        args: ['bought lunch today'],
+        stdout: [
+          {
+            success: false,
+            code: 'RECORD_PARSE_FAILED',
+            message: 'Could not confidently parse a transaction amount and description.',
+            parsed: {
+              raw: 'bought lunch today',
+              amount: null,
+              currency: null,
+              type: 'expense',
+              description: 'bought lunch',
+              category: null,
+              account: null,
+              date: '2026-03-10',
+              confidence: 0.1,
+              confidenceLabel: 'low',
+              parseWarnings: [
+                { type: 'amount_missing', message: 'No explicit transaction amount was found.' },
+              ],
+              ambiguityReasons: ['amount_missing'],
+              candidates: {
+                amounts: [],
+                types: [{ type: 'expense', term: 'bought', selected: true }],
+                dates: [
+                  {
+                    start: 13,
+                    end: 18,
+                    date: '2026-03-10',
+                    source: 'today',
+                    kind: 'relative',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: false, type: true, date: true, category: false, account: false },
+            },
+            parseConfidence: 0.1,
+            parseWarnings: [
+              { type: 'amount_missing', message: 'No explicit transaction amount was found.' },
+            ],
+            candidates: {
+              amounts: [],
+              types: [{ type: 'expense', term: 'bought', selected: true }],
+              dates: [
+                {
+                  start: 13,
+                  end: 18,
+                  date: '2026-03-10',
+                  source: 'today',
+                  kind: 'relative',
+                  selected: true,
+                },
+              ],
+              categories: [],
+              accounts: [],
+            },
+            ambiguityReasons: ['amount_missing'],
+            hint: 'Try shikin add-transaction with explicit --amount, --type, --description, and --account or --account-id.',
+          },
+        ],
+        exitCode: 1,
+      },
+      {
+        label: 'split words',
+        args: ['paid', '12.5', 'for', 'lunch'],
+        stdout: [
+          {
+            success: true,
+            parsed: {
+              raw: 'paid 12.5 for lunch',
+              amount: 12.5,
+              currency: null,
+              type: 'expense',
+              description: 'paid for lunch',
+              category: null,
+              account: null,
+              date: '2026-03-10',
+              confidence: 0.75,
+              confidenceLabel: 'medium',
+              parseWarnings: [
+                {
+                  type: 'date_defaulted_to_today',
+                  message: 'No explicit date was found; today was selected by default.',
+                },
+              ],
+              ambiguityReasons: [],
+              candidates: {
+                amounts: [
+                  {
+                    start: 5,
+                    end: 10,
+                    amount: 12.5,
+                    currency: null,
+                    token: '12.5',
+                    selected: true,
+                  },
+                ],
+                types: [{ type: 'expense', term: 'paid', selected: true }],
+                dates: [
+                  {
+                    start: 0,
+                    end: 0,
+                    date: '2026-03-10',
+                    source: 'default',
+                    kind: 'default_today',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: true, type: true, date: false, category: false, account: false },
+            },
+            suggestedCommand: {
+              command: 'add-transaction',
+              args: {
+                amount: 12.5,
+                type: 'expense',
+                description: 'paid for lunch',
+                date: '2026-03-10',
+              },
+            },
+          },
+        ],
+        exitCode: undefined,
+      },
+      {
+        label: 'single argument',
+        args: ['paid 12.5 for lunch'],
+        stdout: [
+          {
+            success: true,
+            parsed: {
+              raw: 'paid 12.5 for lunch',
+              amount: 12.5,
+              currency: null,
+              type: 'expense',
+              description: 'paid for lunch',
+              category: null,
+              account: null,
+              date: '2026-03-10',
+              confidence: 0.75,
+              confidenceLabel: 'medium',
+              parseWarnings: [
+                {
+                  type: 'date_defaulted_to_today',
+                  message: 'No explicit date was found; today was selected by default.',
+                },
+              ],
+              ambiguityReasons: [],
+              candidates: {
+                amounts: [
+                  {
+                    start: 5,
+                    end: 10,
+                    amount: 12.5,
+                    currency: null,
+                    token: '12.5',
+                    selected: true,
+                  },
+                ],
+                types: [{ type: 'expense', term: 'paid', selected: true }],
+                dates: [
+                  {
+                    start: 0,
+                    end: 0,
+                    date: '2026-03-10',
+                    source: 'default',
+                    kind: 'default_today',
+                    selected: true,
+                  },
+                ],
+                categories: [],
+                accounts: [],
+              },
+              explicit: { amount: true, type: true, date: false, category: false, account: false },
+            },
+            suggestedCommand: {
+              command: 'add-transaction',
+              args: {
+                amount: 12.5,
+                type: 'expense',
+                description: 'paid for lunch',
+                date: '2026-03-10',
+              },
+            },
+          },
+        ],
+        exitCode: undefined,
+      },
+      {
+        label: 'min-confidence above one',
+        args: ['--min-confidence', '1.5', 'paid 12.5 for lunch'],
+        stdout: [
+          {
+            success: false,
+            code: 'VALIDATION_ERROR',
+            message: 'Validation error',
+            issues: [
+              {
+                path: ['minConfidence'],
+                message: 'Minimum confidence must be a number from 0 to 1.',
+              },
+            ],
+          },
+        ],
+        exitCode: 1,
+      },
+      {
+        label: 'status Posted',
+        args: ['--status', 'Posted', 'paid 12.5 for lunch'],
+        stdout: [
+          {
+            success: false,
+            code: 'VALIDATION_ERROR',
+            message: 'Validation error',
+            issues: [{ path: ['status'], message: 'Status must be pending, posted, or cleared.' }],
+          },
+        ],
+        exitCode: 1,
+      },
+    ]
+
+    it.each(cases)('$label', async ({ args, stdout, exitCode }) => {
+      vi.setSystemTime(FIXED_NOW)
+
+      const result = await runCli([], ['record', ...args])
+
+      expect(
+        result.stdout.map((output) => {
+          const entry = output as Record<string, unknown>
+          return entry.success === true
+            ? {
+                success: entry.success,
+                parsed: entry.parsed,
+                suggestedCommand: entry.suggestedCommand,
+              }
+            : entry
+        })
+      ).toEqual(stdout)
+      expect(result.exitCode).toBe(exitCode)
+    })
+  })
+})

@@ -7,13 +7,13 @@ This is a practical backend map for the current repo layout. It is a documentati
 - **Desktop app runtime**
   - `src/main.tsx` → app shell and routing.
   - `src-tauri/src/main.rs` → starts `shikin_lib::run_entrypoint(...)`.
-  - `src-tauri/src/lib.rs`: bootstrap and plugin registration. The filesystem plugin retains app-data access for database snapshots; the opener plugin and explicit mkdir, directory-listing and app-cache grants are gone.
-  - `src-tauri/migrations/001_core_tables.sql`, `003_credit_cards.sql` and migration list in `src-tauri/src/lib.rs`.
+  - `src-tauri/src/lib.rs` wires the shell, tray, plugins and command handlers. Its sibling `cli_bridge.rs` launches CLI/MCP processes; `web_server.rs` manages the hosted server; `database_transactions.rs` owns native transaction commands. The filesystem plugin retains app-data access for database snapshots in `database_snapshot.rs`; the opener plugin and explicit mkdir, directory-listing and app-cache grants are gone.
+  - `src-tauri/src/app_data_migration.rs` prepares app-data storage and moves legacy SQLite files. This is separate from desktop schema migration, which runs in `src/lib/tauri-database-schema.ts`.
 - **Browser mode runtime**
   - `pnpm dev` executes `scripts/dev.mjs`, which builds `@shikin/finance-core` then starts `scripts/data-server.mjs` and Vite in one process group.
   - Browser database and settings calls use `src/lib/database.ts` and `src/lib/storage.ts`.
 - **CLI mode**
-  - `cli/src/cli.ts` registers every command from the shared catalog exported by `cli/src/tools/index.ts` and runs via Commander.
+  - `cli/src/cli.ts` wires Commander to the built-ins and the shared tools exported by `cli/src/tools/index.ts`. `cli/src/command-catalog.ts` describes both sets of commands.
 - Current shared tool surface: **118 shared CLI/MCP tools** and **123 CLI commands**, including `diagnose`, `tools`, `validate`, `web` and `record`. See `cli/src/fixtures/public-automation-inventory.json`.
 - Catalog groups: transactions/corrections/consumption/transfers/tags/placeholders; accounts/categories/reconciliation/source coverage/staged history; credit cards, statements, and payment evidence; budgets, net worth, and cashflow buckets; investments, subscriptions, and bills; receivables; analytics, recaps, forecast, health, goals, and debt; category rules; notebook and portfolio review; backup/restore/import/export; audit, undo, sanity check, and automation context; read-only runtime diagnostics; trusted-local plugins.
 - MVP limitation decisions: one-off transfer writes are supported in the app and CLI/MCP, but recurring transfer rules remain deferred; debt payoff uses inferred credit-card balances with APR fixed at 0% because account APR is not stored; browser subscription management is deferred while local subscription rows still feed forecasts and CLI/MCP analytics.
@@ -30,11 +30,10 @@ This is a practical backend map for the current repo layout. It is a documentati
 
 ## 2) CLI flow
 
-1. `cli/src/cli.ts`:
-   - Creates a `commander` program and iterates `tools` from `cli/src/tools/index.ts`.
-   - Converts tool `zod` schemas into command options (`zodToOptions`).
-   - Exposes `tools --json` as the authoritative command catalog with catalog/schema versions, CLI/MCP compatibility counts, validation scope, and required migration metadata.
-   - Coerces string inputs to numbers/booleans (`coerceInput`).
+1. `cli/src/cli.ts` creates the Commander program and registers actions:
+   - `cli-options.ts` converts Zod schemas into command options (`zodToOptions`) and coerces string inputs (`coerceInput`).
+   - `command-catalog.ts` supplies the `tools --json` catalog, including catalog/schema versions, CLI/MCP compatibility counts, validation scope and required migration metadata. `cli-output.ts` formats results and errors.
+   - `validate-command.ts` validates tool invocations; `diagnose-command.ts` checks readiness. `record-parser.ts` parses natural-language entries, and `record-command.ts` handles preview and apply.
    - Executes `tool.execute(...)` and prints JSON response.
    - Calls `close()` from `cli/src/database.ts` in finally.
 
@@ -74,7 +73,7 @@ This is a practical backend map for the current repo layout. It is a documentati
   - Browser recurring materialization remains a dedicated endpoint wrapper: `materializeRecurringTransactionsBrowser()` → `/api/recurring/materialize`.
 
 - **Migration ownership (runtime reality)**
-  - Tauri Rust registration (`src-tauri/src/lib.rs`): core packaged SQL migrations.
+  - Desktop startup (`src/lib/database.ts`) calls `runTauriMigrations` in `src/lib/tauri-database-schema.ts`; the Rust SQL plugin is registered without a schema migration list.
   - Browser/Tauri JS migration runner (`src/lib/database.ts`): app-side additive migrations through the current CLI-required schema, including placeholder transaction metadata.
   - Migration `009` is intentionally absent from the JS sequence in `src/lib/database.ts`.
   - `cli/src/database.ts` performs no schema migration.

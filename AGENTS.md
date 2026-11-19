@@ -80,11 +80,16 @@ again.
 - `packages/finance-core/src` — shared pure ledger, import, reconciliation, valuation, dated FX,
   consumption, classifications, scoped reporting; migration generators 021–024. Schema 024 is
   exported as `@shikin/finance-core/scoped-budgets-migration`
-- `cli/src/` — `cli.ts`, `mcp-server.ts`, `tools/index.ts`, `web-host.ts`, `database.ts`,
-  `migrations.ts`, `scoped-report-read.ts`
+- `cli/src/` — `cli.ts` (Commander wiring), `command-catalog.ts`, `cli-options.ts`, `cli-output.ts`;
+  `validate-command.ts`, `record-parser.ts`, `record-command.ts`, `diagnose-command.ts` implement
+  the built-ins alongside `web-host.ts`. MCP and shared tools: `mcp-server.ts`, `tools/index.ts`;
+  ledger access: `database.ts`, `scoped-report-read.ts`
 - `scripts/` — `dev.mjs`, `data-server.mjs`, `data-server-security.mjs`: orchestration and loopback
   bridge
-- `src-tauri/src/lib.rs` — native commands, updater, web host
+- `src-tauri/src/` — `lib.rs` wires the shell, tray, plugins and commands; `cli_bridge.rs` starts
+  CLI/MCP processes and `web_server.rs` manages the hosted server. `app_data_migration.rs` handles
+  legacy database files; `database_transactions.rs` and `database_snapshot.rs` handle native
+  ledger operations. `runtime_identity.rs` owns runtime identity and diagnostics
 - `e2e/fixtures` and e2e helpers
 - `docs/planning`, `docs/reference`
 - `DESIGN.md`, `designs/shikin-native-concept/prototype.html`

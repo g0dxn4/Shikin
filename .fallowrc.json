@@ -15,10 +15,6 @@
     {
       "file": "cli/src/database.ts",
       "exports": ["getDatabaseBackupDirectory"]
-    },
-    {
-      "file": "cli/src/tool-input.ts",
-      "exports": ["ToolInputIssue"]
     }
   ],
   "overrides": [

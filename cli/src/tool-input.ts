@@ -11,7 +11,7 @@ import { z } from 'zod'
  * `parseToolInput`/`safeParseToolInput` additionally reshape every issue into the Zod 3 form.
  */
 
-export type ToolInputIssue = {
+type ToolInputIssue = {
   code: string
   path: Array<string | number>
   message: string

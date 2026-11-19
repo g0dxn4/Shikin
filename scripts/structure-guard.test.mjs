@@ -70,6 +70,25 @@ it('allows only remaining direct UI adapter users, and only snapshot operations 
 
 // Fallow checks imports, not inline SQL. Scan syntax nodes rather than comments or JSX prose.
 const sqlStart = /^\s*(?:SELECT\s+(?:[\s\S]+?\bFROM\b|[\d*?('"]|\w+\s*\(|NULL\b|CURRENT_\w+)|WITH\s+(?:RECURSIVE\s+)?\w+\s+AS\s*\(|(?:INSERT(?:\s+OR\s+\w+)?|REPLACE)\s+INTO\b|UPDATE\s+\S+\s+SET\b|DELETE\s+FROM\b|(?:CREATE|DROP|ALTER)\s+(?:TABLE|INDEX|VIEW|TRIGGER)\b|PRAGMA\s+\w+)/i
+const isAddition = (node) => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken
+
+// Keep dynamic values as identifiers: `Select ${name} to continue` is a label,
+// whereas `SELECT ${cols} FROM accounts` has the shape of a query.
+function stringPattern(node, expressions) {
+  if (ts.isStringLiteralLike(node)) return node.text
+  if (ts.isParenthesizedExpression(node)) return stringPattern(node.expression, expressions)
+  if (isAddition(node)) return stringPattern(node.left, expressions) + stringPattern(node.right, expressions)
+  if (ts.isTemplateExpression(node)) {
+    let text = node.head.text
+    for (const { expression, literal } of node.templateSpans) {
+      text += stringPattern(expression, expressions) + literal.text
+    }
+    return text
+  }
+  expressions.push(node)
+  return '__value__'
+}
+
 function containsSql(file, source, allowBuilder = false) {
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
   function visit(node) {
@@ -78,12 +97,15 @@ function containsSql(file, source, allowBuilder = false) {
       const name = ts.isPropertyAccessExpression(callee) ? callee.name.text : callee.text
       if (['query', 'execute', 'prepare'].includes(name)) return true
     }
-    if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) {
-      if (allowBuilder && ts.isTemplateHead(node) && ts.isPropertyAssignment(node.parent.parent) &&
-          node.parent.parent.name.getText(ast) === 'sql') return false
-      return sqlStart.test(node.text) ||
-        /^(?:@tauri-apps\/plugin-sql|better-sqlite3|node:sqlite)$/.test(node.text) ||
-        /\/api\/db\/(?:query|execute|transaction)\b/.test(node.text)
+    if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node) || isAddition(node)) {
+      const expressions = []
+      const text = stringPattern(node, expressions)
+      const builderSql = allowBuilder && ts.isTemplateExpression(node) &&
+        ts.isPropertyAssignment(node.parent) && node.parent.name.getText(ast) === 'sql'
+      return (!builderSql && sqlStart.test(text)) ||
+        /^(?:@tauri-apps\/plugin-sql|better-sqlite3|node:sqlite)$/.test(text) ||
+        /\/api\/db\/(?:query|execute|transaction)\b/.test(text) ||
+        expressions.some(visit)
     }
     return ts.forEachChild(node, visit) || undefined
   }
@@ -91,10 +113,24 @@ function containsSql(file, source, allowBuilder = false) {
 }
 
 it('recognizes SQL literals and interpolated queries without treating labels or comments as SQL', () => {
-  for (const source of ['run("select 1")', 'run(`SELECT * FROM ${table}`)', 'run("delete from t")', 'db.execute(statement)']) {
+  for (const source of [
+    'run("select 1")',
+    'run(`SELECT * FROM ${table}`)',
+    'run(`SELECT ${cols} FROM accounts`)',
+    'run("SELECT " + cols + " FROM accounts")',
+    'run("delete from t")',
+    'db.execute(statement)',
+  ]) {
     expect(containsSql('sample.ts', source), source).toBe(true)
   }
   expect(containsSql('sample.tsx', '// SELECT * FROM x\nconst label = "Select an account"')).toBe(false)
+  for (const source of [
+    'const label = `To update ${name}, select a row or delete from the menu.`',
+    'const label = "To update " + name + ", select a row or delete from the menu."',
+    'const label = `Select ${name} to continue`',
+  ]) {
+    expect(containsSql('sample.tsx', source), source).toBe(false)
+  }
 })
 
 it('keeps SQL out of new UI code', () => {

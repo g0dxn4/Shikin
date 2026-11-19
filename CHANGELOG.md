@@ -6,7 +6,7 @@ All notable changes to Shikin are documented in this file.
 
 ### Security
 
-- Hosted web access now refuses requests for any host name except localhost and the names you list in `SHIKIN_WEB_ALLOWED_HOSTS`, blocking DNS-rebinding attacks from websites. Its file access is limited to the notebook folder. If you use Tailscale Serve, start Shikin with `SHIKIN_WEB_ALLOWED_HOSTS=<your-machine>.<tailnet>.ts.net`; Settings shows this hint.
+- Hosted web access now refuses requests for any host name except localhost and the names you list in `SHIKIN_WEB_ALLOWED_HOSTS`, blocking DNS-rebinding attacks from websites. Its file routes have been removed (see Changed). If you use Tailscale Serve, start Shikin with `SHIKIN_WEB_ALLOWED_HOSTS=<your-machine>.<tailnet>.ts.net`; Settings shows this hint.
 - A malformed web request can no longer crash the hosted server; it is answered with an error instead.
 - AI assistants can no longer turn on plugins over MCP; you enable a plugin yourself with `shikin enable-plugin` in a terminal. Shikin now remembers exactly which plugin files you approved and turns a plugin off if any of them change, including hidden files such as `.DS_Store`, until you approve it again. Plugin folders that contain symbolic links are refused. Plugins you enabled before this update need to be approved once more.
 - Updated the libraries Shikin ships with (MCP SDK, React Router, Zod, the web request-handling packages, and the desktop updater and Mac property-list readers) so no known critical or high security advisory remains in the desktop app, CLI, or MCP server. Development tools (Vite, Vitest) were updated too.
@@ -41,7 +41,7 @@ All notable changes to Shikin are documented in this file.
 - When a transaction, import, correction, identity fix, account maintenance step, or card payment/statement change is saved but the screen fails to refresh afterwards, the app reports it as saved with one separate "view may be out of date" warning, instead of calling it a failed save or saying nothing. Other open transaction pages are marked stale immediately. Import results report incomplete refreshes separately from row errors, and no warning suggests repeating the save.
 - Removed the "Pay card" shortcut from the Accounts card menu. It recorded a card payment as a plain transfer, skipping the review, audit trail, and statement link. Record card payments from the card's Statements → Record payment (add a statement first if the card has none).
 - Removed the local data bridge's `/api/fs/*` file routes (used by hosted web access and development). No screen used them; they now return 404. The CLI and MCP notebook tools are unaffected.
-- The desktop app no longer requests the directory-create, directory-list, app-cache, and "open with another program" permissions, and no longer allows connections to `newsapi.org` or the stock-watcher data hosts. Nothing in the app used them. Backup export and restore keep their permissions.
+- The desktop app no longer includes the "open with another program" component, which nothing used, and the desktop app and hosted web access no longer allow connections to `newsapi.org`, the stock-watcher data hosts, or (hosted only) `api.frankfurter.app`; nothing in the app contacted them. Four unused file-permission entries were dropped from the desktop configuration, but the broader app-folder permissions that backup export and restore rely on still cover creating and listing folders there, so file access is not narrower in practice. The unused `.env.example` file is gone.
 
 ### Internal structure
 

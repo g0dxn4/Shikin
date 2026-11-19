@@ -204,6 +204,69 @@ describe('A: public characterization', () => {
   ] as const)('%s', async (label, tool, input) => {
     expect(normalizeGenerated(await run(tool, input))).toStrictEqual(expectedOutputs[label])
   })
+
+  it.each([
+    ['monthly', 'recap-june'],
+    ['weekly', 'recap-week'],
+  ] as const)('pins the full %s save result and persisted recap and audit rows', async (type, label) => {
+    // Use the frozen original read expectation; never derive the expected save from a live read.
+    const expectedRead = expectedOutputs[label] as {
+      recap: {
+        id: string
+        generated_at: string
+        basis: string
+        currencyScope: string
+        period_start: string
+        period_end: string
+        title: string
+        summary: string
+        highlights: unknown[]
+      }
+    }
+    const expectedRecap = expectedRead.recap
+    const saved = await run('save-spending-recap', { type })
+    expect(normalizeGenerated(saved)).toStrictEqual({
+      ...expectedRead,
+      saved: true,
+      message: `Saved ${type} gross_cashflow recap.`,
+    })
+
+    const rows = state.db.prepare('SELECT * FROM recaps').all() as Record<string, unknown>[]
+    expect(rows).toHaveLength(1)
+    expect(rows[0].id).toBe(saved.recap.id)
+    expect(rows[0].generated_at).toBe(saved.recap.generated_at)
+    expect(normalizeGenerated(rows)).toStrictEqual([{
+      id: '<generated id 1>',
+      type,
+      period_start: expectedRecap.period_start,
+      period_end: expectedRecap.period_end,
+      title: expectedRecap.title,
+      summary: expectedRecap.summary,
+      highlights_json: JSON.stringify(expectedRecap.highlights),
+      generated_at: '<ISO timestamp>',
+      basis: expectedRecap.basis,
+      currency_scope: expectedRecap.currencyScope,
+    }])
+
+    const auditRows = state.db.prepare("SELECT * FROM audit_log WHERE entity = 'recap'").all() as
+      (Record<string, unknown> & { after_json: string })[]
+    expect(auditRows).toHaveLength(1)
+    const [audit] = auditRows
+    expect(audit.entity_id).toBe(saved.recap.id)
+    expect(audit.created_at).toBe(saved.recap.generated_at)
+    expect(normalizeGenerated([{ ...audit, after_json: JSON.parse(audit.after_json) }]))
+      .toStrictEqual([{
+        id: '<generated id 1>',
+        entity: 'recap',
+        entity_id: '<generated id 2>',
+        action: 'create',
+        before_json: 'null',
+        after_json: expectedRecap,
+        source: 'save-spending-recap',
+        note: null,
+        created_at: '<ISO timestamp>',
+      }])
+  })
 })
 
 // Exact full-output expectations from the original public tool paths.
@@ -1570,7 +1633,7 @@ function otherFindings(result: { findings: Array<{ type: string; categoryId: str
     .map(({ categoryId, amountCentavos }) => [categoryId, amountCentavos])
 }
 
-describe('C: intentional differences and known quirks', () => {
+describe('C: current behavior, not desired behavior (open questions and known bugs)', () => {
   it('F1: excludes full card repayments only from scoped actuals and budget status', async () => {
     budget('a-other')
     tx('may-other', 500, '2026-05-20', 'a-other')
@@ -1807,6 +1870,30 @@ describe('C: intentional differences and known quirks', () => {
       { title: 'Literal id spending spike', amount: 30, description: 'Current pace projects MX$50.00 this month, about 150% above the recent average.' },
       { title: 'Uncategorized spending spike', amount: 21, description: 'Current pace projects MX$35.00 this month, about 75% above the recent average.' },
     ])
+  })
+
+  it('pins the sanity Other name filter and inclusive threshold', async () => {
+    state.db.exec(`
+      INSERT INTO categories (id, name, type) VALUES
+        ('c-uppercase', 'OTHER', 'expense'), ('d-padded', ' other ', 'expense');
+    `)
+    tx('just-below', 24999, today, 'a-other')
+    tx('other-expenses', 25001, today, 'b-other')
+    tx('upper-at-threshold-first', 12500, today, 'c-uppercase')
+    tx('upper-at-threshold-second', 12500, today, 'c-uppercase')
+    tx('padded-above', 25001, today, 'd-padded')
+    tx('food-above', 25001, today, 'food')
+
+    const result = await sanity()
+    expect(result.success).toBe(true)
+    expect(result.findings
+      .filter((row: { type: string }) => row.type === 'high_other_expenses')
+      .map((row: { categoryId: string; categoryName: string; amountCentavos: number }) =>
+        [row.categoryId, row.categoryName, row.amountCentavos]
+      )).toStrictEqual([
+        ['b-other', 'Other Expenses', 25001],
+        ['c-uppercase', 'OTHER', 25000],
+      ])
   })
 })
 

@@ -18,7 +18,9 @@ describe('classifyBridgeStatement', () => {
     'WITH x AS (SELECT 1) SELECT * FROM x',
     'WITH x AS (SELECT 1) DELETE FROM accounts WHERE id IN (SELECT * FROM x)',
     "INSERT INTO notes (body) VALUES ('SELECT * FROM pragma_optimize; sqlite_stat1')",
-    "SELECT 'pragma_optimize' AS label -- pragma_optimize\n",
+    "SELECT 'ran pragma_optimize today' AS label -- pragma_optimize\n",
+    "SELECT ' pragma_optimize', 'pragma_optimize ', 'pragma_', 'sqlite_stat1 ', 'sqlite_stat5'",
+    "SELECT x'707261676d615f'",
     'SELECT 1 /* "pragma_optimize" [sqlite_stat1] */',
     'SELECT my_pragma_value, sqlite_stat FROM accounts',
     'PRAGMA table_info(accounts)',
@@ -115,6 +117,12 @@ describe('classifyBridgeStatement', () => {
     'SELECT name FROM pragma_table_info(?)',
     'WITH x AS (SELECT * FROM pragma_optimize) SELECT * FROM x',
     'INSERT INTO settings (key, value) SELECT name, 1 FROM pragma_database_list',
+    "SELECT * FROM 'pragma_optimize'",
+    "SELECT * FROM main.'pragma_optimize'",
+    "SELECT * FROM 'main'.'PRAGMA_OPTIMIZE'",
+    "SELECT * FROM 'pragma_optimize'(0x10002)",
+    "SELECT * FROM accounts, 'pragma_optimize'",
+    "SELECT 'pragma_optimize'",
   ])('refuses table-valued pragma function in %j', (sql) => {
     expect(classifyBridgeStatement(sql)).toEqual({
       allowed: false,
@@ -128,6 +136,8 @@ describe('classifyBridgeStatement', () => {
     'DELETE FROM "SQLITE_STAT4"',
     'SELECT * FROM sqlite_stat2',
     'REPLACE INTO [sqlite_stat3] VALUES (1)',
+    "INSERT INTO 'sqlite_stat1' VALUES ('accounts', NULL, '1')",
+    "DELETE FROM main.'SQLITE_STAT4'",
   ])('refuses statistics table reference in %j', (sql) => {
     expect(classifyBridgeStatement(sql)).toEqual({
       allowed: false,

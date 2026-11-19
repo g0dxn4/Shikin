@@ -323,20 +323,68 @@ describe.each([
         'SELECT * FROM pragma_optimize(0x10002)',
         'SELECT * FROM "PRAGMA_OPTIMIZE"(0x10002)',
         'SELECT * FROM main.[pragma_optimize]',
+        "SELECT * FROM 'pragma_optimize'",
+        "SELECT * FROM main.'pragma_optimize'",
+        "SELECT * FROM 'pragma_optimize'(0x10002)",
+        "SELECT * FROM accounts, 'pragma_optimize'",
       ]) {
         expect(await sql(route, statement)).toEqual({
           status: 400,
           body: { error: 'Bridge SQL refused: table-valued PRAGMA functions are not allowed.' },
         })
       }
-      expect(await sql(route, "INSERT INTO sqlite_stat1 VALUES ('accounts', NULL, '1')")).toEqual({
-        status: 400,
-        body: { error: 'Bridge SQL refused: SQLite statistics tables are not allowed.' },
-      })
+      for (const statement of [
+        "INSERT INTO sqlite_stat1 VALUES ('accounts', NULL, '1')",
+        "INSERT INTO 'sqlite_stat1' VALUES ('accounts', NULL, '1')",
+        'DELETE FROM "SQLITE_STAT4"',
+      ]) {
+        expect(await sql(route, statement)).toEqual({
+          status: 400,
+          body: { error: 'Bridge SQL refused: SQLite statistics tables are not allowed.' },
+        })
+      }
 
       expect(
         await sql('query', "SELECT name FROM sqlite_master WHERE name LIKE 'sqlite_stat%'")
       ).toEqual({ status: 200, body: [] })
+
+      // The schema table passes the guard as data SQL; defensive mode refuses the write.
+      const schemaWrite = await sql(
+        route,
+        "INSERT INTO 'sqlite_master' VALUES ('table', 'x', 'x', 0, 'CREATE TABLE x (a)')"
+      )
+      expect(schemaWrite).toEqual({
+        status: 500,
+        body: { error: 'table sqlite_master may not be modified' },
+      })
+
+      // A longer note naming the function is data, and so is an exact name bound
+      // as a parameter, which is how the app sends user text.
+      const noteKey = `sql-guard-note-${route}`
+      expect(
+        await sql(
+          'execute',
+          `INSERT INTO settings (key, value) VALUES ('${noteKey}', 'ran pragma_optimize today')`
+        )
+      ).toMatchObject({ status: 200, body: { rowsAffected: 1 } })
+      const boundKey = `sql-guard-bound-${route}`
+      const bound = await post('db/execute', {
+        sql: 'INSERT INTO settings (key, value) VALUES ($1, $2)',
+        params: [boundKey, 'pragma_optimize'],
+      })
+      expect(bound.status).toBe(200)
+      expect(
+        await sql(
+          'query',
+          `SELECT key, value FROM settings WHERE key IN ('${noteKey}', '${boundKey}') ORDER BY key`
+        )
+      ).toEqual({
+        status: 200,
+        body: [
+          { key: boundKey, value: 'pragma_optimize' },
+          { key: noteKey, value: 'ran pragma_optimize today' },
+        ],
+      })
 
       // The words are data inside a string literal, not a reference.
       const key = `sql-guard-literal-${route}`

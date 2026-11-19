@@ -186,16 +186,20 @@ function matchesShape(tokens, shape) {
 /**
  * Table-valued pragma functions (`pragma_optimize` runs ANALYZE) and the
  * planner statistics tables are refused wherever they are named, quoted or not.
- * Words inside string literals and comments are not names.
+ * SQLite also resolves a single-quoted string used where a name is expected
+ * (`FROM 'pragma_optimize'`), exactly as written and ASCII case-insensitively,
+ * so a string literal whose whole content is such a name is refused too. Longer
+ * text that merely contains one, and comments, stay allowed.
  */
 function refusedReference(tokens) {
   for (const token of tokens) {
-    if (!isIdentifier(token)) continue
-    const identifier = token.value.toLowerCase()
-    if (identifier.startsWith('pragma_')) return 'table-valued PRAGMA functions are not allowed.'
-    if (/^sqlite_stat[1-4]$/.test(identifier)) {
-      return 'SQLite statistics tables are not allowed.'
+    const isName = isIdentifier(token)
+    if (!isName && token.kind !== 'string') continue
+    const text = token.value
+    if (isName ? /^pragma_/i.test(text) : /^pragma_[A-Za-z0-9_]+$/i.test(text)) {
+      return 'table-valued PRAGMA functions are not allowed.'
     }
+    if (/^sqlite_stat[1-4]$/i.test(text)) return 'SQLite statistics tables are not allowed.'
   }
   return null
 }

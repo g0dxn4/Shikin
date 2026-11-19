@@ -1,4 +1,5 @@
 import { lstatSync } from 'node:fs'
+import { isIPv6 } from 'node:net'
 import { isAbsolute, relative, resolve } from 'node:path'
 
 export const BRIDGE_ALLOWED_ORIGIN = 'http://localhost:1420'
@@ -48,7 +49,9 @@ function parseHost(value) {
   const [, hostname, port] = match
   if (port !== undefined && !(PORT_PATTERN.test(port) && Number(port) <= 65535)) return null
 
-  if (!hostname.startsWith('[')) {
+  if (hostname.startsWith('[')) {
+    if (!isIPv6(hostname.slice(1, -1))) return null
+  } else {
     const labels = hostname.split('.')
     if (!labels.every((label) => HOST_LABEL.test(label))) return null
     // URL parsers read a numeric last label as IPv4 and rewrite it; accept only

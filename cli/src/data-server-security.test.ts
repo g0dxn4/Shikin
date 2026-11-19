@@ -259,12 +259,17 @@ describe('data server security helpers', () => {
       '127.1',
       '256.1.1.1',
       'under_score.example',
+      '[.]',
+      '[:]',
+      '[1.2.3]',
     ]) {
       expect(() => createHostedHostPolicy({ port: 8480, allowedHosts }), allowedHosts).toThrow(
         `Invalid SHIKIN_WEB_ALLOWED_HOSTS entry "${allowedHosts}"`
       )
     }
     expect(createHostedHostPolicy({ port: 8480, allowedHosts: ' , ' }).allowedHosts).toEqual([])
+    expect(hostError('[::1]:8480', loopbackOnly)).toBeNull()
+    expect(hostError('[:]:8480', loopbackOnly)).toContain('Forbidden host')
     expect(
       createHostedHostPolicy({ port: 8480, allowedHosts: '100.64.0.1, [fd7a::1]:443' }).allowedHosts
     ).toEqual([

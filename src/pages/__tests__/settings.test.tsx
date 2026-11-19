@@ -27,6 +27,8 @@ const storageMocks = vi.hoisted(() => ({
   save: vi.fn(),
 }))
 
+const runtimeState = vi.hoisted(() => ({ isTauri: true }))
+
 const currencyState = vi.hoisted(() => ({
   mainCurrency: null as string | null,
   preferredCurrency: 'USD',
@@ -93,7 +95,9 @@ vi.mock('@/components/settings/classification-types-settings', () => ({
 }))
 
 vi.mock('@/lib/runtime', () => ({
-  isTauri: true,
+  get isTauri() {
+    return runtimeState.isTauri
+  },
 }))
 
 vi.mock('@/lib/updater', () => ({
@@ -153,6 +157,7 @@ describe('SettingsPage', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    runtimeState.isTauri = true
     storageMocks.get.mockResolvedValue('')
     storageMocks.set.mockResolvedValue(undefined)
     storageMocks.save.mockResolvedValue(undefined)
@@ -386,6 +391,26 @@ describe('SettingsPage', () => {
 
     expect(await screen.findAllByText('desktop.webServer.running')).toHaveLength(2)
     expect(screen.getByText('desktop.webServer.statusPort')).toBeInTheDocument()
+  })
+
+  it.each([
+    [true, true],
+    [false, false],
+  ])('shows the allowed-hosts hint only in desktop mode (desktop=%s)', async (desktop, visible) => {
+    runtimeState.isTauri = desktop
+
+    renderSettings('/settings?section=integrations#hosted-access')
+
+    if (visible) {
+      expect(
+        await screen.findByText('SHIKIN_WEB_ALLOWED_HOSTS=<your-machine>.<tailnet>.ts.net')
+      ).toBeInTheDocument()
+      expect(screen.getByText('desktop.webServer.tailscaleHostIntro')).toBeInTheDocument()
+    } else {
+      expect(await screen.findAllByText('desktop.desktopOnly')).not.toHaveLength(0)
+      expect(screen.queryByText(/SHIKIN_WEB_ALLOWED_HOSTS/)).not.toBeInTheDocument()
+      expect(screen.queryByText('desktop.webServer.tailscaleHostIntro')).not.toBeInTheDocument()
+    }
   })
 
   it('applies hosted web settings before persisting them', async () => {

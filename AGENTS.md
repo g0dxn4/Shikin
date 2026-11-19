@@ -107,10 +107,10 @@ Install, hosted-web, and MCP client snippets live in README.md and CONTRIBUTING.
 - `pnpm build:tauri`
 - `pnpm build:finance-core`
 - `pnpm build:cli` — packaged deployment smoke, not a tsup-only compile
-- `pnpm check` — lint, typecheck, format
+- `pnpm check` — lint, typecheck, format, then `pnpm check:structure` (dependency boundaries, cycles, UI SQL and dead code)
 - `pnpm test:run` — build finance-core, then Vitest
 - `pnpm test:finance-core`
-- `pnpm analyze:fallow`
+- `pnpm analyze:fallow` — informational summary including duplication and complexity; `pnpm check:structure` is the CI gate
 - `pnpm release:preflight`
 - `pnpm exec playwright test` — there is no `test:e2e` script
 

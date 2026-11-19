@@ -14,10 +14,10 @@ Practical map of the current React frontend for hardening and follow-up work.
 
 - `initPriceScheduler()` / `stopPriceScheduler()`
 - `useRecurringStore().materializeTransactions()`
-- `useCurrencyStore().autoRefreshIfStale()`
+- `useCurrencyStore().loadRates()` (currency settings and manual exchange rates)
 - `useAccountStore().fetch()` → `snapshotBalances()`
 - `useNetWorthStore().refresh()`
-- `checkForUpdates()` (Tauri path)
+- `getAvailableUpdate()` (Tauri path)
 
 ### Routed pages (current)
 
@@ -28,7 +28,8 @@ Practical map of the current React frontend for hardening and follow-up work.
 | `/accounts`          | `src/pages/accounts.tsx`            |
 | `/budgets`           | `src/pages/budgets.tsx`             |
 | `/goals`             | `src/pages/goals.tsx`               |
-| `/insights`          | `src/pages/insights.tsx`            |
+| `/insights`          | Redirect to `/reports`              |
+| `/receivables`       | `src/pages/receivables.tsx`         |
 | `/investments`       | `src/pages/investments.tsx`         |
 | `/debt-payoff`       | `src/pages/debt-payoff.tsx`         |
 | `/forecast`          | `src/pages/forecast.tsx`            |
@@ -48,7 +49,7 @@ Practical map of the current React frontend for hardening and follow-up work.
 | -------------------------------- | -------------------------------------------------------------------------------------------- |
 | `src/pages/settings.tsx`         | `lib/storage` (`load`) + `lib/database` (`exportDatabaseSnapshot`, `importDatabaseSnapshot`) |
 | `src/pages/forecast.tsx`         | `lib/database` (`query`) inside `useSubscriptions()`                                         |
-| `src/pages/spending-heatmap.tsx` | `lib/database` (`query`) for heatmap/category aggregates                                     |
+| `src/pages/bill-calendar.tsx`    | `lib/database` (`query`) for recurring transactions                                          |
 
 ## 2) Dialog/form pattern overview
 
@@ -98,12 +99,9 @@ Practical map of the current React frontend for hardening and follow-up work.
 | `forecast-store.ts`          | Cashflow forecast generation + range selection                  |
 | `net-worth-store.ts`         | Net worth calc, snapshot, historical chart points               |
 | `spending-insights-store.ts` | MoM/YoY spending comparisons + generated insights               |
-| `currency-store.ts`          | Preferred currency + exchange-rate cache/refresh                |
+| `currency-store.ts`          | Preferred currency and dated manual exchange rates              |
 | `categorization-store.ts`    | Category suggestions + learned rules                            |
-| `anomaly-store.ts`           | Detect/dismiss anomalies + persisted dismissal keys             |
-| `health-store.ts`            | Health score + persisted monthly history                        |
-| `recap-store.ts`             | Weekly/monthly recap generation + history                       |
-| `achievement-store.ts`       | Streaks + unlock/dismiss achievement notifications              |
+| `receivable-store.ts`        | Receivables and settlement history                              |
 
 ## 4) Browser bridge/data access usage from the frontend
 
@@ -112,28 +110,25 @@ Practical map of the current React frontend for hardening and follow-up work.
   - `DATA_SERVER_URL`
   - `X-Shikin-Bridge` header via `withDataServerHeaders()`
 - DB abstraction: `src/lib/database.ts`
-  - Browser endpoints: `/api/db/query`, `/api/db/execute`, `/api/db/export`, `/api/db/import`
-  - Used by virtually all stores/pages through `query()` / `execute()` / `runInTransaction()`.
+  - Browser endpoints: `/api/db/query`, `/api/db/execute`, `/api/db/transaction`, `/api/db/export`, `/api/db/import`
+  - Stores and services use `query()`, `execute()` and `withTransaction()`.
 - KV/settings abstraction: `src/lib/storage.ts`
   - Browser endpoints: `/api/store/*`
-  - Used by currency/settings/anomaly/health flows.
-- FS abstraction: `src/lib/virtual-fs.ts`
-  - Browser endpoints: `/api/fs/*`
-  - Used by notebook-related frontend libs (`src/lib/notebook.ts`, `src/lib/portfolio-review.ts`).
+  - Used by currency settings, provider preferences and API keys.
+  - The UI has no notebook or virtual filesystem. Notebook tools belong to CLI/MCP.
 
 ### Bridge/storage dependency inventory (where it is consumed)
 
 - **Startup consumers (`App.tsx`):**
   - `initPriceScheduler()` (background DB/service path)
-  - `materializeTransactions`, `autoRefreshIfStale`, `fetchAccounts/snapshotBalances`, `refreshNetWorth` (store-driven DB/storage usage)
-- **Page consumers (direct):** `settings`, `forecast` (`useSubscriptions`), `spending-heatmap`.
+  - `materializeTransactions`, `loadRates`, `fetchAccounts/snapshotBalances`, `refreshNetWorth` (store-driven DB/storage usage)
+- **Page consumers (direct):** Settings (snapshot import/export), Forecast (subscriptions), Bill Calendar (recurring transactions).
 - **Store consumers:**
   - DB-backed: account, transaction, category, budget, goal, investment, recurring, debt, net-worth, spending-insights.
-  - Storage-backed: currency, anomaly, health.
+  - Storage-backed: currency preferences.
 - **Service/background consumers:**
-  - DB: `forecast-service`, `anomaly-service`, `recap-service`, `auto-categorize`, `split-service`, `statement-import`, `price-scheduler`, `portfolio-review`, `achievement-service`, `health-score-service`.
-  - Storage: `price-service`, `news-service`, `achievement-service`, `health-score-service`.
-  - Virtual FS: `notebook`, `portfolio-review`.
+  - DB: `forecast-service`, `auto-categorize`, `split-service`, `statement-import` and investment price publication.
+  - Settings: `price-service` reads provider keys.
 
 ### Compact feature ownership/dependency map
 
@@ -143,7 +138,8 @@ Practical map of the current React frontend for hardening and follow-up work.
 | Transactions + recurring  | `pages/transactions.tsx` | `transaction-store`, `recurring-store`, `ui-store` | recurring dialog local + stores                | same as above                                                 |
 | Investments + prices      | `pages/investments.tsx`  | `investment-store`                                 | `price-service`/`price-scheduler` + DB         | same as above + external price APIs                           |
 | Settings (backup + keys)  | `pages/settings.tsx`     | `currency-store` (+ local page state)              | **direct** `database` + `storage`              | Tauri plugin-store/fs or browser `/api/db/*` + `/api/store/*` |
-| Notebook/portfolio review | library-driven           | no dedicated store                                 | `virtual-fs` via `notebook`/`portfolio-review` | Tauri fs plugin / browser bridge `/api/fs/*`                  |
+
+Accounts no longer has a quick-pay action. Use the card's **Statements → Record payment** flow to review and link a payment. For a transfer without a statement, use Transactions.
 
 ## 5) High-risk frontend flows for later hardening
 
@@ -153,12 +149,10 @@ Practical map of the current React frontend for hardening and follow-up work.
    Multiple async jobs run at boot and touch shared state/data.
 3. **DB import/export in Settings** (`settings.tsx`, `database.ts`)  
    Full snapshot overwrite + forced reload path.
-4. **Bridge dependency handling** (`database.ts`, `storage.ts`, `virtual-fs.ts`)  
+4. **Bridge dependency handling** (`database.ts`, `storage.ts`)  
    Frontend behavior when local data server is unavailable/misconfigured.
 5. **Recurring materialization idempotency** (`recurring-store.ts`)  
    Catch-up loops can create many writes; requires careful duplicate protection.
-6. **Notebook virtual-fs path + persistence behavior** (`notebook.ts`, `virtual-fs.ts`, `portfolio-review.ts`)  
-   Cross-runtime filesystem semantics and boundary/path assumptions.
 
 ## 6) Test coverage overview
 
@@ -166,20 +160,20 @@ Practical map of the current React frontend for hardening and follow-up work.
   - Page tests: dashboard, settings, accounts, transactions, budgets, investments.
   - Component tests: dialogs/forms (`account-*`, `transaction-*`, `confirm-dialog`), shell/sidebar, error boundary.
   - Store tests: broad coverage across major stores (`__tests__/*-store.test.ts`).
-  - Lib tests: money, ULID, theme, forecasting, anomaly logic, splits, bridge headers, storage failure paths.
+  - Lib tests: money, ULID, theme, forecasting, splits, bridge headers, storage failure paths.
 - **E2E (Playwright, `e2e/*.spec.ts`):**
   - navigation/layout/dashboard/settings/accounts/transactions/budgets/i18n/responsive.
 - **Notably thinner coverage (current):**
   - Forecast, net-worth, and spending-insights/heatmap pages have less direct page coverage than core workflows.
-  - `recap-store` and `spending-insights-store` have less direct store coverage than the financial CRUD stores.
+- **Architecture:** `scripts/structure-guard.test.mjs` enforces the shrink-only list of direct UI database imports.
 
 ### Browser bridge regression coverage (frontend hardening workflow)
 
 - Bridge contract and header tests currently validate:
-  - token header propagation for `/api/db`, `/api/store`, and `/api/fs` callers
+  - token header propagation for `/api/db` and `/api/store` callers
   - query/export/import token paths in `database`
-  - non-OK/error bubbling behavior in `storage` and `virtual-fs`.
-- See `src/lib/__tests__/bridge-headers.test.ts`, `src/lib/__tests__/storage.test.ts`, and `src/lib/__tests__/virtual-fs.test.ts`.
+  - non-OK/error bubbling behavior in `storage`.
+- See `src/lib/__tests__/bridge-headers.test.ts` and `src/lib/__tests__/storage.test.ts`.
 
 ## 7) Key file references
 
@@ -196,7 +190,6 @@ Practical map of the current React frontend for hardening and follow-up work.
   - `src/lib/runtime.ts`
   - `src/lib/database.ts`
   - `src/lib/storage.ts`
-  - `src/lib/virtual-fs.ts`
 - Bridge/header and storage behavior tests:
   - `src/lib/__tests__/bridge-headers.test.ts`
   - `src/lib/__tests__/storage.test.ts`

@@ -1,25 +1,98 @@
 {
-  "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+  "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/v2.60.0/schema.json",
   "entry": [
     "scripts/data-server.mjs",
     "scripts/dev.mjs",
     "scripts/e2e-dev.mjs",
-    "scripts/release-preflight.mjs"
+    "scripts/release-preflight.mjs",
+    "scripts/copy-web-to-cli.mjs",
+    "scripts/structure-guard.mjs",
+    "designs/shikin-native-concept/prototype-screens.css",
+    "designs/shikin-native-concept/prototype-screens.js"
   ],
-  "ignoreDependencies": [
-    "@modelcontextprotocol/sdk",
-    "@shikin/finance-core",
-    "@tauri-apps/plugin-fs",
-    "@tauri-apps/plugin-store"
-  ],
+  "ignoreDependencies": ["@modelcontextprotocol/sdk", "@shikin/finance-core"],
   "ignoreExports": [
     {
       "file": "cli/src/database.ts",
-      "exports": ["getAppDataDirectory", "getDatabasePath", "getDatabaseBackupDirectory"]
+      "exports": ["getDatabaseBackupDirectory"]
+    },
+    {
+      "file": "cli/src/tool-input.ts",
+      "exports": ["ToolInputIssue"]
     }
   ],
+  "overrides": [
+    {
+      "files": [
+        "cli/src/backend-foundation-test-schema.ts",
+        "cli/src/financial-semantics-test-schema.ts",
+        "cli/src/tools/cashflow-buckets.sqlite-test-helper.ts"
+      ],
+      "rules": { "unused-files": "off" }
+    }
+  ],
+  "boundaries": {
+    "zones": [
+      { "name": "core", "patterns": ["packages/finance-core/src/**"] },
+      { "name": "frontend-tests", "patterns": ["src/**/__tests__/**", "src/**/*.test.*", "src/**/*.spec.*", "src/test/**"] },
+      { "name": "ui-adapter-users", "patterns": [
+        "src/components/accounts/use-account-history-batch.ts",
+        "src/components/dashboard/use-overview-account-comparison.ts",
+        "src/components/transactions/transaction-form.tsx",
+        "src/pages/bill-calendar.tsx",
+        "src/pages/forecast.tsx",
+        "src/pages/settings.tsx"
+      ] },
+      { "name": "adapter", "patterns": ["src/lib/database.ts"] },
+      { "name": "ui", "patterns": ["src/components/**", "src/pages/**"] },
+      { "name": "frontend", "patterns": ["src/**"] },
+      { "name": "cli-fixture", "patterns": ["cli/src/backend-foundation-test-schema.ts"] },
+      { "name": "cli-web", "patterns": ["cli/src/web-host.ts"] },
+      { "name": "cli-bridge-tests", "patterns": ["cli/src/data-server-db.test.ts", "cli/src/data-server-security.test.ts"] },
+      { "name": "cli-parity-tests", "patterns": [
+        "cli/src/budget-definition-parity.sqlite.test.ts",
+        "cli/src/import-review-parity.sqlite.test.ts",
+        "cli/src/receivable-maintenance-parity.sqlite.test.ts",
+        "cli/src/recurring-occurrence-parity.sqlite.test.ts",
+        "cli/src/scoped-adapter-parity.sqlite.test.ts",
+        "cli/src/strict-ledger-parity.sqlite.test.ts",
+        "cli/src/subscription-cost-parity.sqlite.test.ts"
+      ] },
+      { "name": "cli-runtime-tests", "patterns": ["cli/src/app-data-dir.test.ts", "cli/src/runtime-identity.test.ts"] },
+      { "name": "cli", "patterns": ["cli/**"] },
+      { "name": "bridge-host", "patterns": ["scripts/data-server-runtime.*", "scripts/data-server-security.*"] },
+      { "name": "bridge-db", "patterns": ["scripts/data-server-migrations.*", "scripts/data-server-db.*"] },
+      { "name": "bridge-runtime", "patterns": ["scripts/app-data-dir.mjs", "scripts/runtime-identity.mjs"] },
+      { "name": "scripts", "patterns": ["scripts/**"] }
+    ],
+    "rules": [
+      { "from": "scripts", "allow": ["core", "bridge-host", "bridge-db", "bridge-runtime"] },
+      { "from": "bridge-host", "allow": ["core", "scripts", "bridge-db", "bridge-runtime"] },
+      { "from": "bridge-db", "allow": ["core", "scripts", "bridge-host", "bridge-runtime"] },
+      { "from": "bridge-runtime", "allow": ["core", "scripts", "bridge-host", "bridge-db"] },
+      { "from": "core", "allow": [] },
+      { "from": "frontend-tests", "allow": ["core", "frontend", "ui", "ui-adapter-users", "adapter", "cli-fixture"] },
+      { "from": "ui-adapter-users", "allow": ["core", "frontend", "ui", "adapter"] },
+      { "from": "adapter", "allow": ["core", "frontend"] },
+      { "from": "ui", "allow": ["core", "frontend", "ui-adapter-users"] },
+      { "from": "frontend", "allow": ["core", "ui", "ui-adapter-users", "adapter"] },
+      { "from": "cli-fixture", "allow": ["core", "cli", "bridge-db"] },
+      { "from": "cli-web", "allow": ["core", "cli", "bridge-host"] },
+      { "from": "cli-bridge-tests", "allow": ["core", "cli", "bridge-host", "bridge-db"] },
+      { "from": "cli-parity-tests", "allow": ["core", "cli", "cli-fixture", "frontend", "adapter"] },
+      { "from": "cli-runtime-tests", "allow": ["core", "cli", "bridge-runtime"] },
+      { "from": "cli", "allow": ["core", "cli-web", "cli-fixture"] }
+    ]
+  },
   "ignorePatterns": ["coverage/**", "playwright-report/**", "dist/**", "src-tauri/target/**"],
   "rules": {
+    "duplicate-exports": "off",
+    "circular-dependencies": "error",
+    "boundary-violation": "error",
+    "unused-files": "error",
+    "unused-exports": "error",
+    "unused-types": "error",
+    "stale-suppressions": "error",
     "unresolved-imports": "off"
   }
 }

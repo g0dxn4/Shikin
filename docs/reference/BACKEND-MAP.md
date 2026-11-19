@@ -7,14 +7,14 @@ This is a practical backend map for the current repo layout. It is a documentati
 - **Desktop app runtime**
   - `src/main.tsx` → app shell and routing.
   - `src-tauri/src/main.rs` → starts `shikin_lib::run_entrypoint(...)`.
-  - `src-tauri/src/lib.rs` → Rust bootstrap, desktop/CLI/MCP entrypoint routing, and plugin registration (`sql`, `store`, `fs`, `updater`).
+  - `src-tauri/src/lib.rs`: bootstrap and plugin registration. The filesystem plugin retains app-data access for database snapshots; the opener plugin and explicit mkdir, directory-listing and app-cache grants are gone.
   - `src-tauri/migrations/001_core_tables.sql`, `003_credit_cards.sql` and migration list in `src-tauri/src/lib.rs`.
 - **Browser mode runtime**
   - `pnpm dev` executes `scripts/dev.mjs`, which builds `@shikin/finance-core` then starts `scripts/data-server.mjs` and Vite in one process group.
-  - Browser runtime DB/storage calls are funneled through `src/lib/database.ts`, `src/lib/storage.ts`, and `src/lib/virtual-fs.ts`.
+  - Browser database and settings calls use `src/lib/database.ts` and `src/lib/storage.ts`.
 - **CLI mode**
   - `cli/src/cli.ts` registers every command from the shared catalog exported by `cli/src/tools/index.ts` and runs via Commander.
-- Current shared tool surface: **112 shared CLI/MCP tools** (from `cli/src/tools/index.ts`) and **117 CLI commands** including CLI-only built-ins (`diagnose`, `tools`, `validate`, `web`, `record`), all available end-to-end against local data. Live inventory: `cli/src/fixtures/public-automation-inventory.json` and `shikin tools --json`.
+- Current shared tool surface: **118 shared CLI/MCP tools** and **123 CLI commands**, including `diagnose`, `tools`, `validate`, `web` and `record`. See `cli/src/fixtures/public-automation-inventory.json`.
 - Catalog groups: transactions/corrections/consumption/transfers/tags/placeholders; accounts/categories/reconciliation/source coverage/staged history; credit cards, statements, and payment evidence; budgets, net worth, and cashflow buckets; investments, subscriptions, and bills; receivables; analytics, recaps, forecast, health, goals, and debt; category rules; notebook and portfolio review; backup/restore/import/export; audit, undo, sanity check, and automation context; read-only runtime diagnostics; trusted-local plugins.
 - MVP limitation decisions: one-off transfer writes are supported in the app and CLI/MCP, but recurring transfer rules remain deferred; debt payoff uses inferred credit-card balances with APR fixed at 0% because account APR is not stored; browser subscription management is deferred while local subscription rows still feed forecasts and CLI/MCP analytics.
 - **MCP mode**
@@ -25,7 +25,7 @@ This is a practical backend map for the current repo layout. It is a documentati
 - **`scripts/data-server.mjs`**
   - HTTP listener: `createServer(...).listen(1480, '127.0.0.1')` (loopback only).
   - Access is guarded by local bridge auth: origin must be `http://localhost:1420` and `X-Shikin-Bridge` must match `SHIKIN_DATA_SERVER_BRIDGE_TOKEN`.
-  - Public endpoints: `/api/db/*`, `/api/store/*`, and `/api/fs/*`. `/api/fs/*` paths are confined to `notebook/` under app data (no symlinks); anything else gets `403`.
+  - The API serves database, settings, recurring materialization and runtime diagnostics. There is no HTTP file API; the former `/api/fs/*` routes return `404`.
   - Hosted mode (`shikin web`) has no bridge token; every request must name a loopback host on the server port or a host in `SHIKIN_WEB_ALLOWED_HOSTS`, and API requests with an `Origin` must match that host.
 
 ## 2) CLI flow
@@ -51,7 +51,7 @@ This is a practical backend map for the current repo layout. It is a documentati
 ## 3) MCP flow
 
 - `cli/src/mcp-server.ts` creates `McpServer({ name: 'shikin', version: '<release>' })`.
-- Registers **all 112** shared tool definitions from `tools` with:
+- Registers **all 118** shared tool definitions from `tools` with:
   - tool name
   - description
   - `tool.schema.shape`
@@ -68,9 +68,9 @@ This is a practical backend map for the current repo layout. It is a documentati
   - `isTauri` branch (`src/lib/runtime.ts`): dynamic import of `@tauri-apps/plugin-sql`, `Database.load('sqlite:shikin.db')`.
   - Browser branch (`DATA_SERVER_URL = http://localhost:1480`): POST to `/api/db/query`, `/api/db/execute`, and `/api/db/transaction`.
   - Export/import APIs:
-    - `exportDatabaseSnapshot()` (`/api/db/export` in browser; direct fs read in Tauri)
-    - `importDatabaseSnapshot()` (`/api/db/import` in browser; direct fs write in Tauri)
-  - `withTransaction()` is the browser-safe multi-step transaction path; `runInTransaction()` is Tauri-only.
+    - `exportDatabaseSnapshot()` (`/api/db/export` in browser; read a staged snapshot in Tauri)
+    - `importDatabaseSnapshot()` (`/api/db/import` in browser development; desktop stages and restores a snapshot). Hosted web refuses restore.
+  - `withTransaction()` keeps multi-step reads and writes on the same connection.
   - Browser recurring materialization remains a dedicated endpoint wrapper: `materializeRecurringTransactionsBrowser()` → `/api/recurring/materialize`.
 
 - **Migration ownership (runtime reality)**
@@ -104,16 +104,7 @@ This is a practical backend map for the current repo layout. It is a documentati
 
 ## 5) Notebook storage
 
-- **App abstraction (`src/lib/virtual-fs.ts`)**
-  - Dual mode: Tauri plugin FS vs browser data-server FS endpoints.
-  - Used by `src/lib/notebook.ts`.
-- **App notebook (`src/lib/notebook.ts`)**
-  - `NOTEBOOK_DIR = notebook` under app data path.
-  - Initializes directories: `weekly-reviews`, `holdings`, `signals`, `education`.
-  - CRUD helpers: `initNotebook`, `readNote`, `writeNote`, `appendNote`, `listNotes`, `deleteNote`.
-- **CLI notebook (`cli/src/notebook.ts`)**
-  - Direct fs under `~/.local/share/com.asf.shikin/notebook`.
-  - Same API shape (`readNote`, `writeNote`, `appendNote`, `noteExists`, `listNotes`, `deleteNote`).
+Notebook files are local to CLI/MCP: `cli/src/notebook.ts` reads and writes notes under the app data `notebook/` directory. Neither the desktop UI nor the HTTP bridge exposes a notebook filesystem.
 
 ## 6) Shared schema / types
 
@@ -128,16 +119,16 @@ This is a practical backend map for the current repo layout. It is a documentati
 
 - Most app store tests mock `@/lib/database`, while statement import also has real SQLite rollback coverage.
 - CLI integration suites execute CRUD, balance, restore, and analytics paths against temporary SQLite databases.
-- MCP tests verify the shared **112-tool** catalog and representative server behavior.
-- Data-server HTTP contract and security suites cover database, transaction, recurring, store, filesystem, snapshot import/export, auth, and request-size behavior.
+- MCP tests verify the shared **118-tool** catalog and representative server behavior.
+- Data-server HTTP tests cover database, transactions, recurring materialization, settings, snapshots, auth, request sizes and rejection of removed filesystem routes.
 - E2E covers user-facing UI flows (`e2e/*.spec.ts`).
 
 ## 8) Outbound integrations
 
 - **Updater manifest**: `src-tauri/tauri.conf.json` → `plugins.updater.endpoints` (`https://github.com/g0dxn4/Shikin/releases/latest/download/latest.json`).
-- **Exchange rates**: none. Dated FX uses manual pairs stored in the ledger; the legacy `exchange-rate-service.ts` (frankfurter.app) was removed as unreachable.
-- **Prices**: `src/lib/price-service.ts` → Alpha Vantage + CoinGecko APIs.
-- **News**: `src/lib/news-service.ts` → Finnhub + NewsAPI for browser-side price/intelligence surfaces that request it.
+- **Exchange rates:** dated FX uses manual pairs in the ledger.
+- **Prices:** `src/lib/price-service.ts` uses Alpha Vantage, CoinGecko and Finnhub.
+- Desktop and hosted CSP `connect-src`: `'self'`, `https://www.alphavantage.co`, `https://api.coingecko.com`, `https://finnhub.io`, `https://github.com`, `https://objects.githubusercontent.com`. The GitHub hosts support updates.
 
 ## 9) Major hardening hotspots already identified
 
@@ -145,18 +136,15 @@ This is a practical backend map for the current repo layout. It is a documentati
    - `scripts/data-server.mjs` binds loopback-only (`127.0.0.1:1480`) and enforces origin + per-run bridge token checks on every request.
    - Browser development uses an isolated temporary database by default; accessing real app data requires explicit `SHIKIN_BROWSER_USE_REAL_DATA=1` opt-in.
 
-2. **Path confinement in FS endpoints**
-   - `safePath` in `scripts/data-server.mjs` now uses `path.relative`/`resolve` to prevent traversal across the data root boundary.
-
-3. **CLI/bridge error handling gaps**
-   - Browser `src/lib/storage.ts` `createBrowserStore()` swallows get/set failures (reads return `null`, writes silently drop).
+2. **CLI/bridge error handling**
+   - Browser settings reads/writes report bridge errors.
    - `cli/src/tools/index.ts` composes the canonical automation catalog from `cli/src/tools/*`; keep CLI, MCP, and docs in sync when adding or removing tools.
 
-4. **Schema/API drift risk**
+3. **Schema/API drift risk**
 
 - Tauri and browser share `src/lib/database.ts` abstractions, while CLI + data-server carry independent migration/init and path assumptions (`~/.local/share/com.asf.shikin`).
 
-5. **MCP/CLI DB layer consistency**
+4. **MCP/CLI DB layer consistency**
    - Both CLI and MCP intentionally share the `cli/src/tools/index.ts` catalog, but operational behavior can diverge because storage path and migration lifecycle differ between CLI process and app data-server path.
 
 ## 10) Milestone 6 checkpoint notes
@@ -169,9 +157,7 @@ This doc is the mapping baseline; the local bridge hardening items below are alr
    - File(s): `scripts/data-server.mjs`
    - Implemented in code: explicit loopback bind + origin check + required shared bridge token.
 
-2. **Fix filesystem traversal checks in data-server handlers**
-   - File(s): `scripts/data-server.mjs`
-   - Implemented in code: `safePath` now uses `path.relative`/`resolve` for confinement checks.
+2. **Filesystem exposure**: earlier milestones confined notebook paths; the HTTP file handlers have since been removed entirely.
 
 3. **Stop silent storage failure in browser store path**
    - File(s): `src/lib/storage.ts`
@@ -183,7 +169,7 @@ This doc is the mapping baseline; the local bridge hardening items below are alr
 
 ### Remaining validation opportunity
 
-- A notebook persistence matrix across Tauri, browser, and CLI note backends would add coverage for cross-runtime directory shape and file operations.
+- Desktop snapshot export and restore still need a native-runtime smoke test when changing filesystem grants.
 
 ### Historical acceptance criteria for Milestone 2
 

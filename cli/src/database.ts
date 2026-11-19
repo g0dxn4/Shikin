@@ -41,7 +41,6 @@ import { join, resolve } from 'node:path'
 import { PRIVATE_FILE_MODE, ensurePrivateDirectory, hardenPathMode } from './app-data-dir.js'
 import { prepareStorageForWrite, storageContext } from './storage-context.js'
 
-const DATA_DIR = storageContext.appDataDir
 const DB_PATH = storageContext.databasePath
 const BACKUP_DIR = storageContext.backupDir
 const RESTORE_LOCK_PATH = storageContext.restoreLockPath
@@ -1266,10 +1265,6 @@ function getDb(): Database.Database {
     }
   }
   return _db
-}
-
-export function getAppDataDirectory(): string {
-  return DATA_DIR
 }
 
 export function getDatabasePath(): string {

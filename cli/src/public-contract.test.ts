@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { ToolDefinition } from './tools.js'
@@ -35,6 +37,10 @@ const inventory = JSON.parse(
 const { version: cliPackageVersion } = JSON.parse(
   readFileSync(resolve(process.cwd(), 'cli/package.json'), 'utf8')
 ) as { version: string }
+const mcpToolsList = readFileSync(
+  resolve(process.cwd(), 'cli/src/fixtures/mcp-tools-list.json'),
+  'utf8'
+)
 
 afterEach(() => {
   vi.useRealTimers()
@@ -191,6 +197,24 @@ describe('public automation contract', () => {
 
     expect(server.server._serverInfo).toEqual({ name: 'shikin', version: APPLICATION_VERSION })
     expect(server.server._serverInfo.version).not.toBe(COMMAND_CATALOG_VERSION)
+  })
+
+  it('serves the complete MCP tools/list response byte for byte', async () => {
+    const server = createMcpServer(builtInTools)
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    // The CLI targets ES2022, before Promise.withResolvers is available.
+    const response = new Promise<JSONRPCMessage>((resolveResponse) => {
+      clientTransport.onmessage = resolveResponse
+    })
+    await server.connect(serverTransport)
+    await clientTransport.send({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    const message = await response
+    await server.close()
+
+    expect(message).toMatchObject({ jsonrpc: '2.0', id: 1 })
+    expect(`${JSON.stringify('result' in message ? message.result : message, null, 2)}\n`).toBe(
+      mcpToolsList
+    )
   })
 
   it('keeps MCP success and failure response envelopes stable', async () => {

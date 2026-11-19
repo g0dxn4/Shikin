@@ -313,7 +313,7 @@ function serveMcpToolList(server: McpServer, toolDefinitions: ToolDefinition[]):
     listedTools ??= toolDefinitions.map((tool) => ({
       name: tool.name,
       description: tool.description,
-      inputSchema: toolInputJsonSchema(tool.schema.shape),
+      inputSchema: toolInputJsonSchema(tool.name, tool.schema.shape),
       annotations: toMcpToolAnnotations(tool.effects),
       execution: { taskSupport: 'forbidden' },
     }))

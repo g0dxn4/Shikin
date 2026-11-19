@@ -108,10 +108,16 @@ function toLegacyIssues(root: z.ZodType, issues: readonly z.core.$ZodIssue[]): T
     if (typeFailures.has(pathKey)) continue
     if (issue.code === 'invalid_type' || issue.code === 'invalid_value') typeFailures.add(pathKey)
 
-    // Zod 3 had no safe-integer bound; it only reported the field's own limits.
+    // Zod 3 had no safe-integer bound; it only reported the field's own limits. Zod 4 reports its
+    // implicit `.int()` bound with origin `int`; an explicit `.max(Number.MAX_SAFE_INTEGER)` is a
+    // field limit with origin `number` and stays.
     const safeIntegerBound =
-      (issue.code === 'too_big' && issue.maximum === Number.MAX_SAFE_INTEGER) ||
-      (issue.code === 'too_small' && issue.minimum === Number.MIN_SAFE_INTEGER)
+      (issue.code === 'too_big' &&
+        issue.origin === 'int' &&
+        issue.maximum === Number.MAX_SAFE_INTEGER) ||
+      (issue.code === 'too_small' &&
+        issue.origin === 'int' &&
+        issue.minimum === Number.MIN_SAFE_INTEGER)
     const sameFieldIssue = issues.some(
       (other) => other !== issue && JSON.stringify(other.path) === pathKey
     )
@@ -165,7 +171,8 @@ function replayAbortedNumberChecks(
   let issues: ToolInputIssue[]
   if (issue.code === 'invalid_type' && isNonFiniteNumber(input)) {
     replayFrom = 0
-    issues = integerCheck >= 0 ? [] : [withPath(legacyFields({ ...issue }, leaf), issue.message, path)]
+    issues =
+      integerCheck >= 0 ? [] : [withPath(legacyFields({ ...issue }, leaf), issue.message, path)]
   } else if (issue.code === 'invalid_type' && issue.expected === 'int') {
     replayFrom = integerCheck
     issues = []
@@ -208,10 +215,6 @@ function failedNumberCheck(check: NumberCheckDef, input: number): Record<string,
         ? null
         : { code: 'too_big', maximum, type: 'number', inclusive: check.inclusive, exact: false }
     }
-    case 'multiple_of': {
-      const multipleOf = check.value as number
-      return Number.isInteger(input / multipleOf) ? null : { code: 'not_multiple_of', multipleOf }
-    }
     default:
       return null
   }
@@ -244,7 +247,7 @@ function legacyFields(issue: IssueSource, leaf: z.ZodType | undefined): LegacyFi
           messageBeforePath: true,
         }
       }
-      if (isNonFiniteNumber(input)) {
+      if (issue.expected === 'number' && isNonFiniteNumber(input)) {
         return { fields: { code: 'not_finite' }, messageBeforePath: true }
       }
       const expected = issue.expected === 'record' ? 'object' : issue.expected
@@ -282,7 +285,7 @@ function legacyFields(issue: IssueSource, leaf: z.ZodType | undefined): LegacyFi
           // Zod 4 reports its safe-integer bound with origin `int`; Zod 3 only knew `number`.
           type: issue.origin === 'int' ? 'number' : issue.origin,
           inclusive: issue.inclusive,
-          exact: issue.exact ?? false,
+          exact: false,
         },
         messageBeforePath: true,
       }
@@ -294,11 +297,6 @@ function legacyFields(issue: IssueSource, leaf: z.ZodType | undefined): LegacyFi
             fields: { code: 'invalid_string', validation: issue.format },
             messageBeforePath: true,
           }
-    case 'not_multiple_of':
-      return {
-        fields: { code: 'not_multiple_of', multipleOf: issue.divisor },
-        messageBeforePath: true,
-      }
     case 'unrecognized_keys':
       return { fields: { code: 'unrecognized_keys', keys: issue.keys }, messageBeforePath: false }
     default:
@@ -325,8 +323,6 @@ function legacyDefaultMessage(fields: Record<string, unknown>): string {
       return tooSmallMessage(fields)
     case 'too_big':
       return tooBigMessage(fields)
-    case 'not_multiple_of':
-      return `Number must be a multiple of ${String(fields.multipleOf)}`
     case 'not_finite':
       return 'Number must be finite'
     default:
@@ -334,27 +330,25 @@ function legacyDefaultMessage(fields: Record<string, unknown>): string {
   }
 }
 
-function tooSmallMessage({ type, exact, inclusive, minimum }: Record<string, unknown>): string {
+function tooSmallMessage({ type, inclusive, minimum }: Record<string, unknown>): string {
   const limit = String(minimum)
   if (type === 'array')
-    return `Array must contain ${exact ? 'exactly' : inclusive ? 'at least' : 'more than'} ${limit} element(s)`
+    return `Array must contain ${inclusive ? 'at least' : 'more than'} ${limit} element(s)`
   if (type === 'string')
-    return `String must contain ${exact ? 'exactly' : inclusive ? 'at least' : 'over'} ${limit} character(s)`
-  if (type === 'number' || type === 'bigint')
-    return `Number must be ${exact ? 'exactly equal to ' : inclusive ? 'greater than or equal to ' : 'greater than '}${limit}`
+    return `String must contain ${inclusive ? 'at least' : 'over'} ${limit} character(s)`
+  if (type === 'number')
+    return `Number must be ${inclusive ? 'greater than or equal to ' : 'greater than '}${limit}`
   return 'Invalid input'
 }
 
-function tooBigMessage({ type, exact, inclusive, maximum }: Record<string, unknown>): string {
+function tooBigMessage({ type, inclusive, maximum }: Record<string, unknown>): string {
   const limit = String(maximum)
   if (type === 'array')
-    return `Array must contain ${exact ? 'exactly' : inclusive ? 'at most' : 'less than'} ${limit} element(s)`
+    return `Array must contain ${inclusive ? 'at most' : 'less than'} ${limit} element(s)`
   if (type === 'string')
-    return `String must contain ${exact ? 'exactly' : inclusive ? 'at most' : 'under'} ${limit} character(s)`
+    return `String must contain ${inclusive ? 'at most' : 'under'} ${limit} character(s)`
   if (type === 'number')
-    return `Number must be ${exact ? 'exactly' : inclusive ? 'less than or equal to' : 'less than'} ${limit}`
-  if (type === 'bigint')
-    return `BigInt must be ${exact ? 'exactly' : inclusive ? 'less than or equal to' : 'less than'} ${limit}`
+    return `Number must be ${inclusive ? 'less than or equal to' : 'less than'} ${limit}`
   return 'Invalid input'
 }
 
@@ -370,7 +364,10 @@ function publicFields(issue: IssueSource): Record<string, unknown> {
   return rest
 }
 
-function schemaAtPath(root: z.ZodType, path: ReadonlyArray<string | number>): z.ZodType | undefined {
+function schemaAtPath(
+  root: z.ZodType,
+  path: ReadonlyArray<string | number>
+): z.ZodType | undefined {
   let current: z.ZodType | undefined = unwrapSchema(root)
   for (const key of path) {
     if (current instanceof z.ZodObject) current = current.shape[key] as z.ZodType | undefined
@@ -399,12 +396,6 @@ function parsedType(value: unknown): string {
     case 'object':
       if (Array.isArray(value)) return 'array'
       if (value === null) return 'null'
-      if ('then' in value && typeof value.then === 'function') {
-        if ('catch' in value && typeof value.catch === 'function') return 'promise'
-      }
-      if (value instanceof Map) return 'map'
-      if (value instanceof Set) return 'set'
-      if (value instanceof Date) return 'date'
       return 'object'
     default:
       return typeof value

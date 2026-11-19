@@ -52,6 +52,7 @@ const {
 const { pluginTools: pluginManagementTools } = await import('./tools/plugins.js')
 const { createMcpToolHandler } = await import('./mcp-server.js')
 const { createProgram } = await import('./cli.js')
+const { toolInputJsonSchema } = await import('./tool-input-json-schema.js')
 
 function enableForTest(extensionsDir: string, pluginId = 'demo') {
   const result = enableTrustedLocalPlugin({
@@ -213,6 +214,50 @@ describe('plugin foundation MVP', () => {
       expect.stringContaining('INSERT INTO extension_data'),
       ['plugin_test_id', 'demo', 'last-name', '"Ava"']
     )
+  })
+
+  it('lists every plugin input field type as MCP tool input JSON Schema', () => {
+    writePlugin(
+      extensionsDir,
+      'demo',
+      {
+        ...demoManifest,
+        tools: [
+          {
+            name: 'greet',
+            description: 'Greet someone',
+            handler: 'greet',
+            input: {
+              name: { type: 'string', required: true, description: 'Name to greet' },
+              tone: { type: 'string', enum: ['warm', 'brief'], default: 'warm' },
+              count: { type: 'number', default: 1 },
+              loud: { type: 'boolean' },
+              options: { type: 'object' },
+              tags: { type: 'array' },
+            },
+          },
+        ],
+      },
+      DEMO_SOURCE
+    )
+    enableForTest(extensionsDir)
+
+    const [greet] = loadEnabledPluginToolDefinitions([], extensionsDir)
+
+    expect(toolInputJsonSchema(greet!.name, greet!.schema.shape)).toEqual({
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Name to greet' },
+        tone: { type: 'string', enum: ['warm', 'brief'], default: 'warm' },
+        count: { type: 'number', default: 1 },
+        loud: { type: 'boolean' },
+        options: { type: 'object', properties: {}, additionalProperties: true },
+        tags: { type: 'array', items: {} },
+      },
+      required: ['name'],
+      additionalProperties: false,
+      $schema: 'http://json-schema.org/draft-07/schema#',
+    })
   })
 
   it('denies structured API calls that lack declared and approved permissions', async () => {

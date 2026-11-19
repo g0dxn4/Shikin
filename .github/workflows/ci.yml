@@ -83,3 +83,51 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 30
+
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
+        with:
+          toolchain: 1.88.0
+      - uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: src-tauri -> target
+      # Without custom-protocol, generate_context! uses devUrl rather than embedding dist/.
+      - run: cargo check --locked --all-targets
+        working-directory: src-tauri
+      - run: cargo test --locked
+        working-directory: src-tauri
+
+  unit-tz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        tz: [Pacific/Kiritimati, Pacific/Pago_Pago, UTC]
+    env:
+      TZ: ${{ matrix.tz }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Set project isolation flags for the UTC run
+        if: matrix.tz == 'UTC'
+        run: |
+          {
+            echo 'SHIKIN_RESPECT_XDG_DATA_HOME=1'
+            echo "XDG_DATA_HOME=$RUNNER_TEMP/shikin-xdg"
+            echo 'SHIKIN_MIGRATE_LEGACY_DATA=0'
+          } >> "$GITHUB_ENV"
+      - run: pnpm test:run

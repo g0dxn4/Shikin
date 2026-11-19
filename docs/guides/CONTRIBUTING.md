@@ -277,10 +277,25 @@ It executes:
 
 - `pnpm release:preflight`
 - `pnpm check`
-- `pnpm test:run`
+- `pnpm test:run` in the default environment, in `Pacific/Kiritimati` and `Pacific/Pago_Pago`, and in UTC with the project's XDG isolation flags
 - `pnpm build`
 - `pnpm build:cli`
 - Playwright e2e tests
+- `cargo check --locked --all-targets` and `cargo test --locked` in `src-tauri` (Ubuntu 24.04, Rust 1.88.0). These use Tauri's development URL, not the release build's embedded `dist/`.
+
+### Dependency advisories
+
+`.github/workflows/advisories.yml` runs daily on the default branch, on manual dispatch, and on PRs changing the lockfiles, advisory gate, its fixtures, workflow or allowlist. It is separate from normal PR CI. From the repository root:
+
+```bash
+cargo install cargo-audit --version 0.22.0 --locked --no-default-features
+node scripts/advisory-gate.mjs          # Add --json for machine-readable findings and failures
+pnpm exec vitest run scripts/advisory-gate.test.mjs  # Offline policy fixtures
+```
+
+The gate audits the shared pnpm lockfile (app, CLI and finance-core), then checks each RustSec package **and version** against the normal Cargo dependency trees of the four release targets. This measures inclusion, not runtime exploitability. It compares the tool's rating with every GHSA alias and takes the highest. RustSec warnings with scores or GHSA aliases are included. An unreviewed high/critical shipped finding or an unscored vulnerability in any scope fails. Dev-only and lock-only scored findings remain visible. A missing report, malformed response or rate limit fails the job; for authenticated GitHub lookups install `gh` and supply `GH_TOKEN` via your environment, never via a committed file.
+
+Prefer fixing the dependency. To accept or renew an exception, inspect the full run and the linked advisories; verify the locked version and release graphs. In `.github/advisory-allowlist.json`, enter the exact `id`, all `aliases`, `package`, `version`, and `scope` printed by `--json`, the reviewed `acceptedSeverity`, and a one-line `reason`. Set `reviewed` to the UTC review date and `expires` 90 days later; the entry is invalid on that date. Re-run the gate before review. Delete stale entries rather than renewing them. Version, alias or scope changes and severity increases (including loss of a known score) require fresh review. Use `--allowlist /path/to/empty-array.json` to inspect the unaccepted baseline without editing the checked-in file.
 
 ---
 
@@ -300,6 +315,20 @@ pnpm test:run
 # Run with coverage
 pnpm test:coverage
 ```
+
+Reproduce the extra CI unit runs locally:
+
+```bash
+TZ=Pacific/Kiritimati pnpm test:run
+TZ=Pacific/Pago_Pago pnpm test:run
+(
+  xdg=$(mktemp -d)
+  trap 'rm -rf -- "$xdg"' EXIT
+  TZ=UTC XDG_DATA_HOME="$xdg" SHIKIN_RESPECT_XDG_DATA_HOME=1 SHIKIN_MIGRATE_LEGACY_DATA=0 pnpm test:run
+)
+```
+
+`src/test/hermetic-env.ts` runs before other Vitest setup or test imports. It clears inherited `SHIKIN_*`, XDG/Windows storage roots and Vite bridge overrides, gives each test file its own temporary `HOME`, and removes it after the tests. It checks the temporary root (including its resolved symlink target) and refuses a test home overlapping a protected ledger derived from the OS account or the incoming storage environment. Child processes inherit the scrubbed environment; set intentional overrides only after setup and point them at scratch directories. Never opt into real browser data to run tests.
 
 ### Test File Location
 

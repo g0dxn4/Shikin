@@ -293,7 +293,7 @@ describe('delayed forecast authority identity', () => {
     { change: 'lost authority', publishes: false },
   ])('pins publication and money after $change', async ({ change, publishes }) => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-04-18T12:00:00Z'))
+    vi.setSystemTime(new Date(2026, 3, 18, 12))
     try {
       const r1 = {
         id: 'r1',
@@ -327,7 +327,7 @@ describe('delayed forecast authority identity', () => {
         ])
         .mockResolvedValueOnce([{ amount: 3000, currency: 'MXN', billing_cycle: 'monthly' }])
       const request = generateCashFlowForecast(1)
-      vi.setSystemTime(new Date('2026-04-19T12:00:00Z'))
+      vi.setSystemTime(new Date(2026, 3, 19, 12))
       if (change === 'equivalent reload')
         useCurrencyStore.setState({ manualRates: [{ ...r1 }, { ...r2 }] })
       if (change === 'appended correction')

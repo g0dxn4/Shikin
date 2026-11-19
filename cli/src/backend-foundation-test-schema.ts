@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { runInNewContext } from 'node:vm'
+import { Script } from 'node:vm'
 import type Database from 'better-sqlite3'
 import * as foundation from '@shikin/finance-core'
 import * as scopedBudgets from '@shikin/finance-core/scoped-budgets-migration'
@@ -40,21 +40,15 @@ export function applyBackendFoundationTestSchema(
   }).immediate()
 }
 
-/** Execute only the hosted migration section, never storage setup or a server.
- * A version boundary produces a synthetic legacy database using unchanged old SQL.
- */
-export function runHostedTestMigrations(
-  db: Database.Database,
-  through: 19 | 20 | 21 | 22 | 23 | 24 = 24
-): void {
-  if (through === 24) {
-    runMigrations(db)
-    return
-  }
-  const source = readFileSync(
+type HostedSchemaVersion = 19 | 20 | 21 | 22 | 23 | 24
+const legacyScripts = new Map<HostedSchemaVersion, Script>()
+let hostedMigrationSource: string | undefined
+
+function compileLegacyMigrations(through: Exclude<HostedSchemaVersion, 24>): Script {
+  const source = (hostedMigrationSource ??= readFileSync(
     new URL('../../scripts/data-server-migrations.mjs', import.meta.url),
     'utf8'
-  )
+  ))
   let migrations = source
     .slice(source.indexOf('function tableHasColumn('))
     .replace('export function runMigrations(', 'function runMigrations(')
@@ -89,7 +83,29 @@ export function runHostedTestMigrations(
         'if (false)'
       )
   }
-  runInNewContext(`${migrations}\nrunMigrations(db)`, {
+  return new Script(`${migrations}\nrunMigrations(db)`, {
+    filename: `data-server-migrations-through-${through}.mjs`,
+  })
+}
+
+/** Execute only the hosted migration section, never storage setup or a server.
+ * A version boundary produces a synthetic legacy database using unchanged old SQL.
+ */
+export function runHostedTestMigrations(
+  db: Database.Database,
+  through: HostedSchemaVersion = 24
+): void {
+  if (through === 24) {
+    runMigrations(db)
+    return
+  }
+  let script = legacyScripts.get(through)
+  if (!script) {
+    script = compileLegacyMigrations(through)
+    legacyScripts.set(through, script)
+  }
+
+  script.runInNewContext({
     db,
     ...foundation,
     ...scopedBudgets,

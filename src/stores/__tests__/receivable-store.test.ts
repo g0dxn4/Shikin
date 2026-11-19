@@ -1,9 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import dayjs from 'dayjs'
+import type { execute, query } from '@/lib/database'
+
+const { mockQuery, mockExecute } = vi.hoisted(() => ({
+  mockQuery: vi.fn<typeof query>(),
+  mockExecute: vi.fn<typeof execute>(),
+}))
 
 vi.mock('@/lib/database', () => ({
-  query: vi.fn(),
-  execute: vi.fn(),
+  query: mockQuery,
+  execute: mockExecute,
   withTransaction: vi.fn(
     async (
       callback: (client: {
@@ -24,11 +30,7 @@ vi.mock('@/lib/ulid', () => ({
   generateId: vi.fn().mockReturnValue('01TESTRECV00000000000000000'),
 }))
 
-import { query, execute } from '@/lib/database'
 import { useReceivableStore } from '../receivable-store'
-
-const mockQuery = vi.mocked(query)
-const mockExecute = vi.mocked(execute)
 
 function makeReceivableRow(overrides: Partial<Record<string, unknown>> = {}) {
   return {
@@ -107,12 +109,15 @@ describe('receivable-store', () => {
     })
 
     it('sets isLoading during fetch', async () => {
-      mockQuery.mockImplementation(
-        () => new Promise((resolve) => setTimeout(() => resolve([]), 10))
-      )
+      let completeFetch!: () => void
+      const rows = new Promise<never[]>((resolve) => {
+        completeFetch = () => resolve([])
+      })
+      mockQuery.mockReset().mockImplementationOnce(() => rows)
 
       const promise = useReceivableStore.getState().fetch()
       expect(useReceivableStore.getState().isLoading).toBe(true)
+      completeFetch()
       await promise
       expect(useReceivableStore.getState().isLoading).toBe(false)
     })

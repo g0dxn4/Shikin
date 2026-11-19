@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ClassificationCatalogEntry } from '@shikin/finance-core'
 import esConsumption from '@/i18n/locales/es/consumption.json'
@@ -480,9 +480,12 @@ describe('ConsumptionBulkDialog', () => {
     await user.selectOptions(screen.getByLabelText('bulk.treatment.purchase'), 'confirmed-purchase')
 
     await user.click(screen.getByRole('button', { name: 'bulk.actions.preview' }))
-    await user.type(screen.getByLabelText('bulk.auditNote.label'), 'Reviewed mixed batch')
-    firstPreview.resolve(previewResult())
-    await Promise.resolve()
+    fireEvent.change(screen.getByLabelText('bulk.auditNote.label'), {
+      target: { value: 'Reviewed mixed batch' },
+    })
+    await act(async () => {
+      firstPreview.resolve(previewResult())
+    })
     expect(screen.queryByText('bulk.preview.title')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'bulk.actions.preview' }))
@@ -622,7 +625,7 @@ describe('ConsumptionBulkDialog', () => {
     const reference = screen.getByLabelText('bulk.treatment.purchase')
     await user.selectOptions(reference, 'confirmed-purchase')
     const note = screen.getByLabelText('bulk.auditNote.label')
-    await user.type(note, 'Immutable reviewed note')
+    fireEvent.change(note, { target: { value: 'Immutable reviewed note' } })
     await user.click(screen.getByRole('button', { name: 'bulk.actions.preview' }))
     await user.click(await screen.findByLabelText('bulk.preview.confirm'))
 

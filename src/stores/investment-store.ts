@@ -1,3 +1,4 @@
+import dayjs from 'dayjs'
 import { create } from 'zustand'
 import { query, execute } from '@/lib/database'
 import { getErrorMessage } from '@/lib/errors'
@@ -303,8 +304,9 @@ export const useInvestmentStore = create<InvestmentState>((set, get) => ({
     set({ error: null })
     try {
       const id = generateId()
-      const now = new Date().toISOString()
-      const today = now.split('T')[0]
+      const created = new Date()
+      const now = created.toISOString()
+      const today = dayjs(created).format('YYYY-MM-DD')
       const exact = exactFormValues(data)
       const investment: Investment = {
         id,
@@ -365,7 +367,8 @@ export const useInvestmentStore = create<InvestmentState>((set, get) => ({
     try {
       const existing = get().getById(id)
       if (!existing) throw new Error(`Investment ${id} not found`)
-      const now = new Date().toISOString()
+      const updated = new Date()
+      const now = updated.toISOString()
       const exact = exactFormValues(data)
       const candidate: Investment = {
         ...existing,
@@ -383,7 +386,7 @@ export const useInvestmentStore = create<InvestmentState>((set, get) => ({
         updated_at: now,
       }
       // A failed provider refresh throws before this UPDATE, preserving the accepted binding/quote.
-      const quote = await resolvedQuote(data, candidate, now.split('T')[0])
+      const quote = await resolvedQuote(data, candidate, dayjs(updated).format('YYYY-MM-DD'))
       const nextInstrumentKey = quote?.instrumentKey ?? existing.instrument_key ?? null
       if (quote) await persistQuoteEvidence(quote)
       await execute(

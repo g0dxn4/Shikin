@@ -1,11 +1,10 @@
 // @vitest-environment node
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { request as requestHttp } from 'node:http'
 import { createServer } from 'node:net'
 import { EventEmitter, once } from 'node:events'
-import { setTimeout as delay } from 'node:timers/promises'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import Database from 'better-sqlite3'
 import dayjs from 'dayjs'
@@ -17,9 +16,9 @@ let SERVER_URL = 'http://127.0.0.1:1480'
 const ORIGIN = 'http://localhost:1420'
 const TOKEN = 'server-http-contract-token'
 
-let serverProcess: ChildProcessWithoutNullStreams | null = null
 let tempHomeDir = ''
 let tempDataHomeDir = ''
+let sharedServer: ObservedServer | undefined
 
 async function getFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -41,107 +40,88 @@ async function getFreePort(): Promise<number> {
   })
 }
 
-async function waitForServerReady(
-  processRef: ChildProcessWithoutNullStreams,
-  serverUrl = SERVER_URL
-): Promise<void> {
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    if (processRef.exitCode !== null) {
-      throw new Error(`data-server exited early with code ${processRef.exitCode}`)
-    }
-
-    try {
-      const response = await fetch(`${serverUrl}/api/store`, {
-        headers: {
-          Origin: ORIGIN,
-          'X-Shikin-Bridge': TOKEN,
-        },
-      })
-
-      if (response.ok) return
-    } catch {
-      // Server still booting.
-    }
-
-    await delay(100)
-  }
-
-  throw new Error('Timed out waiting for data-server to start')
-}
-
 beforeAll(async () => {
   const port = await getFreePort()
   SERVER_URL = `http://127.0.0.1:${port}`
-  tempHomeDir = mkdtempSync(join(tmpdir(), 'shikin-data-server-contract-test-'))
-  tempDataHomeDir = join(tempHomeDir, 'xdg-data-home')
-  const serverPath = resolve(process.cwd(), 'scripts/data-server.mjs')
-
-  serverProcess = spawn('node', [serverPath], {
-    env: {
-      ...process.env,
-      HOME: tempHomeDir,
-      XDG_DATA_HOME: tempDataHomeDir,
-      SHIKIN_DATA_SERVER_BRIDGE_TOKEN: TOKEN,
-      SHIKIN_DATA_SERVER_PORT: String(port),
-      SHIKIN_SERVER_TRANSACTION_TTL_MS: '300',
-    },
-    stdio: 'pipe',
-  })
-
-  await waitForServerReady(serverProcess)
+  sharedServer = await startObservedServer(port)
+  tempHomeDir = sharedServer.root
+  tempDataHomeDir = sharedServer.dataHome
 }, 30_000)
 
 afterAll(async () => {
-  if (serverProcess && serverProcess.exitCode === null) {
-    serverProcess.kill('SIGTERM')
-    await delay(150)
-  }
-
-  if (tempHomeDir) {
-    rmSync(tempHomeDir, { recursive: true, force: true })
-  }
+  await sharedServer?.stop('SIGTERM')
 })
+
+interface ObservedServer {
+  root: string
+  dataHome: string
+  url: string
+  databasePath: string
+  request: (id: string, path: string, body?: unknown, signal?: AbortSignal) => Promise<Response>
+  observed: (event: string) => Promise<void>
+  hasObserved: (event: string) => boolean
+  responses: readonly string[]
+  command: (command: string) => Promise<void>
+  process: ChildProcessWithoutNullStreams
+  exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>
+  stop: (signal?: NodeJS.Signals) => Promise<void>
+}
 
 // Observe HTTP dispatch and pause native backups, not the server's ownership internals.
 // IPC barriers keep queued/cancelled/restore ordering deterministic without sleeps.
-async function withObservedServer(
-  run: (server: {
-    databasePath: string
-    request: (id: string, path: string, body?: unknown, signal?: AbortSignal) => Promise<Response>
-    observed: (event: string) => Promise<void>
-    command: (command: string) => Promise<void>
-    process: ChildProcessWithoutNullStreams
-    exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>
-  }) => Promise<void>,
-  preload = ''
-): Promise<void> {
+async function startObservedServer(port: number, preload = ''): Promise<ObservedServer> {
   const root = mkdtempSync(join(tmpdir(), 'shikin-session-boundary-'))
+  const dataHome = join(root, 'data')
   const preloadPath = join(root, 'observe.mjs')
   writeFileSync(
     preloadPath,
     `${preload}
 import { createRequire } from 'node:module'
 import { Server } from 'node:http'
+import { mock } from 'node:test'
 const require = createRequire(process.env.SHIKIN_TEST_REQUIRE_FROM)
 const Database = require('better-sqlite3')
 const emit = Server.prototype.emit
 Server.prototype.emit = function (event, ...args) {
+  if (event === 'listening') {
+    process.send('listening')
+    this.once('close', () => {
+      // After sockets close, shutdown cannot be waiting on HTTP: only the
+      // paused restore owner can prevent it from exiting before this turn.
+      setImmediate(() => process.send('server-closed'))
+    })
+  }
   if (event === 'request') {
     const [req, res] = args
     const id = req.headers['x-test-request']
     if (id) {
+      setImmediate(() => process.send('request:' + id))
+      const writeHead = res.writeHead
+      res.writeHead = function (...headers) {
+        process.send('response:' + id)
+        return writeHead.apply(this, headers)
+      }
       req.once('end', () => setImmediate(() => process.send('handled:' + id)))
       res.once('close', () => setImmediate(() => process.send('closed:' + id)))
     }
   }
   return emit.call(this, event, ...args)
 }
+
+// Transaction leases are controlled in the child; HTTP and SQLite are real.
+mock.timers.enable({ apis: ['setTimeout'] })
+let elapsed = 0
+
 let pause = null
 let resume = null
 process.on('message', command => {
   if (command === 'release') {
     resume?.()
     resume = null
+  } else if (command.startsWith('advance:')) {
+    const target = Number(command.slice('advance:'.length))
+    mock.timers.tick(target - elapsed)
+    elapsed = target
   } else {
     pause = command
   }
@@ -150,7 +130,8 @@ process.on('message', command => {
 const backup = Database.prototype.backup
 Database.prototype.backup = async function (destination, ...args) {
   if ((pause === 'export' && destination.includes('.export-')) ||
-      (pause === 'rollback' && this.name.includes('.backup-'))) {
+      (pause === 'rollback' && this.name.includes('.backup-')) ||
+      (pause === 'restore' && destination === process.env.SHIKIN_TEST_DATABASE_PATH)) {
     const event = 'paused:' + pause
     pause = null
     const { promise, resolve } = Promise.withResolvers()
@@ -162,9 +143,9 @@ Database.prototype.backup = async function (destination, ...args) {
 }
 `
   )
-  const port = await getFreePort()
   const url = `http://127.0.0.1:${port}`
-  const storageEnv = { ...process.env, HOME: root, XDG_DATA_HOME: join(root, 'data') }
+  const storageEnv = { ...process.env, HOME: root, XDG_DATA_HOME: dataHome }
+  const databasePath = createStorageContext(storageEnv).databasePath
   const child = spawn('node', ['--import', preloadPath, resolve('scripts/data-server.mjs')], {
     env: {
       ...storageEnv,
@@ -172,58 +153,106 @@ Database.prototype.backup = async function (destination, ...args) {
       SHIKIN_DATA_SERVER_BRIDGE_TOKEN: TOKEN,
       SHIKIN_SERVER_TRANSACTION_TTL_MS: '300',
       SHIKIN_TEST_REQUIRE_FROM: resolve('package.json'),
+      SHIKIN_TEST_DATABASE_PATH: databasePath,
     },
     stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
   }) as ChildProcessWithoutNullStreams
   const events = new Set<string>()
+  const responses: string[] = []
+  let output = ''
+  child.stdout.on('data', (chunk) => {
+    output += chunk.toString()
+  })
+  child.stderr.on('data', (chunk) => {
+    output += chunk.toString()
+  })
+  const childExit = new AbortController()
   const notifications = new EventEmitter()
   child.on('message', (message) => {
     const event = String(message)
     events.add(event)
+    if (event.startsWith('response:')) responses.push(event.slice('response:'.length))
     notifications.emit(event)
   })
   const observed = async (event: string) => {
-    if (!events.has(event)) await once(notifications, event)
+    if (events.has(event)) return
+    try {
+      await once(notifications, event, { signal: childExit.signal })
+    } catch (cause) {
+      throw new Error(`data-server exited before ${event}:\n${output}`, { cause })
+    }
   }
-  const exited = once(child, 'exit').then(([code, signal]) => ({
-    code: code as number | null,
-    signal: signal as NodeJS.Signals | null,
-  }))
+  const exited = once(child, 'exit')
+    .then(([code, signal]) => ({
+      code: code as number | null,
+      signal: signal as NodeJS.Signals | null,
+    }))
+    .finally(() => childExit.abort())
+  const stop = async (signal: NodeJS.Signals = 'SIGKILL') => {
+    try {
+      if (child.exitCode === null && child.signalCode === null) child.kill(signal)
+      await exited
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
   try {
-    await waitForServerReady(child, url)
-    await run({
-      databasePath: createStorageContext(storageEnv).databasePath,
-      request: (id, path, body, signal) =>
-        fetch(`${url}/api/${path}`, {
-          method: body === undefined ? 'GET' : 'POST',
-          headers: {
-            Origin: ORIGIN,
-            'X-Shikin-Bridge': TOKEN,
-            'X-Test-Request': id,
-            'Content-Type':
-              body instanceof Uint8Array ? 'application/octet-stream' : 'application/json',
-          },
-          body:
-            body instanceof Uint8Array
-              ? body
-              : body === undefined
-                ? undefined
-                : JSON.stringify(body),
-          signal,
-        }),
-      observed,
-      command: async (command) => {
-        events.delete(`command:${command}`)
-        child.send(command)
-        await observed(`command:${command}`)
-      },
-      process: child,
-      exited,
+    await observed('listening')
+    const ready = await fetch(`${url}/api/store`, {
+      headers: { Origin: ORIGIN, 'X-Shikin-Bridge': TOKEN },
     })
+    expect(ready.ok, output).toBe(true)
+    await ready.arrayBuffer()
+  } catch (error) {
+    await stop()
+    throw error
+  }
+  return {
+    root,
+    dataHome,
+    url,
+    databasePath,
+    request: (id, path, body, signal) => {
+      const response = fetch(`${url}/api/${path}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: {
+          Origin: ORIGIN,
+          'X-Shikin-Bridge': TOKEN,
+          'X-Test-Request': id,
+          'Content-Type':
+            body instanceof Uint8Array ? 'application/octet-stream' : 'application/json',
+        },
+        body:
+          body instanceof Uint8Array ? body : body === undefined ? undefined : JSON.stringify(body),
+        signal,
+      })
+      // If an earlier assertion fails, stopping the child can reject in-flight requests.
+      void response.catch(() => {})
+      return response
+    },
+    observed,
+    hasObserved: (event: string) => events.has(event),
+    responses,
+    command: async (command: string) => {
+      events.delete(`command:${command}`)
+      child.send(command)
+      await observed(`command:${command}`)
+    },
+    process: child,
+    exited,
+    stop,
+  }
+}
+
+async function withObservedServer(
+  run: (server: ObservedServer) => Promise<void>,
+  preload = ''
+): Promise<void> {
+  const server = await startObservedServer(await getFreePort(), preload)
+  try {
+    await run(server)
   } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-    await exited
-    rmSync(root, { recursive: true, force: true })
+    await server.stop()
   }
 }
 
@@ -325,112 +354,61 @@ describe('data-server authenticated contract', () => {
   })
 
   it('keeps browser-style transaction operations isolated until commit', async () => {
-    const defaultHeaders = {
-      Origin: ORIGIN,
-      'X-Shikin-Bridge': TOKEN,
-      'Content-Type': 'application/json',
-    }
+    await withObservedServer(async (server) => {
+      const beginResponse = await server.request('begin', 'db/transaction', { action: 'begin' })
+      const beginJson = await beginResponse.json()
+      expect(beginResponse.status).toBe(200)
+      expect(beginJson.transactionId).toEqual(expect.any(String))
 
-    const beginResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'begin' }),
-    })
-    const beginJson = await beginResponse.json()
+      const transactionId = beginJson.transactionId as string
+      const accountId = 'server-transaction-account'
+      const account = { id: accountId, name: 'Transaction Scoped Account', balance: 4321 }
 
-    expect(beginResponse.status).toBe(200)
-    expect(beginJson.transactionId).toEqual(expect.any(String))
-
-    const transactionId = beginJson.transactionId as string
-    const accountId = 'server-transaction-account'
-
-    const insertResponse = await fetch(`${SERVER_URL}/api/db/execute`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({
+      const insertResponse = await server.request('insert', 'db/execute', {
         sql: 'INSERT INTO accounts (id, name, type, balance) VALUES ($1, $2, $3, $4)',
-        params: [accountId, 'Transaction Scoped Account', 'checking', 4321],
+        params: [accountId, account.name, 'checking', account.balance],
         transactionId,
-      }),
-    })
-    const insertJson = await insertResponse.json()
-
-    expect(insertResponse.status).toBe(200)
-    expect(insertJson).toEqual(
-      expect.objectContaining({
-        rowsAffected: 1,
       })
-    )
+      expect(insertResponse.status).toBe(200)
+      expect(await insertResponse.json()).toEqual(expect.objectContaining({ rowsAffected: 1 }))
 
-    const insideQueryResponse = await fetch(`${SERVER_URL}/api/db/query`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({
+      const selectAccount = {
         sql: 'SELECT id, name, balance FROM accounts WHERE id = $1',
         params: [accountId],
+      }
+      const insideQuery = await server.request('inside', 'db/query', {
+        ...selectAccount,
         transactionId,
-      }),
-    })
-    const insideQueryJson = await insideQueryResponse.json()
+      })
+      expect(insideQuery.status).toBe(200)
+      expect(await insideQuery.json()).toEqual([account])
 
-    expect(insideQueryResponse.status).toBe(200)
-    expect(insideQueryJson).toEqual([
-      {
-        id: accountId,
-        name: 'Transaction Scoped Account',
-        balance: 4321,
-      },
-    ])
-
-    let outsideQuerySettled = false
-    const outsideQueryBeforeCommitPromise = fetch(`${SERVER_URL}/api/db/query`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({
+      const queued = server.request('queued', 'db/query', {
         sql: 'SELECT id FROM accounts WHERE id = $1',
         params: [accountId],
-      }),
-    }).then((response) => {
-      outsideQuerySettled = true
-      return response
+      })
+      await server.observed('handled:queued')
+      expect(server.hasObserved('response:queued')).toBe(false)
+
+      const commitResponse = await server.request('commit', 'db/transaction', {
+        action: 'commit',
+        transactionId,
+      })
+      expect(commitResponse.status).toBe(200)
+      expect(await commitResponse.json()).toEqual({ ok: true, status: 'committed' })
+
+      const outsideQueryBeforeCommitResponse = await queued
+      expect(outsideQueryBeforeCommitResponse.status).toBe(200)
+      expect(await outsideQueryBeforeCommitResponse.json()).toEqual([{ id: accountId }])
+
+      const outsideQueryAfterCommitResponse = await server.request(
+        'after-commit',
+        'db/query',
+        selectAccount
+      )
+      expect(outsideQueryAfterCommitResponse.status).toBe(200)
+      expect(await outsideQueryAfterCommitResponse.json()).toEqual([account])
     })
-
-    await delay(50)
-    expect(outsideQuerySettled).toBe(false)
-
-    const commitResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'commit', transactionId }),
-    })
-    const commitJson = await commitResponse.json()
-
-    expect(commitResponse.status).toBe(200)
-    expect(commitJson).toEqual({ ok: true, status: 'committed' })
-
-    const outsideQueryBeforeCommitResponse = await outsideQueryBeforeCommitPromise
-    const outsideQueryBeforeCommitJson = await outsideQueryBeforeCommitResponse.json()
-    expect(outsideQueryBeforeCommitResponse.status).toBe(200)
-    expect(outsideQueryBeforeCommitJson).toEqual([{ id: accountId }])
-
-    const outsideQueryAfterCommitResponse = await fetch(`${SERVER_URL}/api/db/query`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({
-        sql: 'SELECT id, name, balance FROM accounts WHERE id = $1',
-        params: [accountId],
-      }),
-    })
-    const outsideQueryAfterCommitJson = await outsideQueryAfterCommitResponse.json()
-
-    expect(outsideQueryAfterCommitResponse.status).toBe(200)
-    expect(outsideQueryAfterCommitJson).toEqual([
-      {
-        id: accountId,
-        name: 'Transaction Scoped Account',
-        balance: 4321,
-      },
-    ])
   })
 
   it('rolls back both due rules and their revisions when the second occurrence fails over HTTP', async () => {
@@ -670,59 +648,30 @@ describe('data-server authenticated contract', () => {
   })
 
   it('rolls back abandoned server-side transactions after the lease expires', async () => {
-    const defaultHeaders = {
-      Origin: ORIGIN,
-      'X-Shikin-Bridge': TOKEN,
-      'Content-Type': 'application/json',
-    }
+    await withObservedServer(async (server) => {
+      const beginResponse = await server.request('begin', 'db/transaction', { action: 'begin' })
+      const { transactionId } = await beginResponse.json()
+      const accountId = 'expired-transaction-account'
 
-    const beginResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'begin' }),
-    })
-    const beginJson = await beginResponse.json()
-    const transactionId = beginJson.transactionId as string
-    const accountId = 'expired-transaction-account'
-
-    await fetch(`${SERVER_URL}/api/db/execute`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({
+      const insert = await server.request('insert', 'db/execute', {
         sql: 'INSERT INTO accounts (id, name, type, balance) VALUES ($1, $2, $3, $4)',
         params: [accountId, 'Expired Transaction Account', 'checking', 999],
         transactionId,
-      }),
+      })
+      expect(insert.status).toBe(200)
+      expect(await insert.json()).toMatchObject({ rowsAffected: 1 })
+
+      await server.command('advance:300')
+
+      const query = { sql: 'SELECT id FROM accounts WHERE id = $1', params: [accountId] }
+      const expiredQuery = await server.request('expired', 'db/query', { ...query, transactionId })
+      expect(expiredQuery.status).toBe(409)
+      expect((await expiredQuery.json()).error).toContain('expired rolled back')
+
+      const outsideQuery = await server.request('outside', 'db/query', query)
+      expect(outsideQuery.status).toBe(200)
+      expect(await outsideQuery.json()).toEqual([])
     })
-
-    await delay(350)
-
-    const expiredQueryResponse = await fetch(`${SERVER_URL}/api/db/query`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({
-        sql: 'SELECT id FROM accounts WHERE id = $1',
-        params: [accountId],
-        transactionId,
-      }),
-    })
-    const expiredQueryJson = await expiredQueryResponse.json()
-
-    expect(expiredQueryResponse.status).toBe(409)
-    expect(expiredQueryJson.error).toContain('expired rolled back')
-
-    const outsideQueryResponse = await fetch(`${SERVER_URL}/api/db/query`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({
-        sql: 'SELECT id FROM accounts WHERE id = $1',
-        params: [accountId],
-      }),
-    })
-    const outsideQueryJson = await outsideQueryResponse.json()
-
-    expect(outsideQueryResponse.status).toBe(200)
-    expect(outsideQueryJson).toEqual([])
   })
 
   it('rejects invalid transactionId values and reports closed/unknown transaction states', async () => {
@@ -792,208 +741,143 @@ describe('data-server authenticated contract', () => {
   })
 
   it('queues overlapping transaction begins without delaying the owner rollback', async () => {
-    const defaultHeaders = {
-      Origin: ORIGIN,
-      'X-Shikin-Bridge': TOKEN,
-      'Content-Type': 'application/json',
-    }
+    await withObservedServer(async (server) => {
+      const firstResponse = await server.request('begin', 'db/transaction', { action: 'begin' })
+      const first = await firstResponse.json()
 
-    const firstResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'begin' }),
-    })
-    const first = await firstResponse.json()
+      const queued = server.request('queued', 'db/transaction', { action: 'begin' })
+      await server.observed('handled:queued')
+      expect(server.hasObserved('response:queued')).toBe(false)
 
-    let secondSettled = false
-    const secondPromise = fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'begin' }),
-    }).then((response) => {
-      secondSettled = true
-      return response
-    })
+      const rollbackResponse = await server.request('rollback', 'db/transaction', {
+        action: 'rollback',
+        transactionId: first.transactionId,
+      })
+      expect(rollbackResponse.status).toBe(200)
 
-    await delay(50)
-    expect(secondSettled).toBe(false)
+      const secondResponse = await queued
+      const second = await secondResponse.json()
+      expect(secondResponse.status).toBe(200)
+      await server.observed('response:queued')
+      expect(server.responses.slice(-2)).toEqual(['rollback', 'queued'])
 
-    const rollbackStartedAt = Date.now()
-    const rollbackResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'rollback', transactionId: first.transactionId }),
-    })
-    expect(rollbackResponse.status).toBe(200)
-    expect(Date.now() - rollbackStartedAt).toBeLessThan(1_000)
-
-    const secondResponse = await secondPromise
-    const second = await secondResponse.json()
-    expect(secondResponse.status).toBe(200)
-
-    const secondQueryResponse = await fetch(`${SERVER_URL}/api/db/query`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({
+      const secondQueryResponse = await server.request('second-query', 'db/query', {
         sql: 'SELECT 1 AS usable',
         params: [],
         transactionId: second.transactionId,
-      }),
-    })
-    expect(await secondQueryResponse.json()).toEqual([{ usable: 1 }])
+      })
+      expect(await secondQueryResponse.json()).toEqual([{ usable: 1 }])
 
-    const secondRollbackResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'rollback', transactionId: second.transactionId }),
+      const secondRollbackResponse = await server.request('second-rollback', 'db/transaction', {
+        action: 'rollback',
+        transactionId: second.transactionId,
+      })
+      expect(secondRollbackResponse.status).toBe(200)
     })
-    expect(secondRollbackResponse.status).toBe(200)
   })
 
   it('drops a disconnected queued write instead of executing it after the owner releases', async () => {
-    const defaultHeaders = {
-      Origin: ORIGIN,
-      'X-Shikin-Bridge': TOKEN,
-      'Content-Type': 'application/json',
-    }
-    const accountId = 'cancelled-queued-write-account'
+    await withObservedServer(async (server) => {
+      const accountId = 'cancelled-queued-write-account'
+      const beginResponse = await server.request('begin', 'db/transaction', { action: 'begin' })
+      const transaction = await beginResponse.json()
 
-    const beginResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'begin' }),
-    })
-    const transaction = await beginResponse.json()
+      const controller = new AbortController()
+      const queuedWrite = server.request(
+        'queued',
+        'db/execute',
+        {
+          sql: 'INSERT INTO accounts (id, name, type, balance) VALUES ($1, $2, $3, $4)',
+          params: [accountId, 'Cancelled queued write', 'checking', 1],
+        },
+        controller.signal
+      )
+      await server.observed('handled:queued')
+      controller.abort()
+      await expect(queuedWrite).rejects.toThrow()
+      await server.observed('closed:queued')
 
-    const controller = new AbortController()
-    const queuedWrite = fetch(`${SERVER_URL}/api/db/execute`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      signal: controller.signal,
-      body: JSON.stringify({
-        sql: 'INSERT INTO accounts (id, name, type, balance) VALUES ($1, $2, $3, $4)',
-        params: [accountId, 'Cancelled queued write', 'checking', 1],
-      }),
-    })
-    await delay(50)
-    controller.abort()
-    await expect(queuedWrite).rejects.toThrow()
+      await server.request('rollback', 'db/transaction', {
+        action: 'rollback',
+        transactionId: transaction.transactionId,
+      })
 
-    await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'rollback', transactionId: transaction.transactionId }),
-    })
-
-    const queryResponse = await fetch(`${SERVER_URL}/api/db/query`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({
+      const queryResponse = await server.request('query', 'db/query', {
         sql: 'SELECT id FROM accounts WHERE id = $1',
         params: [accountId],
-      }),
-    })
-    expect(await queryResponse.json()).toEqual([])
+      })
+      expect(await queryResponse.json()).toEqual([])
 
-    const nextBeginResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'begin' }),
-    })
-    const nextTransaction = await nextBeginResponse.json()
-    expect(nextBeginResponse.status).toBe(200)
-    await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'rollback', transactionId: nextTransaction.transactionId }),
+      const nextBeginResponse = await server.request('next-begin', 'db/transaction', {
+        action: 'begin',
+      })
+      const nextTransaction = await nextBeginResponse.json()
+      expect(nextBeginResponse.status).toBe(200)
+      await server.request('next-rollback', 'db/transaction', {
+        action: 'rollback',
+        transactionId: nextTransaction.transactionId,
+      })
     })
   })
 
   it('releases a queued transaction when the owner lease expires', async () => {
-    const defaultHeaders = {
-      Origin: ORIGIN,
-      'X-Shikin-Bridge': TOKEN,
-      'Content-Type': 'application/json',
-    }
+    await withObservedServer(async (server) => {
+      const firstResponse = await server.request('begin', 'db/transaction', { action: 'begin' })
+      const first = await firstResponse.json()
 
-    const firstResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'begin' }),
-    })
-    const first = await firstResponse.json()
+      const queued = server.request('queued', 'db/transaction', { action: 'begin' })
+      await server.observed('handled:queued')
+      expect(server.hasObserved('response:queued')).toBe(false)
+      await server.command('advance:300')
 
-    const secondResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'begin' }),
-    })
-    const second = await secondResponse.json()
-    expect(secondResponse.status).toBe(200)
+      const expiredResponse = await server.request('expired', 'db/transaction', {
+        action: 'rollback',
+        transactionId: first.transactionId,
+      })
+      expect(await expiredResponse.json()).toEqual({ ok: true, status: 'expired_rolled_back' })
 
-    const expiredResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'rollback', transactionId: first.transactionId }),
-    })
-    expect(await expiredResponse.json()).toEqual({ ok: true, status: 'expired_rolled_back' })
+      const secondResponse = await queued
+      const second = await secondResponse.json()
+      expect(secondResponse.status).toBe(200)
 
-    const secondRollbackResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'rollback', transactionId: second.transactionId }),
+      const secondRollbackResponse = await server.request('second-rollback', 'db/transaction', {
+        action: 'rollback',
+        transactionId: second.transactionId,
+      })
+      expect(secondRollbackResponse.status).toBe(200)
     })
-    expect(secondRollbackResponse.status).toBe(200)
   })
 
   it('queues autocommit SQL without blocking the active transaction commit', async () => {
-    const defaultHeaders = {
-      Origin: ORIGIN,
-      'X-Shikin-Bridge': TOKEN,
-      'Content-Type': 'application/json',
-    }
-    const accountId = 'queued-autocommit-account'
+    await withObservedServer(async (server) => {
+      const accountId = 'queued-autocommit-account'
+      const beginResponse = await server.request('begin', 'db/transaction', { action: 'begin' })
+      const transaction = await beginResponse.json()
 
-    const beginResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'begin' }),
-    })
-    const transaction = await beginResponse.json()
-
-    let writeSettled = false
-    const writePromise = fetch(`${SERVER_URL}/api/db/execute`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({
+      const write = server.request('queued', 'db/execute', {
         sql: 'INSERT INTO accounts (id, name, type, balance) VALUES ($1, $2, $3, $4)',
         params: [accountId, 'Queued autocommit', 'checking', 5],
-      }),
-    }).then((response) => {
-      writeSettled = true
-      return response
-    })
+      })
+      await server.observed('handled:queued')
+      expect(server.hasObserved('response:queued')).toBe(false)
 
-    await delay(50)
-    expect(writeSettled).toBe(false)
+      const commitResponse = await server.request('commit', 'db/transaction', {
+        action: 'commit',
+        transactionId: transaction.transactionId,
+      })
+      expect(commitResponse.status).toBe(200)
 
-    const commitStartedAt = Date.now()
-    const commitResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'commit', transactionId: transaction.transactionId }),
-    })
-    expect(commitResponse.status).toBe(200)
-    expect(Date.now() - commitStartedAt).toBeLessThan(1_000)
+      const writeResponse = await write
+      expect(writeResponse.status).toBe(200)
+      await server.observed('response:queued')
+      expect(server.responses.slice(-2)).toEqual(['commit', 'queued'])
 
-    const writeResponse = await writePromise
-    expect(writeResponse.status).toBe(200)
-    const queryResponse = await fetch(`${SERVER_URL}/api/db/query`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ sql: 'SELECT id FROM accounts WHERE id = $1', params: [accountId] }),
+      const queryResponse = await server.request('query', 'db/query', {
+        sql: 'SELECT id FROM accounts WHERE id = $1',
+        params: [accountId],
+      })
+      expect(await queryResponse.json()).toEqual([{ id: accountId }])
     })
-    expect(await queryResponse.json()).toEqual([{ id: accountId }])
   })
 
   it('releases ownership and reports a truthful status when COMMIT fails', async () => {
@@ -1178,87 +1062,62 @@ describe('data-server authenticated contract', () => {
   })
 
   it('rechecks transaction ownership after snapshot upload before restoring', async () => {
-    const defaultHeaders = {
-      Origin: ORIGIN,
-      'X-Shikin-Bridge': TOKEN,
-      'Content-Type': 'application/json',
-    }
-    const preservedAccountId = 'restore-upload-race-preserved-account'
+    await withObservedServer(async (server) => {
+      const preservedAccountId = 'restore-upload-race-preserved-account'
+      const snapshotResponse = await server.request('export', 'db/export')
+      const snapshot = new Uint8Array(await snapshotResponse.arrayBuffer())
+      expect(snapshotResponse.status).toBe(200)
 
-    const snapshotResponse = await fetch(`${SERVER_URL}/api/db/export`, {
-      headers: {
-        Origin: ORIGIN,
-        'X-Shikin-Bridge': TOKEN,
-      },
-    })
-    const snapshot = new Uint8Array(await snapshotResponse.arrayBuffer())
-    expect(snapshotResponse.status).toBe(200)
-
-    const insertResponse = await fetch(`${SERVER_URL}/api/db/execute`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({
+      const insertResponse = await server.request('insert', 'db/execute', {
         sql: 'INSERT INTO accounts (id, name, type, balance) VALUES ($1, $2, $3, $4)',
         params: [preservedAccountId, 'Restore race preserved', 'checking', 10],
-      }),
-    })
-    expect(insertResponse.status).toBe(200)
+      })
+      expect(insertResponse.status).toBe(200)
 
-    let uploadController: ReadableStreamDefaultController<Uint8Array> | null = null
-    const upload = new ReadableStream<Uint8Array>({
-      start(controller) {
-        uploadController = controller
-        controller.enqueue(snapshot.subarray(0, 16))
-      },
-    })
-    const importPromise = fetch(`${SERVER_URL}/api/db/import`, {
-      method: 'POST',
-      headers: {
-        Origin: ORIGIN,
-        'X-Shikin-Bridge': TOKEN,
-        'Content-Type': 'application/octet-stream',
-      },
-      body: upload,
-      duplex: 'half',
-    } as RequestInit & { duplex: 'half' })
+      let uploadController: ReadableStreamDefaultController<Uint8Array> | null = null
+      const upload = new ReadableStream<Uint8Array>({
+        start(controller) {
+          uploadController = controller
+          controller.enqueue(snapshot.subarray(0, 16))
+        },
+      })
+      const importPromise = fetch(`${server.url}/api/db/import`, {
+        method: 'POST',
+        headers: {
+          Origin: ORIGIN,
+          'X-Shikin-Bridge': TOKEN,
+          'X-Test-Request': 'upload',
+          'Content-Type': 'application/octet-stream',
+        },
+        body: upload,
+        duplex: 'half',
+      } as RequestInit & { duplex: 'half' })
+      void importPromise.catch(() => {})
 
-    await delay(50)
-    const beginResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'begin' }),
-    })
-    const transaction = await beginResponse.json()
-    expect(beginResponse.status).toBe(200)
+      await server.observed('request:upload')
+      const beginResponse = await server.request('begin', 'db/transaction', { action: 'begin' })
+      const transaction = await beginResponse.json()
+      expect(beginResponse.status).toBe(200)
 
-    const blockedExportResponse = await fetch(`${SERVER_URL}/api/db/export`, {
-      headers: {
-        Origin: ORIGIN,
-        'X-Shikin-Bridge': TOKEN,
-      },
-    })
-    expect(blockedExportResponse.status).toBe(409)
+      const blockedExportResponse = await server.request('blocked-export', 'db/export')
+      expect(blockedExportResponse.status).toBe(409)
 
-    uploadController!.enqueue(snapshot.subarray(16))
-    uploadController!.close()
-    const importResponse = await importPromise
-    expect(importResponse.status).toBe(409)
+      uploadController!.enqueue(snapshot.subarray(16))
+      uploadController!.close()
+      const importResponse = await importPromise
+      expect(importResponse.status).toBe(409)
 
-    await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'rollback', transactionId: transaction.transactionId }),
-    })
+      await server.request('rollback', 'db/transaction', {
+        action: 'rollback',
+        transactionId: transaction.transactionId,
+      })
 
-    const queryResponse = await fetch(`${SERVER_URL}/api/db/query`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({
+      const queryResponse = await server.request('query', 'db/query', {
         sql: 'SELECT id FROM accounts WHERE id = $1',
         params: [preservedAccountId],
-      }),
+      })
+      expect(await queryResponse.json()).toEqual([{ id: preservedAccountId }])
     })
-    expect(await queryResponse.json()).toEqual([{ id: preservedAccountId }])
   })
 
   it('rejects oversized JSON request bodies with a 413 response', async () => {
@@ -1286,7 +1145,7 @@ describe('data-server authenticated contract', () => {
       'X-Shikin-Bridge': TOKEN,
       'Content-Type': 'application/json',
     }
-    const restoredAccountId = `shutdown-restore-account-${Date.now()}`
+    const restoredAccountId = 'shutdown-restore-account'
     const seedResponse = await fetch(`${SERVER_URL}/api/db/execute`, {
       method: 'POST',
       headers: defaultHeaders,
@@ -1306,76 +1165,14 @@ describe('data-server authenticated contract', () => {
     const snapshot = new Uint8Array(await snapshotResponse.arrayBuffer())
     expect(snapshotResponse.status).toBe(200)
 
-    const shutdownRoot = mkdtempSync(join(tmpdir(), 'shikin-data-server-shutdown-test-'))
-    const shutdownDataHome = join(shutdownRoot, 'xdg-data-home')
-    const shutdownDbPath = join(shutdownDataHome, 'com.asf.shikin', 'shikin.db')
-    const pauseReadyPath = join(shutdownRoot, 'backup-paused')
-    const releaseBackupPath = join(shutdownRoot, 'release-backup')
-    const preloadPath = join(shutdownRoot, 'pause-candidate-backup.mjs')
-    const serverPath = resolve(process.cwd(), 'scripts/data-server.mjs')
-    const requireFrom = resolve(process.cwd(), 'package.json')
-    const shutdownPort = await getFreePort()
-    const shutdownServerUrl = `http://127.0.0.1:${shutdownPort}`
-
-    writeFileSync(
-      preloadPath,
-      `import { createRequire } from 'node:module'
-import { existsSync, writeFileSync } from 'node:fs'
-import { setTimeout as delay } from 'node:timers/promises'
-
-const require = createRequire(process.env.SHIKIN_TEST_REQUIRE_FROM)
-const Database = require('better-sqlite3')
-const originalBackup = Database.prototype.backup
-let paused = false
-
-Database.prototype.backup = async function (destinationPath, ...args) {
-  if (!paused && destinationPath === process.env.SHIKIN_TEST_PAUSE_BACKUP_DESTINATION) {
-    paused = true
-    writeFileSync(process.env.SHIKIN_TEST_BACKUP_PAUSED_PATH, 'paused')
-    while (!existsSync(process.env.SHIKIN_TEST_RELEASE_BACKUP_PATH)) await delay(10)
-  }
-  return originalBackup.call(this, destinationPath, ...args)
-}
-`
-    )
-
-    let shutdownProcess: ChildProcessWithoutNullStreams | null = null
-    let processOutput = ''
-    try {
-      shutdownProcess = spawn('node', ['--import', preloadPath, serverPath], {
-        env: {
-          ...process.env,
-          HOME: shutdownRoot,
-          XDG_DATA_HOME: shutdownDataHome,
-          SHIKIN_RESPECT_XDG_DATA_HOME: '1',
-          SHIKIN_DATA_SERVER_BRIDGE_TOKEN: TOKEN,
-          SHIKIN_DATA_SERVER_PORT: String(shutdownPort),
-          SHIKIN_TEST_REQUIRE_FROM: requireFrom,
-          SHIKIN_TEST_PAUSE_BACKUP_DESTINATION: shutdownDbPath,
-          SHIKIN_TEST_BACKUP_PAUSED_PATH: pauseReadyPath,
-          SHIKIN_TEST_RELEASE_BACKUP_PATH: releaseBackupPath,
-        },
-        stdio: 'pipe',
-      })
-      shutdownProcess.stdout.on('data', (chunk) => {
-        processOutput += chunk.toString()
-      })
-      shutdownProcess.stderr.on('data', (chunk) => {
-        processOutput += chunk.toString()
-      })
-      const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
-        (resolveExit) => {
-          shutdownProcess!.once('exit', (code, signal) => resolveExit({ code, signal }))
-        }
-      )
-
-      await waitForServerReady(shutdownProcess, shutdownServerUrl)
-
-      const importRequest = requestHttp(`${shutdownServerUrl}/api/db/import`, {
+    await withObservedServer(async (server) => {
+      await server.command('restore')
+      const importRequest = requestHttp(`${server.url}/api/db/import`, {
         method: 'POST',
         headers: {
           Origin: ORIGIN,
           'X-Shikin-Bridge': TOKEN,
+          'X-Test-Request': 'restore',
           'Content-Type': 'application/octet-stream',
           'Content-Length': snapshot.byteLength,
         },
@@ -1384,34 +1181,18 @@ Database.prototype.backup = async function (destinationPath, ...args) {
       importRequest.on('error', () => {})
       importRequest.end(snapshot)
 
-      for (let attempt = 0; attempt < 200 && !existsSync(pauseReadyPath); attempt += 1) {
-        if (shutdownProcess.exitCode !== null) {
-          throw new Error(`restore server exited before backup paused:\n${processOutput}`)
-        }
-        await delay(25)
-      }
-      expect(existsSync(pauseReadyPath), processOutput).toBe(true)
-
-      const importClosed = new Promise<void>((resolveClose) =>
-        importRequest.once('close', resolveClose)
-      )
+      await server.observed('paused:restore')
       importRequest.destroy()
-      await importClosed
-      shutdownProcess.kill('SIGTERM')
+      await server.observed('closed:restore')
 
-      await delay(200)
-      expect(shutdownProcess.exitCode, processOutput).toBeNull()
+      server.process.kill('SIGTERM')
+      await server.observed('server-closed')
+      expect(server.process.exitCode).toBeNull()
 
-      writeFileSync(releaseBackupPath, 'release')
-      const exit = await Promise.race([
-        exitPromise,
-        delay(5_000).then(() => {
-          throw new Error(`restore server did not exit after backup resumed:\n${processOutput}`)
-        }),
-      ])
-      expect(exit).toEqual({ code: 0, signal: null })
+      await server.command('release')
+      expect(await server.exited).toEqual({ code: 0, signal: null })
 
-      const restoredDb = new Database(shutdownDbPath, { readonly: true, fileMustExist: true })
+      const restoredDb = new Database(server.databasePath, { readonly: true, fileMustExist: true })
       try {
         expect(restoredDb.pragma('integrity_check', { simple: true })).toBe('ok')
         expect(
@@ -1426,14 +1207,7 @@ Database.prototype.backup = async function (destinationPath, ...args) {
       } finally {
         restoredDb.close()
       }
-    } finally {
-      writeFileSync(releaseBackupPath, 'release')
-      if (shutdownProcess && shutdownProcess.exitCode === null) {
-        shutdownProcess.kill('SIGKILL')
-        await delay(50)
-      }
-      rmSync(shutdownRoot, { recursive: true, force: true })
-    }
+    })
   }, 30_000)
 })
 
@@ -1568,57 +1342,43 @@ describe('database session ownership boundaries', () => {
   })
 
   it('renews the lease deadline after one owner query', async () => {
-    await withObservedServer(
-      async (server) => {
-        const begin = await server.request('begin', 'db/transaction', { action: 'begin' })
-        expect(begin.status).toBe(200)
-        const { transactionId } = await begin.json()
+    await withObservedServer(async (server) => {
+      const begin = await server.request('begin', 'db/transaction', { action: 'begin' })
+      expect(begin.status).toBe(200)
+      const { transactionId } = await begin.json()
 
-        await server.command('advance:150')
-        const query = await server.request('renew', 'db/query', {
-          sql: 'SELECT 1 AS ok',
-          transactionId,
-        })
-        expect(query.status).toBe(200)
-        expect(await query.json()).toEqual([{ ok: 1 }])
+      await server.command('advance:150')
+      const query = await server.request('renew', 'db/query', {
+        sql: 'SELECT 1 AS ok',
+        transactionId,
+      })
+      expect(query.status).toBe(200)
+      expect(await query.json()).toEqual([{ ok: 1 }])
 
-        // Export observes ownership without renewing it: the initial 300 ms
-        // deadline is cancelled, and the replacement lease lasts until 450 ms.
-        for (const time of [300, 449]) {
-          await server.command(`advance:${time}`)
-          const blocked = await server.request(`export:${time}`, 'db/export')
-          expect(blocked.status).toBe(409)
-          expect(await blocked.json()).toEqual({
-            error: 'Cannot export the database while server-side transactions are active.',
-          })
-        }
+      // Export observes ownership without renewing it: the initial 300 ms
+      // deadline is cancelled, and the replacement lease lasts until 450 ms.
+      for (const time of [300, 449]) {
+        await server.command(`advance:${time}`)
+        const blocked = await server.request(`export:${time}`, 'db/export')
+        expect(blocked.status).toBe(409)
+        expect(await blocked.json()).toEqual({
+          error: 'Cannot export the database while server-side transactions are active.',
+        })
+      }
 
-        await server.command('advance:450')
-        const expired = await server.request('expired', 'db/transaction', {
-          action: 'commit',
-          transactionId,
-        })
-        expect(expired.status).toBe(200)
-        expect(await expired.json()).toEqual({ ok: true, status: 'expired_rolled_back' })
-        const released = await server.request('released', 'db/query', {
-          sql: 'SELECT 1 AS ok',
-        })
-        expect(released.status).toBe(200)
-        expect(await released.json()).toEqual([{ ok: 1 }])
-      },
-      // Only this child uses a controlled timer clock; HTTP/IPC and SQLite
-      // remain real. A delayed test runner cannot expire the lease.
-      `import { mock } from 'node:test'
-mock.timers.enable({ apis: ['setTimeout'] })
-let elapsed = 0
-process.on('message', command => {
-  if (!command.startsWith('advance:')) return
-  const target = Number(command.slice('advance:'.length))
-  mock.timers.tick(target - elapsed)
-  elapsed = target
-})
-`
-    )
+      await server.command('advance:450')
+      const expired = await server.request('expired', 'db/transaction', {
+        action: 'commit',
+        transactionId,
+      })
+      expect(expired.status).toBe(200)
+      expect(await expired.json()).toEqual({ ok: true, status: 'expired_rolled_back' })
+      const released = await server.request('released', 'db/query', {
+        sql: 'SELECT 1 AS ok',
+      })
+      expect(released.status).toBe(200)
+      expect(await released.json()).toEqual([{ ok: 1 }])
+    })
   })
 
   it.each(['committed', 'rolled_back', 'rollback_failed'] as const)(

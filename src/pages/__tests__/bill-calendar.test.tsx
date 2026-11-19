@@ -31,7 +31,11 @@ const recurringStoreMock = vi.hoisted(() => ({
       currency: 'USD',
       type: 'expense',
       frequency: 'monthly',
-      next_date: new Date().toISOString().slice(0, 10),
+      next_date: (() => {
+        const today = new Date()
+        const pad = (value: number) => String(value).padStart(2, '0')
+        return `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`
+      })(),
       end_date: null,
       account_id: 'account-1',
       to_account_id: null,

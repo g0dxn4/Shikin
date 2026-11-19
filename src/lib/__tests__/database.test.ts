@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises'
 import {
   SCOPED_BUDGETS_MIGRATION,
   SCOPED_BUDGETS_SCHEMA,
@@ -31,20 +32,6 @@ function deferred<T>() {
     reject = rejectPromise
   })
   return { promise, resolve, reject }
-}
-
-async function within<T>(promise: Promise<T>, timeoutMs = 250): Promise<T> {
-  let timeout: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(new Error('Operation timed out')), timeoutMs)
-      }),
-    ])
-  } finally {
-    if (timeout) clearTimeout(timeout)
-  }
 }
 
 afterEach(() => {
@@ -448,6 +435,11 @@ describe('database browser transactions', () => {
       ])
       return 'committed'
     })
+    let transactionSettled = false
+    const markSettled = () => {
+      transactionSettled = true
+    }
+    void transaction.then(markSettled, markSettled)
     await callbackStarted.promise
 
     const nonOwners = [
@@ -462,13 +454,15 @@ describe('database browser transactions', () => {
       database.importDatabaseSnapshot(new Uint8Array([4, 5, 6])),
     ]
 
-    // Let all current-code fetches take browser slots before the owner callback continues.
-    await Promise.resolve()
-    await Promise.resolve()
+    // Drain mocked I/O microtasks before letting the owner contend for browser slots.
+    await setImmediate()
     releaseCallback.resolve()
 
     try {
-      await expect(within(transaction)).resolves.toBe('committed')
+      // With only immediate mock I/O, an owner still pending here is blocked.
+      await setImmediate()
+      expect(transactionSettled).toBe(true)
+      await expect(transaction).resolves.toBe('committed')
       await expect(Promise.all(nonOwners)).resolves.toHaveLength(9)
     } finally {
       ownershipReleased.resolve()

@@ -34,7 +34,7 @@ import { aggregateHeatmapSpending, fetchHeatmapLedgerRows } from '../spending-he
 beforeEach(() => {
   state.readGate = null
   vi.useFakeTimers()
-  vi.setSystemTime(new Date('2026-06-18T12:00:00Z'))
+  vi.setSystemTime(new Date(2026, 5, 18, 12))
   const db = (state.db = new Database(':memory:'))
   db.exec(`
     CREATE TABLE transactions (id TEXT, type TEXT, amount INTEGER, currency TEXT, date TEXT,
@@ -428,7 +428,7 @@ it.each([
   if (change === 'main currency') useCurrencyStore.setState({ mainCurrency: 'USD' })
   if (change === 'lost authority')
     useCurrencyStore.setState({ mainCurrency: null, manualRates: [] })
-  vi.setSystemTime(new Date('2026-07-01T12:00:00Z'))
+  vi.setSystemTime(new Date(2026, 6, 1, 12))
   release()
 
   if (publishes) {

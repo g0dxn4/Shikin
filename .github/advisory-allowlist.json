@@ -1,0 +1,101 @@
+[
+  {
+    "id": "RUSTSEC-2026-0459",
+    "aliases": ["CVE-2026-119375", "GHSA-72w2-rjgg-q729"],
+    "package": "libsqlite3-sys",
+    "version": "0.30.1",
+    "scope": "shipped",
+    "acceptedSeverity": "medium",
+    "reason": "All four desktop builds bundle SQLite; the fix needs a coordinated SQLite binding upgrade.",
+    "reviewed": "2026-11-19",
+    "expires": "2027-02-17"
+  },
+  {
+    "id": "RUSTSEC-2024-0429",
+    "aliases": ["GHSA-wrw7-89jp-8q8g"],
+    "package": "glib",
+    "version": "0.18.5",
+    "scope": "shipped-linux",
+    "acceptedSeverity": "medium",
+    "reason": "Only the Linux GTK stack selects this binding; remediation needs a compatible desktop stack upgrade.",
+    "reviewed": "2026-11-19",
+    "expires": "2027-02-17"
+  },
+  {
+    "id": "RUSTSEC-2026-0235",
+    "aliases": [],
+    "package": "rkyv",
+    "version": "0.7.46",
+    "scope": "lock-only",
+    "acceptedSeverity": "unscored",
+    "reason": "Neither RustSec nor a GHSA supplies a score (Snyk rates it high); no release target selects this version.",
+    "reviewed": "2026-11-19",
+    "expires": "2027-02-17"
+  },
+  {
+    "id": "RUSTSEC-2023-0071",
+    "aliases": ["CVE-2023-49092", "GHSA-4grx-2x9w-596c", "GHSA-c38w-74pg-36hr"],
+    "package": "rsa",
+    "version": "0.9.10",
+    "scope": "lock-only",
+    "acceptedSeverity": "medium",
+    "reason": "RustSec flags the locked version but it has no normal dependency path on any release target.",
+    "reviewed": "2026-11-19",
+    "expires": "2027-02-17"
+  },
+  {
+    "id": "1158499",
+    "aliases": ["GHSA-p498-v437-472g"],
+    "package": "@humanfs/node",
+    "version": "0.16.7",
+    "scope": "dev-only",
+    "acceptedSeverity": "medium",
+    "reason": "Used by development tooling, not the app or packaged CLI production dependencies.",
+    "reviewed": "2026-11-19",
+    "expires": "2027-02-17"
+  },
+  {
+    "id": "1244623",
+    "aliases": ["GHSA-g3hv-75wg-m249"],
+    "package": "minimatch",
+    "version": "10.2.4",
+    "scope": "dev-only",
+    "acceptedSeverity": "medium",
+    "reason": "The affected matcher version is restricted to development tooling in the workspace lockfile.",
+    "reviewed": "2026-11-19",
+    "expires": "2027-02-17"
+  },
+  {
+    "id": "1120680",
+    "aliases": ["GHSA-g7r4-m6w7-qqqr"],
+    "package": "esbuild",
+    "version": "0.27.3",
+    "scope": "dev-only",
+    "acceptedSeverity": "low",
+    "reason": "The affected esbuild server is a development dependency, not a shipped server.",
+    "reviewed": "2026-11-19",
+    "expires": "2027-02-17"
+  },
+  {
+    "id": "1123528",
+    "aliases": ["GHSA-4x5r-pxfx-6jf8"],
+    "package": "@babel/core",
+    "version": "7.29.0",
+    "scope": "dev-only",
+    "acceptedSeverity": "low",
+    "reason": "The vulnerable transformer is used at development/build time only.",
+    "reviewed": "2026-11-19",
+    "expires": "2027-02-17"
+  },
+  {
+    "id": "1243087",
+    "aliases": ["GHSA-h4fr-cmh5-qr62"],
+    "package": "fallow",
+    "version": "2.60.0",
+    "scope": "dev-only",
+    "acceptedSeverity": "low",
+    "reason": "Fallow runs during local and CI structure checks and is absent from the production graph.",
+    "reviewed": "2026-11-19",
+    "expires": "2027-02-17"
+  }
+]

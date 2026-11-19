@@ -18,12 +18,31 @@ import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 
 const databases: Database.Database[] = []
 const homes: string[] = []
-function database(path = ':memory:') {
+function database(path: string | Buffer = ':memory:') {
   const db = new Database(path)
   db.pragma('foreign_keys = ON')
   databases.push(db)
   return db
 }
+
+const hostedTemplates = new Map<number, Buffer>()
+
+function migratedDatabase(version: NonNullable<Parameters<typeof runHostedTestMigrations>[1]> = 24) {
+  let template = hostedTemplates.get(version)
+  if (!template) {
+    const db = new Database(':memory:')
+    try {
+      db.pragma('foreign_keys = ON')
+      runHostedTestMigrations(db, version)
+      template = db.serialize()
+      hostedTemplates.set(version, template)
+    } finally {
+      db.close()
+    }
+  }
+  return database(template)
+}
+
 function home() {
   const path = mkdtempSync(join(tmpdir(), 'shikin-foundation-'))
   homes.push(path)
@@ -173,8 +192,7 @@ describe('021 backend remediation foundation', () => {
   it.each([19, 20, 21, 22, 23, 24] as const)(
     'keeps the synthetic schema %i boundary exact before upgrading',
     (version) => {
-      const db = database()
-      runHostedTestMigrations(db, version)
+      const db = migratedDatabase(version)
       const markers = rows(db, 'SELECT id FROM _migrations ORDER BY id')
       expect(markers).toEqual(
         [1, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
@@ -206,8 +224,7 @@ describe('021 backend remediation foundation', () => {
   it.each([19, 20] as const)(
     'preserves every old column on a schema %i upgrade without inferred evidence',
     (version) => {
-      const db = database()
-      runHostedTestMigrations(db, version)
+      const db = migratedDatabase(version)
       legacyEvidence(db)
       const before = snapshot(db)
       runHostedTestMigrations(db)
@@ -274,8 +291,7 @@ describe('021 backend remediation foundation', () => {
   )
 
   it('leaves invalid/unsafe legacy basis unknown and defaults new writes without inventing evidence', () => {
-    const db = database()
-    runHostedTestMigrations(db, 20)
+    const db = migratedDatabase(20)
     db.exec(`INSERT INTO investments (id, symbol, name, type, avg_cost_basis) VALUES
       ('negative', 'N', 'Negative', 'stock', -1), ('fractional', 'F', 'Fractional cents', 'stock', 1.5),
       ('unsafe', 'U', 'Unsafe cents', 'stock', 9007199254740992)`)
@@ -294,8 +310,7 @@ describe('021 backend remediation foundation', () => {
   })
 
   it('keeps finalization membership nonunique and preserves bridge/adjustment uniqueness while explicit batches can repeat', () => {
-    const db = database()
-    runHostedTestMigrations(db)
+    const db = migratedDatabase()
     legacyEvidence(db)
     reconciliation(db, 'legacy')
     expect(() => reconciliation(db, 'legacy2')).toThrow(/UNIQUE/)
@@ -320,8 +335,7 @@ describe('021 backend remediation foundation', () => {
   })
 
   it('enforces structural classifications, restrictive references, allocation reversals and payment link checks', () => {
-    const db = database()
-    runHostedTestMigrations(db)
+    const db = migratedDatabase()
     legacyEvidence(db)
     const classify = db.prepare(
       'INSERT INTO transaction_consumption_classifications (id, transaction_id, role, referenced_purchase_id) VALUES (?, ?, ?, ?)'
@@ -400,8 +414,7 @@ describe('021 backend remediation foundation', () => {
   })
 
   it('retains quote/manual and inactive match evidence and prevents cross-side active matches', () => {
-    const db = database()
-    runHostedTestMigrations(db)
+    const db = migratedDatabase()
     const quote = db.prepare(
       "INSERT INTO instrument_prices (id, instrument_key, asset_type, provider, instrument_id, quote_currency, unit_price_decimal, quote_date) VALUES (?, ?, 'stock', 'manual', 'deleted-holding', 'MXN', '1.234567890123', '2025-01-01')"
     )
@@ -430,8 +443,7 @@ describe('021 backend remediation foundation', () => {
   })
 
   it('tracks only allowlisted financial writes, with rollback and recap/audit exclusions', () => {
-    const db = database()
-    runHostedTestMigrations(db)
+    const db = migratedDatabase()
     const revisionTriggers = rows(
       db,
       "SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_data_revision_%'"
@@ -470,8 +482,7 @@ describe('021 backend remediation foundation', () => {
   })
 
   it('rolls back all 021 DDL, data initialization, indexes and marker on hosted failure', () => {
-    const db = database()
-    runHostedTestMigrations(db, 20)
+    const db = migratedDatabase(20)
     legacyEvidence(db)
     const before = snapshot(db)
     const schema = rows(db, 'SELECT * FROM sqlite_master ORDER BY name')
@@ -493,8 +504,7 @@ describe('021 backend remediation foundation', () => {
   ] as const)(
     'uses the already-loaded native pool transaction for $version with rollback=$fail',
     async ({ version, fail }) => {
-      const db = database()
-      runHostedTestMigrations(db, version)
+      const db = migratedDatabase(version)
       legacyEvidence(db)
       const before = snapshot(db)
       const { api, invoke } = await mockNative(db, fail)
@@ -514,8 +524,7 @@ describe('021 backend remediation foundation', () => {
   )
 
   it('validates current native 024 without migration writes or persisted changes', async () => {
-    const db = database()
-    runHostedTestMigrations(db)
+    const db = migratedDatabase()
     legacyEvidence(db)
     const before = snapshot(db)
     const schema = rows(db, 'SELECT * FROM sqlite_master ORDER BY name')
@@ -540,8 +549,7 @@ describe('021 backend remediation foundation', () => {
   })
 
   it('finishes the pre-019 path on the loaded pool before identity is initialized', async () => {
-    const db = database()
-    runHostedTestMigrations(db, 19)
+    const db = migratedDatabase(19)
     db.exec('DELETE FROM _migrations WHERE id = 19')
     const { api, trace } = await mockNative(db)
     await api.getDb()
@@ -579,8 +587,7 @@ describe('021 backend remediation foundation', () => {
   it.each(['hosted', 'native'] as const)(
     'rejects future versions without changes in %s startup',
     async (engine) => {
-      const db = database()
-      runHostedTestMigrations(db)
+      const db = migratedDatabase()
       db.exec("INSERT INTO _migrations (id, name) VALUES (25, '025_future')")
       const before = snapshot(db)
       if (engine === 'hosted') expect(() => runHostedTestMigrations(db)).toThrow(/newer/)
@@ -701,8 +708,7 @@ describe('022 dated FX migration boundaries', () => {
   it.each(['hosted', 'native'] as const)(
     'rejects incomplete schema22 without repairing it (%s)',
     async (engine) => {
-      const db = database()
-      runHostedTestMigrations(db)
+      const db = migratedDatabase()
       db.exec('DROP TRIGGER trg_manual_fx_append_only')
       const before = snapshot(db)
       const schema = rows(db, 'SELECT * FROM sqlite_master ORDER BY name')
@@ -717,8 +723,7 @@ describe('022 dated FX migration boundaries', () => {
   it.each([19, 20, 21, 22, 23, 24] as const)(
     'upgrades %i preserving USD denomination without inferred FX authority',
     (version) => {
-      const db = database()
-      runHostedTestMigrations(db, version)
+      const db = migratedDatabase(version)
       db.exec(
         "INSERT INTO budgets(id,name,amount,period) VALUES ('budget','B',123,'monthly'); INSERT INTO goals(id,name,target_amount) VALUES ('goal','G',456)"
       )
@@ -736,8 +741,7 @@ describe('022 dated FX migration boundaries', () => {
     it.each([0, 19, 20, 21] as const)(
       `atomically preserves fresh/%i schema after late 022 failure (${engine})`,
       async (version) => {
-        const db = database()
-        if (version) runHostedTestMigrations(db, version)
+        const db = version ? migratedDatabase(version) : database()
         const before = snapshot(db)
         const schema = rows(db, 'SELECT * FROM sqlite_master ORDER BY name')
         if (engine === 'hosted') {
@@ -760,8 +764,7 @@ describe('022 dated FX migration boundaries', () => {
       }
     )
     it.each([21, 22] as const)(`validates schema %i through ${engine} startup`, async (version) => {
-      const db = database()
-      runHostedTestMigrations(db, version)
+      const db = migratedDatabase(version)
       if (engine === 'hosted') runHostedTestMigrations(db)
       else await (await mockNative(db)).api.getDb()
       expect(rows(db, 'SELECT name FROM _migrations WHERE id = 22')).toEqual([
@@ -872,8 +875,7 @@ describe('023 classification foundation', () => {
   it.each(['hosted', 'native'] as const)(
     'preserves the populated purchase/refund/principal/split graph and exact financial digest (%s)',
     async (engine) => {
-      const db = database()
-      runHostedTestMigrations(db, 22)
+      const db = migratedDatabase(22)
       classificationEvidence(db)
       const before = snapshot(db)
       const digest = createHash('sha256').update(JSON.stringify(before)).digest('hex')
@@ -910,8 +912,7 @@ describe('023 classification foundation', () => {
       'CREATE TRIGGER trg_classification_assignment_revision_insert',
       'INSERT INTO _migrations (id, name) VALUES (23',
     ])(`rolls back populated schema after failure at %s (${engine})`, async (failure) => {
-      const db = database()
-      runHostedTestMigrations(db, 22)
+      const db = migratedDatabase(22)
       classificationEvidence(db)
       const before = snapshot(db)
       const schema = rows(db, 'SELECT * FROM sqlite_master ORDER BY name')
@@ -935,8 +936,7 @@ describe('023 classification foundation', () => {
   it.each(['RESTRICT', 'CASCADE', 'SET NULL'])(
     'rolls back unsupported external %s foreign-key extensions',
     (action) => {
-      const db = database()
-      runHostedTestMigrations(db, 22)
+      const db = migratedDatabase(22)
       classificationEvidence(db)
       db.exec(
         `CREATE TABLE extension (id TEXT REFERENCES transaction_consumption_classifications(id) ON DELETE ${action}); INSERT INTO extension VALUES ('purchase')`
@@ -951,8 +951,7 @@ describe('023 classification foundation', () => {
   )
 
   it('protects custom revisions, head ownership, role matching and historical assignments after archive', () => {
-    const db = database()
-    runHostedTestMigrations(db)
+    const db = migratedDatabase()
     legacyEvidence(db)
     const before = state(db).data_revision
     db.transaction(() => {
@@ -1007,8 +1006,7 @@ describe('023 classification foundation', () => {
   it.each(['hosted', 'native'] as const)(
     'rejects incomplete schema023 without repairing it (%s)',
     async (engine) => {
-      const db = database()
-      runHostedTestMigrations(db)
+      const db = migratedDatabase()
       db.exec('DROP TRIGGER trg_classification_revision_immutable_update')
       const schema = rows(db, 'SELECT * FROM sqlite_master ORDER BY name')
       if (engine === 'hosted')
@@ -1095,8 +1093,7 @@ describe('024 scoped budget storage', () => {
   it.each(['hosted', 'native'] as const)(
     'upgrades without changing legacy financial rows and preserves scoped budgets on category deletion (%s)',
     async (engine) => {
-      const db = database()
-      runHostedTestMigrations(db, 23)
+      const db = migratedDatabase(23)
       db.exec(`
         INSERT INTO categories(id,name,type) VALUES ('food','Food','expense'),('travel','Travel','expense'),('other','Other','expense');
         INSERT INTO accounts(id,name,type) VALUES ('bank','Bank','checking');
@@ -1210,8 +1207,7 @@ describe('024 scoped budget storage', () => {
   )
 
   it.each(['hosted', 'native'] as const)('rolls back a late 024 failure (%s)', async (engine) => {
-    const db = database()
-    runHostedTestMigrations(db, 23)
+    const db = migratedDatabase(23)
     db.exec("INSERT INTO budgets(id,name,amount,period) VALUES ('old','Original',123,'monthly')")
     const before = snapshot(db)
     const schema = rows(db, 'SELECT * FROM sqlite_master ORDER BY name')
@@ -1240,8 +1236,7 @@ describe('024 scoped budget storage', () => {
   it.each(['hosted', 'native'] as const)(
     'refuses missing or incompatible 024 trigger (%s)',
     async (engine) => {
-      const db = database()
-      runHostedTestMigrations(db)
+      const db = migratedDatabase()
       db.exec('DROP TRIGGER trg_scoped_budgets_category_delete')
       const before = snapshot(db)
       if (engine === 'hosted')

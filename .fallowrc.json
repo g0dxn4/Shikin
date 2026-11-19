@@ -1,6 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/v2.60.0/schema.json",
   "entry": [
+    "scripts/advisory-gate.mjs",
     "scripts/data-server.mjs",
     "scripts/dev.mjs",
     "scripts/e2e-dev.mjs",
@@ -48,13 +49,15 @@
       { "name": "cli-parity-tests", "patterns": [
         "cli/src/budget-definition-parity.sqlite.test.ts",
         "cli/src/import-review-parity.sqlite.test.ts",
+        "cli/src/migration-copy-parity.sqlite.test.ts",
+        "cli/src/plain-transfer-parity.sqlite.test.ts",
         "cli/src/receivable-maintenance-parity.sqlite.test.ts",
         "cli/src/recurring-occurrence-parity.sqlite.test.ts",
         "cli/src/scoped-adapter-parity.sqlite.test.ts",
         "cli/src/strict-ledger-parity.sqlite.test.ts",
         "cli/src/subscription-cost-parity.sqlite.test.ts"
       ] },
-      { "name": "cli-runtime-tests", "patterns": ["cli/src/app-data-dir.test.ts", "cli/src/runtime-identity.test.ts"] },
+      { "name": "cli-runtime-tests", "patterns": ["cli/src/app-data-dir.test.ts", "cli/src/hermetic-test-environment.test.ts", "cli/src/runtime-identity.test.ts"] },
       { "name": "cli", "patterns": ["cli/**"] },
       { "name": "bridge-host", "patterns": ["scripts/data-server-runtime.*", "scripts/data-server-security.*"] },
       { "name": "bridge-db", "patterns": ["scripts/data-server-migrations.*", "scripts/data-server-db.*"] },

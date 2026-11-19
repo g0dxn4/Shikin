@@ -260,7 +260,7 @@ it.each([
   { change: 'lost authority', publishes: false },
 ])('pins delayed insights publication after $change', async ({ change, publishes }) => {
   vi.useFakeTimers()
-  vi.setSystemTime(new Date('2026-04-18T12:00:00Z'))
+  vi.setSystemTime(new Date(2026, 3, 18, 12))
   const r1 = {
     id: 'r1',
     fromCurrency: 'EUR',
@@ -289,7 +289,7 @@ it.each([
       return [row({ date: '2026-04-18', currency: 'EUR' })]
     })
     const request = useSpendingInsightsStore.getState().loadComparisons()
-    vi.setSystemTime(new Date('2026-05-01T12:00:00Z'))
+    vi.setSystemTime(new Date(2026, 4, 1, 12))
     if (change === 'equivalent reload')
       useCurrencyStore.setState({ manualRates: [{ ...r1 }, { ...r2 }] })
     if (change === 'appended correction')

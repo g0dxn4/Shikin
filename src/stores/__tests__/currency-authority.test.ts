@@ -69,7 +69,7 @@ describe('currency authority identity boundaries', () => {
 
   it('shares exact-key currentness with reporting on an equivalent history reload', () => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-04-18T12:00:00Z'))
+    vi.setSystemTime(new Date(2026, 3, 18, 12))
     const manualRates = [rate('r1')]
     useCurrencyStore.setState({ mainCurrency: 'USD', preferredCurrency: 'MXN', manualRates })
     const context = captureReportingContext()

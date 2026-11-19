@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
+import dayjs from 'dayjs'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -69,7 +70,7 @@ function countRows(dbPath: string, tables: string[]) {
   )
 }
 
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => dayjs().format('YYYY-MM-DD')
 
 function seedCards(db: Database.Database, cards: Array<[string, string, string, number, number]>) {
   const insert = db.prepare(

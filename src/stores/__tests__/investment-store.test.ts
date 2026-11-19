@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { instrumentIdentityKey } from '@shikin/finance-core/valuation'
 import type { DatedExchangeRate } from '@shikin/finance-core/fx'
 import type * as PriceService from '@/lib/price-service'
@@ -210,6 +210,72 @@ describe('precise investment store', () => {
       expect.stringContaining('INSERT INTO instrument_prices'),
       expect.arrayContaining(['0'])
     )
+  })
+
+  describe.each([
+    { zone: 'America/Mexico_City', now: '2024-01-06T05:30:00.000Z', quoteDate: '2024-01-05' },
+    { zone: 'UTC', now: '2024-01-05T23:30:00.000Z', quoteDate: '2024-01-05' },
+    { zone: 'Pacific/Tongatapu', now: '2024-01-05T11:30:00.000Z', quoteDate: '2024-01-06' },
+    { zone: 'Pacific/Kiritimati', now: '2024-01-05T11:30:00.000Z', quoteDate: '2024-01-06' },
+  ])('manual quote date in $zone at $now', ({ zone, now, quoteDate }) => {
+    const manualForm = {
+      symbol: 'MAN',
+      name: 'Manual',
+      type: 'other' as const,
+      quantityDecimal: '1',
+      avgCostDecimal: '0',
+      costBasisKnown: true,
+      currency: 'USD',
+      priceProvider: 'manual' as const,
+      instrumentId: 'manual-asset',
+      quoteCurrency: 'USD',
+      manualPriceDecimal: '5',
+    }
+
+    function persistedQuoteDate(): unknown {
+      const call = mockExecute.mock.calls.find(([sql]) =>
+        sql.includes('INSERT INTO instrument_prices')
+      )
+      const params = call?.[1] ?? []
+      return params[params.length - 1]
+    }
+
+    function useZoneAt() {
+      vi.stubEnv('TZ', zone)
+      vi.setSystemTime(new Date(now))
+      mockExecute.mockResolvedValue({ rowsAffected: 1, lastInsertId: 1 })
+      mockQuery.mockResolvedValue([])
+    }
+
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.unstubAllEnvs()
+    })
+
+    it('stores the local day for a new manual quote and an ISO timestamp for the holding', async () => {
+      useZoneAt()
+
+      await useInvestmentStore.getState().add(manualForm)
+
+      expect(persistedQuoteDate()).toBe(quoteDate)
+      expect(mockExecute).toHaveBeenCalledWith(
+        expect.stringContaining('INSERT INTO investments'),
+        expect.arrayContaining([now, now])
+      )
+    })
+
+    it('stores the local day for an edited manual quote', async () => {
+      useZoneAt()
+      useInvestmentStore.setState({ investments: [row()] as never })
+
+      await useInvestmentStore.getState().update('inv-1', manualForm)
+
+      expect(persistedQuoteDate()).toBe(quoteDate)
+      expect(mockExecute).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE investments SET'),
+        expect.arrayContaining([now])
+      )
+    })
   })
 
   it('does not mutate or discard the accepted identity when provider refresh fails', async () => {

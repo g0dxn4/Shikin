@@ -1,0 +1,156 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
+import { evaluate, report } from './advisory-gate.mjs'
+
+const linux = 'x86_64-unknown-linux-gnu'
+const alias = 'GHSA-jh2m-fhpj-3vr7'
+const id = 'RUSTSEC-2026-0486'
+
+function inputs() {
+  const npm = () => ({
+    metadata: { vulnerabilities: { low: 0, moderate: 0, high: 0, critical: 0, info: 0 } },
+    advisories: {},
+  })
+  return {
+    npmProd: npm(),
+    npmDev: npm(),
+    ghsa: { [alias]: { ghsa_id: alias, severity: 'medium' } },
+    graphs: Object.fromEntries(
+      [linux, 'x86_64-pc-windows-msvc', 'aarch64-apple-darwin', 'x86_64-apple-darwin'].map(
+        (target) => [target, 'shikin v1.2.1 (/checkout/src-tauri)\n']
+      )
+    ),
+    cargoAudit: { vulnerabilities: { count: 0, list: [] }, warnings: {}, scores: {} },
+    allowlist: [],
+    today: '2026-11-19',
+  }
+}
+
+function rust(input, { shipped = true, warning = false, score = 5, aliases = [alias] } = {}) {
+  const row = {
+    advisory: {
+      id,
+      aliases,
+      cvss: score === null ? null : 'CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N',
+    },
+    package: { name: 'rustix', version: '1.1.4' },
+  }
+  if (warning) input.cargoAudit.warnings.unsound = [row]
+  else input.cargoAudit.vulnerabilities = { count: 1, list: [row] }
+  if (score !== null) input.cargoAudit.scores[id] = score
+  if (shipped) input.graphs[linux] += 'rustix v1.1.4\n'
+}
+
+function approval(overrides = {}) {
+  return {
+    id,
+    aliases: [alias],
+    package: 'rustix',
+    version: '1.1.4',
+    scope: 'shipped-linux',
+    acceptedSeverity: 'medium',
+    reason: 'Reviewed Linux dependency.',
+    reviewed: '2026-11-18',
+    expires: '2027-02-16',
+    ...overrides,
+  }
+}
+
+function npmHigh(report) {
+  report.metadata.vulnerabilities.high = 1
+  report.advisories['123'] = {
+    id: 123,
+    module_name: 'example',
+    findings: [{ version: '1.2.3' }],
+    severity: 'high',
+  }
+}
+
+function messages(input) {
+  return evaluate(input).join('\n')
+}
+
+describe('advisory policy', () => {
+  it('blocks a high shipped npm finding even if dev also reports it', () => {
+    const input = inputs()
+    npmHigh(input.npmProd)
+    npmHigh(input.npmDev)
+    expect(messages(input)).toMatch(/123.*example@1\.2\.3.*high.*shipped/)
+  })
+  it('reports a dev-only high as nonblocking', () => {
+    const input = inputs()
+    npmHigh(input.npmDev)
+    expect(report(input)).toMatchObject({
+      findings: [{ id: '123', severity: 'high', scope: 'dev-only', status: 'not allowlisted' }],
+      failures: [],
+    })
+  })
+  it('requires review of unscored vulnerabilities even when lock-only', () => {
+    const input = inputs()
+    rust(input, { shipped: false, score: null, aliases: [] })
+    expect(messages(input)).toMatch(/unscored.*lock-only/)
+  })
+  it.each([false, true])('uses a higher GHSA even when warning=%s', (warning) => {
+    const input = inputs()
+    rust(input, { warning, score: warning ? null : 5 })
+    input.ghsa[alias].severity = 'high'
+    expect(messages(input)).toMatch(/high.*shipped-linux/)
+  })
+  it('also keeps a higher RustSec score', () => {
+    const input = inputs()
+    rust(input, { score: 9.1 })
+    expect(messages(input)).toMatch(/critical.*shipped-linux/)
+  })
+  it('accepts an exact, reviewed medium', () => {
+    const input = inputs()
+    rust(input)
+    input.allowlist = [approval()]
+    expect(evaluate(input)).toEqual([])
+  })
+  it('expires on the stated UTC date', () => {
+    const input = inputs()
+    rust(input)
+    input.allowlist = [approval({ expires: input.today })]
+    expect(messages(input)).toMatch(/expired/i)
+  })
+  it('rejects an approval when the advisory disappears', () => {
+    const input = inputs()
+    input.allowlist = [approval()]
+    expect(messages(input)).toMatch(/stale/i)
+  })
+  it.each([
+    [{ version: '1.1.3' }, /version/i],
+    [{ acceptedSeverity: 'low' }, /severity/i],
+    [{ acceptedSeverity: 'unscored' }, /severity/i],
+    [{ scope: 'lock-only' }, /scope/i],
+    [{ aliases: [] }, /aliases/i],
+  ])('requires fresh review after drift: %j', (override, expected) => {
+    const input = inputs()
+    rust(input)
+    input.allowlist = [approval(override)]
+    expect(messages(input)).toMatch(expected)
+  })
+  it('does not pass an unavailable GHSA even with a matching approval', () => {
+    const input = inputs()
+    rust(input)
+    delete input.ghsa[alias]
+    input.allowlist = [approval()]
+    expect(messages(input)).toContain(alias)
+  })
+  it('does not silently interpret invalid audit JSON as a clean report', () => {
+    const input = inputs()
+    input.npmProd = '<html>bad gateway</html>'
+    expect(messages(input)).toMatch(/npm prod/i)
+  })
+  it('refuses incomplete registry, RustSec and release graph reports', () => {
+    const input = inputs()
+    input.npmProd.metadata.vulnerabilities.high = 1
+    expect(messages(input)).toMatch(/npm prod/i)
+    input.npmProd = inputs().npmProd
+    delete input.cargoAudit.warnings
+    expect(messages(input)).toMatch(/warnings/i)
+    input.cargoAudit = inputs().cargoAudit
+    delete input.graphs[linux]
+    expect(messages(input)).toContain(linux)
+  })
+})

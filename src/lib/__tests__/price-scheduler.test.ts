@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import dayjs from 'dayjs'
 
 vi.mock('@/lib/database', () => ({ query: vi.fn() }))
 vi.mock('@/lib/price-service', () => ({
@@ -59,6 +60,7 @@ describe('price-scheduler', () => {
   afterEach(() => {
     stopPriceScheduler()
     vi.useRealTimers()
+    vi.unstubAllEnvs()
     vi.clearAllMocks()
     vi.restoreAllMocks()
   })
@@ -239,5 +241,62 @@ describe('price-scheduler', () => {
       vi.setSystemTime(mondayEvening)
       expect(isInvestmentPriceStale(friday.toISOString(), 'stock')).toBe(true)
     })
+
+    const zones = ['America/Mexico_City', 'UTC', 'Pacific/Tongatapu', 'Pacific/Kiritimati']
+    const weekendCases = [
+      { quote: '2024-01-05', now: '2024-01-06T18:00:00Z', stale: false },
+      { quote: '2024-01-05', now: '2024-01-07T12:00:00Z', stale: false },
+      { quote: '2024-01-05', now: '2024-01-07T23:59:00Z', stale: false },
+      { quote: '2024-01-05', now: '2024-01-08T12:00:00Z', stale: true },
+      { quote: '2024-01-05', now: '2024-01-09T12:00:00Z', stale: true },
+      { quote: '2024-01-05T12:00:00Z', now: '2024-01-06T12:00:00Z', stale: false },
+      { quote: '2024-01-05T12:00:00Z', now: '2024-01-07T18:00:00Z', stale: false },
+      { quote: '2024-01-05T12:00:00Z', now: '2024-01-08T11:00:00Z', stale: false },
+      { quote: '2024-01-05T12:00:00Z', now: '2024-01-08T13:00:00Z', stale: true },
+      { quote: '2024-01-05T12:00:00Z', now: '2024-01-09T12:00:00Z', stale: true },
+      { quote: '2024-01-05T23:30:00Z', now: '2024-01-08T23:00:00Z', stale: false },
+      { quote: '2024-01-06', now: '2024-01-07T12:00:00Z', stale: false },
+      { quote: '2024-01-06', now: '2024-01-08T12:00:00Z', stale: true },
+      { quote: '2024-01-04', now: '2024-01-05T11:00:00Z', stale: false },
+      { quote: '2024-01-04', now: '2024-01-06T12:00:00Z', stale: true },
+    ]
+
+    describe.each(zones)('in %s', (zone) => {
+      it.each(weekendCases)(
+        'quote $quote seen at $now is stale: $stale',
+        ({ quote, now, stale }) => {
+          vi.stubEnv('TZ', zone)
+          vi.setSystemTime(new Date(now))
+
+          expect(isInvestmentPriceStale(quote, 'stock')).toBe(stale)
+        }
+      )
+
+      it('keeps crypto on the six hour rule whatever the weekday', () => {
+        vi.stubEnv('TZ', zone)
+        vi.setSystemTime(new Date('2024-01-06T12:00:00Z'))
+
+        expect(isInvestmentPriceStale('2024-01-06T07:00:00Z', 'crypto')).toBe(false)
+        expect(isInvestmentPriceStale('2024-01-06T05:00:00Z', 'crypto')).toBe(true)
+      })
+    })
+
+    it.each([
+      { zone: 'America/Mexico_City', now: '2024-01-06T05:30:00Z', local: '2024-01-05 23:30' },
+      { zone: 'America/Mexico_City', now: '2024-01-11T05:30:00Z', local: '2024-01-10 23:30' },
+      { zone: 'Pacific/Tongatapu', now: '2024-01-05T11:30:00Z', local: '2024-01-06 00:30' },
+      { zone: 'Pacific/Tongatapu', now: '2024-01-09T11:30:00Z', local: '2024-01-10 00:30' },
+    ])(
+      'does not call a manual quote dated today stale at $local in $zone',
+      ({ zone, now, local }) => {
+        vi.stubEnv('TZ', zone)
+        vi.setSystemTime(new Date(now))
+
+        const today = dayjs().format('YYYY-MM-DD')
+
+        expect(`${today} ${dayjs().format('HH:mm')}`).toBe(local)
+        expect(isInvestmentPriceStale(today, 'stock')).toBe(false)
+      }
+    )
   })
 })

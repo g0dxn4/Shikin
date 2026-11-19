@@ -113,6 +113,7 @@ Install, hosted-web, and MCP client snippets live in README.md and CONTRIBUTING.
 - `pnpm analyze:fallow` — informational summary including duplication and complexity; `pnpm check:structure` is the CI gate
 - `pnpm release:preflight`
 - `pnpm exec playwright test` — there is no `test:e2e` script
+- `node scripts/advisory-gate.mjs` — online dependency policy (`--json` for details); see CONTRIBUTING for cargo-audit setup and allowlist review
 
 `pnpm start` / raw Vite is not a complete backend bootstrap.
 
@@ -167,6 +168,8 @@ keyboard, draft, and confirm flows. Shell owns the route heading; pages own loca
 ## Testing
 
 - Vitest covers `src`, `cli/src`, `packages`, and `scripts`; browser specs live in `e2e`.
+- Before imports, `src/test/hermetic-env.ts` scrubs storage/bridge overrides, rejects real ledger roots and allocates a disposable `HOME` per test file. Use temporary paths for explicit overrides.
+- PR CI also tests UTC with XDG isolation, Pacific/Kiritimati, Pacific/Pago_Pago, and the locked Linux Rust targets (1.88.0).
 - `vi.hoisted()`; `mockReset()` before `mockImplementation()` for database mocks.
 - E2E setup seeds USD only when absent — a test baseline, not a product fallback.
 - Use owned synthetic holdings (`e2e/fixtures/gain-layout-holding.ts`); clean up only owned fixture data.

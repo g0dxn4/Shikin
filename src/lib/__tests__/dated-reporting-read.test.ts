@@ -40,7 +40,7 @@ const expense = {
 describe('dated reporting authority', () => {
   beforeEach(() => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-04-18T12:00:00Z'))
+    vi.setSystemTime(new Date(2026, 3, 18, 12))
     useCurrencyStore.setState({
       mainCurrency: 'USD',
       preferredCurrency: 'EUR',
@@ -48,7 +48,22 @@ describe('dated reporting authority', () => {
     })
   })
 
-  afterEach(() => vi.useRealTimers())
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+  })
+
+  it.each([
+    { zone: 'Pacific/Kiritimati', instant: '2026-04-18T11:00:00Z', today: '2026-04-19' },
+    { zone: 'Pacific/Pago_Pago', instant: '2026-04-18T11:00:00Z', today: '2026-04-18' },
+    { zone: 'America/Mexico_City', instant: '2026-04-18T03:00:00Z', today: '2026-04-17' },
+    { zone: 'UTC', instant: '2026-04-18T11:00:00Z', today: '2026-04-18' },
+  ])('captures the user local day in $zone at $instant', ({ zone, instant, today }) => {
+    vi.stubEnv('TZ', zone)
+    vi.setSystemTime(new Date(instant))
+
+    expect(captureReportingContext().today).toBe(today)
+  })
 
   it('pins equivalent reload currentness independently from exact conversion evidence', () => {
     const context = captureReportingContext()
@@ -84,7 +99,7 @@ describe('dated reporting authority', () => {
 
   it('keeps the pinned date and ignores setup draft and loading notifications', () => {
     const context = captureReportingContext()
-    vi.setSystemTime(new Date('2026-04-19T12:00:00Z'))
+    vi.setSystemTime(new Date(2026, 3, 19, 12))
     useCurrencyStore.setState({ preferredCurrency: 'MXN', isLoading: true })
 
     expect(context.today).toBe('2026-04-18')

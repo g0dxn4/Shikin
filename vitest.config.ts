@@ -7,7 +7,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
-    setupFiles: ['./src/test/setup.ts'],
+    setupFiles: ['./src/test/hermetic-env.ts', './src/test/setup.ts'],
+    sequence: { setupFiles: 'list' },
     include: [
       'src/**/*.{test,spec}.{js,ts,jsx,tsx}',
       'cli/src/**/*.{test,spec}.{js,ts,jsx,tsx}',

@@ -56,7 +56,7 @@ export function isInvestmentPriceStale(
   const diffMs = now.getTime() - last.getTime()
   if (type === 'crypto') return diffMs > CRYPTO_INTERVAL
   const diffDays = diffMs / (24 * 60 * 60 * 1000)
-  const lastDay = last.getDay()
+  const lastDay = last.getUTCDay()
   if (lastDay === 5) return diffDays > 3
   if (lastDay === 6) return diffDays > 2
   return diffDays > 1.5

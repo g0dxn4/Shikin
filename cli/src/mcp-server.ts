@@ -2,12 +2,15 @@
 import { pathToFileURL } from 'node:url'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { APPLICATION_VERSION } from './version.js'
 import { z } from 'zod'
 import { tools, type ToolDefinition } from './tools.js'
 import { query, close } from './database.js'
 import { fromCentavos } from './money.js'
 import { getAccountAliases } from './tools/shared.js'
+import { parseToolInput } from './tool-input.js'
+import { toolInputJsonSchema } from './tool-input-json-schema.js'
 
 type McpToolResult = {
   content: Array<{ type: 'text'; text: string }>
@@ -138,7 +141,7 @@ function createMcpResourceHandler(
   }
 }
 
-function formatIssueField(path: (string | number)[]): string | undefined {
+function formatIssueField(path: readonly PropertyKey[]): string | undefined {
   if (path.length === 0) return undefined
   return path.map(String).join('.')
 }
@@ -238,7 +241,7 @@ export function createMcpToolHandler(tool: ToolDefinition) {
 
     try {
       const { _meta, ...toolInput } = input
-      const parsed = tool.schema.parse(toolInput)
+      const parsed = parseToolInput(tool.schema, toolInput)
       const result = await tool.execute(parsed)
       if (isFailureResult(result)) {
         const failureResult = toFailureResult(result)
@@ -297,6 +300,25 @@ export function registerMcpTools(
       server.tool(tool.name, tool.description, tool.schema.shape, handler)
     }
   }
+}
+
+/**
+ * Replaces the SDK's `tools/list` handler so clients keep receiving Shikin's established tool
+ * input JSON Schemas (see tool-input-json-schema.ts). Entries mirror the SDK's own listing for
+ * tools registered through `server.tool()`, including its default `execution` field.
+ */
+function serveMcpToolList(server: McpServer, toolDefinitions: ToolDefinition[]): void {
+  let listedTools: Array<Record<string, unknown>> | undefined
+  server.server.setRequestHandler(ListToolsRequestSchema, () => {
+    listedTools ??= toolDefinitions.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: toolInputJsonSchema(tool.schema.shape),
+      annotations: toMcpToolAnnotations(tool.effects),
+      execution: { taskSupport: 'forbidden' },
+    }))
+    return { tools: listedTools }
+  })
 }
 
 export function registerMcpResources(server: Pick<McpServer, 'resource'>): void {
@@ -380,6 +402,7 @@ export function createMcpServer(toolDefinitions: ToolDefinition[] = tools): McpS
   })
 
   registerMcpTools(server, toolDefinitions)
+  if (toolDefinitions.length > 0) serveMcpToolList(server, toolDefinitions)
   registerMcpResources(server)
 
   return server

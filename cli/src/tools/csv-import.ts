@@ -9,6 +9,7 @@ import {
   type ToolDefinition,
 } from './shared.js'
 import { addTransactionInputSchema, prepareAddTransaction } from '../transaction-mutations.js'
+import { safeParseToolInput } from '../tool-input.js'
 import { executeAtomicImport, type AtomicImportRow } from '../import-transactions.js'
 import type { ImportReviewDecision } from '@shikin/finance-core/imports'
 import { findTransactionDuplicate, type TransactionDuplicateMatch } from '../duplicate-detection.js'
@@ -555,7 +556,7 @@ async function planCsvImportRow({
     }
   }
 
-  const parsedInput = addTransactionInputSchema.safeParse(built.input)
+  const parsedInput = safeParseToolInput(addTransactionInputSchema, built.input)
   if (!parsedInput.success) {
     const messages = parsedInput.error.issues.map((issue) => issue.message)
     const error = { row: rowNumber, lineNumber: row.lineNumber, messages }

@@ -9,6 +9,7 @@ import {
   FINANCE_PROFILE_SETTING_KEY,
   type ToolDefinition,
 } from './shared.js'
+import { parseToolInput } from '../tool-input.js'
 import { setupStatusTools } from './setup-status.js'
 import { recurringTools } from './recurring.js'
 import { paymentAmounts, effectiveStatementStatus } from '../statement-read.js'
@@ -516,7 +517,7 @@ async function getRecurringContext(redacted: boolean, warnings: ContextWarning[]
   let result: Awaited<ReturnType<typeof tool.execute>>
   try {
     result = await tool.execute(
-      tool.schema.parse({
+      parseToolInput(tool.schema, {
         startDate,
         endDate,
         type: 'expense',
@@ -841,7 +842,7 @@ async function getSetupContext(redacted: boolean) {
 
   let setup: Record<string, unknown>
   try {
-    setup = await setupTool.execute(setupTool.schema.parse({}))
+    setup = await setupTool.execute(parseToolInput(setupTool.schema, {}))
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return {

@@ -7,6 +7,7 @@ import {
   projectDatedLedger,
   type DatedLedgerRow,
 } from '@shikin/finance-core/reconciliation'
+import { parseToolInput } from './tool-input.js'
 
 const holder = vi.hoisted(() => ({ db: null as unknown as Database.Database, id: 0 }))
 vi.mock('./database.js', () => ({
@@ -115,7 +116,7 @@ it('retains the literal ad9ba06 schema-to-execute rejection of unchanged Cleared
   let executed = false
   await expect(
     (async () => {
-      const parsed = updateTransaction.schema.parse({
+      const parsed = parseToolInput(updateTransaction.schema, {
         transactionId: 't',
         amount: 2,
         status: 'Cleared',
@@ -149,7 +150,7 @@ it.each(['Cleared', ' POSTED ', ' Pending ', '\u00a0PENDING\uFEFF', '', '  ', 'b
       let executed = false
       await expect(
         (async () => {
-          const parsed = tool.schema.parse({
+          const parsed = parseToolInput(tool.schema, {
             transactionId: 't',
             accountId: 'a',
             amount: 2,

@@ -6,6 +6,7 @@ import {
   fromCentavos,
   dayjs,
   boundedText,
+  isoDateTimeWithOffset,
   resolveAccountId,
   writeAuditLog,
   type ToolDefinition,
@@ -414,7 +415,7 @@ export const undo: ToolDefinition = {
     since: z
       .string()
       .trim()
-      .datetime({ offset: true })
+      .check(isoDateTimeWithOffset())
       .transform((value) => dayjs(value).toISOString())
       .optional()
       .describe('Only consider audit entries at or after this ISO timestamp'),

@@ -136,33 +136,34 @@ const splitSchema = z
     notes: z.string().max(1000).nullable().optional(),
   })
   .strict()
+const correctTransactionMetadataSchema = z
+  .object({
+    transactionId: z.string(),
+    description: z.string().trim().min(1).max(200).optional(),
+    clearCategory: z.boolean().optional(),
+    clearSubcategory: z.boolean().optional(),
+    clearNotes: z.boolean().optional(),
+    categoryId: z.string().trim().min(1).nullable().optional(),
+    subcategoryId: z.string().trim().min(1).nullable().optional(),
+    notes: z.string().max(1000).nullable().optional(),
+    reportingTreatment: z.enum(['normal', 'exclude_from_cashflow']).optional(),
+    splits: z.array(splitSchema).min(2).optional(),
+    auditSource: z.string().max(120).optional(),
+    auditNote: z.string().max(1000).optional(),
+    dryRun: z.boolean().default(false),
+  })
+  .strict()
 export const correctTransactionMetadata: ToolDefinition = {
   name: 'correct-transaction-metadata',
   description:
     'Audited metadata-only correction, including finalized ordinary rows. Null explicitly clears optional fields; omission preserves them. Optional splits explicitly replace allocations; classified allocations must be cleared first. Never changes original source, note, import identity or balances.',
-  schema: z
-    .object({
-      transactionId: z.string(),
-      description: z.string().trim().min(1).max(200).optional(),
-      clearCategory: z.boolean().optional(),
-      clearSubcategory: z.boolean().optional(),
-      clearNotes: z.boolean().optional(),
-      categoryId: z.string().trim().min(1).nullable().optional(),
-      subcategoryId: z.string().trim().min(1).nullable().optional(),
-      notes: z.string().max(1000).nullable().optional(),
-      reportingTreatment: z.enum(['normal', 'exclude_from_cashflow']).optional(),
-      splits: z.array(splitSchema).min(2).optional(),
-      auditSource: z.string().max(120).optional(),
-      auditNote: z.string().max(1000).optional(),
-      dryRun: z.boolean().default(false),
-    })
-    .strict(),
+  schema: correctTransactionMetadataSchema,
   effects: {
     writesTo: ['transactions', 'transaction_splits', 'audit_log', 'app_data_state'],
   },
   execute: async (input) => correctMetadataMutation(input),
 }
-export function correctMetadataMutation(input: z.infer<typeof correctTransactionMetadata.schema>) {
+export function correctMetadataMutation(input: z.infer<typeof correctTransactionMetadataSchema>) {
   return transaction(() => {
     const before = query<CorrectionTransaction>('SELECT * FROM transactions WHERE id = $1', [
       input.transactionId,

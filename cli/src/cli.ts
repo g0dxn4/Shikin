@@ -15,6 +15,7 @@ import { CURRENT_SHIKIN_MIGRATIONS } from '@shikin/finance-core'
 import { toCentavos } from './money.js'
 import { startWebHost, WEB_DEFAULT_PORT } from './web-host.js'
 import { z } from 'zod'
+import { parseToolInput, safeParseToolInput, schemaDescription, unwrapSchema } from './tool-input.js'
 import dayjs from 'dayjs'
 
 export const EXPECTED_MIGRATIONS = CURRENT_SHIKIN_MIGRATIONS
@@ -257,7 +258,7 @@ function describeToolOptions(schema: z.ZodObject<any>): DescribedOption[] {
   return Object.entries(schema.shape).map(([name, zodType]) => {
     const flag = camelToKebab(name)
     const option = optionByFlag.get(flag)
-    const inner = unwrapSchema(zodType as z.ZodTypeAny)
+    const inner = unwrapSchema(zodType as z.ZodType)
     const enumValues = getEnumValues(inner)
     const describedFlag =
       option?.isBoolean && option.defaultValue === true ? `no-${flag}` : (option?.flag ?? flag)
@@ -279,20 +280,20 @@ function describeToolOptions(schema: z.ZodObject<any>): DescribedOption[] {
   })
 }
 
-function describeZodType(schema: z.ZodTypeAny): string {
+function describeZodType(schema: z.ZodType): string {
   const inner = unwrapSchema(schema)
 
   if (inner instanceof z.ZodEnum) return 'enum'
   if (inner instanceof z.ZodNumber) return 'number'
   if (inner instanceof z.ZodBoolean) return 'boolean'
   if (inner instanceof z.ZodString) return 'string'
-  if (inner instanceof z.ZodArray) return `array<${describeZodType(inner.element)}>`
+  if (inner instanceof z.ZodArray) return `array<${describeZodType(inner.element as z.ZodType)}>`
   if (inner instanceof z.ZodObject) return 'object'
 
   return 'unknown'
 }
 
-function getEnumValues(schema: z.ZodTypeAny): string[] | undefined {
+function getEnumValues(schema: z.ZodType): string[] | undefined {
   const inner = unwrapSchema(schema)
   if (!(inner instanceof z.ZodEnum)) return undefined
 
@@ -784,7 +785,7 @@ function validateToolInput(commandName: string, args: string[], toolDefinitions:
   try {
     const rawInput = parseValidateArgs(args, tool)
     const coercedInput = coerceInput(rawInput, tool.schema)
-    const parsed = tool.schema.safeParse(coercedInput)
+    const parsed = safeParseToolInput(tool.schema, coercedInput)
 
     if (!parsed.success) {
       return errorResult('VALIDATION_ERROR', 'Validation error', { issues: parsed.error.issues })
@@ -1887,7 +1888,7 @@ function buildRecordToolInput(
   dryRun: boolean
 ): Record<string, unknown> {
   return compactRecordArgs({
-    ...addTransaction.schema.parse({ ...preparation.transactionArgs, dryRun }),
+    ...parseToolInput(addTransaction.schema, { ...preparation.transactionArgs, dryRun }),
     allowDuplicate: preparation.allowDuplicate ? true : undefined,
   })
 }
@@ -2021,8 +2022,8 @@ export function zodToOptions(schema: z.ZodObject<any>): Array<{
   }> = []
 
   for (const [key, zodType] of Object.entries(shape)) {
-    const { required, defaultValue } = getOptionWrapperMetadata(zodType as z.ZodTypeAny)
-    const inner = unwrapSchema(zodType as z.ZodTypeAny)
+    const { required, defaultValue } = getOptionWrapperMetadata(zodType as z.ZodType)
+    const inner = unwrapSchema(zodType as z.ZodType)
     let isArray = false
     let isBoolean = false
     let isStructured = false
@@ -2038,7 +2039,7 @@ export function zodToOptions(schema: z.ZodObject<any>): Array<{
     }
 
     const flag = camelToKebab(key)
-    const rawDesc = (inner as any)?.description || (zodType as any)?.description || ''
+    const rawDesc = inner.description || schemaDescription(zodType as z.ZodType) || ''
     const desc = isStructured
       ? `${rawDesc}${rawDesc ? ' ' : ''}Pass as JSON (example: '[{"key":"value"}]').`
       : rawDesc
@@ -2057,7 +2058,7 @@ export function zodToOptions(schema: z.ZodObject<any>): Array<{
   return options
 }
 
-function getOptionWrapperMetadata(schema: z.ZodTypeAny): {
+function getOptionWrapperMetadata(schema: z.ZodType): {
   required: boolean
   defaultValue?: unknown
 } {
@@ -2068,20 +2069,17 @@ function getOptionWrapperMetadata(schema: z.ZodTypeAny): {
   while (
     current instanceof z.ZodOptional ||
     current instanceof z.ZodDefault ||
+    current instanceof z.ZodPrefault ||
     current instanceof z.ZodNullable
   ) {
-    if (current instanceof z.ZodDefault) {
-      defaultValue = current._def.defaultValue()
+    if (current instanceof z.ZodDefault || current instanceof z.ZodPrefault) {
+      defaultValue = current.def.defaultValue
       required = false
-      current = current._def.innerType
-      continue
-    }
-
-    if (current instanceof z.ZodOptional) {
+    } else if (current instanceof z.ZodOptional) {
       required = false
     }
 
-    current = current.unwrap()
+    current = current.unwrap() as z.ZodType
   }
 
   return { required, defaultValue }
@@ -2499,7 +2497,7 @@ async function runToolCommand(tool: ToolDefinition, opts: Record<string, unknown
     }
 
     const input = coerceInput(opts, tool.schema)
-    const parsed = tool.schema.parse(input)
+    const parsed = parseToolInput(tool.schema, input)
     const result = await tool.execute(parsed)
 
     writeOutput(result, outputOptions)
@@ -2529,7 +2527,7 @@ export function coerceInput(
     // Commander uses camelCase for options
     if (value === undefined) continue
 
-    const zodType = shape[key] as z.ZodTypeAny | undefined
+    const zodType = shape[key] as z.ZodType | undefined
     if (OUTPUT_OPTION_KEYS.has(key) && !zodType) continue
     if (!zodType) continue
 
@@ -2539,7 +2537,7 @@ export function coerceInput(
   return result
 }
 
-function coerceValue(value: unknown, schema: z.ZodTypeAny, optionName = 'value'): unknown {
+function coerceValue(value: unknown, schema: z.ZodType, optionName = 'value'): unknown {
   const zodType = unwrapSchema(schema)
 
   if (zodType instanceof z.ZodNumber) {
@@ -2566,7 +2564,9 @@ function coerceValue(value: unknown, schema: z.ZodTypeAny, optionName = 'value')
   if (zodType instanceof z.ZodArray) {
     const structuredValue = parseStructuredValue(value, optionName)
     if (!Array.isArray(structuredValue)) return structuredValue
-    return structuredValue.map((item) => coerceValue(item, zodType.element, optionName))
+    return structuredValue.map((item) =>
+      coerceValue(item, zodType.element as z.ZodType, optionName)
+    )
   }
 
   if (zodType instanceof z.ZodObject) {
@@ -2580,7 +2580,7 @@ function coerceValue(value: unknown, schema: z.ZodTypeAny, optionName = 'value')
       Object.entries(structuredValue).map(([key, nestedValue]) => [
         key,
         objectShape[key]
-          ? coerceValue(nestedValue, objectShape[key] as z.ZodTypeAny, `${optionName}.${key}`)
+          ? coerceValue(nestedValue, objectShape[key] as z.ZodType, `${optionName}.${key}`)
           : nestedValue,
       ])
     )
@@ -2606,27 +2606,6 @@ function parseStructuredValue(value: unknown, optionName: string): unknown {
       `Invalid JSON for --${camelToKebab(optionName)}. Provide valid JSON for structured options.`
     )
   }
-}
-
-function unwrapSchema(schema: z.ZodTypeAny): z.ZodTypeAny {
-  let current = schema
-
-  while (
-    current instanceof z.ZodOptional ||
-    current instanceof z.ZodDefault ||
-    current instanceof z.ZodNullable ||
-    current instanceof z.ZodEffects
-  ) {
-    if (current instanceof z.ZodDefault) {
-      current = current._def.innerType
-    } else if (current instanceof z.ZodEffects) {
-      current = current._def.schema
-    } else {
-      current = current.unwrap()
-    }
-  }
-
-  return current
 }
 
 if (isDirectExecution()) {

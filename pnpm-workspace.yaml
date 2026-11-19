@@ -5,10 +5,10 @@ packages:
 injectWorkspacePackages: true
 
 overrides:
-  fast-uri: 3.1.2
-  hono: 4.12.25
-  ip-address: 10.1.1
-  qs: 6.15.2
+  fast-uri: 3.1.9
+  hono: 4.13.19
+  ip-address: 10.7.6
+  qs: 6.17.1
 
 minimumReleaseAge: 1440
 minimumReleaseAgeStrict: true

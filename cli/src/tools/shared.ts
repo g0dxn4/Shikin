@@ -6,6 +6,8 @@ import { toCentavos, fromCentavos } from '../money.js'
 import { readNote, writeNote, appendNote, noteExists, listNotes } from '../notebook.js'
 import { isSafeNotebookPathInput } from '../notebook-path.js'
 import dayjs from 'dayjs'
+// Installs the Zod 3 default validation messages every tool schema publishes.
+import '../tool-input.js'
 
 export {
   z,
@@ -89,6 +91,9 @@ const CURRENCY_CODE_PATTERN = /^[A-Z]{3}$/
 const ASSET_CODE_PATTERN = /^[A-Z0-9]{2,10}$/
 const ACCOUNT_ALIASES_SETTING_KEY = 'account_aliases'
 const ACCOUNT_ALIAS_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/
+// Zod 3 `datetime({ offset: true })`: real calendar date, optional seconds, `Z` or ±HH[:]MM.
+const ISO_DATETIME_WITH_OFFSET_PATTERN =
+  /^((\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-((0[13578]|1[02])-(0[1-9]|[12]\d|3[01])|(0[469]|11)-(0[1-9]|[12]\d|30)|(02)-(0[1-9]|1\d|2[0-8])))T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|([+-]\d{2}:?\d{2}))$/
 export const FINANCE_PROFILE_SETTING_KEY = 'finance_profile'
 
 export function boundedText(label: string, description: string, maxLength = 255) {
@@ -107,6 +112,11 @@ export function isoDate(description: string) {
     .regex(ISO_DATE_PATTERN, 'Date must be in YYYY-MM-DD format')
     .refine(isStrictIsoDate, 'Date must be a real calendar date')
     .describe(description)
+}
+
+/** ISO timestamp check that accepts exactly what tool inputs have always accepted. */
+export function isoDateTimeWithOffset() {
+  return z.stringFormat('datetime', ISO_DATETIME_WITH_OFFSET_PATTERN)
 }
 
 export function currencyCode(description: string) {

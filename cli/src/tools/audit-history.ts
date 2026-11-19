@@ -1,4 +1,11 @@
-import { z, query, dayjs, boundedText, type ToolDefinition } from './shared.js'
+import {
+  z,
+  query,
+  dayjs,
+  boundedText,
+  isoDateTimeWithOffset,
+  type ToolDefinition,
+} from './shared.js'
 import {
   type AuditLogRow,
   DEFAULT_AUDIT_LIMIT,
@@ -15,7 +22,7 @@ export const auditList: ToolDefinition = {
     since: z
       .string()
       .trim()
-      .datetime({ offset: true })
+      .check(isoDateTimeWithOffset())
       .transform((value) => dayjs(value).toISOString())
       .optional()
       .describe('Only entries at or after this ISO timestamp'),

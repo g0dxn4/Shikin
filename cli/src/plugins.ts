@@ -27,6 +27,7 @@ import {
   z,
   type ToolDefinition,
 } from './tools/shared.js'
+import { safeParseToolInput } from './tool-input.js'
 
 const PLUGIN_STATE_FILE = 'plugin-state.json'
 const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -62,7 +63,7 @@ const pluginToolManifestSchema = z
       .string()
       .trim()
       .regex(PLUGIN_HANDLER_PATTERN, 'Plugin handler must be a JavaScript export name'),
-    input: z.record(pluginInputFieldSchema).optional().default({}),
+    input: z.record(z.string(), pluginInputFieldSchema).optional().default({}),
   })
   .passthrough()
 
@@ -327,7 +328,7 @@ function readPluginManifest(directoryName: string, directoryPath: string): Disco
 
   try {
     const parsedJson = JSON.parse(readFileSync(manifestPath, 'utf8')) as unknown
-    const parsed = pluginManifestSchema.safeParse(parsedJson)
+    const parsed = safeParseToolInput(pluginManifestSchema, parsedJson)
     if (!parsed.success) {
       return {
         status: 'invalid',
@@ -579,7 +580,8 @@ function buildPluginInputSchema(
   for (const [key, field] of Object.entries(tool.input)) {
     let schema = zodSchemaForPluginField(field)
     if (field.description) schema = schema.describe(field.description)
-    if (field.default !== undefined) schema = schema.default(field.default)
+    // Zod 3 validated manifest defaults through the field schema; `prefault` keeps that behavior.
+    if (field.default !== undefined) schema = schema.prefault(field.default)
     if (!field.required && field.default === undefined) schema = schema.optional()
     shape[key] = schema
   }

@@ -9,6 +9,8 @@ All notable changes to Shikin are documented in this file.
 - Hosted web access now refuses requests for any host name except localhost and the names you list in `SHIKIN_WEB_ALLOWED_HOSTS`, blocking DNS-rebinding attacks from websites. Its file access is limited to the notebook folder. If you use Tailscale Serve, start Shikin with `SHIKIN_WEB_ALLOWED_HOSTS=<your-machine>.<tailnet>.ts.net`; Settings shows this hint.
 - A malformed web request can no longer crash the hosted server; it is answered with an error instead.
 - AI assistants can no longer turn on plugins over MCP; you enable a plugin yourself with `shikin enable-plugin` in a terminal. Shikin now remembers exactly which plugin files you approved and turns a plugin off if any of them change, including hidden files such as `.DS_Store`, until you approve it again. Plugin folders that contain symbolic links are refused. Plugins you enabled before this update need to be approved once more.
+- Updated the libraries Shikin ships with (MCP SDK, React Router, Zod, the web request-handling packages, and the desktop updater and Mac property-list readers) so no known critical or high security advisory remains in the desktop app, CLI, or MCP server. Development tools (Vite, Vitest) were updated too.
+- Side effects of those updates: MCP clients may see different validation error text for some invalid inputs; the CLI now rejects `Infinity` and whole numbers of 2^53 or more in a few number fields; text length limits count an emoji as one character instead of two. Building from source now needs Rust 1.88 or newer.
 
 ### Fixed
 

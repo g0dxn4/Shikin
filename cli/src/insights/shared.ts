@@ -145,7 +145,7 @@ export function calculateStdDev(values: number[]): { mean: number; stdDev: numbe
 type SubscriptionCostRow = Pick<SubscriptionRow, 'amount' | 'billing_cycle'>
 
 /** A subscription the finance-core rule rejects (for example a negative stored amount). */
-const INVALID_SUBSCRIPTION_ESTIMATE = 'invalid_subscription_estimate' as const
+export const INVALID_SUBSCRIPTION_ESTIMATE = 'invalid_subscription_estimate' as const
 
 /** finance-core's per-row rule at the display boundary: whole centavos as decimals.
  * A row the rule rejects is unknown (null), never 0. */
@@ -161,37 +161,56 @@ export function subscriptionEquivalentAmounts(row: SubscriptionCostRow) {
   }
 }
 
-/** finance-core's totals policy for rows in one currency; unknown if any row is rejected. */
-export function subscriptionTotalAmounts(rows: readonly SubscriptionCostRow[]) {
+/** finance-core's totals policy for rows in one currency; null if any row is rejected. */
+function subscriptionTotalCentavos(rows: readonly SubscriptionCostRow[]) {
   try {
-    const totals = totalSubscriptionEquivalents(
+    return totalSubscriptionEquivalents(
       rows.map((row) => ({ amountCentavos: row.amount, cycle: row.billing_cycle }))
     )
-    return {
-      monthlyTotal: fromCentavos(totals.monthlyCentavos),
-      yearlyTotal: fromCentavos(totals.yearlyCentavos),
-    }
   } catch {
-    return { monthlyTotal: null, yearlyTotal: null }
+    return null
   }
 }
 
-/** Native totals per currency; callers pass only active subscriptions. */
+/** finance-core's totals policy for rows in one currency, as decimals; unknown if any row is rejected. */
+export function subscriptionTotalAmounts(rows: readonly SubscriptionCostRow[]) {
+  const totals = subscriptionTotalCentavos(rows)
+  return {
+    monthlyTotal: totals && fromCentavos(totals.monthlyCentavos),
+    yearlyTotal: totals && fromCentavos(totals.yearlyCentavos),
+  }
+}
+
+/** Native totals per currency (centavos, and decimals for display); callers pass only active
+ * subscriptions. A currency with a rejected row has unknown totals, never 0. */
 export function summarizeCurrencyTotals(
   rows: ReadonlyArray<SubscriptionCostRow & { currency: string }>
 ) {
-  const totalsByCurrency = [...new Set(rows.map((row) => row.currency))]
+  const centavosByCurrency = [...new Set(rows.map((row) => row.currency))]
     .sort((a, b) => a.localeCompare(b))
-    .map((currency) => {
-      const totals = subscriptionTotalAmounts(rows.filter((row) => row.currency === currency))
-      return totals.monthlyTotal === null
-        ? { currency, ...totals, reason: INVALID_SUBSCRIPTION_ESTIMATE }
-        : { currency, ...totals }
-    })
+    .map((currency) => ({
+      currency,
+      totals: subscriptionTotalCentavos(rows.filter((row) => row.currency === currency)),
+    }))
+  const totalsByCurrency = centavosByCurrency.map(({ currency, totals }) =>
+    totals === null
+      ? {
+          currency,
+          monthlyTotal: null,
+          yearlyTotal: null,
+          reason: INVALID_SUBSCRIPTION_ESTIMATE,
+        }
+      : {
+          currency,
+          monthlyTotal: fromCentavos(totals.monthlyCentavos),
+          yearlyTotal: fromCentavos(totals.yearlyCentavos),
+        }
+  )
 
   const isSingleCurrency = totalsByCurrency.length === 1
 
   return {
+    centavosByCurrency,
     totalsByCurrency,
     complete: totalsByCurrency.every((totals) => totals.monthlyTotal !== null),
     isSingleCurrency,

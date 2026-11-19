@@ -17,6 +17,10 @@ function rule(
 const rules = [
   rule('uber', 'transport', 50),
   rule('uber eats', 'food'),
+  rule('amazon', 'shopping', 200),
+  rule('amazon prime video annual', 'entertainment'),
+  rule('bus', 'transport'),
+  rule('bus stop north', 'local', 100),
   rule('netflix', 'entertainment'),
   rule('100%_market\\shop', 'groceries'),
   rule('  CAFÉ   LOCAL  ', 'food'),
@@ -39,7 +43,10 @@ describe('suggestCategory', () => {
   it.each([
     ['UBER EATS 1234', 'food', 0.8, 'uber eats', 'partial_rule'],
     ['Uber', 'transport', 1, 'uber', 'exact_rule'],
-    ['ub', 'food', 0.8, 'uber eats', 'partial_rule'],
+    ['ub', 'transport', 0.8, 'uber', 'partial_rule'],
+    ['amaz', 'shopping', 0.8, 'amazon', 'partial_rule'],
+    ['amazon prime', 'shopping', 0.8, 'amazon', 'partial_rule'],
+    ['bus stop', 'transport', 0.8, 'bus', 'partial_rule'],
     ['netf', 'entertainment', 0.8, 'netflix', 'partial_rule'],
     ['uber  eats', 'food', 1, 'uber eats', 'exact_rule'],
     ['  Cafe\u0301 LOCAL ', 'food', 1, '  CAFÉ   LOCAL  ', 'exact_rule'],

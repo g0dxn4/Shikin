@@ -1,5 +1,6 @@
 import {
   CASH_FLOW_SQL,
+  FORECAST_SUBSCRIPTIONS_SQL,
   subscriptionDailyRateCentavos,
   type SubscriptionEstimateCycle,
 } from '@shikin/finance-core'
@@ -9,6 +10,7 @@ import {
   readSubscriptionEstimate,
   uniqueCurrencies,
   buildCashFlowForecast,
+  INVALID_SUBSCRIPTION_ESTIMATE,
 } from './shared.js'
 import { readCurrentAmounts } from '../dated-read.js'
 import { reportingReadFailure, readConvertedCashFlow } from '../reporting-read.js'
@@ -42,7 +44,8 @@ export async function generateCashFlowForecastSummary(days: number) {
     amount: number
     billing_cycle: SubscriptionEstimateCycle
   }>(
-    'SELECT id, amount, UPPER(TRIM(currency)) AS currency, billing_cycle FROM subscriptions WHERE is_active = 1'
+    `SELECT s.id, s.amount, UPPER(TRIM(s.currency)) AS currency, s.billing_cycle
+     FROM ${FORECAST_SUBSCRIPTIONS_SQL}`
   )
 
   const balances = readCurrentAmounts(
@@ -101,12 +104,13 @@ export async function generateCashFlowForecastSummary(days: number) {
       (subscriptionCostByCurrency.get(subscription.currency) ?? 0) + dailyRate
     )
   }
-  // A subscription the rule rejects is an unknown cost, never a zero one: no native projection.
+  // A subscription the rule rejects is an unknown cost, never a zero one. Like the app forecast,
+  // which withholds its whole projection, no currency is projected.
   if (invalidSubscriptionIds.length > 0)
     return {
       success: true,
       complete: false,
-      reason: 'invalid_subscription_estimate' as const,
+      reason: INVALID_SUBSCRIPTION_ESTIMATE,
       invalidSubscriptionIds: invalidSubscriptionIds.sort(),
       mainConversion,
       forecast: null,

@@ -1,5 +1,6 @@
 import {
   CATEGORY_HISTORY_SQL,
+  normalizeCategoryHistoryText,
   normalizeCategoryText,
   suggestCategory as calculateCategorySuggestion,
   type CategoryHistoryCandidate,
@@ -28,16 +29,12 @@ type CategoryRuleRow = {
   category_name: string | null
 }
 
-type CategoryRuleIdRow = {
-  id: string
-}
-
 type DirectCategorySuggestion = Pick<CategorySuggestion, 'categoryId' | 'confidence'> & {
   categoryName: string
 }
 
 function readCategorySuggestion(description: string): DirectCategorySuggestion | null {
-  const normalized = normalizeCategoryText(description)
+  const normalized = normalizeCategoryHistoryText(description)
   if (!normalized) return null
 
   const rules = query<CategoryRuleCandidate>(
@@ -171,17 +168,18 @@ function validateSuggestionTransaction(transactionId: string) {
       }
 }
 
-function upsertCategoryRuleForSuggestion(input: {
+function upsertCategoryRule(input: {
   pattern: string
   categoryId: string
   subcategoryId: string | null
 }) {
-  const { pattern } = input
-  const existing = query<CategoryRuleIdRow>(
-    'SELECT id FROM category_rules WHERE LOWER(pattern) = LOWER($1) ORDER BY id ASC LIMIT 1',
-    [pattern]
-  )[0]
-
+  const { pattern, categoryId } = input
+  const candidates = query<Pick<CategoryRuleCandidate, 'id' | 'pattern'>>(
+    // Prefer an existing row for the target category if several legacy rules normalize the same way.
+    'SELECT id, pattern FROM category_rules ORDER BY (category_id = $1) DESC, id ASC',
+    [categoryId]
+  )
+  const existing = candidates.find((rule) => normalizeCategoryText(rule.pattern) === pattern)
   if (existing) {
     execute(
       `UPDATE category_rules
@@ -260,28 +258,7 @@ const manageCategoryRules: ToolDefinition = {
           return { success: false, message: 'A non-blank pattern is required to create a rule.' }
         }
 
-        // Check for existing rule with same pattern
-        const existing = await query<CategoryRuleIdRow>(
-          'SELECT id FROM category_rules WHERE LOWER(pattern) = LOWER($1)',
-          [normalized]
-        )
-
-        if (existing.length > 0) {
-          await execute(
-            `UPDATE category_rules
-             SET category_id = $1, subcategory_id = $2, confidence = 1.0,
-                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-             WHERE id = $3`,
-            [categoryId, subcategoryId ?? null, existing[0].id]
-          )
-        } else {
-          const id = generateId()
-          await execute(
-            `INSERT INTO category_rules (id, pattern, category_id, subcategory_id, confidence, hit_count)
-             VALUES ($1, $2, $3, $4, 1.0, 0)`,
-            [id, normalized, categoryId, subcategoryId ?? null]
-          )
-        }
+        upsertCategoryRule({ pattern: normalized, categoryId, subcategoryId: subcategoryId ?? null })
 
         return {
           success: true,
@@ -357,8 +334,9 @@ const suggestCategory: ToolDefinition = {
     note,
     dryRun,
   }) => {
-    const directSuggestion = readCategorySuggestion(description)
-    if (!enqueue) return presentCategorySuggestion(description, directSuggestion)
+    if (!enqueue) return presentCategorySuggestion(description, readCategorySuggestion(description))
+
+    let directSuggestion = categoryId ? null : readCategorySuggestion(description)
 
     const suggestedCategoryId = categoryId ?? directSuggestion?.categoryId ?? null
     if (!suggestedCategoryId) {
@@ -379,6 +357,7 @@ const suggestCategory: ToolDefinition = {
       const transaction = validateSuggestionTransaction(transactionId)
       if (!transaction.success) return transaction
     }
+    if (categoryId) directSuggestion = readCategorySuggestion(description)
 
     const now = new Date().toISOString()
     const queued: ReviewSuggestionRow = {
@@ -622,7 +601,7 @@ const approveSuggestion: ToolDefinition = {
         `Category suggestion ${id} could not be approved because it was already reviewed.`
       )
       if (rulePreview) {
-        ruleResult = upsertCategoryRuleForSuggestion({
+        ruleResult = upsertCategoryRule({
           pattern: rulePreview.pattern,
           categoryId: approvedCategoryId,
           subcategoryId: approvedSubcategoryId,

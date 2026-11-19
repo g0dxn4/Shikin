@@ -1,7 +1,11 @@
 import { query } from '@/lib/database'
 import dayjs from 'dayjs'
 import { convertCentavosAsOf } from '@shikin/finance-core/fx'
-import { subscriptionDailyRateCentavos, type SubscriptionEstimateCycle } from '@shikin/finance-core'
+import {
+  FORECAST_SUBSCRIPTIONS_SQL,
+  subscriptionDailyRateCentavos,
+  type SubscriptionEstimateCycle,
+} from '@shikin/finance-core'
 import {
   captureReportingContext,
   assertReportingContextCurrent,
@@ -88,7 +92,7 @@ export async function generateCashFlowForecast(
   })
   // 3. Factor in subscriptions as additional known expenses
   const subscriptions = await query<SubscriptionRow>(
-    `SELECT s.amount, s.currency, s.billing_cycle FROM subscriptions s LEFT JOIN accounts a ON a.id = s.account_id WHERE s.is_active = 1 AND (s.account_id IS NULL OR a.is_archived = 0)${scope.accountId ? ' AND s.account_id = ?' : ''}`,
+    `SELECT s.amount, s.currency, s.billing_cycle FROM ${FORECAST_SUBSCRIPTIONS_SQL}${scope.accountId ? ' AND s.account_id = ?' : ''}`,
     params
   )
 

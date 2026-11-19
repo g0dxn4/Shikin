@@ -4550,9 +4550,9 @@ describe('CLI tool validation regressions', () => {
 
   it('queues, reviews, approves, and rejects category suggestions', async () => {
     mockQuery
-      .mockReturnValueOnce([])
-      .mockReturnValueOnce([])
       .mockReturnValueOnce([{ id: 'cat-food', name: 'Food' }])
+      .mockReturnValueOnce([])
+      .mockReturnValueOnce([])
 
     const queued = await suggestCategory.execute(
       suggestCategory.schema.parse({
@@ -4700,7 +4700,6 @@ describe('CLI tool validation regressions', () => {
 
   it('validates queued category suggestion subcategory and transaction references', async () => {
     mockQuery
-      .mockReturnValueOnce([])
       .mockReturnValueOnce([{ id: 'cat-food', name: 'Food' }])
       .mockReturnValueOnce([{ id: 'sub-travel', category_id: 'cat-travel', name: 'Flights' }])
 
@@ -4719,11 +4718,11 @@ describe('CLI tool validation regressions', () => {
       reason: 'subcategory_category_mismatch',
       message: 'Subcategory sub-travel belongs to category cat-travel, not cat-food.',
     })
+    expect(mockQuery).toHaveBeenCalledTimes(2)
     expect(mockExecute).not.toHaveBeenCalled()
 
     mockQuery.mockReset()
     mockQuery
-      .mockReturnValueOnce([])
       .mockReturnValueOnce([{ id: 'cat-food', name: 'Food' }])
       .mockReturnValueOnce([])
 
@@ -4742,6 +4741,7 @@ describe('CLI tool validation regressions', () => {
       reason: 'transaction_not_found',
       message: 'Transaction tx-missing not found.',
     })
+    expect(mockQuery).toHaveBeenCalledTimes(2)
     expect(mockExecute).not.toHaveBeenCalled()
   })
 
@@ -9451,8 +9451,8 @@ describe('CLI tool validation regressions', () => {
     const result = await manageCategoryRules.execute(input)
 
     expect(mockQuery).toHaveBeenCalledWith(
-      'SELECT id FROM category_rules WHERE LOWER(pattern) = LOWER($1)',
-      ['coffee shop']
+      'SELECT id, pattern FROM category_rules ORDER BY (category_id = $1) DESC, id ASC',
+      ['cat-1']
     )
     expect(mockExecute).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO category_rules'),

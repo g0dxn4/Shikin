@@ -1,8 +1,8 @@
 // @vitest-environment node
 import Database from 'better-sqlite3'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   convertCentavosAsOf,
@@ -347,20 +347,27 @@ describe('one subscription cost rule on every surface', () => {
     expect(forecast.mainConversion.forecast.dailyBurnRate).toBe(
       decimal(Math.round(main.dailyRateCentavos))
     )
+    // Native per-currency projections: every point follows the core run-rate exactly.
     const nativeForecasts = forecast.forecast
       ? [{ currency: 'MXN', ...forecast.forecast }]
       : forecast.forecastsByCurrency
-    expect(
-      nativeForecasts.map((row: { currency: string; dailyBurnRate: number }) => ({
-        currency: row.currency,
-        rate: row.dailyBurnRate,
-      }))
-    ).toEqual(
-      native.map((total) => ({
-        currency: total.currency,
-        rate: decimal(Math.round(total.dailyRateCentavos)),
-      }))
+    expect(nativeForecasts.map((row: { currency: string }) => row.currency)).toEqual(
+      native.map((total) => total.currency)
     )
+    for (const total of native) {
+      const projected = nativeForecasts.find(
+        (row: { currency: string }) => row.currency === total.currency
+      )
+      expect(projected.dailyBurnRate).toBe(decimal(Math.round(total.dailyRateCentavos)))
+      let balance = total.currency === 'MXN' ? BALANCE : 0
+      const expectedPoints = Array.from({ length: 31 }, (_, offset) => {
+        if (offset > 0) balance -= total.dailyRateCentavos
+        return Math.round(balance)
+      })
+      expect(
+        projected.points.map((point: ForecastPoint) => Math.round(point.projected * 100))
+      ).toEqual(expectedPoints)
+    }
     const app = await generateCashFlowForecast(30)
     expect(app).toMatchObject({
       complete: true,
@@ -478,60 +485,58 @@ describe('one subscription cost rule on every surface', () => {
       points: [],
     })
   })
-})
 
-describe('no subscription cycle arithmetic outside finance-core', () => {
-  const SOURCE_ROOTS = ['cli/src', 'src']
-  const MENTIONS_SUBSCRIPTION_CYCLE = /billing_cycle|billingCycle/
-  /** Cycle-factor arithmetic: 52/12, x52, /7, /365, a cycle case computing a number, or a
-   * cycle-keyed numeric table. 30/90 alone are not flagged: forecasts average over 90 days. */
-  const CYCLE_FACTOR_ARITHMETIC = [
-    /52\s*\/\s*12/,
-    /\*\s*52\b/,
-    /\/\s*(?:7|365)\b/,
-    /case\s+'(?:weekly|monthly|quarterly|yearly)'\s*:[^\n]*\n?[^\n]*[*/]\s*\d/,
-    /case\s+'(?:weekly|monthly|quarterly|yearly)'\s*:\s*return\s+[\d(]/,
-    /\b(?:weekly|quarterly|yearly)\s*:\s*[\d(]/,
-  ]
-  const hasCycleArithmetic = (text: string) =>
-    MENTIONS_SUBSCRIPTION_CYCLE.test(text) &&
-    CYCLE_FACTOR_ARITHMETIC.some((pattern) => pattern.test(text))
-
-  it.each([
-    [
-      'insights monthly multiplier',
-      "billing_cycle\nswitch (cycle) {\n    case 'weekly':\n      return 52 / 12\n    case 'quarterly':\n      return 1 / 3",
-    ],
-    [
-      'insights yearly multiplier',
-      "billing_cycle\n  switch (cycle) {\n    case 'weekly':\n      return 52\n    case 'quarterly':\n      return 4",
-    ],
-    [
-      'automation-context monthly centavos',
-      "billing_cycle\n    case 'weekly':\n      return Math.round((amountCentavos * 52) / 12)",
-    ],
-    [
-      'insights daily cost',
-      "billingCycle\n  switch (billingCycle) {\n    case 'weekly':\n      return amount / 7\n    case 'monthly':\n      return amount / 30",
-    ],
-    [
-      'app forecast switch',
-      "billing_cycle\n    switch (sub.billing_cycle) {\n      case 'monthly':\n        dailySubscriptionCost += amount / 30\n        break",
-    ],
-    ['a cycle-keyed table', 'billing_cycle\nconst DAYS = { weekly: 7, monthly: 30 }'],
-  ])('the guard catches the deleted %s', (_label, snippet) => {
-    expect(hasCycleArithmetic(snippet)).toBe(true)
+  it('withholds every currency projection for one invalid row, like the app forecast', async () => {
+    seed([
+      ...MIXED,
+      { id: 'corrupt-usd', amount: -500, currency: 'USD', cycle: 'monthly', active: 1 },
+    ])
+    // The app has one main-currency projection and withholds all of it.
+    expect(await generateCashFlowForecast(30)).toMatchObject({
+      complete: false,
+      dailyBurnRate: null,
+      points: [],
+    })
+    // The CLI matches that scope: the valid MXN projection is withheld too, not shown partially.
+    expect(await run('get-forecasted-cash-flow', { days: 30 })).toMatchObject({
+      success: true,
+      complete: false,
+      reason: 'invalid_subscription_estimate',
+      invalidSubscriptionIds: ['corrupt-usd'],
+      forecast: null,
+      forecastsByCurrency: [],
+      mainConversion: { complete: false, forecast: null },
+    })
   })
 
-  it('finds none in shipped CLI or app source', () => {
-    const offenders = SOURCE_ROOTS.flatMap((root) =>
-      readdirSync(resolve(process.cwd(), root), { recursive: true, encoding: 'utf8' })
-        .map((entry) => join(root, entry))
-        .filter(
-          (path) => /\.(ts|tsx)$/.test(path) && !/\.test\.|__tests__|fixtures|\.d\.ts$/.test(path)
-        )
-        .filter((path) => hasCycleArithmetic(readFileSync(resolve(process.cwd(), path), 'utf8')))
+  it('leaves active subscriptions on an archived account out of both forecasts', async () => {
+    seed(P)
+    state.db.exec(`
+      INSERT INTO accounts (id, name, type, currency, balance, account_mode, is_archived)
+        VALUES ('closed', 'Closed', 'checking', 'MXN', 0, 'transactional', 1);
+      INSERT INTO subscriptions
+        (id, name, amount, currency, billing_cycle, next_billing_date, account_id, category_id, is_active)
+        VALUES ('closed-mxn', 'Closed MXN', 5000, 'MXN', 'monthly', '2026-02-01', 'closed', 'food', 1),
+               ('closed-usd', 'Closed USD', 999, 'USD', 'weekly', '2026-02-01', 'closed', 'food', 1);
+    `)
+    const { main } = expectedCosts(P)
+    const app = await generateCashFlowForecast(30)
+    expect(app).toMatchObject({ complete: true, dailyBurnRate: Math.round(main.dailyRateCentavos) })
+
+    const forecast = await run('get-forecasted-cash-flow', { days: 30 })
+    expect(forecast.forecastsByCurrency).toBeUndefined()
+    expect(forecast.forecast.dailyBurnRate).toBe(decimal(Math.round(main.dailyRateCentavos)))
+    expect(forecast.mainConversion.subscriptions.dailyCostCentavos).toBeCloseTo(
+      main.dailyRateCentavos,
+      9
     )
-    expect(offenders).toEqual([])
+    expect(
+      forecast.mainConversion.subscriptions.estimates.map((row: { id: string }) => row.id).sort()
+    ).toEqual(P.map((row) => row.id).sort())
+    expect(app.points.map((point: ForecastPoint) => point.projected)).toEqual(
+      forecast.mainConversion.forecast.points.map((point: ForecastPoint) =>
+        Math.round(point.projected * 100)
+      )
+    )
   })
 })

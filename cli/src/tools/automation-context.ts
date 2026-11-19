@@ -1,4 +1,5 @@
-import { recurringEquivalentCentavos, totalSubscriptionEquivalents } from '@shikin/finance-core'
+import { recurringEquivalentCentavos } from '@shikin/finance-core'
+import { INVALID_SUBSCRIPTION_ESTIMATE, summarizeCurrencyTotals } from '../insights/shared.js'
 import {
   z,
   query,
@@ -326,33 +327,13 @@ function getSubscriptionsContext(redacted: boolean, warnings: ContextWarning[]) 
       severity: 'warning',
       message: `Active subscription(s) ${invalidIds.join(', ')} have an invalid stored amount or billing cycle; their equivalents and their currency's totals are unavailable, not zero.`,
     })
-  // One totals policy (finance-core): per-currency sums of the per-row equivalents.
-  const totals = [...new Set(subscriptions.map((subscription) => subscription.currency))]
-    .sort((a, b) => a.localeCompare(b))
-    .map((currency) => {
-      const rows = subscriptions.filter((subscription) => subscription.currency === currency)
-      if (rows.some((subscription) => equivalents.get(subscription.id) === null))
-        return { currency, monthlyCentavos: null, yearlyCentavos: null }
-      const { monthlyCentavos, yearlyCentavos } = totalSubscriptionEquivalents(
-        rows.map((subscription) => ({
-          amountCentavos: subscription.amount,
-          cycle: subscription.billing_cycle,
-        }))
-      )
-      return { currency, monthlyCentavos, yearlyCentavos }
-    })
+  const { centavosByCurrency } = summarizeCurrencyTotals(subscriptions)
   const totalsSnapshot = (field: 'monthlyCentavos' | 'yearlyCentavos') =>
-    totals.map((total) => {
-      const amountCentavos = total[field]
-      return amountCentavos === null
-        ? {
-            currency: total.currency,
-            amount: null,
-            amountCentavos: null,
-            reason: 'invalid_subscription_estimate' as const,
-          }
-        : { currency: total.currency, amount: fromCentavos(amountCentavos), amountCentavos }
-    })
+    centavosByCurrency.map(({ currency, totals }) =>
+      totals === null
+        ? { currency, amount: null, amountCentavos: null, reason: INVALID_SUBSCRIPTION_ESTIMATE }
+        : { currency, amount: fromCentavos(totals[field]), amountCentavos: totals[field] }
+    )
 
   return {
     available: true,

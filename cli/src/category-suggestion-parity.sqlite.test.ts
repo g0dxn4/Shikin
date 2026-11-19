@@ -2,7 +2,7 @@
 import Database from 'better-sqlite3'
 import {
   CATEGORY_HISTORY_SQL,
-  normalizeCategoryText,
+  normalizeCategoryHistoryText,
   suggestCategory,
   type CategoryHistoryCandidate,
   type CategoryRuleCandidate,
@@ -60,6 +60,10 @@ beforeEach(() => {
     INSERT INTO category_rules(id, pattern, category_id, subcategory_id, hit_count) VALUES
       ('uber', 'uber', 'transport', NULL, 50),
       ('uber-eats', 'uber eats', 'food', 'takeout', 1),
+      ('amazon', 'amazon', 'groceries', NULL, 200),
+      ('prime', 'amazon prime video annual', 'entertainment', NULL, 1),
+      ('metro-z', 'metro', 'transport', NULL, 5),
+      ('metro-a', 'metro', 'food', NULL, 5),
       ('literal', '100%_market\\shop', 'groceries', NULL, 1),
       ('legacy', '  CAFÉ   LOCAL  ', 'food', NULL, 1),
       ('blank', '   ', 'transport', NULL, 100);
@@ -71,7 +75,11 @@ beforeEach(() => {
       ('t3', 'a', 'food', 'expense', 1700, 'MXN', 'Café Oxxo', '2026-05-03', 'normal', 0),
       ('t4', 'a', 'food', 'expense', 700, 'MXN', 'Café Oxxo', '2026-05-04', 'normal', 1),
       ('t5', 'a', 'food', 'expense', 800, 'MXN', 'Café Oxxo', '2026-05-05', 'exclude_from_cashflow', 0),
-      ('t6', 'a', NULL, 'expense', 900, 'MXN', 'No category', '2026-05-06', 'normal', 0);
+      ('t6', 'a', NULL, 'expense', 900, 'MXN', 'No category', '2026-05-06', 'normal', 0),
+      ('t7', 'a', 'food', 'expense', 800, 'MXN', 'Hist100X', '2026-05-06', 'normal', 0),
+      ('t8', 'a', 'food', 'expense', 800, 'MXN', 'Hist100Z', '2026-05-06', 'normal', 0),
+      ('t9', 'a', 'groceries', 'expense', 800, 'MXN', 'Hist100%_ Centro', '2026-05-06', 'normal', 0),
+      ('t10', 'a', 'groceries', 'expense', 800, 'MXN', 'Cafe\u0301 Central', '2026-05-06', 'normal', 0);
   `)
 })
 afterEach(() => sqlite.state.db.close())
@@ -99,9 +107,15 @@ describe('category suggestions on one SQLite ledger', () => {
     const probes = [
       ['UBER EATS 1234', 'food', 'Probe Food', 0.8],
       ['Uber', 'transport', 'Probe Transport', 1],
-      ['ub', 'food', 'Probe Food', 0.8],
+      ['ub', 'transport', 'Probe Transport', 0.8],
+      ['amaz', 'groceries', 'Probe Groceries', 0.8],
+      ['amazon prime', 'groceries', 'Probe Groceries', 0.8],
+      ['Metro Centro', 'food', 'Probe Food', 0.8],
       ['netf', 'entertainment', 'Probe Entertainment', 0.8],
       ['Café Oxxo', 'groceries', 'Probe Groceries', 0.6],
+      ['Cafe\u0301 Central', 'groceries', 'Probe Groceries', 0.6],
+      ['Hist100%_', 'groceries', 'Probe Groceries', 0.6],
+      ['Hist100_', null, null, null],
       ['uber  eats', 'food', 'Probe Food', 1],
       ['100%_MARKET\\SHOP #42', 'groceries', 'Probe Groceries', 0.8],
       ['100X_market\\shop', null, null, null],
@@ -116,7 +130,7 @@ describe('category suggestions on one SQLite ledger', () => {
 
     for (const [description, categoryId, categoryName, confidence] of probes) {
       const history = sqlite.query<CategoryHistoryCandidate>(CATEGORY_HISTORY_SQL, [
-        normalizeCategoryText(description),
+        normalizeCategoryHistoryText(description),
       ])
       const core = suggestCategory({ description, rules, history })
       expect(core?.categoryId ?? null, description).toBe(categoryId)
@@ -146,8 +160,15 @@ describe('category suggestions on one SQLite ledger', () => {
     expect(changes()).toEqual(before)
   })
 
-  it('uses history confidence for queue previews and rejects blank rules without writing', async () => {
+  it('uses partial-rule and history confidence for queue previews and refuses blank rules', async () => {
     const before = changes()
+    expect(
+      await run('suggest-category', { description: 'ub', enqueue: true, dryRun: true })
+    ).toMatchObject({
+      success: true,
+      directSuggestion: { categoryId: 'transport', confidence: 0.8 },
+      wouldEnqueue: { suggestedCategoryId: 'transport', confidence: 0.8 },
+    })
     expect(
       await run('suggest-category', { description: 'Café Oxxo', enqueue: true, dryRun: true })
     ).toMatchObject({
@@ -162,6 +183,63 @@ describe('category suggestions on one SQLite ledger', () => {
       message: 'A non-blank pattern is required to create a rule.',
     })
     expect(changes()).toEqual(before)
+  })
+
+  it('refuses mismatched subcategories and missing transactions before queueing', async () => {
+    const before = changes()
+    const input = { description: 'Uber', enqueue: true, categoryId: 'transport' }
+    expect(
+      await run('suggest-category', { ...input, subcategoryId: 'takeout' })
+    ).toMatchObject({ success: false, reason: 'subcategory_category_mismatch' })
+    expect(
+      await run('suggest-category', { ...input, transactionId: 'tx-missing' })
+    ).toMatchObject({ success: false, reason: 'transaction_not_found' })
+    expect(changes()).toEqual(before)
+  })
+
+  it('reuses a legacy pattern when learning, creating, or approving without rewriting it', async () => {
+    const description = 'Cafe\u0301 Local'
+    await app.learnFromTransaction(description, 'food', 'takeout')
+    const findLegacy = () =>
+      sqlite.query(
+        'SELECT id, pattern, category_id, hit_count, subcategory_id FROM category_rules WHERE id = ?',
+        ['legacy']
+      )
+    expect(findLegacy()).toEqual([
+      {
+        id: 'legacy',
+        pattern: '  CAFÉ   LOCAL  ',
+        category_id: 'food',
+        hit_count: 2,
+        subcategory_id: 'takeout',
+      },
+    ])
+
+    expect(
+      await run('manage-category-rules', {
+        action: 'create',
+        pattern: description,
+        categoryId: 'groceries',
+      })
+    ).toMatchObject({ success: true })
+    expect(findLegacy()).toMatchObject([{ category_id: 'groceries' }])
+
+    await run('suggest-category', { description, enqueue: true, categoryId: 'food' })
+    const [queued] = sqlite.query<{ id: string }>('SELECT id FROM category_suggestions')
+    expect(await run('approve-suggestion', { id: queued.id, createRule: true })).toMatchObject({
+      success: true,
+      rule: { action: 'updated', ruleId: 'legacy' },
+    })
+    expect(findLegacy()).toEqual([
+      {
+        id: 'legacy',
+        pattern: '  CAFÉ   LOCAL  ',
+        category_id: 'food',
+        hit_count: 2,
+        subcategory_id: null,
+      },
+    ])
+    expect(sqlite.query('SELECT id FROM category_rules WHERE pattern = ?', ['café local'])).toEqual([])
   })
 
   it('preserves an orphaned rule in core and frontend but does not offer it via the CLI', async () => {

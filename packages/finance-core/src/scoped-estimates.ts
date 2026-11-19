@@ -105,6 +105,12 @@ export function recurringEquivalentCentavos(
     yearlyCentavos: ratio(amount, factor[0] * 12n, factor[1]),
   }
 }
+/** The subscriptions a cash-flow forecast projects: active, and not billed to an archived (or
+ * missing) account. A `FROM … WHERE` fragment with fixed aliases `s` (subscriptions) and `a`
+ * (accounts); callers may append `AND` conditions. */
+export const FORECAST_SUBSCRIPTIONS_SQL = `subscriptions s
+  LEFT JOIN accounts a ON a.id = s.account_id
+  WHERE s.is_active = 1 AND (s.account_id IS NULL OR a.is_archived = 0)`
 /** Forecast run-rate, fractional centavos per day (a rate, never stored or shown unrounded).
  * Policy: weekly /7, monthly /30, quarterly /90, yearly /365, so a 30-day forecast of a monthly
  * subscription carries exactly one payment. Throws like recurringEquivalentCentavos. */

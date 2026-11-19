@@ -1,5 +1,10 @@
+/** SQLite history uses the original text representation because it cannot normalize stored descriptions. */
+export function normalizeCategoryHistoryText(text: string): string {
+  return text.toLowerCase().trim().replace(/\s+/g, ' ')
+}
+
 export function normalizeCategoryText(text: string): string {
-  return text.toLowerCase().normalize('NFC').trim().replace(/\s+/g, ' ')
+  return normalizeCategoryHistoryText(text).normalize('NFC')
 }
 
 /** Bind normalized text once. Return only the top eligible history category, not transaction rows. */
@@ -38,10 +43,11 @@ export interface CategorySuggestion {
 }
 
 /**
- * Exact rules come first, then literal substring matches in either direction. Within a tier,
- * prefer longer normalized patterns, then higher hit counts, then ascending rule ids.
- * History is the last resort: higher count wins, then ascending category id. Category ids
- * are returned as stored, including legacy ids whose category row may no longer exist.
+ * Exact rules win. Next, prefer the longest literal pattern contained in the description.
+ * Only then consider patterns that contain the description, regardless of length. Ties
+ * within each tier use higher hit counts, then ascending rule ids. History is the last
+ * resort: higher count wins, then ascending category id. Category ids are returned as stored,
+ * including legacy ids whose category row may no longer exist.
  */
 export function suggestCategory({
   description,
@@ -56,34 +62,35 @@ export function suggestCategory({
   if (!text) return null
 
   let bestRule: CategoryRuleCandidate | undefined
-  let bestLength = 0
-  let bestExact = false
+  let bestTier = -1
+  let bestSpecificity = 0
   for (const rule of rules) {
     const pattern = normalizeCategoryText(rule.pattern)
     if (!pattern) continue
-    const exact = pattern === text
-    if (bestExact && !exact) continue
-    if (!exact && !text.includes(pattern) && !pattern.includes(text)) continue
+    const tier = pattern === text ? 2 : text.includes(pattern) ? 1 : 0
+    if (tier < bestTier || (tier === 0 && !pattern.includes(text))) continue
+    const specificity = tier === 1 ? pattern.length : 0
     if (
       !bestRule ||
-      (exact && !bestExact) ||
-      pattern.length > bestLength ||
-      (pattern.length === bestLength &&
+      tier > bestTier ||
+      specificity > bestSpecificity ||
+      (specificity === bestSpecificity &&
         (rule.hit_count > bestRule.hit_count ||
           (rule.hit_count === bestRule.hit_count && rule.id < bestRule.id)))
     ) {
       bestRule = rule
-      bestLength = pattern.length
-      bestExact = exact
+      bestTier = tier
+      bestSpecificity = specificity
     }
   }
   if (bestRule) {
+    const exact = bestTier === 2
     return {
       categoryId: bestRule.category_id,
       subcategoryId: bestRule.subcategory_id,
-      confidence: bestExact ? 1 : 0.8,
+      confidence: exact ? 1 : 0.8,
       ruleId: bestRule.id,
-      basis: bestExact ? 'exact_rule' : 'partial_rule',
+      basis: exact ? 'exact_rule' : 'partial_rule',
     }
   }
 

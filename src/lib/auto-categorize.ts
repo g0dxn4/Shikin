@@ -1,5 +1,6 @@
 import {
   CATEGORY_HISTORY_SQL,
+  normalizeCategoryHistoryText,
   normalizeCategoryText,
   suggestCategory as calculateCategorySuggestion,
   type CategoryHistoryCandidate,
@@ -17,7 +18,7 @@ export interface CategorySuggestion {
 }
 
 export async function suggestCategory(description: string): Promise<CategorySuggestion | null> {
-  const normalized = normalizeCategoryText(description)
+  const normalized = normalizeCategoryHistoryText(description)
   if (!normalized) return null
 
   const rules = await query<CategoryRuleCandidate>(
@@ -54,13 +55,13 @@ export async function learnFromTransaction(
   const pattern = normalizeCategoryText(description)
   if (!pattern || !categoryId) return
 
-  // Check for existing rule with same pattern + category
-  const existing = await query<CategoryRule>(
-    `SELECT * FROM category_rules WHERE pattern = ? AND category_id = ?`,
-    [pattern, categoryId]
+  const candidates = await query<Pick<CategoryRuleCandidate, 'id' | 'pattern'>>(
+    'SELECT id, pattern FROM category_rules WHERE category_id = ? ORDER BY hit_count DESC, id ASC',
+    [categoryId]
   )
+  const existing = candidates.find((rule) => normalizeCategoryText(rule.pattern) === pattern)
 
-  if (existing.length > 0) {
+  if (existing) {
     // Upsert — increment hit_count
     await execute(
       `UPDATE category_rules
@@ -68,7 +69,7 @@ export async function learnFromTransaction(
            subcategory_id = ?,
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
        WHERE id = ?`,
-      [subcategoryId ?? null, existing[0].id]
+      [subcategoryId ?? null, existing.id]
     )
   } else {
     const id = generateId()

@@ -1128,7 +1128,10 @@ async function smokeHostedWeb(
 // Bin links created by `npm i -g`, `pnpm add -g` and manual `ln -s` start the packaged entry
 // points through a symlink; Node reports the canonical module URL but keeps argv[1] as typed.
 function smokeSymlinkedEntrypoints(cliEntrypoint, mcpEntrypoint, env, linkDir, expectedVersion) {
-  if (process.platform === 'win32') return
+  if (process.platform === 'win32') {
+    console.log('Skipped the symlinked entry point check: not run on Windows.')
+    return
+  }
 
   mkdirSync(linkDir, { recursive: true })
   const cliLink = join(linkDir, 'shikin')

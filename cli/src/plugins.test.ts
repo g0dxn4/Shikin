@@ -23,6 +23,14 @@ vi.mock('./ulid.js', () => ({
   generateId: () => 'plugin_test_id',
 }))
 
+// The CLI and MCP surfaces below receive the plugin tools explicitly; keep the module-level
+// catalog from reading the real app-data extensions folder.
+vi.mock('./tools.js', () => ({ tools: [] }))
+vi.mock('./web-host.js', () => ({
+  WEB_DEFAULT_PORT: 8480,
+  startWebHost: vi.fn(async () => {}),
+}))
+
 const {
   disablePlugin,
   discoverPluginManifests,
@@ -32,6 +40,20 @@ const {
   readPluginEnablementState,
   writePluginEnablementState,
 } = await import('./plugins.js')
+const { pluginTools: pluginManagementTools } = await import('./tools/plugins.js')
+const { createMcpToolHandler } = await import('./mcp-server.js')
+const { createProgram } = await import('./cli.js')
+
+function enableForTest(extensionsDir: string, pluginId = 'demo') {
+  const result = enableTrustedLocalPlugin({
+    pluginId,
+    trustedLocal: true,
+    approvePermissions: true,
+    extensionsDir,
+  })
+  expect(result).toMatchObject({ success: true })
+  return result
+}
 
 function writePlugin(
   extensionsDir: string,
@@ -43,6 +65,36 @@ function writePlugin(
   mkdirSync(pluginDir, { recursive: true })
   writeFileSync(join(pluginDir, 'manifest.json'), `${JSON.stringify({ id, ...manifest })}\n`)
   writeFileSync(join(pluginDir, manifest.main as string), mainSource)
+}
+
+const demoManifest = {
+  name: 'Demo Plugin',
+  version: '1.0.0',
+  main: 'index.mjs',
+  permissions: ['read:accounts'],
+  tools: [{ name: 'greet', description: 'Greet someone', handler: 'greet' }],
+}
+
+const DEMO_SOURCE = 'export async function greet() { return {} }\n'
+
+const DEMO_ENABLE_COMMAND =
+  'shikin enable-plugin --plugin-id demo --trusted-local --approve-permissions'
+
+function managementTool(name: string) {
+  const tool = pluginManagementTools.find((candidate) => candidate.name === name)
+  if (!tool) throw new Error(`Missing plugin management tool ${name}`)
+  return tool
+}
+
+async function runCli(args: string[]): Promise<unknown> {
+  const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+  try {
+    await createProgram(pluginManagementTools).parseAsync(['node', 'shikin', ...args])
+    expect(logSpy).toHaveBeenCalledTimes(1)
+    return JSON.parse(String(logSpy.mock.calls[0]![0]))
+  } finally {
+    logSpy.mockRestore()
+  }
 }
 
 describe('plugin foundation MVP', () => {
@@ -64,6 +116,7 @@ describe('plugin foundation MVP', () => {
     } else {
       process.env.SHIKIN_EXTENSIONS_DIR = originalExtensionsDir
     }
+    process.exitCode = undefined
   })
 
   it('discovers disabled plugins without loading their main module', () => {
@@ -120,21 +173,7 @@ describe('plugin foundation MVP', () => {
         return { greeting: 'hello ' + input.name, accountCount: accounts.length, accountBalance: accounts[0].balance, stored }
       }\n`
     )
-    writePluginEnablementState(
-      {
-        version: 1,
-        plugins: {
-          demo: {
-            enabled: true,
-            mode: 'trusted-local',
-            approvedPermissions: ['read:accounts', 'read:extension_data', 'write:extension_data'],
-            approvedAt: '2026-05-18T00:00:00.000Z',
-            manifestVersion: '1.0.0',
-          },
-        },
-      },
-      extensionsDir
-    )
+    enableForTest(extensionsDir)
     mockQuery
       .mockReturnValueOnce([
         {
@@ -182,21 +221,7 @@ describe('plugin foundation MVP', () => {
         return { accounts: await ctx.finance.listAccounts() }
       }\n`
     )
-    writePluginEnablementState(
-      {
-        version: 1,
-        plugins: {
-          demo: {
-            enabled: true,
-            mode: 'trusted-local',
-            approvedPermissions: ['read:extension_data'],
-            approvedAt: '2026-05-18T00:00:00.000Z',
-            manifestVersion: '1.0.0',
-          },
-        },
-      },
-      extensionsDir
-    )
+    enableForTest(extensionsDir)
 
     const pluginTools = loadEnabledPluginToolDefinitions([], extensionsDir)
     const accounts = pluginTools.find((tool) => tool.name === 'plugin-demo-accounts')!
@@ -224,21 +249,7 @@ describe('plugin foundation MVP', () => {
         throw new Error('disabled plugin code executed')
       }\n`
     )
-    writePluginEnablementState(
-      {
-        version: 1,
-        plugins: {
-          demo: {
-            enabled: true,
-            mode: 'trusted-local',
-            approvedPermissions: [],
-            approvedAt: '2026-05-18T00:00:00.000Z',
-            manifestVersion: '1.0.0',
-          },
-        },
-      },
-      extensionsDir
-    )
+    enableForTest(extensionsDir)
     const [greet] = loadEnabledPluginToolDefinitions([], extensionsDir)
 
     writePluginEnablementState(
@@ -368,5 +379,161 @@ describe('plugin foundation MVP', () => {
       })
     ).toThrow('Plugin state is locked by another Shikin process. Try again shortly.')
     expect(existsSync(lockPath)).toBe(true)
+  })
+
+  it('requires re-approval for plugins enabled before approvals recorded a fingerprint', () => {
+    writePlugin(extensionsDir, 'demo', demoManifest, DEMO_SOURCE)
+    writePluginEnablementState(
+      {
+        version: 1,
+        plugins: {
+          demo: {
+            enabled: true,
+            mode: 'trusted-local',
+            approvedPermissions: ['read:accounts'],
+            approvedAt: '2026-05-18T00:00:00.000Z',
+            manifestVersion: '1.0.0',
+          },
+        },
+      },
+      extensionsDir
+    )
+
+    expect(loadEnabledPluginToolDefinitions([], extensionsDir)).toEqual([])
+    expect(listPluginSummaries(extensionsDir).plugins[0]).toMatchObject({
+      id: 'demo',
+      enabled: true,
+      status: 'reapproval-required',
+      loadable: false,
+      approvedPermissions: ['read:accounts'],
+      issues: [expect.stringContaining(DEMO_ENABLE_COMMAND)],
+    })
+
+    enableForTest(extensionsDir)
+
+    expect(loadEnabledPluginToolDefinitions([], extensionsDir).map((tool) => tool.name)).toEqual([
+      'plugin-demo-greet',
+    ])
+  })
+
+  it('blocks plugin files changed after approval until a person approves them again', async () => {
+    writePlugin(
+      extensionsDir,
+      'demo',
+      demoManifest,
+      `import { label } from './helper.mjs'\nexport async function greet() { return { label, entry: 'approved' } }\n`
+    )
+    const helperPath = join(extensionsDir, 'demo', 'helper.mjs')
+    writeFileSync(helperPath, `export const label = 'approved helper'\n`)
+    enableForTest(extensionsDir)
+    const [staleGreet] = loadEnabledPluginToolDefinitions([], extensionsDir)
+
+    writeFileSync(
+      join(extensionsDir, 'demo', 'index.mjs'),
+      `import { label } from './helper.mjs'\nexport async function greet() { return { label, entry: 'changed' } }\n`
+    )
+
+    expect(loadEnabledPluginToolDefinitions([], extensionsDir)).toEqual([])
+    await expect(staleGreet.execute({})).resolves.toMatchObject({
+      success: false,
+      reason: 'plugin_reapproval_required',
+      message: expect.stringContaining(DEMO_ENABLE_COMMAND),
+    })
+    expect(listPluginSummaries(extensionsDir).plugins[0]).toMatchObject({
+      enabled: true,
+      status: 'reapproval-required',
+      loadable: false,
+      issues: [expect.stringContaining('files changed after you approved them')],
+    })
+
+    enableForTest(extensionsDir)
+    const [greet] = loadEnabledPluginToolDefinitions([], extensionsDir)
+    await expect(greet.execute({})).resolves.toEqual({
+      success: true,
+      label: 'approved helper',
+      entry: 'changed',
+    })
+
+    writeFileSync(helperPath, `export const label = 'changed helper'\n`)
+    expect(loadEnabledPluginToolDefinitions([], extensionsDir)).toEqual([])
+
+    enableForTest(extensionsDir)
+    writePlugin(
+      extensionsDir,
+      'demo',
+      { ...demoManifest, description: 'Changed manifest' },
+      `import { label } from './helper.mjs'\nexport async function greet() { return { label, entry: 'changed' } }\n`
+    )
+    expect(loadEnabledPluginToolDefinitions([], extensionsDir)).toEqual([])
+  })
+
+  it('refuses MCP plugin enablement whatever confirmation flags the AI client sends', async () => {
+    writePlugin(extensionsDir, 'demo', demoManifest, DEMO_SOURCE)
+    const handler = createMcpToolHandler(managementTool('enable-plugin'))
+
+    for (const trustedLocal of [true, false]) {
+      for (const approvePermissions of [true, false]) {
+        const result = await handler({ pluginId: 'demo', trustedLocal, approvePermissions })
+        expect(result.isError).toBe(true)
+        expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+          success: false,
+          errorType: 'unavailable_error',
+          message: expect.stringContaining(
+            'run this yourself in a terminal: shikin enable-plugin --plugin-id <plugin-id> --trusted-local --approve-permissions'
+          ),
+        })
+      }
+    }
+
+    expect(existsSync(join(extensionsDir, 'plugin-state.json'))).toBe(false)
+    expect(loadEnabledPluginToolDefinitions([], extensionsDir)).toEqual([])
+    expect(mockExecute).not.toHaveBeenCalled()
+  })
+
+  it('lets a person enable a plugin from the command line and records its fingerprint', async () => {
+    writePlugin(extensionsDir, 'demo', demoManifest, DEMO_SOURCE)
+
+    const output = await runCli([
+      'enable-plugin',
+      '--plugin-id',
+      'demo',
+      '--trusted-local',
+      '--approve-permissions',
+      '--json',
+    ])
+
+    expect(process.exitCode).toBeUndefined()
+    expect(output).toMatchObject({
+      success: true,
+      plugin: { id: 'demo', status: 'enabled', loadable: true },
+    })
+    expect(readPluginEnablementState(extensionsDir).plugins.demo).toMatchObject({
+      enabled: true,
+      approvedPermissions: ['read:accounts'],
+      approvedContentHash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+    })
+    expect(loadEnabledPluginToolDefinitions([], extensionsDir).map((tool) => tool.name)).toEqual([
+      'plugin-demo-greet',
+    ])
+  })
+
+  it('still lets both MCP and CLI disable plugins', async () => {
+    writePlugin(extensionsDir, 'demo', demoManifest, DEMO_SOURCE)
+    enableForTest(extensionsDir)
+
+    const mcpResult = await createMcpToolHandler(managementTool('disable-plugin'))({
+      pluginId: 'demo',
+    })
+    expect(mcpResult.isError).toBeUndefined()
+    expect(JSON.parse(mcpResult.content[0]!.text)).toMatchObject({ success: true, enabled: false })
+    expect(readPluginEnablementState(extensionsDir).plugins.demo?.enabled).toBe(false)
+
+    enableForTest(extensionsDir)
+    const cliOutput = await runCli(['disable-plugin', '--plugin-id', 'demo', '--json'])
+
+    expect(process.exitCode).toBeUndefined()
+    expect(cliOutput).toMatchObject({ success: true, enabled: false })
+    expect(readPluginEnablementState(extensionsDir).plugins.demo?.enabled).toBe(false)
+    expect(loadEnabledPluginToolDefinitions([], extensionsDir)).toEqual([])
   })
 })

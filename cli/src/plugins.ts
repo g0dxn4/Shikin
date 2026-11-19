@@ -6,11 +6,13 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { extname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { getAppDataDir, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from './app-data-dir.js'
@@ -33,6 +35,9 @@ const PLUGIN_HANDLER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 const PLUGIN_PERMISSION_PATTERN =
   /^(read|write):(accounts|transactions|categories|statements|audit|extension_data)$/
 const SUPPORTED_PLUGIN_MAIN_EXTENSIONS = new Set(['.js', '.mjs'])
+const PLUGIN_CONTENT_HASH_PATTERN = /^sha256:[0-9a-f]{64}$/
+// Finder metadata, never loaded as code; hashing it would revoke approval whenever the folder is browsed.
+const PLUGIN_CONTENT_HASH_IGNORED_NAME = '.DS_Store'
 
 const PLUGIN_ENABLEMENT_STATE_VERSION = 1
 
@@ -89,6 +94,8 @@ export type PluginEnablementEntry = {
   approvedAt?: string
   disabledAt?: string
   manifestVersion?: string
+  /** Fingerprint of every file in the plugin folder at approval time. Absent for pre-fingerprint approvals. */
+  approvedContentHash?: string
 }
 
 export type PluginEnablementState = {
@@ -128,7 +135,13 @@ export type PluginSummary = {
   tools: Array<{ name: string; publicName: string; description: string }>
   enabled: boolean
   mode: 'trusted-local' | null
-  status: 'enabled' | 'disabled' | 'permission-review-required' | 'invalid' | 'missing'
+  status:
+    | 'enabled'
+    | 'disabled'
+    | 'permission-review-required'
+    | 'reapproval-required'
+    | 'invalid'
+    | 'missing'
   loadable: boolean
   issues: string[]
 }
@@ -237,6 +250,11 @@ export function readPluginEnablementState(
               disabledAt: typeof rawEntry.disabledAt === 'string' ? rawEntry.disabledAt : undefined,
               manifestVersion:
                 typeof rawEntry.manifestVersion === 'string' ? rawEntry.manifestVersion : undefined,
+              approvedContentHash:
+                typeof rawEntry.approvedContentHash === 'string' &&
+                PLUGIN_CONTENT_HASH_PATTERN.test(rawEntry.approvedContentHash)
+                  ? rawEntry.approvedContentHash
+                  : undefined,
             } satisfies PluginEnablementEntry,
           ],
         ]
@@ -377,13 +395,123 @@ function pluginPublicToolName(pluginId: string, toolName: string): string {
   return `plugin-${pluginId}-${toolName}`
 }
 
-function approvedPermissionsCover(
-  manifest: PluginManifest,
-  entry: PluginEnablementEntry | undefined
-) {
-  if (!entry?.enabled || entry.mode !== 'trusted-local') return false
+function approvedPermissionsCover(manifest: PluginManifest, entry: PluginEnablementEntry) {
   const approved = new Set(entry.approvedPermissions)
   return manifest.permissions.every((permission) => approved.has(permission))
+}
+
+function enablePluginCommand(pluginId: string): string {
+  return `shikin enable-plugin --plugin-id ${pluginId} --trusted-local --approve-permissions`
+}
+
+/**
+ * Fingerprints every file in the plugin folder (paths and bytes), so approval covers the manifest,
+ * the entry file, and any sibling modules the entry imports. Symlinks contribute their target path
+ * and, when they point at a file, that file's bytes; symlinked folders are not followed.
+ */
+function computePluginContentHash(directoryPath: string): string {
+  const hash = createHash('sha256')
+  const addRecord = (kind: string, relativePath: string, content: Buffer | string) => {
+    const bytes = typeof content === 'string' ? Buffer.from(content, 'utf8') : content
+    hash.update(`${kind}\0${relativePath}\0${bytes.length}\0`)
+    hash.update(bytes)
+  }
+  const visit = (relativeDirectory: string) => {
+    const entries = readdirSync(join(directoryPath, relativeDirectory), { withFileTypes: true })
+      .filter((entry) => entry.name !== PLUGIN_CONTENT_HASH_IGNORED_NAME)
+      .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
+
+    for (const entry of entries) {
+      const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name
+      const absolutePath = join(directoryPath, relativePath)
+      if (entry.isDirectory()) {
+        visit(relativePath)
+      } else if (entry.isSymbolicLink()) {
+        addRecord('link', relativePath, readlinkSync(absolutePath))
+        if (statSync(absolutePath, { throwIfNoEntry: false })?.isFile()) {
+          addRecord('link-file', relativePath, readFileSync(absolutePath))
+        }
+      } else if (entry.isFile()) {
+        addRecord('file', relativePath, readFileSync(absolutePath))
+      } else {
+        addRecord('other', relativePath, '')
+      }
+    }
+  }
+
+  visit('')
+  return `sha256:${hash.digest('hex')}`
+}
+
+type PluginApprovalRefusal = {
+  approved: false
+  reason: 'plugin_disabled' | 'plugin_permission_review_required' | 'plugin_reapproval_required'
+  status: 'disabled' | 'permission-review-required' | 'reapproval-required'
+  message: string
+  approvedPermissions: string[]
+}
+
+type PluginApproval = { approved: true; entry: PluginEnablementEntry } | PluginApprovalRefusal
+
+/** Plugin code may load only when it is enabled, its permissions are approved, and its files match the approved fingerprint. */
+function pluginApproval(
+  plugin: Extract<DiscoveredPlugin, { status: 'valid' }>,
+  entry: PluginEnablementEntry | undefined
+): PluginApproval {
+  const pluginId = plugin.manifest.id
+  const refuse = (
+    reason: PluginApprovalRefusal['reason'],
+    status: PluginApprovalRefusal['status'],
+    message: string
+  ): PluginApprovalRefusal => ({
+    approved: false,
+    reason,
+    status,
+    message,
+    approvedPermissions: entry?.approvedPermissions ?? [],
+  })
+
+  if (!entry?.enabled || entry.mode !== 'trusted-local') {
+    return refuse(
+      'plugin_disabled',
+      'disabled',
+      `Plugin ${pluginId} is disabled. Restart long-running clients to remove its old tool entries.`
+    )
+  }
+  if (!approvedPermissionsCover(plugin.manifest, entry)) {
+    return refuse(
+      'plugin_permission_review_required',
+      'permission-review-required',
+      `Plugin ${pluginId} permissions changed and must be approved again before execution.`
+    )
+  }
+  if (!entry.approvedContentHash) {
+    return refuse(
+      'plugin_reapproval_required',
+      'reapproval-required',
+      `Plugin ${pluginId} was approved before Shikin recorded which plugin files you approved, so it stays off until you approve it again. Review its files, then run this yourself in a terminal: ${enablePluginCommand(pluginId)}`
+    )
+  }
+
+  let currentHash: string
+  try {
+    currentHash = computePluginContentHash(plugin.directoryPath)
+  } catch (error) {
+    return refuse(
+      'plugin_reapproval_required',
+      'reapproval-required',
+      `Plugin ${pluginId} files could not be read to check them against what you approved: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+  if (currentHash !== entry.approvedContentHash) {
+    return refuse(
+      'plugin_reapproval_required',
+      'reapproval-required',
+      `Plugin ${pluginId} files changed after you approved them, so it will not run until you approve it again. Review the changes, then run this yourself in a terminal: ${enablePluginCommand(pluginId)}`
+    )
+  }
+
+  return { approved: true, entry }
 }
 
 function pluginMainPath(plugin: Extract<DiscoveredPlugin, { status: 'valid' }>): string {
@@ -542,29 +670,27 @@ function currentPluginToolForExecution(
     }
   }
 
-  const stateEntry = readPluginEnablementState(extensionsDir).plugins[plugin.manifest.id]
-  if (!stateEntry?.enabled) {
+  const approval = pluginApproval(
+    plugin,
+    readPluginEnablementState(extensionsDir).plugins[plugin.manifest.id]
+  )
+  if (!approval.approved) {
     return {
       success: false,
       result: {
         success: false,
-        reason: 'plugin_disabled',
-        message: `Plugin ${plugin.manifest.id} is disabled. Restart long-running clients to remove its old tool entries.`,
+        reason: approval.reason,
+        ...(approval.reason === 'plugin_permission_review_required'
+          ? {
+              requestedPermissions: [...plugin.manifest.permissions].sort(),
+              approvedPermissions: approval.approvedPermissions,
+            }
+          : {}),
+        message: approval.message,
       },
     }
   }
-  if (!approvedPermissionsCover(plugin.manifest, stateEntry)) {
-    return {
-      success: false,
-      result: {
-        success: false,
-        reason: 'plugin_permission_review_required',
-        requestedPermissions: [...plugin.manifest.permissions].sort(),
-        approvedPermissions: stateEntry.approvedPermissions,
-        message: `Plugin ${plugin.manifest.id} permissions changed and must be approved again before execution.`,
-      },
-    }
-  }
+  const stateEntry = approval.entry
 
   const tool = plugin.manifest.tools.find((candidate) => candidate.name === toolName)
   if (!tool) {
@@ -769,8 +895,7 @@ export function loadEnabledPluginToolDefinitions(
 
   for (const plugin of discoverPluginManifests(extensionsDir)) {
     if (plugin.status !== 'valid') continue
-    const stateEntry = state.plugins[plugin.manifest.id]
-    if (!approvedPermissionsCover(plugin.manifest, stateEntry)) continue
+    if (!pluginApproval(plugin, state.plugins[plugin.manifest.id]).approved) continue
 
     const unavailableMessage = pluginMainUnavailableMessage(plugin)
     for (const pluginTool of plugin.manifest.tools) {
@@ -865,10 +990,14 @@ function pluginSummary(
     }
   }
 
-  const permissionApproved = approvedPermissionsCover(plugin.manifest, entry)
+  const approval = pluginApproval(plugin, entry)
   const enabled = entry?.enabled === true
   const mainIssue = pluginMainUnavailableMessage(plugin)
-  const issues = [...plugin.issues, ...(mainIssue ? [mainIssue] : [])]
+  const issues = [
+    ...plugin.issues,
+    ...(mainIssue ? [mainIssue] : []),
+    ...(enabled && !approval.approved ? [approval.message] : []),
+  ]
 
   return {
     id: plugin.manifest.id,
@@ -888,8 +1017,8 @@ function pluginSummary(
     })),
     enabled,
     mode: entry?.mode ?? null,
-    status: !enabled ? 'disabled' : permissionApproved ? 'enabled' : 'permission-review-required',
-    loadable: enabled && permissionApproved && !mainIssue,
+    status: approval.approved ? 'enabled' : approval.status,
+    loadable: approval.approved && !mainIssue,
     issues,
   }
 }
@@ -927,7 +1056,7 @@ export function enableTrustedLocalPlugin(input: {
       success: false,
       reason: 'trusted_local_required',
       message:
-        'Local plugins execute JavaScript in the Shikin CLI/MCP process. Re-run with trustedLocal=true only for code you trust.',
+        'Local plugins execute JavaScript in the Shikin CLI/MCP process. Re-run with --trusted-local only for code you trust.',
       requestedPermissions: [...plugin.manifest.permissions].sort(),
     }
   }
@@ -947,6 +1076,7 @@ export function enableTrustedLocalPlugin(input: {
     approvedPermissions: [...plugin.manifest.permissions].sort(),
     approvedAt: new Date().toISOString(),
     manifestVersion: plugin.manifest.version,
+    approvedContentHash: computePluginContentHash(plugin.directoryPath),
   }
 
   if (input.dryRun) {

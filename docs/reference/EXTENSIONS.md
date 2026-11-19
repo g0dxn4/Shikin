@@ -14,12 +14,14 @@ The current implementation is intentionally narrow and local-first:
 - Each plugin directory must contain `manifest.json`, and the directory name must match the manifest `id`.
 - Plugins are disabled by default. Discovery reads manifests only; disabled plugin code is not loaded.
 - Enablement and approved permissions are stored in `extensions/plugin-state.json`.
+- Only a person at the command line can enable a plugin. The MCP `enable-plugin` tool always refuses, whatever confirmation values the AI client sends, and tells the user which command to run themselves. `list-plugins` and `disable-plugin` still work from both the CLI and MCP.
+- Approval is tied to the plugin's files. On enable, Shikin records a SHA-256 fingerprint of every file in the plugin folder (manifest, entry file, and any other modules; macOS `.DS_Store` files are ignored). If any file is added, removed, or changed, the plugin's tools stop loading and stop running until you approve it again with `shikin enable-plugin`. `list-plugins` shows such plugins as `reapproval-required`. Plugins enabled before fingerprints were recorded also show `reapproval-required` and need one re-approval. Files reached through symlinked folders, or loaded from outside the plugin folder, are not covered.
 - Only trusted-local JavaScript plugins are supported. Entry points must be built `.js` or `.mjs` files. TypeScript entry points and packaged community plugins are future work.
 - Plugin tools are exposed as shared CLI/MCP tools named `plugin-<plugin-id>-<tool-name>`.
 - Local plugin code runs in the CLI/MCP process when an enabled plugin tool is invoked. Only enable plugins whose code you trust.
 - The current MVP is not a sandbox. Manifest permissions gate only the Shikin-provided `ctx` helpers. Trusted-local plugin code can still use Node/runtime capabilities available to the user, including filesystem and network access.
 
-Management commands:
+Management commands (run `enable-plugin` yourself in a terminal; AI clients cannot run it over MCP):
 
 ```bash
 shikin list-plugins --json

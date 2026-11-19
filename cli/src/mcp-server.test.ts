@@ -261,10 +261,11 @@ describe('MCP tool error envelopes', () => {
     })
   })
 
-  it('does not expose unavailable tools in the real catalog', () => {
-    expect(
-      tools.filter((tool) => tool.mcpUnavailableMessage || tool.cliUnavailableMessage)
-    ).toEqual([])
+  it('keeps every real tool available except plugin enablement over MCP', () => {
+    expect(tools.filter((tool) => tool.cliUnavailableMessage)).toEqual([])
+    expect(tools.filter((tool) => tool.mcpUnavailableMessage).map((tool) => tool.name)).toEqual([
+      'enable-plugin',
+    ])
   })
 
   it('returns validation errors with a top-level error string and field-level issues', async () => {

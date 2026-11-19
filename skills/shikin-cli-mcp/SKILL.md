@@ -17,6 +17,7 @@ Use Shikin's desktop-owned `shikin` command and MCP server safely and consistent
 - Prefer dry-run or preview modes before writes (`--dry-run`, `--apply` only after review, or tool-specific preview defaults).
 - Treat `source` as an opaque provenance label and `note` as audit/changelog metadata. Transaction `notes` are user-facing transaction details.
 - Use redacted output (`--redacted` or tool `redacted: true`) when returning finance details into shared logs, transcripts, or automation systems.
+- Never enable plugins for the user. Plugin code runs with the user's full access, so the MCP `enable-plugin` tool always refuses; tell the user to review the plugin and run `shikin enable-plugin --plugin-id <plugin-id> --trusted-local --approve-permissions` themselves in a terminal, and do not run that command on their behalf. Approval is tied to the plugin's files: after any file in the plugin folder changes, the plugin shows `reapproval-required` in `list-plugins` and stays off until the user approves it again. `list-plugins` and `disable-plugin` work over MCP.
 
 ## User-Facing UX
 
@@ -88,7 +89,7 @@ The MCP server exposes the same shared tool catalog as the CLI and these resourc
 
 ## Representative Tool Surface
 
-Current catalog size is 112 shared CLI/MCP tools and 117 total CLI commands including CLI-only built-ins. All shipped tools are available end-to-end against the local database.
+Current catalog size is 112 shared CLI/MCP tools and 117 total CLI commands including CLI-only built-ins. All shipped tools are available end-to-end against the local database, except `enable-plugin`, which works only from the command line.
 The lists below are representative groups for orientation; use `shikin tools --json` for the authoritative command, argument, enum, catalog/schema version, declared-effects, compatibility, and required-migration metadata. Effects are declaration-only: absence means unaudited, not read-only.
 
 Transaction tools:

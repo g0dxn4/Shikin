@@ -6,7 +6,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -36,8 +36,6 @@ const PLUGIN_PERMISSION_PATTERN =
   /^(read|write):(accounts|transactions|categories|statements|audit|extension_data)$/
 const SUPPORTED_PLUGIN_MAIN_EXTENSIONS = new Set(['.js', '.mjs'])
 const PLUGIN_CONTENT_HASH_PATTERN = /^sha256:[0-9a-f]{64}$/
-// Finder metadata, never loaded as code; hashing it would revoke approval whenever the folder is browsed.
-const PLUGIN_CONTENT_HASH_IGNORED_NAME = '.DS_Store'
 
 const PLUGIN_ENABLEMENT_STATE_VERSION = 1
 
@@ -140,6 +138,7 @@ export type PluginSummary = {
     | 'disabled'
     | 'permission-review-required'
     | 'reapproval-required'
+    | 'files-rejected'
     | 'invalid'
     | 'missing'
   loadable: boolean
@@ -400,53 +399,92 @@ function approvedPermissionsCover(manifest: PluginManifest, entry: PluginEnablem
   return manifest.permissions.every((permission) => approved.has(permission))
 }
 
-function enablePluginCommand(pluginId: string): string {
+export function enablePluginCommand(pluginId: string): string {
   return `shikin enable-plugin --plugin-id ${pluginId} --trusted-local --approve-permissions`
 }
 
+type PluginFingerprint = { ok: true; hash: string } | { ok: false; message: string }
+
 /**
- * Fingerprints every file in the plugin folder (paths and bytes), so approval covers the manifest,
- * the entry file, and any sibling modules the entry imports. Symlinks contribute their target path
- * and, when they point at a file, that file's bytes; symlinked folders are not followed.
+ * Fingerprints every regular file in the plugin folder (relative paths and bytes) with no
+ * exclusions, so approval covers the manifest, the entry file, and anything else the code could
+ * load. Folders containing symlinks or special files, unreadable files, and entry files that
+ * resolve outside the folder cannot be fingerprinted and therefore cannot be approved or run.
  */
-function computePluginContentHash(directoryPath: string): string {
+function fingerprintPluginFolder(
+  plugin: Extract<DiscoveredPlugin, { status: 'valid' }>
+): PluginFingerprint {
+  const pluginId = plugin.manifest.id
+  const reject = (problem: string): PluginFingerprint => ({
+    ok: false,
+    message: `Plugin ${pluginId} cannot be approved or run: ${problem}. Fix the plugin folder, review it, then run this yourself in a terminal: ${enablePluginCommand(pluginId)}`,
+  })
   const hash = createHash('sha256')
-  const addRecord = (kind: string, relativePath: string, content: Buffer | string) => {
-    const bytes = typeof content === 'string' ? Buffer.from(content, 'utf8') : content
-    hash.update(`${kind}\0${relativePath}\0${bytes.length}\0`)
-    hash.update(bytes)
-  }
-  const visit = (relativeDirectory: string) => {
-    const entries = readdirSync(join(directoryPath, relativeDirectory), { withFileTypes: true })
-      .filter((entry) => entry.name !== PLUGIN_CONTENT_HASH_IGNORED_NAME)
-      .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
+  const pending = ['']
+
+  while (pending.length > 0) {
+    const relativeDirectory = pending.pop()!
+    let entries
+    try {
+      entries = readdirSync(join(plugin.directoryPath, relativeDirectory), { withFileTypes: true })
+    } catch (error) {
+      return reject(
+        `could not read folder ${relativeDirectory || '.'} (${error instanceof Error ? error.message : String(error)})`
+      )
+    }
+    entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
 
     for (const entry of entries) {
       const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name
-      const absolutePath = join(directoryPath, relativePath)
-      if (entry.isDirectory()) {
-        visit(relativePath)
-      } else if (entry.isSymbolicLink()) {
-        addRecord('link', relativePath, readlinkSync(absolutePath))
-        if (statSync(absolutePath, { throwIfNoEntry: false })?.isFile()) {
-          addRecord('link-file', relativePath, readFileSync(absolutePath))
-        }
-      } else if (entry.isFile()) {
-        addRecord('file', relativePath, readFileSync(absolutePath))
-      } else {
-        addRecord('other', relativePath, '')
+      if (entry.isSymbolicLink()) {
+        return reject(
+          `${relativePath} is a symbolic link; plugin folders must contain only regular files and folders`
+        )
       }
+      if (entry.isDirectory()) {
+        pending.push(relativePath)
+        continue
+      }
+      if (!entry.isFile()) {
+        return reject(`${relativePath} is not a regular file or folder`)
+      }
+      let bytes: Buffer
+      try {
+        bytes = readFileSync(join(plugin.directoryPath, relativePath))
+      } catch (error) {
+        return reject(
+          `could not read ${relativePath} (${error instanceof Error ? error.message : String(error)})`
+        )
+      }
+      hash.update(`file\0${relativePath}\0${bytes.length}\0`)
+      hash.update(bytes)
     }
   }
 
-  visit('')
-  return `sha256:${hash.digest('hex')}`
+  const mainPath = pluginMainPath(plugin)
+  if (existsSync(mainPath)) {
+    try {
+      if (!pathInsideDirectory(realpathSync(mainPath), realpathSync(plugin.directoryPath))) {
+        return reject(`its main file ${plugin.manifest.main} resolves outside the plugin folder`)
+      }
+    } catch (error) {
+      return reject(
+        `could not resolve main file ${plugin.manifest.main} (${error instanceof Error ? error.message : String(error)})`
+      )
+    }
+  }
+
+  return { ok: true, hash: `sha256:${hash.digest('hex')}` }
 }
 
 type PluginApprovalRefusal = {
   approved: false
-  reason: 'plugin_disabled' | 'plugin_permission_review_required' | 'plugin_reapproval_required'
-  status: 'disabled' | 'permission-review-required' | 'reapproval-required'
+  reason:
+    | 'plugin_disabled'
+    | 'plugin_permission_review_required'
+    | 'plugin_reapproval_required'
+    | 'plugin_files_rejected'
+  status: 'disabled' | 'permission-review-required' | 'reapproval-required' | 'files-rejected'
   message: string
   approvedPermissions: string[]
 }
@@ -485,6 +523,10 @@ function pluginApproval(
       `Plugin ${pluginId} permissions changed and must be approved again before execution.`
     )
   }
+  const fingerprint = fingerprintPluginFolder(plugin)
+  if (!fingerprint.ok) {
+    return refuse('plugin_files_rejected', 'files-rejected', fingerprint.message)
+  }
   if (!entry.approvedContentHash) {
     return refuse(
       'plugin_reapproval_required',
@@ -492,18 +534,7 @@ function pluginApproval(
       `Plugin ${pluginId} was approved before Shikin recorded which plugin files you approved, so it stays off until you approve it again. Review its files, then run this yourself in a terminal: ${enablePluginCommand(pluginId)}`
     )
   }
-
-  let currentHash: string
-  try {
-    currentHash = computePluginContentHash(plugin.directoryPath)
-  } catch (error) {
-    return refuse(
-      'plugin_reapproval_required',
-      'reapproval-required',
-      `Plugin ${pluginId} files could not be read to check them against what you approved: ${error instanceof Error ? error.message : String(error)}`
-    )
-  }
-  if (currentHash !== entry.approvedContentHash) {
+  if (fingerprint.hash !== entry.approvedContentHash) {
     return refuse(
       'plugin_reapproval_required',
       'reapproval-required',
@@ -1069,6 +1100,15 @@ export function enableTrustedLocalPlugin(input: {
     }
   }
 
+  const fingerprint = fingerprintPluginFolder(plugin)
+  if (!fingerprint.ok) {
+    return {
+      success: false,
+      reason: 'plugin_files_rejected',
+      message: fingerprint.message,
+    }
+  }
+
   let before = readPluginEnablementState(extensionsDir).plugins[plugin.manifest.id] ?? null
   const after: PluginEnablementEntry = {
     enabled: true,
@@ -1076,7 +1116,7 @@ export function enableTrustedLocalPlugin(input: {
     approvedPermissions: [...plugin.manifest.permissions].sort(),
     approvedAt: new Date().toISOString(),
     manifestVersion: plugin.manifest.version,
-    approvedContentHash: computePluginContentHash(plugin.directoryPath),
+    approvedContentHash: fingerprint.hash,
   }
 
   if (input.dryRun) {

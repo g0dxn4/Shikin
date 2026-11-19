@@ -1,6 +1,11 @@
 import type { ToolDefinition } from './shared.js'
 import { boundedText, z } from './shared.js'
-import { disablePlugin, enableTrustedLocalPlugin, listPluginSummaries } from '../plugins.js'
+import {
+  disablePlugin,
+  enablePluginCommand,
+  enableTrustedLocalPlugin,
+  listPluginSummaries,
+} from '../plugins.js'
 
 const pluginId = boundedText(
   'Plugin ID',
@@ -29,8 +34,7 @@ const enablePlugin: ToolDefinition = {
   description: 'Enable a trusted-local plugin after explicitly approving its declared permissions.',
   // Plugin code runs in-process with the user's full access, so approval must come from a person
   // at the command line, never from an AI client filling in the confirmation flags.
-  mcpUnavailableMessage:
-    'Enabling a plugin lets its code run with full access to your computer, so an AI client cannot do it. If you trust the plugin, run this yourself in a terminal: shikin enable-plugin --plugin-id <plugin-id> --trusted-local --approve-permissions',
+  mcpUnavailableMessage: `Enabling a plugin lets its code run with full access to your computer, so an AI client cannot do it. If you trust the plugin, run this yourself in a terminal: ${enablePluginCommand('<plugin-id>')}`,
   effects: { readOnly: false, idempotent: false, writesTo: ['plugin_state', 'audit_log'] },
   schema: z.object({
     pluginId,

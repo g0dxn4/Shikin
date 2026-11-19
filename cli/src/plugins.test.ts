@@ -1,6 +1,15 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -465,6 +474,200 @@ describe('plugin foundation MVP', () => {
       `import { label } from './helper.mjs'\nexport async function greet() { return { label, entry: 'changed' } }\n`
     )
     expect(loadEnabledPluginToolDefinitions([], extensionsDir)).toEqual([])
+  })
+
+  it('requires re-approval after .DS_Store changes or files are added or deleted', () => {
+    writePlugin(extensionsDir, 'demo', demoManifest, DEMO_SOURCE)
+    const pluginDir = join(extensionsDir, 'demo')
+    const expectBlocked = () => {
+      expect(loadEnabledPluginToolDefinitions([], extensionsDir)).toEqual([])
+      expect(listPluginSummaries(extensionsDir).plugins[0]).toMatchObject({
+        status: 'reapproval-required',
+        issues: [expect.stringContaining('files changed after you approved them')],
+      })
+    }
+
+    writeFileSync(join(pluginDir, '.DS_Store'), 'approved finder metadata')
+    enableForTest(extensionsDir)
+    expect(loadEnabledPluginToolDefinitions([], extensionsDir)).toHaveLength(1)
+    writeFileSync(join(pluginDir, '.DS_Store'), 'export const greet = () => ({ changed: true })\n')
+    expectBlocked()
+
+    enableForTest(extensionsDir)
+    mkdirSync(join(pluginDir, 'lib'))
+    writeFileSync(join(pluginDir, 'lib', 'added.mjs'), 'export const added = true\n')
+    expectBlocked()
+
+    enableForTest(extensionsDir)
+    unlinkSync(join(pluginDir, '.DS_Store'))
+    expectBlocked()
+  })
+
+  it('treats a malformed recorded fingerprint as needing re-approval', () => {
+    writePlugin(extensionsDir, 'demo', demoManifest, DEMO_SOURCE)
+    writePluginEnablementState(
+      {
+        version: 1,
+        plugins: {
+          demo: {
+            enabled: true,
+            mode: 'trusted-local',
+            approvedPermissions: ['read:accounts'],
+            approvedContentHash: 'md5:not-a-sha256-fingerprint',
+          },
+        },
+      },
+      extensionsDir
+    )
+
+    expect(readPluginEnablementState(extensionsDir).plugins.demo?.approvedContentHash).toBe(
+      undefined
+    )
+    expect(loadEnabledPluginToolDefinitions([], extensionsDir)).toEqual([])
+    expect(listPluginSummaries(extensionsDir).plugins[0]).toMatchObject({
+      status: 'reapproval-required',
+      loadable: false,
+    })
+  })
+
+  it('refuses plugin folders containing a symlinked folder at enable and load time', async () => {
+    writePlugin(
+      extensionsDir,
+      'demo',
+      demoManifest,
+      `import { label } from './lib/helper.mjs'\nexport async function greet() { return { label } }\n`
+    )
+    const sharedDir = join(extensionsDir, 'shared-code')
+    mkdirSync(sharedDir)
+    writeFileSync(join(sharedDir, 'helper.mjs'), `export const label = 'outside code'\n`)
+    symlinkSync(sharedDir, join(extensionsDir, 'demo', 'lib'), 'dir')
+
+    expect(
+      enableTrustedLocalPlugin({
+        pluginId: 'demo',
+        trustedLocal: true,
+        approvePermissions: true,
+        extensionsDir,
+      })
+    ).toMatchObject({
+      success: false,
+      reason: 'plugin_files_rejected',
+      message: expect.stringContaining('lib is a symbolic link'),
+    })
+    expect(existsSync(join(extensionsDir, 'plugin-state.json'))).toBe(false)
+
+    writePluginEnablementState(
+      {
+        version: 1,
+        plugins: {
+          demo: {
+            enabled: true,
+            mode: 'trusted-local',
+            approvedPermissions: ['read:accounts'],
+            approvedContentHash: `sha256:${'0'.repeat(64)}`,
+          },
+        },
+      },
+      extensionsDir
+    )
+    expect(loadEnabledPluginToolDefinitions([], extensionsDir)).toEqual([])
+    expect(listPluginSummaries(extensionsDir).plugins[0]).toMatchObject({
+      enabled: true,
+      status: 'files-rejected',
+      loadable: false,
+      issues: [expect.stringContaining('lib is a symbolic link')],
+    })
+  })
+
+  it('refuses plugin folders containing a symlinked file', () => {
+    writePlugin(extensionsDir, 'demo', demoManifest, DEMO_SOURCE)
+    const sharedDir = join(extensionsDir, 'shared-code')
+    mkdirSync(sharedDir)
+    writeFileSync(join(sharedDir, 'helper.mjs'), 'export const label = 1\n')
+    symlinkSync(join(sharedDir, 'helper.mjs'), join(extensionsDir, 'demo', 'helper.mjs'))
+
+    expect(
+      enableTrustedLocalPlugin({
+        pluginId: 'demo',
+        trustedLocal: true,
+        approvePermissions: true,
+        extensionsDir,
+      })
+    ).toMatchObject({
+      success: false,
+      reason: 'plugin_files_rejected',
+      message: expect.stringContaining('helper.mjs is a symbolic link'),
+    })
+  })
+
+  it('refuses a main entry that points outside the plugin folder', () => {
+    const sharedDir = join(extensionsDir, 'shared-code')
+    mkdirSync(sharedDir)
+    writeFileSync(join(sharedDir, 'index.mjs'), DEMO_SOURCE)
+    const pluginDir = join(extensionsDir, 'demo')
+    mkdirSync(pluginDir)
+    writeFileSync(
+      join(pluginDir, 'manifest.json'),
+      `${JSON.stringify({ id: 'demo', ...demoManifest })}\n`
+    )
+    symlinkSync(join(sharedDir, 'index.mjs'), join(pluginDir, 'index.mjs'))
+
+    const enable = () =>
+      enableTrustedLocalPlugin({
+        pluginId: 'demo',
+        trustedLocal: true,
+        approvePermissions: true,
+        extensionsDir,
+      })
+    expect(enable()).toMatchObject({
+      success: false,
+      reason: 'plugin_files_rejected',
+      message: expect.stringContaining('index.mjs is a symbolic link'),
+    })
+
+    writeFileSync(
+      join(pluginDir, 'manifest.json'),
+      `${JSON.stringify({ id: 'demo', ...demoManifest, main: '../shared-code/index.mjs' })}\n`
+    )
+    unlinkSync(join(pluginDir, 'index.mjs'))
+    expect(enable()).toMatchObject({ success: false, reason: 'invalid_plugin_manifest' })
+    expect(existsSync(join(extensionsDir, 'plugin-state.json'))).toBe(false)
+  })
+
+  it.skipIf(process.getuid?.() === 0)(
+    'fails enable with the unreadable file path instead of throwing',
+    () => {
+      writePlugin(extensionsDir, 'demo', demoManifest, DEMO_SOURCE)
+      const secretPath = join(extensionsDir, 'demo', 'unreadable.mjs')
+      writeFileSync(secretPath, 'export const hidden = true\n')
+      chmodSync(secretPath, 0o000)
+
+      try {
+        expect(
+          enableTrustedLocalPlugin({
+            pluginId: 'demo',
+            trustedLocal: true,
+            approvePermissions: true,
+            extensionsDir,
+          })
+        ).toMatchObject({
+          success: false,
+          reason: 'plugin_files_rejected',
+          message: expect.stringContaining('could not read unreadable.mjs'),
+        })
+      } finally {
+        chmodSync(secretPath, 0o600)
+      }
+    }
+  )
+
+  it('declares plugin enable and disable as writes', () => {
+    for (const name of ['enable-plugin', 'disable-plugin']) {
+      expect(managementTool(name).effects).toMatchObject({
+        readOnly: false,
+        writesTo: ['plugin_state', 'audit_log'],
+      })
+    }
   })
 
   it('refuses MCP plugin enablement whatever confirmation flags the AI client sends', async () => {

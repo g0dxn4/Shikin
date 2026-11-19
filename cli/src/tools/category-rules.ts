@@ -170,58 +170,84 @@ function validateSuggestionTransaction(transactionId: string) {
       }
 }
 
-function findCategoryRuleTarget(pattern: string, categoryId: string) {
+function planCategoryRuleSave(pattern: string, categoryId: string, subcategoryId: string | null) {
   const rules = query<CategoryRuleCandidate>(CATEGORY_RULE_CANDIDATES_SQL)
   const winner = calculateCategorySuggestion({ description: pattern, rules, history: [] })
-  if (winner?.basis !== 'exact_rule') return { success: true as const, ruleId: null }
+  const index =
+    winner?.basis === 'exact_rule' ? rules.findIndex((rule) => rule.id === winner.ruleId) : -1
+  const existing = rules[index]
+  const saved: CategoryRuleCandidate = {
+    id: existing?.id ?? generateId(),
+    pattern: existing?.pattern ?? pattern,
+    category_id: categoryId,
+    subcategory_id: subcategoryId,
+    hit_count: existing?.hit_count ?? 0,
+  }
+  // The unique index uses the stored text, not its normalized form.
+  const collision = rules.find(
+    (rule) => rule.id !== saved.id && rule.pattern === saved.pattern && rule.category_id === categoryId
+  )
+  if (existing) rules[index] = saved
+  else rules.push(saved)
 
-  if (
-    winner.categoryId !== categoryId &&
-    rules.some((rule) => rule.id !== winner.ruleId && normalizeCategoryText(rule.pattern) === pattern)
-  ) {
-    const categories = query<{ id: string; name: string }>(
-      'SELECT id, name FROM categories WHERE id IN ($1, $2)',
-      [categoryId, winner.categoryId]
-    )
-    const targetName = categories.find((category) => category.id === categoryId)?.name ?? categoryId
-    const winnerName =
-      categories.find((category) => category.id === winner.categoryId)?.name ?? winner.categoryId
+  const after = calculateCategorySuggestion({ description: pattern, rules, history: [] })
+  if (!collision && after?.categoryId === categoryId && after.subcategoryId === subcategoryId) {
     return {
-      success: false as const,
-      reason: 'category_rule_conflict',
-      conflictingRuleId: winner.ruleId,
-      conflictingCategoryId: winner.categoryId,
-      message: `Cannot save a rule for "${pattern}" → ${targetName}: the existing rule for the same text points to ${winnerName} and would still win. Change or remove that rule first.`,
+      success: true as const,
+      action: existing ? ('updated' as const) : ('created' as const),
+      ruleId: saved.id,
     }
   }
-  return { success: true as const, ruleId: winner.ruleId }
+
+  const conflictingRuleId = collision?.id ?? after?.ruleId ?? null
+  const conflictingCategoryId = collision?.category_id ?? after?.categoryId ?? null
+  const categories = query<{ id: string; name: string }>(
+    'SELECT id, name FROM categories WHERE id IN ($1, $2)',
+    [categoryId, conflictingCategoryId]
+  )
+  const targetName = categories.find((category) => category.id === categoryId)?.name ?? categoryId
+  const conflictingName =
+    categories.find((category) => category.id === conflictingCategoryId)?.name ??
+    conflictingCategoryId
+  const explanation = collision
+    ? `another rule already stores that exact pattern for ${targetName}.`
+    : conflictingName
+      ? `the existing rule for the same text under ${conflictingName} would still win.`
+      : 'the saved rule would not produce the requested suggestion.'
+  return {
+    success: false as const,
+    reason: 'category_rule_conflict',
+    conflictingRuleId,
+    conflictingCategoryId,
+    message: `Cannot save a rule for "${pattern}" → ${targetName}: ${explanation} Change or remove that rule first.`,
+  }
 }
 
 function saveCategoryRule(input: {
   pattern: string
   categoryId: string
   subcategoryId: string | null
-  ruleId: string | null
+  ruleId: string
+  action: 'created' | 'updated'
 }) {
-  const { pattern, ruleId: existingId } = input
-  if (existingId !== null) {
+  const { pattern, ruleId, action } = input
+  if (action === 'updated') {
     execute(
       `UPDATE category_rules
        SET category_id = $1, subcategory_id = $2, confidence = 1.0,
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
        WHERE id = $3`,
-      [input.categoryId, input.subcategoryId, existingId]
+      [input.categoryId, input.subcategoryId, ruleId]
     )
-    return { action: 'updated' as const, ruleId: existingId, pattern }
+    return { action, ruleId, pattern }
   }
 
-  const ruleId = generateId()
   execute(
     `INSERT INTO category_rules (id, pattern, category_id, subcategory_id, confidence, hit_count)
      VALUES ($1, $2, $3, $4, 1.0, 0)`,
     [ruleId, pattern, input.categoryId, input.subcategoryId]
   )
-  return { action: 'created' as const, ruleId, pattern }
+  return { action, ruleId, pattern }
 }
 
 const manageCategoryRules: ToolDefinition = {
@@ -283,13 +309,14 @@ const manageCategoryRules: ToolDefinition = {
         }
 
         const target = transaction(() => {
-          const target = findCategoryRuleTarget(normalized, categoryId)
+          const target = planCategoryRuleSave(normalized, categoryId, subcategoryId ?? null)
           if (target.success) {
             saveCategoryRule({
               pattern: normalized,
               categoryId,
               subcategoryId: subcategoryId ?? null,
               ruleId: target.ruleId,
+              action: target.action,
             })
           }
           return target
@@ -616,7 +643,7 @@ const approveSuggestion: ToolDefinition = {
 
     const applyApproval = () => {
       const ruleTarget = rulePreview
-        ? findCategoryRuleTarget(rulePreview.pattern, approvedCategoryId)
+        ? planCategoryRuleSave(rulePreview.pattern, approvedCategoryId, approvedSubcategoryId)
         : null
       if (ruleTarget?.success === false) return ruleTarget
 
@@ -651,14 +678,16 @@ const approveSuggestion: ToolDefinition = {
         updateResult,
         `Category suggestion ${id} could not be approved because it was already reviewed.`
       )
-      const ruleResult = rulePreview
-        ? saveCategoryRule({
-            pattern: rulePreview.pattern,
-            categoryId: approvedCategoryId,
-            subcategoryId: approvedSubcategoryId,
-            ruleId: ruleTarget?.ruleId ?? null,
-          })
-        : null
+      const ruleResult =
+        rulePreview && ruleTarget
+          ? saveCategoryRule({
+              pattern: rulePreview.pattern,
+              categoryId: approvedCategoryId,
+              subcategoryId: approvedSubcategoryId,
+              ruleId: ruleTarget.ruleId,
+              action: ruleTarget.action,
+            })
+          : null
       writeAuditLog({
         entity: 'category_suggestion',
         entityId: id,

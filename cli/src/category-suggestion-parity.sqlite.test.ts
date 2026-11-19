@@ -282,7 +282,59 @@ describe('category suggestions on one SQLite ledger', () => {
     expect(sqlite.query('SELECT id FROM category_rules WHERE pattern = ?', ['café local'])).toEqual([])
   })
 
-  it('refuses to save a rule that an existing rule for the same text would beat', async () => {
+  it.each([
+    ['uber', 'groceries', 1],
+    ['  UBER  ', 'food', 1],
+    ['  UBER  ', 'food', 50],
+  ])('can repoint %j with a second rule for %s (%i hits)', async (pattern, secondCategory, hits) => {
+    sqlite.execute('UPDATE category_rules SET pattern = ? WHERE id = ?', [pattern, 'uber'])
+    sqlite.execute(
+      'INSERT INTO category_rules(id, pattern, category_id, hit_count) VALUES (?, ?, ?, ?)',
+      ['zzz-uber', 'uber', secondCategory, hits]
+    )
+    expect(
+      await run('manage-category-rules', {
+        action: 'create',
+        pattern: 'Uber',
+        categoryId: 'food',
+        subcategoryId: 'takeout',
+      })
+    ).toMatchObject({ success: true })
+    expect(await app.suggestCategory('Uber')).toMatchObject({
+      category_id: 'food',
+      subcategory_id: 'takeout',
+      rule_id: 'uber',
+    })
+    expect(await run('suggest-category', { description: 'Uber' })).toMatchObject({
+      suggestion: { categoryId: 'food', confidence: 1 },
+    })
+    expect(
+      sqlite.query(
+        "SELECT id, pattern, category_id, hit_count FROM category_rules WHERE id IN ('uber', 'zzz-uber') ORDER BY id"
+      )
+    ).toEqual([
+      { id: 'uber', pattern, category_id: 'food', hit_count: 50 },
+      { id: 'zzz-uber', pattern: 'uber', category_id: secondCategory, hit_count: hits },
+    ])
+  })
+
+  it('inserts a new rule and overwrites a single rule without changing its identity or hits', async () => {
+    const create = (pattern: string, categoryId: string) =>
+      run('manage-category-rules', { action: 'create', pattern, categoryId })
+    expect(await create('First Market', 'groceries')).toMatchObject({ success: true })
+    expect(await run('suggest-category', { description: 'First Market' })).toMatchObject({
+      suggestion: { categoryId: 'groceries', confidence: 1 },
+    })
+    expect(await create('Uber', 'food')).toMatchObject({ success: true })
+    expect(await run('suggest-category', { description: 'Uber' })).toMatchObject({
+      suggestion: { categoryId: 'food', confidence: 1 },
+    })
+    expect(sqlite.query('SELECT hit_count FROM category_rules WHERE id = ?', ['uber'])).toEqual([
+      { hit_count: 50 },
+    ])
+  })
+
+  it('refuses an exact stored-pattern collision in create, approval preview, and approval', async () => {
     await app.learnFromTransaction('Uber', 'food')
     const queued = await run('suggest-category', {
       description: 'Uber',
@@ -294,10 +346,10 @@ describe('category suggestions on one SQLite ledger', () => {
     const refusal = {
       success: false,
       reason: 'category_rule_conflict',
-      conflictingRuleId: 'uber',
-      conflictingCategoryId: 'transport',
+      conflictingRuleId: expect.any(String),
+      conflictingCategoryId: 'food',
       message:
-        'Cannot save a rule for "uber" → Probe Food: the existing rule for the same text points to Probe Transport and would still win. Change or remove that rule first.',
+        'Cannot save a rule for "uber" → Probe Food: another rule already stores that exact pattern for Probe Food. Change or remove that rule first.',
     }
     expect(
       await run('manage-category-rules', { action: 'create', pattern: ' UBER ', categoryId: 'food' })

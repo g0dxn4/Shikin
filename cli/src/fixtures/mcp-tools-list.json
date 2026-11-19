@@ -1642,7 +1642,7 @@
             "type": "number",
             "minimum": -1000000000,
             "maximum": 1000000000,
-            "description": "Initial balance in the main currency unit (default: 0)",
+            "description": "Initial balance in the account currency unit (default: 0)",
             "default": 0
           },
           "valuationMode": {
@@ -1717,13 +1717,13 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 1000000000,
-                "description": "Credit limit in the main currency unit (only for credit_card type)"
+                "description": "Credit limit in the account currency unit (only for credit_card type)"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Credit limit in the main currency unit (only for credit_card type)"
+            "description": "Credit limit in the account currency unit (only for credit_card type)"
           },
           "statementClosingDay": {
             "anyOf": [
@@ -1819,7 +1819,7 @@
             "type": "number",
             "minimum": -1000000000,
             "maximum": 1000000000,
-            "description": "Account balance in the main currency unit"
+            "description": "Account balance in the account currency unit"
           },
           "valuationMode": {
             "type": "string",
@@ -1892,13 +1892,13 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 1000000000,
-                "description": "Credit limit in the main currency unit (only for credit_card type)"
+                "description": "Credit limit in the account currency unit (only for credit_card type)"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Credit limit in the main currency unit (only for credit_card type)"
+            "description": "Credit limit in the account currency unit (only for credit_card type)"
           },
           "statementClosingDay": {
             "anyOf": [
@@ -1979,7 +1979,7 @@
             "type": "number",
             "minimum": -1000000000,
             "maximum": 1000000000,
-            "description": "New balance in main currency unit"
+            "description": "New balance in the account currency unit"
           },
           "valuationMode": {
             "type": "string",
@@ -2052,13 +2052,13 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 1000000000,
-                "description": "New credit limit in main currency unit"
+                "description": "New credit limit in the account currency unit"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "New credit limit in main currency unit"
+            "description": "New credit limit in the account currency unit"
           },
           "statementClosingDay": {
             "anyOf": [
@@ -2159,7 +2159,7 @@
             "type": "number",
             "minimum": -1000000000,
             "maximum": 1000000000,
-            "description": "Observed account balance in the main currency unit"
+            "description": "Observed account balance in the account currency unit"
           },
           "date": {
             "type": "string",
@@ -2797,7 +2797,7 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": 1000000000,
-            "description": "Payment amount in the main currency unit"
+            "description": "Payment amount in the card currency unit"
           },
           "date": {
             "type": "string",
@@ -3110,20 +3110,20 @@
             "type": "number",
             "minimum": 0,
             "maximum": 1000000000,
-            "description": "Statement balance in the main currency unit"
+            "description": "Statement balance in the card currency unit"
           },
           "minimumPayment": {
             "type": "number",
             "minimum": 0,
             "maximum": 1000000000,
-            "description": "Minimum payment in the main currency unit",
+            "description": "Minimum payment in the card currency unit",
             "default": 0
           },
           "paidAmount": {
             "type": "number",
             "minimum": 0,
             "maximum": 1000000000,
-            "description": "Paid amount in the main currency unit",
+            "description": "Paid amount in the card currency unit",
             "default": 0
           },
           "status": {
@@ -3216,19 +3216,19 @@
             "type": "number",
             "minimum": 0,
             "maximum": 1000000000,
-            "description": "New statement balance in the main currency unit"
+            "description": "New statement balance in the card currency unit"
           },
           "minimumPayment": {
             "type": "number",
             "minimum": 0,
             "maximum": 1000000000,
-            "description": "New minimum payment in the main currency unit"
+            "description": "New minimum payment in the card currency unit"
           },
           "paidAmount": {
             "type": "number",
             "minimum": 0,
             "maximum": 1000000000,
-            "description": "New paid amount in the main currency unit"
+            "description": "New paid amount in the card currency unit"
           },
           "status": {
             "type": "string",
@@ -3990,7 +3990,7 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": 1000000000,
-            "description": "Subscription amount in the main currency unit"
+            "description": "Subscription amount in the subscription currency unit"
           },
           "billingCycle": {
             "type": "string",
@@ -4125,7 +4125,7 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": 1000000000,
-            "description": "Subscription amount override in the main currency unit"
+            "description": "Subscription amount override in the subscription currency unit"
           },
           "accountId": {
             "type": "string",
@@ -4206,7 +4206,7 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": 1000000000,
-            "description": "New subscription amount in the main currency unit"
+            "description": "New subscription amount in the subscription currency unit"
           },
           "billingCycle": {
             "type": "string",
@@ -4760,7 +4760,7 @@
           "amount": {
             "type": "number",
             "exclusiveMinimum": 0,
-            "description": "Amount in the main currency unit"
+            "description": "Amount in the rule account currency unit"
           },
           "type": {
             "type": "string",
@@ -5464,7 +5464,7 @@
             "type": "number",
             "minimum": 0,
             "maximum": 1000000000,
-            "description": "Optional target amount in the main currency unit"
+            "description": "Optional target amount in the bucket currency unit"
           },
           "currency": {
             "type": "string",
@@ -5544,7 +5544,7 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": 1000000000,
-            "description": "Allocation amount in the main currency unit"
+            "description": "Allocation amount in the bucket currency unit"
           },
           "currency": {
             "type": "string",
@@ -5782,7 +5782,7 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": 1000000000,
-            "description": "Replacement allocation amount in the main currency unit"
+            "description": "Replacement allocation amount in the bucket currency unit"
           },
           "currency": {
             "type": "string",
@@ -6225,7 +6225,7 @@
     },
     {
       "name": "split-transaction",
-      "description": "Audited split correction across multiple categories. Amounts remain in the main currency unit. Finalized ordinary rows are supported; protected provenance and dependent evidence require their dedicated workflows.",
+      "description": "Audited split correction across multiple categories. Amounts remain in the transaction currency unit. Finalized ordinary rows are supported; protected provenance and dependent evidence require their dedicated workflows.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6250,7 +6250,7 @@
                   "type": "number",
                   "exclusiveMinimum": 0,
                   "maximum": 1000000000,
-                  "description": "Amount for this split in main currency unit"
+                  "description": "Amount for this split in the transaction currency unit"
                 },
                 "notes": {
                   "type": "string",
@@ -6298,7 +6298,7 @@
     },
     {
       "name": "manage-receivable",
-      "description": "Create, update, cancel, or delete a receivable. Amount inputs and display fields use main currency units; stored values use centavos.",
+      "description": "Create, update, cancel, or delete a receivable. Amount inputs and display fields use the receivable currency unit; stored values use centavos.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6328,7 +6328,7 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": 1000000000,
-            "description": "Expected amount in the main currency unit"
+            "description": "Expected amount in the receivable currency unit"
           },
           "dueDate": {
             "type": "string",

@@ -25,7 +25,7 @@ import {
   writeAuditLog,
   type ToolDefinition,
 } from './shared.js'
-import { resolveCreateCurrency } from '../fx-service.js'
+import { resolveCreateCurrency } from '../dated-read.js'
 
 type ReceivableRow = {
   id: string
@@ -166,7 +166,7 @@ function getLinkedAccount(accountId: string | null): ReceivablePolicyAccount | n
 const manageReceivable: ToolDefinition = {
   name: 'manage-receivable',
   description:
-    'Create, update, cancel, or delete a receivable. Amount inputs and display fields use main currency units; stored values use centavos.',
+    'Create, update, cancel, or delete a receivable. Amount inputs and display fields use the receivable currency unit; stored values use centavos.',
   schema: z.object({
     action: z
       .enum(['create', 'update', 'cancel', 'delete'])
@@ -177,7 +177,7 @@ const manageReceivable: ToolDefinition = {
       128
     ).optional(),
     payer: boundedText('Payer', 'Person or organization expected to pay', 200).optional(),
-    amount: positiveMoneyAmount('Expected amount in the main currency unit').optional(),
+    amount: positiveMoneyAmount('Expected amount in the receivable currency unit').optional(),
     dueDate: isoDate('Due date in YYYY-MM-DD format').optional(),
     currency: currencyCode('Three-letter currency code').optional(),
     projectReference: z

@@ -107,14 +107,14 @@ const convertCurrency: ToolDefinition = {
 const splitTransaction: ToolDefinition = {
   name: 'split-transaction',
   description:
-    'Audited split correction across multiple categories. Amounts remain in the main currency unit. Finalized ordinary rows are supported; protected provenance and dependent evidence require their dedicated workflows.',
+    'Audited split correction across multiple categories. Amounts remain in the transaction currency unit. Finalized ordinary rows are supported; protected provenance and dependent evidence require their dedicated workflows.',
   schema: z.object({
     transactionId: boundedText('Transaction ID', 'The ID of the transaction to split', 128),
     splits: z
       .array(
         z.object({
           categoryId: boundedText('Category ID', 'Category ID for this split portion', 128),
-          amount: positiveMoneyAmount('Amount for this split in main currency unit'),
+          amount: positiveMoneyAmount('Amount for this split in the transaction currency unit'),
           notes: boundedText('Notes', 'Optional note for this split', 1000).optional(),
         })
       )

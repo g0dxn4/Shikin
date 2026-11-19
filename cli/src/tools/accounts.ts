@@ -8,7 +8,7 @@ import {
   reconcileTransactionalAccountBalance,
   previewTransactionalAccountBalance,
 } from './account-reconciliation.js'
-import { resolveCreateCurrency } from '../fx-service.js'
+import { confirmCreateCurrency, resolveCreateCurrency } from '../dated-read.js'
 import {
   z,
   query,
@@ -628,7 +628,7 @@ const createAccount: ToolDefinition = {
     currency: assetCode(
       'Currency or asset code. Defaults to the configured main currency; refused when none is configured'
     ).optional(),
-    balance: moneyAmount('Initial balance in the main currency unit (default: 0)')
+    balance: moneyAmount('Initial balance in the account currency unit (default: 0)')
       .optional()
       .default(0),
     valuationMode: z
@@ -652,7 +652,7 @@ const createAccount: ToolDefinition = {
         'transactional derives balance changes from the ledger; snapshot_only uses observed valuations'
       ),
     creditLimit: nonNegativeMoneyAmount(
-      'Credit limit in the main currency unit (only for credit_card type)'
+      'Credit limit in the account currency unit (only for credit_card type)'
     )
       .nullable()
       .optional(),
@@ -750,6 +750,7 @@ const createAccount: ToolDefinition = {
     }
 
     transaction(() => {
+      confirmCreateCurrency(requestedCurrency, currency)
       execute(
         `INSERT INTO accounts (id, name, type, currency, balance, is_archived, credit_limit, statement_closing_day, payment_due_day, account_mode, valuation_mode, icon, color)
          VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, $9, $10, $11, $12)`,
@@ -848,7 +849,7 @@ const upsertAccount: ToolDefinition = {
     name: boundedText('Account name', 'Account name to create or set', 120).optional(),
     type: accountTypeSchema().optional().describe('Account type to create or set'),
     currency: assetCode('Currency or asset code to create or set').optional(),
-    balance: moneyAmount('Account balance in the main currency unit').optional(),
+    balance: moneyAmount('Account balance in the account currency unit').optional(),
     valuationMode: z
       .enum(['cash_plus_holdings', 'portfolio_snapshot', 'unresolved'])
       .optional()
@@ -865,7 +866,7 @@ const upsertAccount: ToolDefinition = {
     ).optional(),
     accountMode: accountModeSchema().optional().describe('Account balance tracking mode'),
     creditLimit: nonNegativeMoneyAmount(
-      'Credit limit in the main currency unit (only for credit_card type)'
+      'Credit limit in the account currency unit (only for credit_card type)'
     )
       .nullable()
       .optional(),
@@ -1254,7 +1255,7 @@ const updateAccount: ToolDefinition = {
       .optional()
       .describe('New account type'),
     currency: assetCode('New currency or asset code').optional(),
-    balance: moneyAmount('New balance in main currency unit').optional(),
+    balance: moneyAmount('New balance in the account currency unit').optional(),
     valuationMode: z
       .enum(['cash_plus_holdings', 'portfolio_snapshot', 'unresolved'])
       .optional()
@@ -1270,7 +1271,7 @@ const updateAccount: ToolDefinition = {
       'Balance observation end-of-day date; later activity is retained'
     ).optional(),
     accountMode: accountModeSchema().optional().describe('New account balance tracking mode'),
-    creditLimit: nonNegativeMoneyAmount('New credit limit in main currency unit')
+    creditLimit: nonNegativeMoneyAmount('New credit limit in the account currency unit')
       .nullable()
       .optional(),
     statementClosingDay: z
@@ -1543,7 +1544,7 @@ const balanceSnapshot: ToolDefinition = {
     )
       .optional()
       .describe('Friendly account alias, exact account ID, or exact account name'),
-    balance: moneyAmount('Observed account balance in the main currency unit'),
+    balance: moneyAmount('Observed account balance in the account currency unit'),
     date: isoDate('Snapshot date in YYYY-MM-DD format. Defaults to today.').optional(),
     source: boundedText('Source', 'Optional source label for output metadata', 120).optional(),
     note: boundedText('Note', 'Optional note for output metadata', 500).optional(),

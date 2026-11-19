@@ -18,7 +18,7 @@ import {
   writeAuditLog,
   type ToolDefinition,
 } from './shared.js'
-import { resolveCreateCurrency } from '../fx-service.js'
+import { confirmCreateCurrency, resolveCreateCurrency } from '../dated-read.js'
 import { listSubscriptionsSummary, getSubscriptionSpendingSummary } from '../insights.js'
 import { assertSingleRowUpdated } from './shared.js'
 
@@ -166,7 +166,7 @@ export const createSubscription: ToolDefinition = {
     'Create a subscription with optional account/category resolution and a dry-run preview.',
   schema: z.object({
     name: boundedText('Subscription name', 'Subscription name', 160),
-    amount: positiveMoneyAmount('Subscription amount in the main currency unit'),
+    amount: positiveMoneyAmount('Subscription amount in the subscription currency unit'),
     billingCycle: z
       .enum(['weekly', 'monthly', 'quarterly', 'yearly'])
       .optional()
@@ -253,6 +253,7 @@ export const createSubscription: ToolDefinition = {
     }
 
     transaction(() => {
+      confirmCreateCurrency(currency ?? resolvedAccount.currency, resolvedCurrency)
       execute(
         `INSERT INTO subscriptions (id, account_id, category_id, name, amount, currency, billing_cycle, next_billing_date, icon, color, url, notes, is_active)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
@@ -310,7 +311,7 @@ export const createSubscriptionFromTransaction: ToolDefinition = {
     nextDate: isoDate('Next billing date in YYYY-MM-DD format').optional(),
     nextBillingDate: isoDate('Next billing date in YYYY-MM-DD format').optional(),
     amount: positiveMoneyAmount(
-      'Subscription amount override in the main currency unit'
+      'Subscription amount override in the subscription currency unit'
     ).optional(),
     accountId: boundedText('Account ID', 'Optional linked account ID override', 128).optional(),
     account: boundedText(
@@ -491,7 +492,9 @@ export const updateSubscription: ToolDefinition = {
   schema: z.object({
     subscriptionId: boundedText('Subscription ID', 'Subscription ID to update', 128),
     name: boundedText('Subscription name', 'New subscription name', 160).optional(),
-    amount: positiveMoneyAmount('New subscription amount in the main currency unit').optional(),
+    amount: positiveMoneyAmount(
+      'New subscription amount in the subscription currency unit'
+    ).optional(),
     billingCycle: z.enum(['weekly', 'monthly', 'quarterly', 'yearly']).optional(),
     nextBillingDate: isoDate('New next billing date in YYYY-MM-DD format').optional(),
     currency: assetCode('New currency or asset code').optional(),

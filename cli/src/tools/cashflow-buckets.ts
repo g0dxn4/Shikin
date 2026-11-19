@@ -28,7 +28,7 @@ import {
   writeAuditLog,
   type ToolDefinition,
 } from './shared.js'
-import { resolveCreateCurrency } from '../fx-service.js'
+import { confirmCreateCurrency, resolveCreateCurrency } from '../dated-read.js'
 
 type CashflowBucketRow = {
   id: string
@@ -529,7 +529,7 @@ const createBucket: ToolDefinition = {
     name: boundedText('Bucket name', 'Bucket name', 120),
     description: z.string().trim().max(500).optional().describe('Optional bucket description'),
     targetAmount: nonNegativeMoneyAmount(
-      'Optional target amount in the main currency unit'
+      'Optional target amount in the bucket currency unit'
     ).optional(),
     currency: currencyCode(
       'Bucket currency. Defaults to the configured main currency; refused when none is configured'
@@ -581,6 +581,7 @@ const createBucket: ToolDefinition = {
     }
 
     const createResult = transaction(() => {
+      confirmCreateCurrency(currency, bucket.currency)
       const currentDuplicate = query<{ id: string }>(
         'SELECT id FROM cashflow_buckets WHERE LOWER(name) = LOWER($1) LIMIT 1',
         [name]
@@ -705,7 +706,7 @@ const allocateIncome: ToolDefinition = {
   schema: z.object({
     bucketId: boundedText('Bucket ID', 'Cashflow bucket ID', 128).optional(),
     bucketName: boundedText('Bucket name', 'Cashflow bucket name', 120).optional(),
-    amount: positiveMoneyAmount('Allocation amount in the main currency unit'),
+    amount: positiveMoneyAmount('Allocation amount in the bucket currency unit'),
     currency: currencyCode(
       'Allocation currency. Defaults from source transaction/account or bucket'
     ).optional(),
@@ -1367,7 +1368,7 @@ const correctBucketAllocation: ToolDefinition = {
     allocationId: boundedText('Allocation ID', 'Original cashflow allocation ID', 128),
     bucketId: boundedText('Bucket ID', 'Replacement cashflow bucket ID', 128).optional(),
     bucketName: boundedText('Bucket name', 'Replacement cashflow bucket name', 120).optional(),
-    amount: positiveMoneyAmount('Replacement allocation amount in the main currency unit'),
+    amount: positiveMoneyAmount('Replacement allocation amount in the bucket currency unit'),
     currency: currencyCode('Replacement allocation currency').optional(),
     transactionId: boundedText(
       'Transaction ID',

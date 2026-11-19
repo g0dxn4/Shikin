@@ -9,6 +9,25 @@ export const mainCurrencySetupNeeded = {
   message: 'Configure the database main currency before creating a denominated plan.',
 }
 
+/** An omitted create currency means the configured main currency; never a USD fallback.
+ * Call inside the write transaction so the resolved currency and the insert are atomic. */
+export function resolveCreateCurrency(
+  explicit: string | null | undefined
+): { success: true; currency: string } | typeof mainCurrencySetupNeeded {
+  const currency = explicit?.trim().toUpperCase() || getCurrencySettings().mainCurrency
+  return currency ? { success: true, currency } : mainCurrencySetupNeeded
+}
+
+/** Inside the write transaction: the currency planned before it must still resolve the same,
+ * so the stored currency and the insert are atomic. Throwing rolls the write back. */
+export function confirmCreateCurrency(explicit: string | null | undefined, planned: string) {
+  const current = resolveCreateCurrency(explicit)
+  if (!current.success || current.currency !== planned)
+    throw new Error(
+      'The main currency changed while this record was being created. Nothing was written; retry.'
+    )
+}
+
 export function sumCentavos(amounts: readonly number[]): number {
   const total = amounts.reduce((sum, amount) => {
     if (!Number.isSafeInteger(amount)) throw new RangeError('Unsafe centavo amount')
@@ -17,6 +36,20 @@ export function sumCentavos(amounts: readonly number[]): number {
   const result = Number(total)
   if (!Number.isSafeInteger(result)) throw new RangeError('Unsafe centavo total')
   return result
+}
+
+/** Recorded goal target and saved centavos per currency; goals are never added across currencies. */
+export function goalTotalsByCurrency(
+  goals: readonly { currency: string; target_amount: number; current_amount: number }[]
+) {
+  return [...new Set(goals.map((goal) => goal.currency))].sort().map((currency) => {
+    const rows = goals.filter((goal) => goal.currency === currency)
+    return {
+      currency,
+      targetCentavos: sumCentavos(rows.map((goal) => goal.target_amount)),
+      savedCentavos: sumCentavos(rows.map((goal) => goal.current_amount)),
+    }
+  })
 }
 
 /** Never converts a currency aggregate. Callers supply individual source amounts and dates. */
@@ -81,15 +114,19 @@ export function readCurrentAmountsWithUnknown(
     else (currency ? unsupportedCurrencyIds : unknownCurrencyIds).push(row.id)
   }
   const result = readCurrentAmounts(supported, targetCurrency)
-  if (unknownCurrencyIds.length === 0 && unsupportedCurrencyIds.length === 0)
-    return { ...result, unknownCurrencyIds, unsupportedCurrencyIds }
+  // Every currency supported: exactly the readCurrentAmounts shape.
+  if (unknownCurrencyIds.length === 0 && unsupportedCurrencyIds.length === 0) return result
   return {
     ...result,
     complete: false as const,
     reason:
       result.reason ?? (unknownCurrencyIds.length ? 'unknown_currency' : 'unsupported_currency'),
     totalCentavos: null,
-    unresolvedIds: [...result.unresolvedIds, ...unknownCurrencyIds, ...unsupportedCurrencyIds].sort(),
+    unresolvedIds: [
+      ...result.unresolvedIds,
+      ...unknownCurrencyIds,
+      ...unsupportedCurrencyIds,
+    ].sort(),
     unknownCurrencyIds: unknownCurrencyIds.sort(),
     unsupportedCurrencyIds: unsupportedCurrencyIds.sort(),
   }

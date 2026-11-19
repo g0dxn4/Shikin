@@ -885,7 +885,7 @@ const recordCardPayment: ToolDefinition = {
       128
     ).optional(),
     cardAccount: boundedText('Card account reference', 'Credit card alias, ID, or exact name', 128),
-    amount: positiveMoneyAmount('Payment amount in the main currency unit'),
+    amount: positiveMoneyAmount('Payment amount in the card currency unit'),
     date: isoDate('Payment date').optional(),
     mode: cardPaymentModeSchema.optional().default('transfer'),
     statementId: boundedText('Statement ID', 'Statement to mark as paid', 128).optional(),
@@ -1520,11 +1520,11 @@ const createCreditCardStatement: ToolDefinition = {
     statementEndDate: isoDate('Statement period end/closing date').optional(),
     closingDate: isoDate('Alias for statementEndDate/closing date').optional(),
     dueDate: isoDate('Payment due date'),
-    statementBalance: nonNegativeMoneyAmount('Statement balance in the main currency unit'),
-    minimumPayment: nonNegativeMoneyAmount('Minimum payment in the main currency unit')
+    statementBalance: nonNegativeMoneyAmount('Statement balance in the card currency unit'),
+    minimumPayment: nonNegativeMoneyAmount('Minimum payment in the card currency unit')
       .optional()
       .default(0),
-    paidAmount: nonNegativeMoneyAmount('Paid amount in the main currency unit')
+    paidAmount: nonNegativeMoneyAmount('Paid amount in the card currency unit')
       .optional()
       .default(0),
     status: statementStatusSchema
@@ -1694,12 +1694,12 @@ const updateCreditCardStatement: ToolDefinition = {
     closingDate: isoDate('Alias for statementEndDate/closing date').optional(),
     dueDate: isoDate('New payment due date').optional(),
     statementBalance: nonNegativeMoneyAmount(
-      'New statement balance in the main currency unit'
+      'New statement balance in the card currency unit'
     ).optional(),
     minimumPayment: nonNegativeMoneyAmount(
-      'New minimum payment in the main currency unit'
+      'New minimum payment in the card currency unit'
     ).optional(),
-    paidAmount: nonNegativeMoneyAmount('New paid amount in the main currency unit').optional(),
+    paidAmount: nonNegativeMoneyAmount('New paid amount in the card currency unit').optional(),
     status: statementStatusSchema
       .optional()
       .describe(

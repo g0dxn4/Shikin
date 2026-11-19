@@ -20,20 +20,6 @@ export function getCurrencySettings(): CurrencySettings {
   assertFxCurrency(row.value)
   return { configured: true, mainCurrency: row.value }
 }
-/** Refusal for a create that omits currency while the ledger has no main currency. */
-export const createCurrencyUnconfigured = {
-  success: false as const,
-  reason: 'main_currency_unconfigured' as const,
-  message:
-    'No currency was given and no main currency is configured. Pass currency explicitly, or set the main currency first (set-main-currency). Nothing was written.',
-}
-/** An omitted create currency means the configured main currency; never a USD fallback. */
-export function resolveCreateCurrency(
-  explicit: string | null | undefined
-): { success: true; currency: string } | typeof createCurrencyUnconfigured {
-  const currency = explicit?.trim().toUpperCase() || getCurrencySettings().mainCurrency
-  return currency ? { success: true, currency } : createCurrencyUnconfigured
-}
 export function listExchangeRates(): DatedExchangeRate[] {
   return query<DatedExchangeRate>(FX_RATE_SELECT)
 }

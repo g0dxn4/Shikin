@@ -3881,7 +3881,7 @@ describe('CLI tool validation regressions', () => {
       })
       const result = await getCreditCardStatus.execute(getCreditCardStatus.schema.parse({}))
       expect(result.cards.map((row: { id: string }) => row.id)).toEqual(['cc-mxn', 'cc-usd'])
-      expect(result.summary).toMatchObject({
+      expect(result.summary).toEqual({
         totalCards: 2,
         currency: null,
         mixedCurrency: true,
@@ -3924,8 +3924,9 @@ describe('CLI tool validation regressions', () => {
         reason: 'main_currency_unconfigured',
         totalCentavos: null,
       })
-      expect(result.message).not.toContain('$')
-      expect(result.message).toContain('No combined main-currency balance: incomplete')
+      expect(result.message).toBe(
+        '2 credit card(s); totals are kept per currency and never added across currencies. MXN: balance 200.00, statements due 190.00 total, 20.00 minimum. USD: balance 100.00, statements due 100.00 total, 20.00 minimum. No combined main-currency balance: incomplete (main_currency_unconfigured).'
+      )
     })
   })
 

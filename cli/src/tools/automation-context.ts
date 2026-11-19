@@ -10,6 +10,7 @@ import {
   type ToolDefinition,
 } from './shared.js'
 import { parseToolInput } from '../tool-input.js'
+import { goalTotalsByCurrency } from '../dated-read.js'
 import { setupStatusTools } from './setup-status.js'
 import { recurringTools } from './recurring.js'
 import { paymentAmounts, effectiveStatementStatus } from '../statement-read.js'
@@ -37,7 +38,7 @@ Automation context source inventory (kept here so future maintainers can audit e
 - subscriptions: SQL `SELECT s.*, a.name AS account_name, c.name AS category_name FROM subscriptions s LEFT JOIN accounts a ON a.id = s.account_id LEFT JOIN categories c ON c.id = s.category_id WHERE s.is_active = 1 ORDER BY s.next_billing_date ASC, s.name ASC, s.id ASC`.
 - creditCards: SQL `SELECT id, name, currency, balance, credit_limit, statement_closing_day, payment_due_day FROM accounts WHERE type = 'credit_card' AND is_archived = 0 ORDER BY name ASC, id ASC` plus SQL `SELECT s.*, a.name AS account_name FROM credit_card_statements s JOIN accounts a ON a.id = s.account_id WHERE a.type = 'credit_card' AND a.is_archived = 0 ORDER BY s.due_date ASC, s.statement_end_date DESC, s.id ASC LIMIT 50`; due summaries use the same centavo payment math as credit-card tools.
 - recurring: direct `get-recurring-expected-vs-paid` tool execute from `cli/src/tools/recurring.ts` for the next 30 days (no CLI shell).
-- support.goals: SQL `SELECT g.id, g.name, g.target_amount, g.current_amount, g.deadline, g.account_id, g.notes, a.name AS account_name FROM goals g LEFT JOIN accounts a ON a.id = g.account_id ORDER BY g.deadline IS NULL ASC, g.deadline ASC, g.name ASC, g.id ASC`; mirrors existing `get-goal-status` table shape without invoking CLI. Display rows are capped after summaries are computed.
+- support.goals: SQL `SELECT g.id, g.name, g.currency, g.target_amount, g.current_amount, g.deadline, g.account_id, g.notes, a.name AS account_name FROM goals g LEFT JOIN accounts a ON a.id = g.account_id ORDER BY g.deadline IS NULL ASC, g.deadline ASC, g.name ASC, g.id ASC`; mirrors existing `get-goal-status` table shape without invoking CLI. Summary totals are per currency (shared `goalTotalsByCurrency`); scalar totals only for a single currency. Display rows are capped after summaries are computed.
 - support.debt: SQL `SELECT id, name, currency, balance, credit_limit, statement_closing_day, payment_due_day FROM accounts WHERE type = 'credit_card' AND is_archived = 0 AND balance < 0 ORDER BY ABS(balance) DESC, name ASC, id ASC`; mirrors existing `get-debt-payoff-plan` source and its no-APR limitation.
 - support.investments: SQL `SELECT id, account_id, symbol, name, type, shares, avg_cost_basis, currency, notes FROM investments ORDER BY symbol ASC, id ASC`; no investment feature expansion or price fetching; discoverability points to `list-investments`, `manage-investment`, and `generate-portfolio-review` tools. Display rows are capped after summaries are computed.
 - recentAuditEntries: SQL `SELECT id, entity, entity_id, action, before_json, after_json, source, note, created_at FROM audit_log ORDER BY created_at DESC, id DESC LIMIT $1` via the shared audit formatter in `cli/src/audit-read.ts`.
@@ -616,24 +617,17 @@ function getGoalsSupport(redacted: boolean, warnings: ContextWarning[]) {
      LEFT JOIN accounts a ON a.id = g.account_id
      ORDER BY g.deadline IS NULL ASC, g.deadline ASC, g.name ASC, g.id ASC`
   )
-  const targetTotals = new Map<string, number>()
-  const savedTotals = new Map<string, number>()
-  for (const goal of goals) {
-    addCurrencyTotal(targetTotals, goal.currency, goal.target_amount)
-    addCurrencyTotal(savedTotals, goal.currency, goal.current_amount)
-  }
-  const totalsByCurrency = [...targetTotals.keys()].sort().map((currency) => {
-    const target = targetTotals.get(currency) ?? 0
-    const saved = savedTotals.get(currency) ?? 0
-    return {
+  const totalsByCurrency = goalTotalsByCurrency(goals).map(
+    ({ currency, targetCentavos, savedCentavos }) => ({
       currency,
-      totalTarget: fromCentavos(target),
-      totalTargetCentavos: target,
-      totalSaved: fromCentavos(saved),
-      totalSavedCentavos: saved,
-      overallProgressPercent: target > 0 ? Math.round((saved / target) * 100) : 0,
-    }
-  })
+      totalTarget: fromCentavos(targetCentavos),
+      totalTargetCentavos: targetCentavos,
+      totalSaved: fromCentavos(savedCentavos),
+      totalSavedCentavos: savedCentavos,
+      overallProgressPercent:
+        targetCentavos > 0 ? Math.round((savedCentavos / targetCentavos) * 100) : 0,
+    })
+  )
   // No goals total zero; goals in different currencies have no combined scalar total.
   const single =
     goals.length === 0

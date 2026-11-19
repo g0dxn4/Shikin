@@ -934,7 +934,7 @@ const manageRecurringTransaction: ToolDefinition = {
       .optional()
       .describe('Required for update/delete/toggle. The recurring rule ID.'),
     description: z.string().optional().describe('Description of the recurring transaction'),
-    amount: z.number().positive().optional().describe('Amount in the main currency unit'),
+    amount: z.number().positive().optional().describe('Amount in the rule account currency unit'),
     type: z.enum(['expense', 'income', 'transfer']).optional().describe('Transaction type'),
     frequency: z
       .enum(['daily', 'weekly', 'biweekly', 'monthly', 'quarterly', 'yearly'])

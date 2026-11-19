@@ -1,4 +1,4 @@
-import { readCurrentAmounts } from '../dated-read.js'
+import { readCurrentAmountsWithUnknown } from '../dated-read.js'
 import { REPORTING_CTE, reportingReadFailure, readConvertedCashFlow } from '../reporting-read.js'
 import {
   z,
@@ -132,7 +132,7 @@ const getBalanceOverview: ToolDefinition = {
 
     return {
       mainConversion: {
-        balances: readCurrentAmounts(
+        balances: readCurrentAmountsWithUnknown(
           accounts.map((row) => ({
             id: row.id,
             amountCentavos: row.balance,

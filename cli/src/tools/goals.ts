@@ -1,5 +1,5 @@
 import { getCurrencySettings } from '../fx-service.js'
-import { mainCurrencySetupNeeded, readCurrentAmounts, sumCentavos } from '../dated-read.js'
+import { goalTotalsByCurrency, mainCurrencySetupNeeded, readCurrentAmounts } from '../dated-read.js'
 import {
   z,
   query,
@@ -379,12 +379,10 @@ const getGoalStatus: ToolDefinition = {
       }
     })
 
-    const totalsByCurrency = [...new Set(goals.map((row) => row.currency))]
-      .sort()
-      .map((currency) => {
-        const rows = goals.filter((row) => row.currency === currency)
-        const totalTarget = fromCentavos(sumCentavos(rows.map((row) => row.target_amount)))
-        const totalSaved = fromCentavos(sumCentavos(rows.map((row) => row.current_amount)))
+    const totalsByCurrency = goalTotalsByCurrency(goals).map(
+      ({ currency, targetCentavos, savedCentavos }) => {
+        const totalTarget = fromCentavos(targetCentavos)
+        const totalSaved = fromCentavos(savedCentavos)
         return {
           currency,
           totalTarget,
@@ -392,7 +390,8 @@ const getGoalStatus: ToolDefinition = {
           totalRemaining: totalTarget - totalSaved,
           overallProgress: totalTarget > 0 ? Math.round((totalSaved / totalTarget) * 100) : 0,
         }
-      })
+      }
+    )
     const single = totalsByCurrency.length === 1 ? totalsByCurrency[0] : null
     const completedCount = statuses.filter((g) => g.isCompleted).length
     return {

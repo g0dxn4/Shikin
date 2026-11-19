@@ -1,4 +1,5 @@
-import { getCurrencySettings, resolveCreateCurrency } from '../fx-service.js'
+import { getCurrencySettings } from '../fx-service.js'
+import { confirmCreateCurrency, resolveCreateCurrency } from '../dated-read.js'
 import {
   z,
   query,
@@ -420,6 +421,7 @@ export const manageInvestment: ToolDefinition = {
       }
 
       transaction(() => {
+        confirmCreateCurrency(currency, resolvedCurrency)
         execute(
           `INSERT INTO investments (id, account_id, symbol, name, type, shares, quantity_decimal, avg_cost_basis, avg_cost_basis_decimal, cost_basis_known, instrument_key, currency, notes, created_at, updated_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,

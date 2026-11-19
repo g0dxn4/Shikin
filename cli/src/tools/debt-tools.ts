@@ -161,10 +161,10 @@ const getDebtPayoffPlan: ToolDefinition = {
             `${resolvedStrategy} strategy, planned separately per currency because amounts are never added across currencies:`,
             ...plansByCurrency.map(
               (plan) =>
-                `${plan.currency}: ~${plan.monthsToPayoff} months to pay off ${plan.currency} ${plan.totalDebt.toFixed(2)}.`
+                `${plan.currency}: ~${plan.monthsToPayoff} months to pay off ${plan.currency} ${plan.totalDebt.toFixed(2)}${plan.extraMonthlyPayment ? ` with ${plan.currency} ${plan.extraMonthlyPayment.toFixed(2)}/month extra` : ''}.`
             ),
             unknownCurrencyDebts.length > 0
-              ? `${unknownCurrencyDebts.length} debt(s) have no stored currency and are not planned.`
+              ? `${unknownCurrencyDebts.length} debt(s) have no stored currency and are not planned${extraPayment ? '; the extra payment is not applied to them' : ''}.`
               : '',
             mainConversion.complete && mainConversion.totalCentavos !== null
               ? `Combined debt in main currency: ${mainConversion.toCurrency} ${fromCentavos(mainConversion.totalCentavos).toFixed(2)} at today's dated rates.`

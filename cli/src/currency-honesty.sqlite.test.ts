@@ -524,3 +524,164 @@ describe("the shipped 022 DEFAULT 'USD' on budgets and goals is never relied on"
     ])
   })
 })
+
+describe('review follow-ups: currency edge cases', () => {
+  it('keeps single-number card totals null when a zero-balance card is in another currency', async () => {
+    const { tempHome } = createLedger((db) =>
+      seedCards(db, [
+        ['cc-usd', 'USD Card', 'USD', -10_000, 50_000],
+        ['cc-mxn', 'MXN Card', 'MXN', 0, 100_000],
+      ])
+    )
+    const run = await loadTools(tempHome)
+
+    const result = await run('get-credit-card-status')
+
+    expect(result.summary).toMatchObject({
+      currency: null,
+      totalBalance: null,
+      totalsByCurrency: [
+        expect.objectContaining({ currency: 'MXN', cardCount: 1, totalBalance: 0 }),
+        expect.objectContaining({ currency: 'USD', cardCount: 1, totalBalance: 100 }),
+      ],
+    })
+  })
+
+  it('groups statement amounts by statement currency even when it differs from the card', async () => {
+    const { tempHome } = createLedger((db) => {
+      seedCards(db, [['cc-usd', 'USD Card', 'USD', -10_000, 50_000]])
+      db.prepare(
+        `INSERT INTO credit_card_statements (id, account_id, statement_start_date, statement_end_date, due_date, statement_balance, minimum_payment, currency)
+         VALUES ('st-mxn', 'cc-usd', '2030-01-01', '2030-01-31', '2030-02-20', 30000, 5000, 'MXN')`
+      ).run()
+    })
+    const run = await loadTools(tempHome)
+
+    const result = await run('get-credit-card-status')
+
+    expect(result.summary).toMatchObject({
+      totalBalance: null,
+      totalAmountToPay: null,
+      totalsByCurrency: [
+        expect.objectContaining({ currency: 'MXN', cardCount: 0, totalStatementBalance: 300 }),
+        expect.objectContaining({ currency: 'USD', cardCount: 1, totalStatementBalance: 0 }),
+      ],
+    })
+  })
+
+  it('says the extra payment skips debts with no stored currency', async () => {
+    const { tempHome } = createLedger((db) =>
+      seedCards(db, [
+        ['cc-usd', 'USD Card', 'USD', -10_000, 50_000],
+        ['cc-blank', 'Blank Card', '', -5_000, 20_000],
+      ])
+    )
+    const run = await loadTools(tempHome)
+
+    const result = await run('get-debt-payoff-plan', { extraPayment: 25 })
+
+    expect(result).toMatchObject({
+      success: true,
+      totalDebt: null,
+      plansByCurrency: [
+        expect.objectContaining({ currency: 'USD', totalDebt: 100, extraMonthlyPayment: 25 }),
+      ],
+      unknownCurrencyDebts: [{ id: 'cc-blank', name: 'Blank Card', balance: 50 }],
+    })
+    expect(result.message).toContain('USD 100.00 with USD 25.00/month extra')
+    expect(result.message).toContain('the extra payment is not applied to them')
+  })
+
+  it('keeps an existing account currency when upsert-account omits currency', async () => {
+    const { tempHome, dbPath } = createLedger((db) => {
+      db.prepare(
+        `INSERT INTO accounts (id, name, type, currency, balance) VALUES ('acct-mxn', 'Pesos', 'checking', 'MXN', 0)`
+      ).run()
+    })
+    const run = await loadTools(tempHome)
+    await run('set-main-currency', { currency: 'USD' })
+
+    await run('upsert-account', { accountId: 'acct-mxn', name: 'Pesos renamed' })
+
+    expect(readRows(dbPath, "SELECT name, currency FROM accounts WHERE id = 'acct-mxn'")).toEqual([
+      { name: 'Pesos renamed', currency: 'MXN' },
+    ])
+  })
+
+  it('totals goals per currency with null combined totals in goal status and automation context', async () => {
+    const { tempHome } = createLedger((db) => {
+      const insert = db.prepare(
+        'INSERT INTO goals (id, name, target_amount, current_amount, currency) VALUES (?, ?, ?, ?, ?)'
+      )
+      insert.run('goal-usd', 'Trip', 100_000, 25_000, 'USD')
+      insert.run('goal-mxn', 'Laptop', 2_000_000, 500_000, 'MXN')
+    })
+    const run = await loadTools(tempHome)
+
+    const status = await run('get-goal-status')
+    const context = (await run('automation-context')) as {
+      support: { goals: { summary: Record<string, unknown> } }
+    }
+
+    expect(status).toMatchObject({
+      currency: null,
+      summary: { totalTarget: null, totalSaved: null, overallProgress: null },
+      totalsByCurrency: [
+        { currency: 'MXN', totalTarget: 20_000, totalSaved: 5_000, overallProgress: 25 },
+        { currency: 'USD', totalTarget: 1_000, totalSaved: 250, overallProgress: 25 },
+      ],
+    })
+    expect(context.support.goals.summary).toEqual({
+      totalGoals: 2,
+      completedGoals: 0,
+      currency: null,
+      totalTarget: null,
+      totalTargetCentavos: null,
+      totalSaved: null,
+      totalSavedCentavos: null,
+      overallProgressPercent: null,
+      totalsByCurrency: [
+        {
+          currency: 'MXN',
+          totalTarget: 20_000,
+          totalTargetCentavos: 2_000_000,
+          totalSaved: 5_000,
+          totalSavedCentavos: 500_000,
+          overallProgressPercent: 25,
+        },
+        {
+          currency: 'USD',
+          totalTarget: 1_000,
+          totalTargetCentavos: 100_000,
+          totalSaved: 250,
+          totalSavedCentavos: 25_000,
+          overallProgressPercent: 25,
+        },
+      ],
+    })
+  })
+
+  it('reports an unsupported account currency under its own code instead of crashing the overview', async () => {
+    const { tempHome } = createLedger((db) => {
+      db.prepare(
+        `INSERT INTO accounts (id, name, type, currency, balance) VALUES ('acct-usd', 'Dollars', 'checking', 'USD', 10000), ('acct-xyz', 'Points', 'other', 'XYZ', 500)`
+      ).run()
+    })
+    const run = await loadTools(tempHome)
+    await run('set-main-currency', { currency: 'USD' })
+
+    const result = await run('get-balance-overview')
+
+    expect(result.totalsByCurrency).toEqual(
+      expect.arrayContaining([expect.objectContaining({ currency: 'XYZ' })])
+    )
+    expect(result.mainConversion).toMatchObject({
+      balances: {
+        complete: false,
+        reason: 'unsupported_currency',
+        totalCentavos: null,
+        unsupportedCurrencyIds: ['acct-xyz'],
+      },
+    })
+  })
+})

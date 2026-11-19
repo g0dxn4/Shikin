@@ -598,7 +598,7 @@ async function createRecurringRule(input: RecurringRuleActionInput) {
       frequency: plan.frequency,
       nextDate: plan.nextDate,
     },
-    message: `Created ${plan.frequency} recurring ${plan.type}: "$${plan.amount.toFixed(2)} — ${plan.description}" starting ${plan.nextDate}.`,
+    message: `Created ${plan.frequency} recurring ${plan.type}: "${plan.currency} ${plan.amount.toFixed(2)} — ${plan.description}" starting ${plan.nextDate}.`,
   }
 }
 

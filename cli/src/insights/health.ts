@@ -191,19 +191,22 @@ export async function calculateFinancialHealthScoreSummary() {
   }
 
   if (currencies.length <= 1) {
-    const currency = currencies[0] ?? 'USD'
-    const currentMonth = currentMonthByCurrency.get(currency) ?? { income: 0, expense: 0 }
+    // An empty ledger has no currency rows: score zeros instead of inventing a currency label.
+    const currency = currencies[0] ?? null
+    const rowFor = <T>(totals: Map<string, T>, keyPrefix = '') =>
+      currency === null ? undefined : totals.get(`${keyPrefix}${currency}`)
+    const currentMonth = rowFor(currentMonthByCurrency) ?? { income: 0, expense: 0 }
     const subscores = [
       createSavingsRateSubscore(currentMonth.income, currentMonth.expense),
       budgetSubscore,
-      createDebtToIncomeSubscore(currentMonth.income, debtByCurrency.get(currency) ?? 0),
+      createDebtToIncomeSubscore(currentMonth.income, rowFor(debtByCurrency) ?? 0),
       createEmergencyFundSubscore(
-        savingsByCurrency.get(currency) ?? 0,
-        trailingExpensesByCurrency.get(currency) ?? 0,
+        rowFor(savingsByCurrency) ?? 0,
+        rowFor(trailingExpensesByCurrency) ?? 0,
         currency
       ),
       createSpendingConsistencySubscore(
-        monthKeys.map((month) => monthlyExpenseByMonthCurrency.get(`${month}:${currency}`) ?? 0)
+        monthKeys.map((month) => rowFor(monthlyExpenseByMonthCurrency, `${month}:`) ?? 0)
       ),
     ]
     const summary = summarizeHealthScores(subscores)

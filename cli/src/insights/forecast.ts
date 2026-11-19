@@ -94,13 +94,14 @@ export async function generateCashFlowForecastSummary(days: number) {
   }
 
   if (currencies.length <= 1) {
-    const currency = currencies[0] ?? 'USD'
-    const current = averageByCurrency.get(currency) ?? { income: 0, expense: 0 }
+    // An empty ledger has no currency rows: project zeros instead of inventing a currency label.
+    const currency = currencies[0] ?? null
+    const current = currency === null ? undefined : averageByCurrency.get(currency)
     const forecast = buildCashFlowForecast(
-      balanceByCurrency.get(currency) ?? 0,
-      current.income,
-      current.expense,
-      subscriptionCostByCurrency.get(currency) ?? 0,
+      currency === null ? 0 : (balanceByCurrency.get(currency) ?? 0),
+      current?.income ?? 0,
+      current?.expense ?? 0,
+      currency === null ? 0 : (subscriptionCostByCurrency.get(currency) ?? 0),
       boundedDays
     )
 

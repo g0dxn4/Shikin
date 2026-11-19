@@ -1,4 +1,4 @@
-import { getCurrencySettings } from '../fx-service.js'
+import { getCurrencySettings, resolveCreateCurrency } from '../fx-service.js'
 import {
   z,
   query,
@@ -323,7 +323,9 @@ export const manageInvestment: ToolDefinition = {
       const id = generateId()
       const normalizedSymbol = normalizeInvestmentSymbol(symbol)
       const resolvedType = type ?? 'stock'
-      const resolvedCurrency = normalizeCurrencyCode(currency) || 'USD'
+      const costCurrency = resolveCreateCurrency(currency)
+      if (!costCurrency.success) return costCurrency
+      const resolvedCurrency = normalizeCurrencyCode(costCurrency.currency)
       const exactQuantity = nonNegativeDecimal(quantityDecimal ?? String(shares ?? 0), 'Quantity')
       const legacyShares = shares ?? Number(exactQuantity)
       if (!Number.isFinite(legacyShares) || legacyShares < 0) {

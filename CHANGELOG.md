@@ -14,6 +14,8 @@ All notable changes to Shikin are documented in this file.
 
 ### Fixed
 
+- CLI and MCP: credit card status and debt payoff plans no longer add balances in different currencies into one total. They report a total for each currency and a combined main-currency figure only when your saved exchange rates cover every amount; otherwise the combined figure is reported as incomplete with the reason. The single-number totals in their output are empty unless every card shares one currency, and a debt plan with an extra payment across several currencies asks which currency the payment is in.
+- CLI and MCP: creating an account, bucket, investment, receivable, or subscription without naming a currency now uses your main currency instead of US dollars. If no main currency is set, nothing is created and the error says so. Amounts in messages show their currency code instead of `$`.
 - Bills no longer assumes US dollars for a recurring bill that has no currency on the rule or its account. The bill stays listed with an "unknown currency" marker, and the monthly run rate is unavailable with a reason naming it. Without a configured main currency, the run rate is unavailable instead of showing zero in the setup-screen currency.
 - Bill Calendar gets the same treatment: an unknown-currency bill stays on the calendar but is left out of the month totals with a named reason, and an unconfigured main currency shows unavailable totals instead of amounts in the setup-screen currency.
 

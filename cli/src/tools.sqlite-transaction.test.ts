@@ -1016,18 +1016,19 @@ describe('CLI tools SQLite transaction rollback', () => {
     const createAccount = tools.find((tool) => tool.name === 'create-account')!
 
     const positive = (await createAccount.execute(
-      createAccount.schema.parse({ name: 'Positive opening', balance: 123.45 })
+      createAccount.schema.parse({ name: 'Positive opening', currency: 'USD', balance: 123.45 })
     )) as { account: { id: string; balance: number } }
     const negative = (await createAccount.execute(
-      createAccount.schema.parse({ name: 'Negative opening', balance: -67.89 })
+      createAccount.schema.parse({ name: 'Negative opening', currency: 'USD', balance: -67.89 })
     )) as { account: { id: string; balance: number } }
     const zero = (await createAccount.execute(
-      createAccount.schema.parse({ name: 'Zero opening', balance: 0 })
+      createAccount.schema.parse({ name: 'Zero opening', currency: 'USD', balance: 0 })
     )) as { account: { id: string; balance: number } }
     const snapshot = (await createAccount.execute(
       createAccount.schema.parse({
         name: 'Observed portfolio',
         type: 'investment',
+        currency: 'USD',
         balance: 444.44,
         accountMode: 'snapshot_only',
         valuationMode: 'portfolio_snapshot',
@@ -1170,6 +1171,7 @@ describe('CLI tools SQLite transaction rollback', () => {
       upsertAccount.schema.parse({
         accountId,
         name: 'Provenance checking',
+        currency: 'USD',
         balance: 10,
       })
     )
@@ -1314,6 +1316,7 @@ describe('CLI tools SQLite transaction rollback', () => {
       createAccount.schema.parse({
         name: 'Observed portfolio',
         type: 'investment',
+        currency: 'USD',
         balance: 50,
         accountMode: 'snapshot_only',
         valuationMode: 'portfolio_snapshot',
@@ -1400,6 +1403,7 @@ describe('CLI tools SQLite transaction rollback', () => {
     const updateTarget = (await createAccount.execute(
       createAccount.schema.parse({
         name: 'Update zero provenance',
+        currency: 'USD',
         balance: 50,
         accountMode: 'snapshot_only',
       })
@@ -1407,6 +1411,7 @@ describe('CLI tools SQLite transaction rollback', () => {
     const upsertTarget = (await createAccount.execute(
       createAccount.schema.parse({
         name: 'Upsert zero provenance',
+        currency: 'USD',
         balance: 75,
         accountMode: 'snapshot_only',
       })
@@ -1681,7 +1686,7 @@ describe('CLI tools SQLite transaction rollback', () => {
 
     await expect(
       createAccount.execute(
-        createAccount.schema.parse({ name: 'Rolled back opening', balance: 25 })
+        createAccount.schema.parse({ name: 'Rolled back opening', currency: 'USD', balance: 25 })
       )
     ).rejects.toThrow('Injected execute failure on call 3')
 

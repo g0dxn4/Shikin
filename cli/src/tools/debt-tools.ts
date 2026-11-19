@@ -1,23 +1,64 @@
-import { z, query, fromCentavos, type ToolDefinition } from './shared.js'
+import { readCurrentAmountsWithUnknown, sumCentavos } from '../dated-read.js'
+import {
+  z,
+  query,
+  fromCentavos,
+  currencyCode,
+  normalizeCurrencyCode,
+  type ToolDefinition,
+} from './shared.js'
 
 type DebtAccountRow = {
   id: string
   name: string
+  currency: string | null
   balance: number
 }
 
 type DebtPlanRow = {
   id: string
   name: string
+  currency: string | null
   balance: number
   apr: number
   minPayment: number
 }
 
+const APR_LIMITATION =
+  'MVP limitation: APR defaults to 0% because accounts do not store APR yet, so interest is excluded from this estimate.'
+
+/** One payoff plan per currency; balances and payments are never added across currencies. */
+function planForCurrency(
+  currency: string,
+  debts: DebtPlanRow[],
+  strategy: 'snowball' | 'avalanche',
+  extraCentavos: number
+) {
+  const sorted = [...debts].sort((a, b) => {
+    if (strategy === 'avalanche') {
+      return b.apr - a.apr || a.balance - b.balance
+    }
+    return a.balance - b.balance
+  })
+  const totalDebt = sumCentavos(debts.map((debt) => debt.balance))
+  const totalMinPayment = sumCentavos(debts.map((debt) => debt.minPayment))
+  const monthlyPayment = totalMinPayment + extraCentavos
+
+  return {
+    currency,
+    totalDebt: fromCentavos(totalDebt),
+    // Simple estimate: total / monthly (no interest since APR defaults to 0)
+    monthsToPayoff: monthlyPayment > 0 ? Math.ceil(totalDebt / monthlyPayment) : 0,
+    totalMinimumPayment: fromCentavos(totalMinPayment),
+    extraMonthlyPayment: fromCentavos(extraCentavos),
+    payoffOrder: sorted.map((debt) => debt.name),
+  }
+}
+
 const getDebtPayoffPlan: ToolDefinition = {
   name: 'get-debt-payoff-plan',
   description:
-    'Calculate a debt payoff plan using snowball or avalanche strategy. Pulls credit card debts from accounts automatically; MVP projections use 0% APR because accounts do not store APR yet.',
+    'Calculate a debt payoff plan using snowball or avalanche strategy. Pulls credit card debts from accounts automatically and plans each currency separately; MVP projections use 0% APR because accounts do not store APR yet.',
   schema: z.object({
     strategy: z
       .enum(['snowball', 'avalanche'])
@@ -30,60 +71,108 @@ const getDebtPayoffPlan: ToolDefinition = {
       .number()
       .optional()
       .default(0)
-      .describe('Extra monthly payment in dollars on top of minimums.'),
+      .describe(
+        'Extra monthly payment on top of minimums, in the plan currency. Pass currency when debts span several currencies.'
+      ),
+    currency: currencyCode(
+      'Plan only credit card debts in this currency. Required with extraPayment when debts span several currencies.'
+    ).optional(),
   }),
-  execute: async ({ strategy, extraPayment }) => {
+  execute: async ({ strategy, extraPayment, currency }) => {
     const accounts = await query<DebtAccountRow>(
       `SELECT * FROM accounts WHERE type = 'credit_card' AND is_archived = 0 AND balance < 0`
     )
 
-    if (accounts.length === 0) {
+    const allDebts: DebtPlanRow[] = accounts.map((a) => ({
+      id: a.id,
+      name: a.name,
+      // No stored currency is reported as unknown, never relabeled.
+      currency: normalizeCurrencyCode(a.currency) || null,
+      balance: Math.abs(a.balance),
+      apr: 0, // MVP: accounts have no APR column, so CLI projections exclude interest.
+      minPayment: Math.max(Math.round(Math.abs(a.balance) * 0.02), 2500), // 2% or 2500 centavos min, in the card's currency
+    }))
+    const debts = currency ? allDebts.filter((debt) => debt.currency === currency) : allDebts
+
+    if (debts.length === 0) {
       return {
         success: true,
-        message: 'No credit card debts found. All credit card balances are zero or positive.',
+        message: currency
+          ? `No ${currency} credit card debts found.`
+          : 'No credit card debts found. All credit card balances are zero or positive.',
         debts: [],
       }
     }
 
-    const debts: DebtPlanRow[] = accounts.map((a) => ({
-      id: a.id,
-      name: a.name,
-      balance: Math.abs(a.balance),
-      apr: 0, // MVP: accounts have no APR column, so CLI projections exclude interest.
-      minPayment: Math.max(Math.round(Math.abs(a.balance) * 0.02), 2500), // 2% or $25 min
-    }))
-
-    // Sort based on strategy
-    const sorted = [...debts].sort((a, b) => {
-      if ((strategy ?? 'avalanche') === 'avalanche') {
-        return b.apr - a.apr || a.balance - b.balance
-      }
-      return a.balance - b.balance
-    })
-
-    const totalDebt = debts.reduce((s, d) => s + d.balance, 0)
-    const totalMinPayment = debts.reduce((s, d) => s + d.minPayment, 0)
+    const knownDebts = debts.filter(
+      (debt): debt is DebtPlanRow & { currency: string } => debt.currency !== null
+    )
+    const unknownCurrencyDebts = debts
+      .filter((debt) => debt.currency === null)
+      .map((debt) => ({ id: debt.id, name: debt.name, balance: fromCentavos(debt.balance) }))
+    const currencies = [...new Set(knownDebts.map((debt) => debt.currency))].sort()
     const extraCentavos = Math.round((extraPayment ?? 0) * 100)
-    const monthlyPayment = totalMinPayment + extraCentavos
+    if (extraCentavos !== 0 && currencies.length > 1) {
+      return {
+        success: false,
+        reason: 'currency_required_for_extra_payment',
+        currencies,
+        message: `Credit card debts span ${currencies.join(', ')}. Pass currency to say which currency extraPayment is in; amounts are never added across currencies.`,
+      }
+    }
 
-    // Simple estimate: total / monthly (no interest since APR defaults to 0)
-    const months = monthlyPayment > 0 ? Math.ceil(totalDebt / monthlyPayment) : 0
+    const resolvedStrategy = strategy ?? 'avalanche'
+    const plansByCurrency = currencies.map((planCurrency) =>
+      planForCurrency(
+        planCurrency,
+        knownDebts.filter((debt) => debt.currency === planCurrency),
+        resolvedStrategy,
+        extraCentavos
+      )
+    )
+    const single =
+      plansByCurrency.length === 1 && unknownCurrencyDebts.length === 0 ? plansByCurrency[0] : null
+    const mainConversion = readCurrentAmountsWithUnknown(
+      debts.map((debt) => ({ id: debt.id, amountCentavos: debt.balance, currency: debt.currency }))
+    )
 
     return {
       success: true,
-      strategy: strategy ?? 'avalanche',
+      strategy: resolvedStrategy,
+      currency: single?.currency ?? null,
       debts: debts.map((d) => ({
         name: d.name,
+        currency: d.currency,
         balance: fromCentavos(d.balance),
         apr: d.apr,
         minPayment: fromCentavos(d.minPayment),
       })),
-      totalDebt: fromCentavos(totalDebt),
-      monthsToPayoff: months,
-      totalMinimumPayment: fromCentavos(totalMinPayment),
+      totalDebt: single?.totalDebt ?? null,
+      monthsToPayoff: single?.monthsToPayoff ?? null,
+      totalMinimumPayment: single?.totalMinimumPayment ?? null,
       extraMonthlyPayment: extraPayment ?? 0,
-      payoffOrder: sorted.map((d) => d.name),
-      message: `${strategy ?? 'avalanche'} strategy: ~${months} months to pay off $${fromCentavos(totalDebt).toFixed(2)} in debt.${extraPayment ? ` With $${extraPayment}/month extra payment.` : ''} MVP limitation: APR defaults to 0% because accounts do not store APR yet, so interest is excluded from this estimate.`,
+      payoffOrder: single?.payoffOrder ?? null,
+      plansByCurrency,
+      unknownCurrencyDebts,
+      mainConversion,
+      message: single
+        ? `${resolvedStrategy} strategy: ~${single.monthsToPayoff} months to pay off ${single.currency} ${single.totalDebt.toFixed(2)} in debt.${extraPayment ? ` With ${single.currency} ${single.extraMonthlyPayment.toFixed(2)}/month extra payment.` : ''} ${APR_LIMITATION}`
+        : [
+            `${resolvedStrategy} strategy, planned separately per currency because amounts are never added across currencies:`,
+            ...plansByCurrency.map(
+              (plan) =>
+                `${plan.currency}: ~${plan.monthsToPayoff} months to pay off ${plan.currency} ${plan.totalDebt.toFixed(2)}.`
+            ),
+            unknownCurrencyDebts.length > 0
+              ? `${unknownCurrencyDebts.length} debt(s) have no stored currency and are not planned.`
+              : '',
+            mainConversion.complete && mainConversion.totalCentavos !== null
+              ? `Combined debt in main currency: ${mainConversion.toCurrency} ${fromCentavos(mainConversion.totalCentavos).toFixed(2)} at today's dated rates.`
+              : `No combined main-currency debt: incomplete (${mainConversion.reason}).`,
+            APR_LIMITATION,
+          ]
+            .filter(Boolean)
+            .join(' '),
     }
   },
 }

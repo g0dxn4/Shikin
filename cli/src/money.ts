@@ -6,7 +6,7 @@ export function fromCentavos(centavos: number): number {
   return centavos / 100
 }
 
-export function formatMoney(centavos: number, currency: string = 'USD'): string {
+export function formatMoney(centavos: number, currency: string): string {
   const amount = fromCentavos(centavos)
   return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount)
 }

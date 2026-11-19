@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { convertDatedAmounts, type DatedAmount } from '@shikin/finance-core/fx'
+import { convertDatedAmounts, FX_CURRENCIES, type DatedAmount } from '@shikin/finance-core/fx'
 import { getCurrencySettings, listExchangeRates } from './fx-service.js'
 
 export const mainCurrencySetupNeeded = {
@@ -62,5 +62,35 @@ export function readCurrentAmounts(
     ),
     asOfDate,
     policy: 'current_value_today' as const,
+  }
+}
+
+/** A row without a stored currency stays unresolved and is never relabeled; neither is a
+ * code outside the dated-FX vocabulary (for example an asset code). */
+export function readCurrentAmountsWithUnknown(
+  rows: readonly { id: string; amountCentavos: number; currency: string | null | undefined }[],
+  targetCurrency: string | null = getCurrencySettings().mainCurrency
+) {
+  const supported: Omit<DatedAmount, 'date'>[] = []
+  const unknownCurrencyIds: string[] = []
+  const unsupportedCurrencyIds: string[] = []
+  for (const row of rows) {
+    const currency = row.currency?.trim().toUpperCase() ?? ''
+    if ((FX_CURRENCIES as readonly string[]).includes(currency))
+      supported.push({ id: row.id, amountCentavos: row.amountCentavos, currency })
+    else (currency ? unsupportedCurrencyIds : unknownCurrencyIds).push(row.id)
+  }
+  const result = readCurrentAmounts(supported, targetCurrency)
+  if (unknownCurrencyIds.length === 0 && unsupportedCurrencyIds.length === 0)
+    return { ...result, unknownCurrencyIds, unsupportedCurrencyIds }
+  return {
+    ...result,
+    complete: false as const,
+    reason:
+      result.reason ?? (unknownCurrencyIds.length ? 'unknown_currency' : 'unsupported_currency'),
+    totalCentavos: null,
+    unresolvedIds: [...result.unresolvedIds, ...unknownCurrencyIds, ...unsupportedCurrencyIds].sort(),
+    unknownCurrencyIds: unknownCurrencyIds.sort(),
+    unsupportedCurrencyIds: unsupportedCurrencyIds.sort(),
   }
 }

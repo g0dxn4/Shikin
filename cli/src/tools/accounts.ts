@@ -8,6 +8,7 @@ import {
   reconcileTransactionalAccountBalance,
   previewTransactionalAccountBalance,
 } from './account-reconciliation.js'
+import { resolveCreateCurrency } from '../fx-service.js'
 import {
   z,
   query,
@@ -624,7 +625,9 @@ const createAccount: ToolDefinition = {
       .optional()
       .default('checking')
       .describe('Account type (default: checking)'),
-    currency: assetCode('Currency or asset code (default: USD)').optional().default('USD'),
+    currency: assetCode(
+      'Currency or asset code. Defaults to the configured main currency; refused when none is configured'
+    ).optional(),
     balance: moneyAmount('Initial balance in the main currency unit (default: 0)')
       .optional()
       .default(0),
@@ -678,7 +681,7 @@ const createAccount: ToolDefinition = {
   execute: async ({
     name,
     type,
-    currency,
+    currency: requestedCurrency,
     balance,
     creditLimit,
     statementClosingDay,
@@ -708,6 +711,15 @@ const createAccount: ToolDefinition = {
       clearPaymentDueDay,
       observedDate,
     })
+    const declaredValuationMode = accountValuationDeclaration({
+      type,
+      accountMode,
+      valuationMode,
+      creating: true,
+    })
+    const resolvedCurrency = resolveCreateCurrency(requestedCurrency)
+    if (!resolvedCurrency.success) return resolvedCurrency
+    const currency = resolvedCurrency.currency
     const id = generateId()
     const balanceCentavos = toCentavos(balance)
     const creditLimitCentavos =
@@ -723,12 +735,7 @@ const createAccount: ToolDefinition = {
       statement_closing_day: statementClosingDay ?? null,
       payment_due_day: paymentDueDay ?? null,
       account_mode: accountMode,
-      valuation_mode: accountValuationDeclaration({
-        type,
-        accountMode,
-        valuationMode,
-        creating: true,
-      }),
+      valuation_mode: declaredValuationMode,
       icon: icon ?? null,
       color: color ?? null,
     }
@@ -738,7 +745,7 @@ const createAccount: ToolDefinition = {
         success: true,
         dryRun: true,
         wouldCreate: accountAuditSnapshot(account),
-        message: `Dry run: ${type} account "${name}" with balance $${fromCentavos(balanceCentavos).toFixed(2)} would be created.`,
+        message: `Dry run: ${type} account "${name}" with balance ${currency} ${fromCentavos(balanceCentavos).toFixed(2)} would be created.`,
       }
     }
 
@@ -788,10 +795,10 @@ const createAccount: ToolDefinition = {
     })
 
     const parts = [
-      `Created ${type} account "${name}" with balance $${fromCentavos(balanceCentavos).toFixed(2)}`,
+      `Created ${type} account "${name}" with balance ${currency} ${fromCentavos(balanceCentavos).toFixed(2)}`,
     ]
     if (creditLimit !== null && creditLimit !== undefined)
-      parts.push(`credit limit: $${creditLimit.toFixed(2)}`)
+      parts.push(`credit limit: ${currency} ${creditLimit.toFixed(2)}`)
     if (statementClosingDay !== undefined) parts.push(`closing day: ${statementClosingDay}`)
     if (paymentDueDay !== undefined) parts.push(`payment due day: ${paymentDueDay}`)
 
@@ -956,13 +963,21 @@ const upsertAccount: ToolDefinition = {
       }
 
       if (!match.account) {
+        const declaredValuationMode = accountValuationDeclaration({
+          type: type ?? 'checking',
+          accountMode,
+          valuationMode,
+          creating: true,
+        })
+        const createdCurrency = resolveCreateCurrency(currency)
+        if (!createdCurrency.success) return createdCurrency
         const id = match.createId ?? generateId()
         const balanceCentavos = toCentavos(balance ?? 0)
         const createdAccount: AccountRow = {
           id,
           name: name ?? match.createName,
           type: type ?? 'checking',
-          currency: currency ?? 'USD',
+          currency: createdCurrency.currency,
           balance: balanceCentavos,
           is_archived: 0,
           credit_limit:
@@ -970,12 +985,7 @@ const upsertAccount: ToolDefinition = {
           statement_closing_day: statementClosingDay ?? null,
           payment_due_day: paymentDueDay ?? null,
           account_mode: accountMode ?? 'transactional',
-          valuation_mode: accountValuationDeclaration({
-            type: type ?? 'checking',
-            accountMode,
-            valuationMode,
-            creating: true,
-          }),
+          valuation_mode: declaredValuationMode,
           icon: icon ?? null,
           color: color ?? null,
         }
@@ -1035,9 +1045,17 @@ const upsertAccount: ToolDefinition = {
           }
         }
 
+        const declaredValuationMode = accountValuationDeclaration({
+          type: type ?? 'checking',
+          accountMode,
+          valuationMode,
+          creating: true,
+        })
+        const resolvedCurrency = resolveCreateCurrency(currency)
+        if (!resolvedCurrency.success) return resolvedCurrency
         const id = match.createId ?? generateId()
         const createdType: AccountType = type ?? 'checking'
-        const createdCurrency = currency ?? 'USD'
+        const createdCurrency = resolvedCurrency.currency
         const balanceCentavos = toCentavos(balance ?? 0)
         const creditLimitCentavos =
           creditLimit !== null && creditLimit !== undefined ? toCentavos(creditLimit) : null
@@ -1052,12 +1070,7 @@ const upsertAccount: ToolDefinition = {
           statement_closing_day: statementClosingDay ?? null,
           payment_due_day: paymentDueDay ?? null,
           account_mode: accountMode ?? 'transactional',
-          valuation_mode: accountValuationDeclaration({
-            type: type ?? 'checking',
-            accountMode,
-            valuationMode,
-            creating: true,
-          }),
+          valuation_mode: declaredValuationMode,
           icon: icon ?? null,
           color: color ?? null,
         }

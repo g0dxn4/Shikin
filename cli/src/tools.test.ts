@@ -3850,7 +3850,7 @@ describe('CLI tool validation regressions', () => {
       expect(mockQuery.mock.calls[0]?.[1]).toEqual(['2026-05-25'])
     })
 
-    it('preserves B-02 mixed-currency scalar card summary totals', async () => {
+    it('reports B-02 mixed-currency card summary totals per currency, never added together', async () => {
       const usd = { ...card, id: 'cc-usd', name: 'USD Card' }
       const mxn = {
         ...card,
@@ -3881,20 +3881,51 @@ describe('CLI tool validation regressions', () => {
       })
       const result = await getCreditCardStatus.execute(getCreditCardStatus.schema.parse({}))
       expect(result.cards.map((row: { id: string }) => row.id)).toEqual(['cc-mxn', 'cc-usd'])
-      expect(result.summary).toEqual({
+      expect(result.summary).toMatchObject({
         totalCards: 2,
-        totalBalance: 300,
-        totalLimit: 1500,
-        totalAvailable: 1200,
-        overallUtilization: 20,
-        totalStatementBalance: 300,
-        totalAmountToPay: 290,
-        totalMinimumDue: 40,
+        currency: null,
+        mixedCurrency: true,
+        totalBalance: null,
+        totalLimit: null,
+        totalAvailable: null,
+        overallUtilization: null,
+        totalStatementBalance: null,
+        totalAmountToPay: null,
+        totalMinimumDue: null,
         paymentStatusCounts: { open: 1, partial: 1, paid: 0, overdue: 0 },
+        unknownCurrencyCards: [],
+        totalsByCurrency: [
+          {
+            currency: 'MXN',
+            cardCount: 1,
+            totalBalance: 200,
+            totalLimit: 1000,
+            totalAvailable: 800,
+            overallUtilization: 20,
+            totalStatementBalance: 200,
+            totalAmountToPay: 190,
+            totalMinimumDue: 20,
+          },
+          {
+            currency: 'USD',
+            cardCount: 1,
+            totalBalance: 100,
+            totalLimit: 500,
+            totalAvailable: 400,
+            overallUtilization: 20,
+            totalStatementBalance: 100,
+            totalAmountToPay: 100,
+            totalMinimumDue: 20,
+          },
+        ],
       })
-      expect(result.message).toBe(
-        '2 credit card(s). Total balance: $300.00, utilization: 20%. Statements due: $290.00 total, $40.00 minimum.'
-      )
+      expect(result.mainConversion.balance).toMatchObject({
+        complete: false,
+        reason: 'main_currency_unconfigured',
+        totalCentavos: null,
+      })
+      expect(result.message).not.toContain('$')
+      expect(result.message).toContain('No combined main-currency balance: incomplete')
     })
   })
 
@@ -4467,7 +4498,7 @@ describe('CLI tool validation regressions', () => {
     mockQuery.mockReturnValueOnce([])
 
     const preview = await createBucket.execute(
-      createBucket.schema.parse({ name: 'Taxes', targetAmount: 500, dryRun: true })
+      createBucket.schema.parse({ name: 'Taxes', targetAmount: 500, currency: 'USD', dryRun: true })
     )
     expect(preview).toMatchObject({
       success: true,
@@ -8197,6 +8228,7 @@ describe('CLI tool validation regressions', () => {
         name: 'Vanguard S&P 500 ETF',
         symbol: 'voo',
         type: 'etf',
+        currency: 'USD',
         shares: 2.5,
         avgCost: 400.12,
         currentPrice: 410,
@@ -8248,6 +8280,7 @@ describe('CLI tool validation regressions', () => {
         action: 'add',
         name: 'Apple Inc.',
         symbol: 'aapl',
+        currency: 'USD',
         shares: 1,
         avgCost: 150,
         currentPrice: 160,
@@ -10154,7 +10187,7 @@ describe('CLI tool validation regressions', () => {
     expect(result).toEqual({
       success: true,
       dryRun: false,
-      message: 'Deleted expense: $10.00 "Coffee" from 2026-04-14',
+      message: 'Deleted expense: USD 10.00 "Coffee" from 2026-04-14',
     })
   })
 
@@ -10278,7 +10311,7 @@ describe('CLI tool validation regressions', () => {
     expect(result).toEqual({
       success: true,
       dryRun: false,
-      message: 'Deleted transfer: $25.00 "Move cash" from 2026-04-14',
+      message: 'Deleted transfer: USD 25.00 "Move cash" from 2026-04-14',
     })
   })
 

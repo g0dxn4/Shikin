@@ -9,6 +9,7 @@ import {
   dayjs,
   isoDate,
   positiveMoneyAmount,
+  normalizeCurrencyCode,
   type ToolDefinition,
 } from './shared.js'
 import { correctMetadataMutation } from '../transaction-corrections.js'
@@ -29,6 +30,7 @@ type SplitTransactionInput = {
 type TransactionSplitTargetRow = {
   id: string
   amount: number
+  currency: string | null
   description: string
 }
 
@@ -133,7 +135,7 @@ const splitTransaction: ToolDefinition = {
     auditNote,
   }: SplitTransactionInput) => {
     const transactions = await query<TransactionSplitTargetRow>(
-      'SELECT id, amount, description FROM transactions WHERE id = $1',
+      'SELECT id, amount, currency, description FROM transactions WHERE id = $1',
       [transactionId]
     )
 
@@ -150,9 +152,11 @@ const splitTransaction: ToolDefinition = {
 
     const splitsTotal = splitsCentavos.reduce((sum, s) => sum + s.amount, 0)
     if (splitsTotal !== targetTransaction.amount) {
+      // Splits inherit the parent transaction's currency.
+      const currency = normalizeCurrencyCode(targetTransaction.currency) || 'unknown-currency'
       return {
         success: false,
-        message: `Split amounts total $${(splitsTotal / 100).toFixed(2)} but transaction amount is $${(targetTransaction.amount / 100).toFixed(2)}. They must match exactly.`,
+        message: `Split amounts total ${currency} ${(splitsTotal / 100).toFixed(2)} but transaction amount is ${currency} ${(targetTransaction.amount / 100).toFixed(2)}. They must match exactly.`,
       }
     }
 

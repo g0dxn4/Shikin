@@ -2036,12 +2036,14 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
               "goals": [],
               "summary": {
                 "completedGoals": 0,
+                "currency": null,
                 "overallProgressPercent": 0,
                 "totalGoals": 0,
                 "totalSaved": 0,
                 "totalSavedCentavos": 0,
                 "totalTarget": 0,
                 "totalTargetCentavos": 0,
+                "totalsByCurrency": [],
               },
               "tool": "get-goal-status",
             },
@@ -8630,7 +8632,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
   `)
   // Full ordered SQL/transaction traces and every SQLite row, captured on the pre-cut parent.
   expect(createHash('sha256').update(JSON.stringify(actual.trace)).digest('hex')).toBe(
-    '932c6fa00eada5fbe035a641fb0c1d0c5338fcd6c105ed535d05a3a5ecd2cd17'
+    '7305c8c38d8b3817f3503ecb8bf140a36fe4ca9c60679bef69c33c4990c2dbb4'
   )
   expect(createHash('sha256').update(JSON.stringify(actual.dump)).digest('hex')).toBe(
     'f336b6842f29095eee7606b48e639e1fdf38818f852f635e6fa077e7362fb19d'

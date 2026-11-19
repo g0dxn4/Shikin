@@ -25,6 +25,7 @@ import {
   writeAuditLog,
   type ToolDefinition,
 } from './shared.js'
+import { resolveCreateCurrency } from '../fx-service.js'
 
 type ReceivableRow = {
   id: string
@@ -255,12 +256,13 @@ const manageReceivable: ToolDefinition = {
 
         const resolvedAccount = resolveOptionalAccount(accountId, account)
         if (!resolvedAccount.success) return resolvedAccount
-        const resolvedCurrency = normalizeCurrencyCode(
-          currency ?? resolvedAccount.currency ?? 'USD'
-        )
         const amountCentavos = toCentavos(amount)
         const amounts = receivableStatusForAmounts(amountCentavos, 0)
         if (!amounts.success) return amounts
+        // A linked account's currency is inherited; otherwise omission means the main currency.
+        const requestedCurrency = resolveCreateCurrency(currency ?? resolvedAccount.currency)
+        if (!requestedCurrency.success) return requestedCurrency
+        const resolvedCurrency = normalizeCurrencyCode(requestedCurrency.currency)
         const linkedAccount = getLinkedAccount(resolvedAccount.id)
         const currencyFailure = checkReceivableAccount(
           resolvedAccount.id,

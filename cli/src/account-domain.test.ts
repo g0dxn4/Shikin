@@ -111,6 +111,7 @@ describe('account declarations and nullable maintenance', () => {
     const created = await call('create-account', {
       name: 'Portfolio',
       type: 'investment',
+      currency: 'USD',
       valuationMode: 'portfolio_snapshot',
       balance: 5,
     })
@@ -147,7 +148,7 @@ describe('account declarations and nullable maintenance', () => {
       balance: 500,
       valuation_mode: 'cash_plus_holdings',
     })
-    const cash = await call('create-account', { name: 'Cash' })
+    const cash = await call('create-account', { name: 'Cash', currency: 'USD' })
     expect(rows('accounts').find((r) => r.id === cash.account.id)?.valuation_mode).toBe(
       'cash_plus_holdings'
     )
@@ -159,6 +160,7 @@ describe('account declarations and nullable maintenance', () => {
     const result = await call('upsert-account', {
       name: 'Crypto',
       type: 'crypto',
+      currency: 'USD',
       valuationMode: 'unresolved',
       balance: 0,
     })

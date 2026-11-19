@@ -28,6 +28,7 @@ import {
   writeAuditLog,
   type ToolDefinition,
 } from './shared.js'
+import { resolveCreateCurrency } from '../fx-service.js'
 
 type CashflowBucketRow = {
   id: string
@@ -530,7 +531,9 @@ const createBucket: ToolDefinition = {
     targetAmount: nonNegativeMoneyAmount(
       'Optional target amount in the main currency unit'
     ).optional(),
-    currency: currencyCode('Bucket currency').optional().default('USD'),
+    currency: currencyCode(
+      'Bucket currency. Defaults to the configured main currency; refused when none is configured'
+    ).optional(),
     sortOrder: z.number().int().optional().default(0).describe('Display sort order'),
     active: z.boolean().optional().default(true).describe('Whether the bucket is active'),
     dryRun: z.boolean().optional().default(false).describe('Validate and preview without writing'),
@@ -553,13 +556,16 @@ const createBucket: ToolDefinition = {
       }
     }
 
+    const resolvedCurrency = resolveCreateCurrency(currency)
+    if (!resolvedCurrency.success) return resolvedCurrency
+
     const bucket: CashflowBucketRow = {
       id: generateId(),
       name,
       description: description ?? null,
       target_amount: targetAmount === undefined ? null : toCentavos(targetAmount),
       balance: 0,
-      currency: normalizeCurrencyCode(currency),
+      currency: normalizeCurrencyCode(resolvedCurrency.currency),
       sort_order: sortOrder,
       is_active: active ? 1 : 0,
     }

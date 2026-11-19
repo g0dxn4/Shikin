@@ -315,9 +315,18 @@ export async function generateSpendingRecapSummary(
     }
   }
 
-  const summaryCurrency = currencies[0] ?? 'USD'
-  const totals = currentTotalsByCurrency.get(summaryCurrency) ?? { income: 0, expense: 0 }
-  const previous = previousTotalsByCurrency.get(summaryCurrency) ?? { income: 0, expense: 0 }
+  // An empty period has no currency rows: its zero amounts carry no invented currency label.
+  const summaryCurrency = currencies[0] ?? null
+  const money = (centavos: number) =>
+    summaryCurrency === null
+      ? toDisplayAmount(centavos).toFixed(2)
+      : formatMoney(centavos, summaryCurrency)
+  const totals = (summaryCurrency === null
+    ? undefined
+    : currentTotalsByCurrency.get(summaryCurrency)) ?? { income: 0, expense: 0 }
+  const previous = (summaryCurrency === null
+    ? undefined
+    : previousTotalsByCurrency.get(summaryCurrency)) ?? { income: 0, expense: 0 }
   const totalExpenses = totals.expense
   const totalIncome = totals.income
   const previousExpenses = previous.expense
@@ -325,7 +334,8 @@ export async function generateSpendingRecapSummary(
   const categoriesForCurrency = categories.filter(
     (category) => category.currency === summaryCurrency
   )
-  const biggestExpense = biggestExpenseByCurrency.get(summaryCurrency)
+  const biggestExpense =
+    summaryCurrency === null ? undefined : biggestExpenseByCurrency.get(summaryCurrency)
   const expenseChange = percentageChange(totalExpenses, previousExpenses)
   const incomeChange = percentageChange(totalIncome, previousIncome)
 
@@ -334,40 +344,37 @@ export async function generateSpendingRecapSummary(
       summaryParts.push('No transactions recorded during this week.')
     } else {
       summaryParts.push(
-        `This week you spent ${formatMoney(totalExpenses, summaryCurrency)} and earned ${formatMoney(totalIncome, summaryCurrency)}.`
+        `This week you spent ${money(totalExpenses)} and earned ${money(totalIncome)}.`
       )
       if (categoriesForCurrency.length > 0) {
         summaryParts.push(
           `Top categories: ${categoriesForCurrency
             .slice(0, 3)
-            .map(
-              (category) =>
-                `${category.category_name} (${formatMoney(category.total, summaryCurrency)})`
-            )
+            .map((category) => `${category.category_name} (${money(category.total)})`)
             .join(', ')}.`
         )
       }
       if (biggestExpense) {
         summaryParts.push(
-          `Biggest expense: ${biggestExpense.description} at ${formatMoney(biggestExpense.amount, summaryCurrency)}.`
+          `Biggest expense: ${biggestExpense.description} at ${money(biggestExpense.amount)}.`
         )
       }
     }
 
     highlights.push({
       label: 'Total Spent',
-      value: formatMoney(totalExpenses, summaryCurrency),
+      value: money(totalExpenses),
       change: expenseChange,
     })
     highlights.push({
       label: 'Total Earned',
-      value: formatMoney(totalIncome, summaryCurrency),
+      value: money(totalIncome),
       change: incomeChange,
     })
     if (categoriesForCurrency[0]) {
       highlights.push({
         label: 'Top Category',
-        value: `${categoriesForCurrency[0].category_name} ${formatMoney(categoriesForCurrency[0].total, summaryCurrency)}`,
+        value: `${categoriesForCurrency[0].category_name} ${money(categoriesForCurrency[0].total)}`,
       })
     }
 
@@ -387,18 +394,21 @@ export async function generateSpendingRecapSummary(
       budgetComparisons,
       complete: true,
       recap: record,
-      totalsByCurrency: [
-        {
-          currency: summaryCurrency,
-          totalExpenses: toDisplayAmount(totalExpenses),
-          totalIncome: toDisplayAmount(totalIncome),
-          topCategories: categoriesForCurrency.map((row) => ({
-            category: row.category_name,
-            total: toDisplayAmount(row.total),
-            count: row.count,
-          })),
-        },
-      ],
+      totalsByCurrency:
+        summaryCurrency === null
+          ? []
+          : [
+              {
+                currency: summaryCurrency,
+                totalExpenses: toDisplayAmount(totalExpenses),
+                totalIncome: toDisplayAmount(totalIncome),
+                topCategories: categoriesForCurrency.map((row) => ({
+                  category: row.category_name,
+                  total: toDisplayAmount(row.total),
+                  count: row.count,
+                })),
+              },
+            ],
       message: `Generated weekly recap for ${weeklyLabel}.`,
     }
   }
@@ -410,22 +420,19 @@ export async function generateSpendingRecapSummary(
     summaryParts.push(`No transactions recorded for ${monthLabel}.`)
   } else {
     summaryParts.push(
-      `In ${monthLabel}, you earned ${formatMoney(totalIncome, summaryCurrency)} and spent ${formatMoney(totalExpenses, summaryCurrency)}, ${savings < 0 ? 'deficit' : 'saving'} ${formatMoney(savings, summaryCurrency)} (${savingsRate}% savings rate).`
+      `In ${monthLabel}, you earned ${money(totalIncome)} and spent ${money(totalExpenses)}, ${savings < 0 ? 'deficit' : 'saving'} ${money(savings)} (${savingsRate}% savings rate).`
     )
     if (categoriesForCurrency.length > 0) {
       summaryParts.push(
         `Top spending categories: ${categoriesForCurrency
           .slice(0, 5)
-          .map(
-            (category) =>
-              `${category.category_name} (${formatMoney(category.total, summaryCurrency)})`
-          )
+          .map((category) => `${category.category_name} (${money(category.total)})`)
           .join('; ')}.`
       )
     }
     if (biggestExpense) {
       summaryParts.push(
-        `Largest single expense was ${biggestExpense.description} at ${formatMoney(biggestExpense.amount, summaryCurrency)}.`
+        `Largest single expense was ${biggestExpense.description} at ${money(biggestExpense.amount)}.`
       )
     }
     if (budgetComparisons.some((budget) => !budget.spending.success)) {
@@ -441,19 +448,19 @@ export async function generateSpendingRecapSummary(
 
   highlights.push({
     label: 'Total Income',
-    value: formatMoney(totalIncome, summaryCurrency),
+    value: money(totalIncome),
     change: incomeChange,
   })
   highlights.push({
     label: 'Total Expenses',
-    value: formatMoney(totalExpenses, summaryCurrency),
+    value: money(totalExpenses),
     change: expenseChange,
   })
   highlights.push({ label: 'Savings Rate', value: `${savingsRate}%` })
   if (categoriesForCurrency[0]) {
     highlights.push({
       label: 'Top Category',
-      value: `${categoriesForCurrency[0].category_name} ${formatMoney(categoriesForCurrency[0].total, summaryCurrency)}`,
+      value: `${categoriesForCurrency[0].category_name} ${money(categoriesForCurrency[0].total)}`,
     })
   }
 
@@ -473,20 +480,23 @@ export async function generateSpendingRecapSummary(
     budgetComparisons,
     complete: true,
     recap: record,
-    totalsByCurrency: [
-      {
-        currency: summaryCurrency,
-        totalExpenses: toDisplayAmount(totalExpenses),
-        totalIncome: toDisplayAmount(totalIncome),
-        savings: toDisplayAmount(savings),
-        savingsRate,
-        topCategories: categoriesForCurrency.map((row) => ({
-          category: row.category_name,
-          total: toDisplayAmount(row.total),
-          count: row.count,
-        })),
-      },
-    ],
+    totalsByCurrency:
+      summaryCurrency === null
+        ? []
+        : [
+            {
+              currency: summaryCurrency,
+              totalExpenses: toDisplayAmount(totalExpenses),
+              totalIncome: toDisplayAmount(totalIncome),
+              savings: toDisplayAmount(savings),
+              savingsRate,
+              topCategories: categoriesForCurrency.map((row) => ({
+                category: row.category_name,
+                total: toDisplayAmount(row.total),
+                count: row.count,
+              })),
+            },
+          ],
     message: `Generated monthly recap for ${monthLabel}.`,
   }
 }

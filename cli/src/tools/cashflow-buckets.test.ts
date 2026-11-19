@@ -55,9 +55,10 @@ function db() {
   return current.harness!.db
 }
 
+// These ledgers are USD; currency is explicit because omission now means the main currency.
 async function createNamedBucket(name: string, extra: Record<string, unknown> = {}) {
   const result = (await createBucket.execute(
-    createBucket.schema.parse({ name, ...extra })
+    createBucket.schema.parse({ name, currency: 'USD', ...extra })
   )) as BucketResult
   expect(result.success).toBe(true)
   return result.bucket!

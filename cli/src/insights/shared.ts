@@ -483,7 +483,8 @@ export function createDebtToIncomeSubscore(
 export function createEmergencyFundSubscore(
   savingsBalance: number,
   trailingThreeMonthExpenses: number,
-  currency: string
+  /** Null only for an empty ledger, whose savings balance is zero. */
+  currency: string | null
 ): HealthSubscore {
   const avgMonthlyExpenses = trailingThreeMonthExpenses / 3
   if (avgMonthlyExpenses <= 0) {
@@ -492,7 +493,7 @@ export function createEmergencyFundSubscore(
       score: savingsBalance > 0 ? 75 : 50,
       weight: 0.2,
       description:
-        savingsBalance > 0
+        savingsBalance > 0 && currency !== null
           ? `Savings: ${formatMoney(savingsBalance, currency)}`
           : 'No savings accounts found',
       tip:

@@ -1,4 +1,9 @@
-import { CASH_FLOW_SQL, calculateSignedLedgerDeltas } from '@shikin/finance-core'
+import {
+  CASH_FLOW_SQL,
+  aggregateCentavosByCurrency,
+  calculateSignedLedgerDeltas,
+  type CurrencyAmount,
+} from '@shikin/finance-core'
 import {
   z,
   query,
@@ -25,6 +30,8 @@ import {
   type ToolDefinition,
 } from './shared.js'
 import { reportingReadFailure } from '../reporting-read.js'
+import { getCurrencySettings } from '../fx-service.js'
+import { readCurrentAmountsWithUnknown } from '../dated-read.js'
 import {
   findTransactionDuplicate,
   transactionDuplicateReason,
@@ -799,6 +806,71 @@ function getCurrentPeriodSpending(
     complete: true as const,
     spending: fromCentavos(total),
     spendingCentavos: total,
+  }
+}
+
+type StatementTotalsInput = {
+  currency: string
+  statementBalanceCentavos: number
+  amountToPayCentavos: number
+  minimumPaymentDueCentavos: number
+}
+
+/** Card balances and limits use the card currency; statement amounts use the statement
+ * currency. An amount is never added to another currency's total or relabeled. */
+function cardTotalsByCurrency(
+  rows: ReadonlyArray<{ card: CreditCardAccountRow; statement: StatementTotalsInput | null }>
+) {
+  const cardAmounts: Array<CurrencyAmount & { limitCentavos: number }> = []
+  const statements: Array<{ currency: string; statement: StatementTotalsInput }> = []
+  const unknownCurrencyCards: Array<{ id: string; name: string }> = []
+  for (const { card, statement } of rows) {
+    const cardCurrency = normalizeCurrencyCode(card.currency)
+    const statementCurrency = statement ? normalizeCurrencyCode(statement.currency) : null
+    if (!cardCurrency || statementCurrency === '')
+      unknownCurrencyCards.push({ id: card.id, name: card.name })
+    if (cardCurrency)
+      cardAmounts.push({
+        currency: cardCurrency,
+        amountCentavos: Math.abs(card.balance),
+        limitCentavos: card.credit_limit ?? 0,
+      })
+    if (statement && statementCurrency) statements.push({ currency: statementCurrency, statement })
+  }
+  const totalsOf = (amounts: CurrencyAmount[]) =>
+    new Map(
+      aggregateCentavosByCurrency(amounts).map((total) => [total.currency, total.amountCentavos])
+    )
+  const balances = totalsOf(cardAmounts)
+  const limits = totalsOf(
+    cardAmounts.map(({ currency, limitCentavos }) => ({ currency, amountCentavos: limitCentavos }))
+  )
+  const statementTotals = (pick: (statement: StatementTotalsInput) => number) =>
+    totalsOf(
+      statements.map(({ currency, statement }) => ({ currency, amountCentavos: pick(statement) }))
+    )
+  const statementBalances = statementTotals((statement) => statement.statementBalanceCentavos)
+  const amountsToPay = statementTotals((statement) => statement.amountToPayCentavos)
+  const minimumsDue = statementTotals((statement) => statement.minimumPaymentDueCentavos)
+  const currencies = [...new Set([...balances.keys(), ...statementBalances.keys()])].sort()
+
+  return {
+    unknownCurrencyCards,
+    totalsByCurrency: currencies.map((currency) => {
+      const balance = balances.get(currency) ?? 0
+      const limit = limits.get(currency) ?? 0
+      return {
+        currency,
+        cardCount: cardAmounts.filter((amount) => amount.currency === currency).length,
+        totalBalance: fromCentavos(balance),
+        totalLimit: limit > 0 ? fromCentavos(limit) : null,
+        totalAvailable: limit > 0 ? fromCentavos(limit - balance) : null,
+        overallUtilization: limit > 0 ? Math.round((balance / limit) * 100) : null,
+        totalStatementBalance: fromCentavos(statementBalances.get(currency) ?? 0),
+        totalAmountToPay: fromCentavos(amountsToPay.get(currency) ?? 0),
+        totalMinimumDue: fromCentavos(minimumsDue.get(currency) ?? 0),
+      }
+    }),
   }
 }
 
@@ -2117,21 +2189,28 @@ const getCreditCardStatus: ToolDefinition = {
       }
     }
 
-    const statuses = cards.map((card) => {
+    const rows = cards.map((card) => {
+      const latestStatement = getLatestStatementForAccount(card.id)
+      return {
+        card,
+        latestStatement,
+        statement: latestStatement
+          ? statementSnapshot({ ...latestStatement, account_name: card.name })
+          : null,
+      }
+    })
+    const statuses = rows.map(({ card, latestStatement, statement }) => {
       const balance = fromCentavos(Math.abs(card.balance))
       const limit = card.credit_limit ? fromCentavos(card.credit_limit) : null
       const available = limit !== null ? limit - balance : null
       const utilization = limit !== null && limit > 0 ? Math.round((balance / limit) * 100) : null
-      const latestStatement = getLatestStatementForAccount(card.id)
-      const statement = latestStatement
-        ? statementSnapshot({ ...latestStatement, account_name: card.name })
-        : null
       const currentPeriod = getCurrentPeriodSpending(card, latestStatement)
 
       return {
         id: card.id,
         name: card.name,
-        currency: card.currency,
+        // No stored currency is reported as unknown, never relabeled.
+        currency: normalizeCurrencyCode(card.currency) || null,
         currentBalance: balance,
         creditLimit: limit,
         availableCredit: available,
@@ -2157,27 +2236,65 @@ const getCreditCardStatus: ToolDefinition = {
       }
     })
 
-    const totalBalance = statuses.reduce((sum, card) => sum + card.currentBalance, 0)
-    const totalLimit = statuses.reduce((sum, card) => sum + (card.creditLimit ?? 0), 0)
-    const totalStatementBalance = statuses.reduce(
-      (sum, card) => sum + (card.statementBalance ?? 0),
-      0
-    )
-    const totalAmountToPay = statuses.reduce((sum, card) => sum + (card.amountToPay ?? 0), 0)
-    const totalMinimumDue = statuses.reduce((sum, card) => sum + (card.minimumPaymentDue ?? 0), 0)
+    const totals = cardTotalsByCurrency(rows)
+    const single = totals.unknownCurrencyCards.length === 0 ? totals.totalsByCurrency : []
+    const singleTotals = single.length === 1 ? single[0] : null
+    const { mainCurrency } = getCurrencySettings()
+    const mainConversion = {
+      balance: readCurrentAmountsWithUnknown(
+        rows.map(({ card }) => ({
+          id: card.id,
+          amountCentavos: Math.abs(card.balance),
+          currency: card.currency,
+        })),
+        mainCurrency
+      ),
+      amountToPay: readCurrentAmountsWithUnknown(
+        rows.flatMap(({ statement }) =>
+          statement
+            ? [
+                {
+                  id: statement.id,
+                  amountCentavos: statement.amountToPayCentavos,
+                  currency: statement.currency,
+                },
+              ]
+            : []
+        ),
+        mainCurrency
+      ),
+      minimumDue: readCurrentAmountsWithUnknown(
+        rows.flatMap(({ statement }) =>
+          statement
+            ? [
+                {
+                  id: statement.id,
+                  amountCentavos: statement.minimumPaymentDueCentavos,
+                  currency: statement.currency,
+                },
+              ]
+            : []
+        ),
+        mainCurrency
+      ),
+    }
 
     return {
       success: true,
       cards: statuses,
       summary: {
         totalCards: statuses.length,
-        totalBalance,
-        totalLimit: totalLimit > 0 ? totalLimit : null,
-        totalAvailable: totalLimit > 0 ? totalLimit - totalBalance : null,
-        overallUtilization: totalLimit > 0 ? Math.round((totalBalance / totalLimit) * 100) : null,
-        totalStatementBalance,
-        totalAmountToPay,
-        totalMinimumDue,
+        currency: singleTotals?.currency ?? null,
+        mixedCurrency: totals.totalsByCurrency.length > 1,
+        totalBalance: singleTotals?.totalBalance ?? null,
+        totalLimit: singleTotals?.totalLimit ?? null,
+        totalAvailable: singleTotals?.totalAvailable ?? null,
+        overallUtilization: singleTotals?.overallUtilization ?? null,
+        totalStatementBalance: singleTotals?.totalStatementBalance ?? null,
+        totalAmountToPay: singleTotals?.totalAmountToPay ?? null,
+        totalMinimumDue: singleTotals?.totalMinimumDue ?? null,
+        totalsByCurrency: totals.totalsByCurrency,
+        unknownCurrencyCards: totals.unknownCurrencyCards,
         paymentStatusCounts: {
           open: statuses.filter((card) => card.paymentStatus === 'open').length,
           partial: statuses.filter((card) => card.paymentStatus === 'partial').length,
@@ -2185,7 +2302,24 @@ const getCreditCardStatus: ToolDefinition = {
           overdue: statuses.filter((card) => card.paymentStatus === 'overdue').length,
         },
       },
-      message: `${statuses.length} credit card(s). Total balance: $${totalBalance.toFixed(2)}${totalLimit > 0 ? `, utilization: ${Math.round((totalBalance / totalLimit) * 100)}%` : ''}. Statements due: $${totalAmountToPay.toFixed(2)} total, $${totalMinimumDue.toFixed(2)} minimum.`,
+      mainConversion,
+      message: singleTotals
+        ? `${statuses.length} credit card(s). Total balance: ${singleTotals.currency} ${singleTotals.totalBalance.toFixed(2)}${singleTotals.overallUtilization !== null ? `, utilization: ${singleTotals.overallUtilization}%` : ''}. Statements due: ${singleTotals.currency} ${singleTotals.totalAmountToPay.toFixed(2)} total, ${singleTotals.currency} ${singleTotals.totalMinimumDue.toFixed(2)} minimum.`
+        : [
+            `${statuses.length} credit card(s); totals are kept per currency and never added across currencies.`,
+            ...totals.totalsByCurrency.map(
+              (total) =>
+                `${total.currency}: balance ${total.totalBalance.toFixed(2)}, statements due ${total.totalAmountToPay.toFixed(2)} total, ${total.totalMinimumDue.toFixed(2)} minimum.`
+            ),
+            totals.unknownCurrencyCards.length > 0
+              ? `${totals.unknownCurrencyCards.length} card(s) have no stored currency and are left out of the totals.`
+              : '',
+            mainConversion.balance.complete && mainConversion.balance.totalCentavos !== null
+              ? `Combined balance in main currency: ${mainConversion.balance.toCurrency} ${fromCentavos(mainConversion.balance.totalCentavos).toFixed(2)} at today's dated rates.`
+              : `No combined main-currency balance: incomplete (${mainConversion.balance.reason}).`,
+          ]
+            .filter(Boolean)
+            .join(' '),
     }
   },
 }

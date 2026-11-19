@@ -70,7 +70,7 @@ const createGoal: ToolDefinition = {
     targetAmount: z
       .number()
       .positive()
-      .describe('Target amount in the main currency unit (e.g. 5000 for $5,000)'),
+      .describe('Target amount in the main currency unit (e.g. 5000 for 5,000.00)'),
     currentAmount: z
       .number()
       .min(0)
@@ -135,7 +135,7 @@ const createGoal: ToolDefinition = {
         deadline: deadline ?? null,
         progress,
       },
-      message: `Created savings goal "${name}" — target: ${creation.currency} ${targetAmount.toFixed(2)}${currentAmount > 0 ? `, starting at $${currentAmount.toFixed(2)} (${progress}%)` : ''}.${deadline ? ` Deadline: ${deadline}.` : ''}`,
+      message: `Created savings goal "${name}" — target: ${creation.currency} ${targetAmount.toFixed(2)}${currentAmount > 0 ? `, starting at ${creation.currency} ${currentAmount.toFixed(2)} (${progress}%)` : ''}.${deadline ? ` Deadline: ${deadline}.` : ''}`,
     }
   },
 }

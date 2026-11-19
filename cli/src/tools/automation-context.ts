@@ -69,6 +69,7 @@ type CreditCardAccountContextRow = {
 type GoalContextRow = {
   id: string
   name: string
+  currency: string
   target_amount: number
   current_amount: number
   deadline: string | null
@@ -609,14 +610,44 @@ function getGoalsSupport(redacted: boolean, warnings: ContextWarning[]) {
   }
 
   const goals = query<GoalContextRow>(
-    `SELECT g.id, g.name, g.target_amount, g.current_amount, g.deadline, g.account_id,
+    `SELECT g.id, g.name, g.currency, g.target_amount, g.current_amount, g.deadline, g.account_id,
             g.notes, a.name AS account_name
      FROM goals g
      LEFT JOIN accounts a ON a.id = g.account_id
      ORDER BY g.deadline IS NULL ASC, g.deadline ASC, g.name ASC, g.id ASC`
   )
-  const totalTarget = goals.reduce((sum, goal) => sum + goal.target_amount, 0)
-  const totalSaved = goals.reduce((sum, goal) => sum + goal.current_amount, 0)
+  const targetTotals = new Map<string, number>()
+  const savedTotals = new Map<string, number>()
+  for (const goal of goals) {
+    addCurrencyTotal(targetTotals, goal.currency, goal.target_amount)
+    addCurrencyTotal(savedTotals, goal.currency, goal.current_amount)
+  }
+  const totalsByCurrency = [...targetTotals.keys()].sort().map((currency) => {
+    const target = targetTotals.get(currency) ?? 0
+    const saved = savedTotals.get(currency) ?? 0
+    return {
+      currency,
+      totalTarget: fromCentavos(target),
+      totalTargetCentavos: target,
+      totalSaved: fromCentavos(saved),
+      totalSavedCentavos: saved,
+      overallProgressPercent: target > 0 ? Math.round((saved / target) * 100) : 0,
+    }
+  })
+  // No goals total zero; goals in different currencies have no combined scalar total.
+  const single =
+    goals.length === 0
+      ? {
+          currency: null,
+          totalTarget: 0,
+          totalTargetCentavos: 0,
+          totalSaved: 0,
+          totalSavedCentavos: 0,
+          overallProgressPercent: 0,
+        }
+      : totalsByCurrency.length === 1
+        ? totalsByCurrency[0]
+        : null
   const completed = goals.filter((goal) => goal.current_amount >= goal.target_amount).length
 
   return {
@@ -627,6 +658,7 @@ function getGoalsSupport(redacted: boolean, warnings: ContextWarning[]) {
     goals: goals.slice(0, ASSISTANT_CONTEXT_ITEM_LIMIT).map((goal) => ({
       id: goal.id,
       name: redactText(goal.name, redacted),
+      currency: goal.currency,
       accountId: goal.account_id,
       accountName: redactText(goal.account_name, redacted),
       targetAmount: fromCentavos(goal.target_amount),
@@ -644,11 +676,13 @@ function getGoalsSupport(redacted: boolean, warnings: ContextWarning[]) {
     summary: {
       totalGoals: goals.length,
       completedGoals: completed,
-      totalTarget: fromCentavos(totalTarget),
-      totalTargetCentavos: totalTarget,
-      totalSaved: fromCentavos(totalSaved),
-      totalSavedCentavos: totalSaved,
-      overallProgressPercent: totalTarget > 0 ? Math.round((totalSaved / totalTarget) * 100) : 0,
+      currency: single?.currency ?? null,
+      totalTarget: single?.totalTarget ?? null,
+      totalTargetCentavos: single?.totalTargetCentavos ?? null,
+      totalSaved: single?.totalSaved ?? null,
+      totalSavedCentavos: single?.totalSavedCentavos ?? null,
+      overallProgressPercent: single?.overallProgressPercent ?? null,
+      totalsByCurrency,
     },
   }
 }

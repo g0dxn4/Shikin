@@ -18,6 +18,7 @@ import {
   writeAuditLog,
   type ToolDefinition,
 } from './shared.js'
+import { resolveCreateCurrency } from '../fx-service.js'
 import { listSubscriptionsSummary, getSubscriptionSpendingSummary } from '../insights.js'
 import { assertSingleRowUpdated } from './shared.js'
 
@@ -173,7 +174,7 @@ export const createSubscription: ToolDefinition = {
       .describe('Billing cycle'),
     nextBillingDate: isoDate('Next billing date in YYYY-MM-DD format'),
     currency: assetCode(
-      'Currency or asset code. Defaults to the linked account currency or USD'
+      'Currency or asset code. Defaults to the linked account currency, then the configured main currency; refused when neither exists'
     ).optional(),
     accountId: boundedText('Account ID', 'Optional linked account ID', 128).optional(),
     account: boundedText(
@@ -216,7 +217,10 @@ export const createSubscription: ToolDefinition = {
     const resolvedCategory = resolveOptionalSubscriptionCategory(categoryId, category)
     if (!resolvedCategory.success) return resolvedCategory
 
-    const resolvedCurrency = currency ?? resolvedAccount.currency ?? 'USD'
+    // A linked account's currency is inherited; otherwise omission means the main currency.
+    const requestedCurrency = resolveCreateCurrency(currency ?? resolvedAccount.currency)
+    if (!requestedCurrency.success) return requestedCurrency
+    const resolvedCurrency = requestedCurrency.currency
     const currencyFailure = subscriptionCurrencyFailure(resolvedAccount.currency, resolvedCurrency)
     if (currencyFailure) return currencyFailure
 

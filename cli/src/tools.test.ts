@@ -9451,8 +9451,7 @@ describe('CLI tool validation regressions', () => {
     const result = await manageCategoryRules.execute(input)
 
     expect(mockQuery).toHaveBeenCalledWith(
-      'SELECT id, pattern FROM category_rules ORDER BY (category_id = $1) DESC, id ASC',
-      ['cat-1']
+      'SELECT id, pattern, category_id, subcategory_id, hit_count FROM category_rules'
     )
     expect(mockExecute).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO category_rules'),

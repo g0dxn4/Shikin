@@ -33,13 +33,14 @@ type DirectCategorySuggestion = Pick<CategorySuggestion, 'categoryId' | 'confide
   categoryName: string
 }
 
-function readCategorySuggestion(description: string): DirectCategorySuggestion | null {
+const CATEGORY_RULE_CANDIDATES_SQL =
+  'SELECT id, pattern, category_id, subcategory_id, hit_count FROM category_rules'
+
+function readCategorySuggestion(description: string) {
   const normalized = normalizeCategoryHistoryText(description)
   if (!normalized) return null
 
-  const rules = query<CategoryRuleCandidate>(
-    'SELECT id, pattern, category_id, subcategory_id, hit_count FROM category_rules'
-  )
+  const rules = query<CategoryRuleCandidate>(CATEGORY_RULE_CANDIDATES_SQL)
   const suggestion =
     calculateCategorySuggestion({ description, rules, history: [] }) ??
     calculateCategorySuggestion({
@@ -54,11 +55,12 @@ function readCategorySuggestion(description: string): DirectCategorySuggestion |
   ])[0]
   if (!category) return null
 
-  return {
+  const direct: DirectCategorySuggestion = {
     categoryId: suggestion.categoryId,
     categoryName: category.name,
     confidence: suggestion.confidence,
   }
+  return { direct, subcategoryId: suggestion.subcategoryId }
 }
 
 function presentCategorySuggestion(description: string, suggestion: DirectCategorySuggestion | null) {
@@ -168,27 +170,49 @@ function validateSuggestionTransaction(transactionId: string) {
       }
 }
 
-function upsertCategoryRule(input: {
+function findCategoryRuleTarget(pattern: string, categoryId: string) {
+  const rules = query<CategoryRuleCandidate>(CATEGORY_RULE_CANDIDATES_SQL)
+  const winner = calculateCategorySuggestion({ description: pattern, rules, history: [] })
+  if (winner?.basis !== 'exact_rule') return { success: true as const, ruleId: null }
+
+  if (
+    winner.categoryId !== categoryId &&
+    rules.some((rule) => rule.id !== winner.ruleId && normalizeCategoryText(rule.pattern) === pattern)
+  ) {
+    const categories = query<{ id: string; name: string }>(
+      'SELECT id, name FROM categories WHERE id IN ($1, $2)',
+      [categoryId, winner.categoryId]
+    )
+    const targetName = categories.find((category) => category.id === categoryId)?.name ?? categoryId
+    const winnerName =
+      categories.find((category) => category.id === winner.categoryId)?.name ?? winner.categoryId
+    return {
+      success: false as const,
+      reason: 'category_rule_conflict',
+      conflictingRuleId: winner.ruleId,
+      conflictingCategoryId: winner.categoryId,
+      message: `Cannot save a rule for "${pattern}" → ${targetName}: the existing rule for the same text points to ${winnerName} and would still win. Change or remove that rule first.`,
+    }
+  }
+  return { success: true as const, ruleId: winner.ruleId }
+}
+
+function saveCategoryRule(input: {
   pattern: string
   categoryId: string
   subcategoryId: string | null
+  ruleId: string | null
 }) {
-  const { pattern, categoryId } = input
-  const candidates = query<Pick<CategoryRuleCandidate, 'id' | 'pattern'>>(
-    // Prefer an existing row for the target category if several legacy rules normalize the same way.
-    'SELECT id, pattern FROM category_rules ORDER BY (category_id = $1) DESC, id ASC',
-    [categoryId]
-  )
-  const existing = candidates.find((rule) => normalizeCategoryText(rule.pattern) === pattern)
-  if (existing) {
+  const { pattern, ruleId: existingId } = input
+  if (existingId !== null) {
     execute(
       `UPDATE category_rules
        SET category_id = $1, subcategory_id = $2, confidence = 1.0,
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
        WHERE id = $3`,
-      [input.categoryId, input.subcategoryId, existing.id]
+      [input.categoryId, input.subcategoryId, existingId]
     )
-    return { action: 'updated' as const, ruleId: existing.id, pattern }
+    return { action: 'updated' as const, ruleId: existingId, pattern }
   }
 
   const ruleId = generateId()
@@ -258,7 +282,19 @@ const manageCategoryRules: ToolDefinition = {
           return { success: false, message: 'A non-blank pattern is required to create a rule.' }
         }
 
-        upsertCategoryRule({ pattern: normalized, categoryId, subcategoryId: subcategoryId ?? null })
+        const target = transaction(() => {
+          const target = findCategoryRuleTarget(normalized, categoryId)
+          if (target.success) {
+            saveCategoryRule({
+              pattern: normalized,
+              categoryId,
+              subcategoryId: subcategoryId ?? null,
+              ruleId: target.ruleId,
+            })
+          }
+          return target
+        })
+        if (!target.success) return target
 
         return {
           success: true,
@@ -279,7 +315,7 @@ const manageCategoryRules: ToolDefinition = {
           return { success: false, message: 'pattern is required to suggest a category.' }
         }
 
-        return presentCategorySuggestion(pattern, readCategorySuggestion(pattern))
+        return presentCategorySuggestion(pattern, readCategorySuggestion(pattern)?.direct ?? null)
       }
 
       default:
@@ -334,11 +370,16 @@ const suggestCategory: ToolDefinition = {
     note,
     dryRun,
   }) => {
-    if (!enqueue) return presentCategorySuggestion(description, readCategorySuggestion(description))
+    if (!enqueue) {
+      return presentCategorySuggestion(
+        description,
+        readCategorySuggestion(description)?.direct ?? null
+      )
+    }
 
-    let directSuggestion = categoryId ? null : readCategorySuggestion(description)
+    let automatic = categoryId ? null : readCategorySuggestion(description)
 
-    const suggestedCategoryId = categoryId ?? directSuggestion?.categoryId ?? null
+    const suggestedCategoryId = categoryId ?? automatic?.direct.categoryId ?? null
     if (!suggestedCategoryId) {
       return {
         success: false,
@@ -357,7 +398,14 @@ const suggestCategory: ToolDefinition = {
       const transaction = validateSuggestionTransaction(transactionId)
       if (!transaction.success) return transaction
     }
-    if (categoryId) directSuggestion = readCategorySuggestion(description)
+    if (categoryId) automatic = readCategorySuggestion(description)
+    const directSuggestion = automatic?.direct ?? null
+    const automaticConfidence =
+      automatic &&
+      automatic.direct.categoryId === suggestedCategoryId &&
+      (!subcategoryId || subcategoryId === automatic.subcategoryId)
+        ? automatic.direct.confidence
+        : 0
 
     const now = new Date().toISOString()
     const queued: ReviewSuggestionRow = {
@@ -366,7 +414,7 @@ const suggestCategory: ToolDefinition = {
       description,
       suggested_category_id: suggestedCategoryId,
       suggested_subcategory_id: subcategoryId ?? null,
-      confidence: confidence ?? directSuggestion?.confidence ?? 0,
+      confidence: confidence ?? automaticConfidence,
       status: 'pending',
       source: source ?? null,
       note: note ?? null,
@@ -566,22 +614,25 @@ const approveSuggestion: ToolDefinition = {
       return { success: false, message: 'A non-blank pattern is required to create a rule.' }
     }
 
-    if (dryRun) {
-      return {
-        success: true,
-        action: 'approved' as const,
-        dryRun: true,
-        wouldApprove: {
-          before: reviewSuggestionSnapshot(existing),
-          after: reviewSuggestionSnapshot(approved),
-          rule: rulePreview,
-        },
-        message: `Dry run: suggestion ${id} would be approved.`,
-      }
-    }
+    const applyApproval = () => {
+      const ruleTarget = rulePreview
+        ? findCategoryRuleTarget(rulePreview.pattern, approvedCategoryId)
+        : null
+      if (ruleTarget?.success === false) return ruleTarget
 
-    let ruleResult: { action: 'created' | 'updated'; ruleId: string; pattern: string } | null = null
-    transaction(() => {
+      if (dryRun) {
+        return {
+          success: true,
+          action: 'approved' as const,
+          dryRun: true,
+          wouldApprove: {
+            before: reviewSuggestionSnapshot(existing),
+            after: reviewSuggestionSnapshot(approved),
+            rule: rulePreview,
+          },
+          message: `Dry run: suggestion ${id} would be approved.`,
+        }
+      }
       const updateResult = execute(
         `UPDATE category_suggestions
          SET suggested_category_id = $1, suggested_subcategory_id = $2, status = 'approved',
@@ -600,13 +651,14 @@ const approveSuggestion: ToolDefinition = {
         updateResult,
         `Category suggestion ${id} could not be approved because it was already reviewed.`
       )
-      if (rulePreview) {
-        ruleResult = upsertCategoryRule({
-          pattern: rulePreview.pattern,
-          categoryId: approvedCategoryId,
-          subcategoryId: approvedSubcategoryId,
-        })
-      }
+      const ruleResult = rulePreview
+        ? saveCategoryRule({
+            pattern: rulePreview.pattern,
+            categoryId: approvedCategoryId,
+            subcategoryId: approvedSubcategoryId,
+            ruleId: ruleTarget?.ruleId ?? null,
+          })
+        : null
       writeAuditLog({
         entity: 'category_suggestion',
         entityId: id,
@@ -616,15 +668,15 @@ const approveSuggestion: ToolDefinition = {
         source,
         note,
       })
-    })
-
-    return {
-      success: true,
-      action: 'approved' as const,
-      suggestion: reviewSuggestionSnapshot(approved),
-      rule: ruleResult,
-      message: `Approved category suggestion ${id}.`,
+      return {
+        success: true,
+        action: 'approved' as const,
+        suggestion: reviewSuggestionSnapshot(approved),
+        rule: ruleResult,
+        message: `Approved category suggestion ${id}.`,
+      }
     }
+    return dryRun ? applyApproval() : transaction(applyApproval)
   },
 }
 

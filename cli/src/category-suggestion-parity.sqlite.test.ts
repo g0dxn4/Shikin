@@ -185,6 +185,46 @@ describe('category suggestions on one SQLite ledger', () => {
     expect(changes()).toEqual(before)
   })
 
+  it.each([
+    ['ub', 'food', undefined, undefined, 0],
+    ['Café Oxxo', 'groceries', undefined, undefined, 0.6],
+    ['UBER EATS 1234', 'food', undefined, undefined, 0.8],
+    ['Uber Eats', 'food', 'takeout', undefined, 1],
+    ['Uber Eats', 'food', 'dine-in', undefined, 0],
+    ['Uber Eats', 'food', 'dine-in', 0.3, 0.3],
+    ['Unknown merchant', 'food', undefined, undefined, 0],
+  ] as const)(
+    'only inherits automatic confidence from a matching suggestion for %s',
+    async (description, categoryId, subcategoryId, confidence, expected) => {
+      sqlite.state.db.exec(
+        "INSERT INTO subcategories(id, category_id, name) VALUES ('dine-in', 'food', 'Probe Dine In')"
+      )
+      expect(
+        await run('suggest-category', {
+          description,
+          enqueue: true,
+          categoryId,
+          subcategoryId,
+          confidence,
+        })
+      ).toMatchObject({
+        success: true,
+        suggestion: { confidence: expected },
+      })
+      expect(sqlite.query('SELECT confidence FROM category_suggestions')).toEqual([
+        { confidence: expected },
+      ])
+      if (description === 'Uber Eats') {
+        const result = await run('suggest-category', { description })
+        expect(result.suggestion).toEqual({
+          categoryId: 'food',
+          categoryName: 'Probe Food',
+          confidence: 1,
+        })
+      }
+    }
+  )
+
   it('refuses mismatched subcategories and missing transactions before queueing', async () => {
     const before = changes()
     const input = { description: 'Uber', enqueue: true, categoryId: 'transport' }
@@ -240,6 +280,38 @@ describe('category suggestions on one SQLite ledger', () => {
       },
     ])
     expect(sqlite.query('SELECT id FROM category_rules WHERE pattern = ?', ['café local'])).toEqual([])
+  })
+
+  it('refuses to save a rule that an existing rule for the same text would beat', async () => {
+    await app.learnFromTransaction('Uber', 'food')
+    const queued = await run('suggest-category', {
+      description: 'Uber',
+      enqueue: true,
+      categoryId: 'food',
+    })
+    expect(queued).toMatchObject({ success: true })
+    const before = changes()
+    const refusal = {
+      success: false,
+      reason: 'category_rule_conflict',
+      conflictingRuleId: 'uber',
+      conflictingCategoryId: 'transport',
+      message:
+        'Cannot save a rule for "uber" → Probe Food: the existing rule for the same text points to Probe Transport and would still win. Change or remove that rule first.',
+    }
+    expect(
+      await run('manage-category-rules', { action: 'create', pattern: ' UBER ', categoryId: 'food' })
+    ).toEqual(refusal)
+    for (const dryRun of [true, false]) {
+      expect(
+        await run('approve-suggestion', { id: queued.suggestion.id, createRule: true, dryRun })
+      ).toEqual(refusal)
+    }
+    expect(changes()).toEqual(before)
+    expect(await run('suggest-category', { description: 'Uber' })).toMatchObject({
+      success: true,
+      suggestion: { categoryId: 'transport', confidence: 1 },
+    })
   })
 
   it('preserves an orphaned rule in core and frontend but does not offer it via the CLI', async () => {

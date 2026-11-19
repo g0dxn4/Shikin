@@ -210,7 +210,11 @@ export function assertAutomationCatalog(cliCatalog, mcpTools, inventory) {
   for (const cliTool of cliByName.values()) {
     if (cliTool.kind !== 'tool') continue
     const effects = cliTool.effects
-    if (typeof effects?.readOnly !== 'boolean' && !(effects?.writesTo?.length > 0)) {
+    const hasWriteTargets = Array.isArray(effects?.writesTo) && effects.writesTo.length > 0
+    if ((effects?.readOnly === false || effects?.destructive === true) && !hasWriteTargets) {
+      throw new Error(`CLI ${cliTool.name} must declare a non-empty writesTo list.`)
+    }
+    if (effects?.readOnly !== true && !hasWriteTargets) {
       throw new Error(`CLI ${cliTool.name} did not declare its effects.`)
     }
   }

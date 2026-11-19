@@ -17,6 +17,7 @@ import {
   applyGateFields,
   applyGatePreview,
   resolveApplyGate,
+  DELETE_APPLY_GATE,
   type ToolDefinition,
 } from './shared.js'
 import {
@@ -288,7 +289,7 @@ export const manageInvestment: ToolDefinition = {
       apply:
         'Apply a delete action. Omit to preview the delete without writing changes. Not used by add or update.',
       dryRun:
-        'Validate and preview the investment change without writing it. Delete previews unless apply:true; explicit false still deletes for one compatibility cycle.',
+        'Validate and preview the investment change without writing it. Delete previews unless apply:true; explicit false still deletes when apply is omitted, for one compatibility cycle.',
     }),
   }),
   effects: {
@@ -737,13 +738,7 @@ export const manageInvestment: ToolDefinition = {
     }
 
     if (action === 'delete') {
-      const gate = resolveApplyGate(
-        { apply, dryRun },
-        {
-          conflictReason: 'delete_apply_conflict',
-          legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
-        }
-      )
+      const gate = resolveApplyGate({ apply, dryRun }, DELETE_APPLY_GATE)
       if (!gate.success) return gate
 
       if (!investmentId) {
@@ -767,7 +762,7 @@ export const manageInvestment: ToolDefinition = {
       if (!gate.apply) {
         return {
           success: true,
-          action: 'deleted' as const,
+          action: 'would_delete' as const,
           ...applyGatePreview(
             `Dry run: investment "${existing.name}" (${existing.symbol}) would be deleted.`,
             'delete it'

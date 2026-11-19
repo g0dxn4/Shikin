@@ -17,9 +17,9 @@ Catalog groups: transactions/corrections/consumption/transfers/tags/placeholders
 
 These deletes preview when called without flags: `delete-transaction`, `delete-account`, `delete-subscription`, `delete-budget`, `delete-bucket`, `delete-credit-card-statement`, `unlink-card-statement-payment`, and the `delete` action of `manage-investment`, `manage-recurring-transaction`, and `manage-category-rules`.
 
-- Without flags (or with `dryRun: true`) the tool writes nothing and returns `dryRun: true`, `requiresApply: true`, a `wouldDelete`-style payload, and a message ending `Re-run with apply:true to …`.
+- Without flags (or with `dryRun: true` or `apply: false`) the tool writes nothing and returns `dryRun: true`, `requiresApply: true`, a `wouldDelete`-style payload, and a message ending `Re-run with apply:true (--apply on the command line) to …`. A preview never reports the action as done: where the preview has an `action` field it reads `would_delete` (or `would_archive` for an account with linked records).
 - Pass `apply: true` (CLI: `--apply`) to delete. Passing both `apply: true` and `dryRun: true` fails with `delete_apply_conflict` (`unlink_apply_conflict` for unlink) and writes nothing.
-- `dryRun: false` is a legacy way to apply: it still deletes for one compatibility cycle and adds a `warning` to the result. Move scripts to `apply: true`.
+- `dryRun: false` is a legacy way to apply: when `apply` is omitted it still deletes for one compatibility cycle and adds a `warning` to the result. An explicit `apply: false` always previews, even with `dryRun: false`. Move scripts to `apply: true`. `restore-database` follows the same rule.
 - `undo` can restore only `delete-transaction` and `delete-credit-card-statement`. The other gated deletes cannot be undone; an unlinked card payment must be linked again.
 - Create, update, and toggle actions of the three multi-action tools are unchanged: they still write when `dryRun` is omitted.
 

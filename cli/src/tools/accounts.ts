@@ -36,6 +36,7 @@ import {
   applyGateFields,
   applyGatePreview,
   resolveApplyGate,
+  DELETE_APPLY_GATE,
   type ToolDefinition,
 } from './shared.js'
 
@@ -1652,13 +1653,7 @@ const deleteAccount: ToolDefinition = {
     destructive: true,
   },
   execute: async ({ accountId, apply, dryRun }) => {
-    const gate = resolveApplyGate(
-      { apply, dryRun },
-      {
-        conflictReason: 'delete_apply_conflict',
-        legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
-      }
-    )
+    const gate = resolveApplyGate({ apply, dryRun }, DELETE_APPLY_GATE)
     if (!gate.success) return gate
 
     const existing = await query<AccountRow>('SELECT * FROM accounts WHERE id = $1', [accountId])
@@ -1755,7 +1750,7 @@ const deleteAccount: ToolDefinition = {
             : `Dry run: account "${account.name}" would be deleted.${aliasesForAccount.length > 0 ? ` ${aliasesForAccount.length} alias${aliasesForAccount.length === 1 ? '' : 'es'} would be removed.` : ''}`,
           hasLinkedReferences ? 'archive it' : 'delete it'
         ),
-        action: hasLinkedReferences ? 'archived' : 'deleted',
+        action: hasLinkedReferences ? 'would_archive' : 'would_delete',
         wouldDelete: hasLinkedReferences ? null : accountAuditSnapshot(account),
         wouldArchive: hasLinkedReferences
           ? {
@@ -1772,7 +1767,7 @@ const deleteAccount: ToolDefinition = {
               aliasesRemoved: aliasesForAccount,
             }
           : null,
-        aliasesRemoved: aliasesForAccount,
+        wouldRemoveAliases: aliasesForAccount,
       }
     }
 

@@ -30,6 +30,7 @@ import {
   applyGateFields,
   applyGatePreview,
   resolveApplyGate,
+  DELETE_APPLY_GATE,
   type ToolDefinition,
 } from './shared.js'
 import { reportingReadFailure } from '../reporting-read.js'
@@ -2095,13 +2096,7 @@ const deleteCreditCardStatement: ToolDefinition = {
     ],
   },
   execute: async ({ statementId, source, note, apply, dryRun }) => {
-    const gate = resolveApplyGate(
-      { apply, dryRun },
-      {
-        conflictReason: 'delete_apply_conflict',
-        legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
-      }
-    )
+    const gate = resolveApplyGate({ apply, dryRun }, DELETE_APPLY_GATE)
     if (!gate.success) return gate
 
     const existing = getStatement(statementId)
@@ -2127,7 +2122,7 @@ const deleteCreditCardStatement: ToolDefinition = {
     if (!gate.apply) {
       return {
         success: true,
-        action: 'deleted' as const,
+        action: 'would_delete' as const,
         ...applyGatePreview(
           `Dry run: statement ${statementId} would be deleted; no changes were written.`,
           'delete it'

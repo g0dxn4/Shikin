@@ -19,6 +19,7 @@ import {
   applyGateFields,
   applyGatePreview,
   resolveApplyGate,
+  DELETE_APPLY_GATE,
   type ToolDefinition,
 } from './shared.js'
 import { confirmCreateCurrency, resolveCreateCurrency } from '../dated-read.js'
@@ -766,13 +767,7 @@ export const deleteSubscription: ToolDefinition = {
   }),
   effects: { writesTo: ['subscriptions', 'audit_log', 'app_data_state'], destructive: true },
   execute: async ({ subscriptionId, apply, dryRun }) => {
-    const gate = resolveApplyGate(
-      { apply, dryRun },
-      {
-        conflictReason: 'delete_apply_conflict',
-        legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
-      }
-    )
+    const gate = resolveApplyGate({ apply, dryRun }, DELETE_APPLY_GATE)
     if (!gate.success) return gate
 
     const existing = getSubscription(subscriptionId)
@@ -787,7 +782,7 @@ export const deleteSubscription: ToolDefinition = {
     if (!gate.apply) {
       return {
         success: true,
-        action: 'deleted' as const,
+        action: 'would_delete' as const,
         ...applyGatePreview(
           `Dry run: subscription "${existing.name}" would be deleted.`,
           'delete it'

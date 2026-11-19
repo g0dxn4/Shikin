@@ -19,6 +19,7 @@ import {
   applyGateFields,
   applyGatePreview,
   resolveApplyGate,
+  DELETE_APPLY_GATE,
   type ToolDefinition,
 } from './shared.js'
 
@@ -274,7 +275,7 @@ const manageCategoryRules: ToolDefinition = {
       apply:
         'For delete: apply the deletion. Omit to preview it without writing changes. Not used by list, create, or suggest.',
       dryRun:
-        'For delete only: true previews; explicit false still deletes for one compatibility cycle. Not used by list, create, or suggest.',
+        'For delete only: true previews; explicit false still deletes when apply is omitted, for one compatibility cycle. Not used by list, create, or suggest.',
     }),
   }),
   effects: { writesTo: ['category_rules', 'app_data_state'], destructive: true },
@@ -340,13 +341,7 @@ const manageCategoryRules: ToolDefinition = {
       }
 
       case 'delete': {
-        const gate = resolveApplyGate(
-          { apply, dryRun },
-          {
-            conflictReason: 'delete_apply_conflict',
-            legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
-          }
-        )
+        const gate = resolveApplyGate({ apply, dryRun }, DELETE_APPLY_GATE)
         if (!gate.success) return gate
         if (!ruleId) {
           return { success: false, message: 'ruleId is required to delete a rule.' }

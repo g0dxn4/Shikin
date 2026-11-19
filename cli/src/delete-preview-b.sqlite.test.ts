@@ -154,7 +154,7 @@ const cases: Case[] = [
     seed: seedBuckets,
     warning: LEGACY_DELETE_WARNING,
     preview: (result) =>
-      expect(result).toMatchObject({ action: 'deleted', wouldDelete: { name: 'Spare' } }),
+      expect(result).toMatchObject({ action: 'would_delete', wouldDelete: { name: 'Spare' } }),
     applied: () => {
       expect(rows('cashflow_buckets').map((bucket) => bucket.name)).toEqual(['Savings'])
       expect(rows('cashflow_bucket_allocations')).toHaveLength(1)
@@ -165,7 +165,7 @@ const cases: Case[] = [
     seed: seedVoidedLinkStatement,
     warning: LEGACY_DELETE_WARNING,
     preview: (result) =>
-      expect(result).toMatchObject({ action: 'deleted', wouldDelete: { id: 's1' } }),
+      expect(result).toMatchObject({ action: 'would_delete', wouldDelete: { id: 's1' } }),
     applied: ({ linkId }) => {
       expect(row('credit_card_statements', 's1')).toBeUndefined()
       expect(row('card_statement_payment_links', String(linkId))).toMatchObject({
@@ -210,10 +210,21 @@ describe.each(cases)(
         success: true,
         dryRun: true,
         requiresApply: true,
-        message: expect.stringMatching(/Re-run with apply:true to \w+ it\.$/),
+        message: expect.stringMatching(
+          /Re-run with apply:true \(--apply on the command line\) to \w+ it\.$/
+        ),
       })
       expect(result).not.toHaveProperty('warning')
       preview(result)
+      expect(ledger()).toEqual(before)
+    })
+
+    it('previews with explicit apply:false even with legacy dryRun:false', async () => {
+      const seeded = await seed()
+      const before = ledger()
+      const result = await run(name, { ...seeded, apply: false, dryRun: false })
+      expect(result).toMatchObject({ success: true, dryRun: true, requiresApply: true })
+      expect(result).not.toHaveProperty('warning')
       expect(ledger()).toEqual(before)
     })
 

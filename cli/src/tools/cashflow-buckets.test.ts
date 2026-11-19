@@ -195,7 +195,9 @@ describe('cashflow bucket maintenance', () => {
       allocateIncome.schema.parse({ bucketId: funded.id, amount: 25, source: 'manual' })
     )
 
-    const blocked = await deleteBucket.execute(deleteBucket.schema.parse({ bucketId: funded.id }))
+    const blocked = await deleteBucket.execute(
+      deleteBucket.schema.parse({ bucketId: funded.id, apply: true })
+    )
     expect(blocked).toMatchObject({
       success: false,
       reason: 'bucket_not_empty',

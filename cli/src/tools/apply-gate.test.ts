@@ -29,7 +29,8 @@ describe('resolveApplyGate', () => {
     [true, false, { success: true, apply: true }],
     [false, undefined, { success: true, apply: false }],
     [false, true, { success: true, apply: false }],
-    [false, false, { success: true, apply: true, warning: 'legacy warning' }],
+    // An explicit apply:false always previews, even with the legacy dryRun:false.
+    [false, false, { success: true, apply: false }],
   ])('apply=%s dryRun=%s', (apply, dryRun, expected) => {
     expect(resolveApplyGate({ apply, dryRun }, options)).toStrictEqual(expected)
   })
@@ -65,7 +66,8 @@ describe('applyGatePreview', () => {
     expect(applyGatePreview('Dry run: x would be deleted.', 'delete it')).toStrictEqual({
       dryRun: true,
       requiresApply: true,
-      message: 'Dry run: x would be deleted. Re-run with apply:true to delete it.',
+      message:
+        'Dry run: x would be deleted. Re-run with apply:true (--apply on the command line) to delete it.',
     })
   })
 })

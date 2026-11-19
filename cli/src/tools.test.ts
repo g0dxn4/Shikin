@@ -3403,7 +3403,7 @@ describe('CLI tool validation regressions', () => {
     const deleteResult = await deleteCreditCardStatement.execute(
       deleteCreditCardStatement.schema.parse({ statementId: 'stmt-1', dryRun: true })
     )
-    expect(deleteResult).toMatchObject({ success: true, action: 'deleted', dryRun: true })
+    expect(deleteResult).toMatchObject({ success: true, action: 'would_delete', dryRun: true })
     expect(mockExecute).not.toHaveBeenCalled()
   })
 
@@ -5080,7 +5080,7 @@ describe('CLI tool validation regressions', () => {
     )
 
     expect(updateResult).toMatchObject({ success: true, action: 'updated', changed: true })
-    expect(deleteResult).toMatchObject({ success: true, action: 'deleted', dryRun: true })
+    expect(deleteResult).toMatchObject({ success: true, action: 'would_delete', dryRun: true })
     expect(mockExecute).toHaveBeenCalledWith(expect.stringContaining('UPDATE subscriptions SET'), [
       'New plan',
       1299,
@@ -8502,7 +8502,7 @@ describe('CLI tool validation regressions', () => {
 
     expect(preview).toMatchObject({
       success: true,
-      action: 'deleted',
+      action: 'would_delete',
       dryRun: true,
       wouldDelete: { id: 'inv-1', symbol: 'AAPL', notes: 'legacy' },
     })
@@ -9065,7 +9065,7 @@ describe('CLI tool validation regressions', () => {
       .mockReturnValueOnce([{ id: 'acct-archived', name: 'Archived Checking' }])
 
     const result = await deleteTransaction.execute(
-      deleteTransaction.schema.parse({ transactionId: 'tx-archived-delete' })
+      deleteTransaction.schema.parse({ transactionId: 'tx-archived-delete', apply: true })
     )
 
     expect(result).toMatchObject({

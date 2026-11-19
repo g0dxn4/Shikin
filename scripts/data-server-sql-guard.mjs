@@ -12,7 +12,6 @@ const DATA_KEYWORDS = new Set(['SELECT', 'WITH', 'INSERT', 'UPDATE', 'DELETE', '
 // Statement kinds named in refusals. Anything else is reported as unrecognized
 // so the refusal never echoes caller-supplied text.
 const KNOWN_REFUSED_KEYWORDS = new Set([
-  'ALTER',
   'ANALYZE',
   'ATTACH',
   'BEGIN',
@@ -22,7 +21,6 @@ const KNOWN_REFUSED_KEYWORDS = new Set([
   'DROP',
   'END',
   'EXPLAIN',
-  'PRAGMA',
   'REINDEX',
   'RELEASE',
   'ROLLBACK',
@@ -30,6 +28,36 @@ const KNOWN_REFUSED_KEYWORDS = new Set([
   'VACUUM',
   'VALUES',
 ])
+
+const keywordPart = (value) => ({ kind: 'keyword', value })
+const namePart = (value) => ({ kind: 'name', value })
+const punctPart = (value) => ({ kind: 'punct', value })
+const OPTIONAL_MAIN = { kind: 'optionalMain' }
+
+// The only schema statements the app sends (src/stores/account-store.ts,
+// ensurePrimaryAccountColumn). Each may end with one semicolon.
+const PRAGMA_TABLE_INFO_ACCOUNTS = [
+  keywordPart('PRAGMA'),
+  OPTIONAL_MAIN,
+  keywordPart('TABLE_INFO'),
+  punctPart('('),
+  namePart('accounts'),
+  punctPart(')'),
+]
+const ADD_ACCOUNTS_IS_PRIMARY = [
+  keywordPart('ALTER'),
+  keywordPart('TABLE'),
+  OPTIONAL_MAIN,
+  namePart('accounts'),
+  keywordPart('ADD'),
+  keywordPart('COLUMN'),
+  namePart('is_primary'),
+  keywordPart('INTEGER'),
+  keywordPart('NOT'),
+  keywordPart('NULL'),
+  keywordPart('DEFAULT'),
+  punctPart('0'),
+]
 
 // SQLite's tokenizer treats only these as whitespace; BOM, NBSP, zero-width and
 // other non-ASCII characters are identifier characters to SQLite.
@@ -47,20 +75,16 @@ function isIdentifierStart(char) {
 
 class UnterminatedSqlError extends Error {}
 
-// The longest allowed shape, `PRAGMA main.table_info(t);`, has 8 tokens; one
-// more shows whether anything follows it.
-const MAX_TOKENS = 9
-
 /**
- * Reads up to MAX_TOKENS leading words, quoted identifiers, strings and single
- * punctuation characters, skipping whitespace and comments. Throws
- * UnterminatedSqlError for an unterminated comment, quoted identifier or string.
+ * Splits SQL into words, quoted identifiers, strings and single punctuation
+ * characters, skipping whitespace and comments. Throws UnterminatedSqlError for
+ * an unterminated comment, quoted identifier or string.
  */
 function tokenize(sql) {
   const tokens = []
   let index = 0
 
-  while (index < sql.length && tokens.length < MAX_TOKENS) {
+  while (index < sql.length) {
     const char = sql[index]
 
     if (isSqlWhitespace(char)) {
@@ -134,37 +158,46 @@ function isIdentifier(token) {
 /** Consumes an optional `main.` schema prefix and returns the next index. */
 function skipMainSchema(tokens, index) {
   const schema = tokens[index]
-  const isMain =
-    (schema?.kind === 'word' || schema?.kind === 'quoted') && schema.value.toLowerCase() === 'main'
+  const isMain = isIdentifier(schema) && schema.value.toLowerCase() === 'main'
   return isMain && isPunct(tokens[index + 1], '.') ? index + 2 : index
 }
 
-/** Only the end of input or one trailing semicolon may follow. */
-function isStatementEnd(tokens, index) {
+/** Keywords and names match case-insensitively; names may be quoted. */
+function matchesShape(tokens, shape) {
+  let index = 0
+  for (const part of shape) {
+    if (part === OPTIONAL_MAIN) {
+      index = skipMainSchema(tokens, index)
+      continue
+    }
+    const token = tokens[index]
+    const matches =
+      part.kind === 'keyword'
+        ? isKeyword(token, part.value)
+        : part.kind === 'name'
+          ? isIdentifier(token) && token.value.toLowerCase() === part.value
+          : isPunct(token, part.value)
+    if (!matches) return false
+    index += 1
+  }
   return index === tokens.length || (index === tokens.length - 1 && isPunct(tokens[index], ';'))
 }
 
-// PRAGMA [main.]table_info(<identifier>) [;]
-function isTableInfoPragma(tokens) {
-  let index = skipMainSchema(tokens, 1)
-  if (!isKeyword(tokens[index], 'TABLE_INFO')) return false
-  index += 1
-  if (!isPunct(tokens[index], '(')) return false
-  if (!isIdentifier(tokens[index + 1])) return false
-  if (!isPunct(tokens[index + 2], ')')) return false
-  return isStatementEnd(tokens, index + 3)
-}
-
-// ALTER TABLE [main.]<identifier> ADD COLUMN …
-function isAddColumn(tokens) {
-  if (!isKeyword(tokens[1], 'TABLE')) return false
-  const index = skipMainSchema(tokens, 2)
-  return (
-    isIdentifier(tokens[index]) &&
-    isKeyword(tokens[index + 1], 'ADD') &&
-    isKeyword(tokens[index + 2], 'COLUMN') &&
-    isIdentifier(tokens[index + 3])
-  )
+/**
+ * Table-valued pragma functions (`pragma_optimize` runs ANALYZE) and the
+ * planner statistics tables are refused wherever they are named, quoted or not.
+ * Words inside string literals and comments are not names.
+ */
+function refusedReference(tokens) {
+  for (const token of tokens) {
+    if (!isIdentifier(token)) continue
+    const identifier = token.value.toLowerCase()
+    if (identifier.startsWith('pragma_')) return 'table-valued PRAGMA functions are not allowed.'
+    if (/^sqlite_stat[1-4]$/.test(identifier)) {
+      return 'SQLite statistics tables are not allowed.'
+    }
+  }
+  return null
 }
 
 function refuse(reason) {
@@ -193,20 +226,23 @@ export function classifyBridgeStatement(sql) {
   if (!first) return refuse('the statement is empty.')
   if (first.kind !== 'word') return refuse('unrecognized statement kind.')
 
-  const keyword = first.value.toUpperCase()
-  if (DATA_KEYWORDS.has(keyword)) return { allowed: true }
-  if (keyword === 'PRAGMA') {
-    return isTableInfoPragma(tokens)
-      ? { allowed: true }
-      : refuse('only PRAGMA table_info(<table>) is allowed.')
+  const leadingKeyword = first.value.toUpperCase()
+  if (DATA_KEYWORDS.has(leadingKeyword)) {
+    const reason = refusedReference(tokens)
+    return reason ? refuse(reason) : { allowed: true }
   }
-  if (keyword === 'ALTER') {
-    return isAddColumn(tokens)
+  if (leadingKeyword === 'PRAGMA') {
+    return matchesShape(tokens, PRAGMA_TABLE_INFO_ACCOUNTS)
       ? { allowed: true }
-      : refuse('only ALTER TABLE <table> ADD COLUMN is allowed.')
+      : refuse('only PRAGMA table_info(accounts) is allowed.')
   }
-  if (KNOWN_REFUSED_KEYWORDS.has(keyword)) {
-    return refuse(`${keyword} statements are not allowed.`)
+  if (leadingKeyword === 'ALTER') {
+    return matchesShape(tokens, ADD_ACCOUNTS_IS_PRIMARY)
+      ? { allowed: true }
+      : refuse('only the accounts.is_primary ADD COLUMN migration is allowed.')
+  }
+  if (KNOWN_REFUSED_KEYWORDS.has(leadingKeyword)) {
+    return refuse(`${leadingKeyword} statements are not allowed.`)
   }
   return refuse('unrecognized statement kind.')
 }

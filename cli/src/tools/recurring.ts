@@ -30,6 +30,7 @@ import {
   applyGateFields,
   applyGatePreview,
   resolveApplyGate,
+  DELETE_APPLY_GATE,
   type ToolDefinition,
 } from './shared.js'
 
@@ -846,13 +847,7 @@ async function updateRecurringRule(input: RecurringRuleActionInput) {
 }
 
 async function deleteRecurringRule(input: RecurringRuleActionInput) {
-  const gate = resolveApplyGate(
-    { apply: input.apply, dryRun: input.dryRun },
-    {
-      conflictReason: 'delete_apply_conflict',
-      legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
-    }
-  )
+  const gate = resolveApplyGate({ apply: input.apply, dryRun: input.dryRun }, DELETE_APPLY_GATE)
   if (!gate.success) return gate
 
   const ruleIdResult = requireRecurringRuleId('delete', input.ruleId)
@@ -983,7 +978,7 @@ const manageRecurringTransaction: ToolDefinition = {
       apply:
         'Apply a delete action. Omit to preview the delete without writing changes. Not used by create, update, list, or toggle.',
       dryRun:
-        'Validate and preview create/update/delete/toggle actions without writing them. Delete previews unless apply:true; explicit false still deletes for one compatibility cycle.',
+        'Validate and preview create/update/delete/toggle actions without writing them. Delete previews unless apply:true; explicit false still deletes when apply is omitted, for one compatibility cycle.',
     }),
   }),
   effects: {

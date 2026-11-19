@@ -32,6 +32,7 @@ import {
   applyGateFields,
   applyGatePreview,
   resolveApplyGate,
+  DELETE_APPLY_GATE,
   type ToolDefinition,
 } from './shared.js'
 
@@ -516,13 +517,7 @@ const deleteBudget: ToolDefinition = {
     ...applyGateFields('budget deletion'),
   }),
   execute: async ({ budgetId, apply, dryRun }) => {
-    const gate = resolveApplyGate(
-      { apply, dryRun },
-      {
-        conflictReason: 'delete_apply_conflict',
-        legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
-      }
-    )
+    const gate = resolveApplyGate({ apply, dryRun }, DELETE_APPLY_GATE)
     if (!gate.success) return gate
 
     return transaction(() => {

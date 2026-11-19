@@ -759,7 +759,7 @@
           },
           "dryRun": {
             "type": "boolean",
-            "description": "Legacy preview flag. Explicit false still applies for one compatibility cycle."
+            "description": "Legacy preview flag. Explicit false still applies when apply is omitted, for one compatibility cycle."
           }
         },
         "required": [
@@ -2758,7 +2758,7 @@
           },
           "dryRun": {
             "type": "boolean",
-            "description": "Legacy preview flag. Explicit false still applies for one compatibility cycle."
+            "description": "Legacy preview flag. Explicit false still applies when apply is omitted, for one compatibility cycle."
           }
         },
         "required": [
@@ -3059,7 +3059,7 @@
           },
           "dryRun": {
             "type": "boolean",
-            "description": "Legacy preview flag. Explicit false still applies for one compatibility cycle."
+            "description": "Legacy preview flag. Explicit false still applies when apply is omitted, for one compatibility cycle."
           }
         },
         "required": [
@@ -3469,7 +3469,7 @@
           },
           "dryRun": {
             "type": "boolean",
-            "description": "Legacy preview flag. Explicit false still applies for one compatibility cycle."
+            "description": "Legacy preview flag. Explicit false still applies when apply is omitted, for one compatibility cycle."
           }
         },
         "required": [
@@ -3830,7 +3830,7 @@
           },
           "dryRun": {
             "type": "boolean",
-            "description": "Legacy preview flag. Explicit false still applies for one compatibility cycle."
+            "description": "Legacy preview flag. Explicit false still applies when apply is omitted, for one compatibility cycle."
           }
         },
         "required": [
@@ -4007,7 +4007,7 @@
           },
           "dryRun": {
             "type": "boolean",
-            "description": "Validate and preview the investment change without writing it. Delete previews unless apply:true; explicit false still deletes for one compatibility cycle."
+            "description": "Validate and preview the investment change without writing it. Delete previews unless apply:true; explicit false still deletes when apply is omitted, for one compatibility cycle."
           }
         },
         "required": [
@@ -4510,7 +4510,7 @@
           },
           "dryRun": {
             "type": "boolean",
-            "description": "Legacy preview flag. Explicit false still applies for one compatibility cycle."
+            "description": "Legacy preview flag. Explicit false still applies when apply is omitted, for one compatibility cycle."
           }
         },
         "required": [
@@ -4705,7 +4705,7 @@
           },
           "dryRun": {
             "type": "boolean",
-            "description": "For delete only: true previews; explicit false still deletes for one compatibility cycle. Not used by list, create, or suggest."
+            "description": "For delete only: true previews; explicit false still deletes when apply is omitted, for one compatibility cycle. Not used by list, create, or suggest."
           }
         },
         "required": [
@@ -5044,7 +5044,7 @@
           },
           "dryRun": {
             "type": "boolean",
-            "description": "Validate and preview create/update/delete/toggle actions without writing them. Delete previews unless apply:true; explicit false still deletes for one compatibility cycle."
+            "description": "Validate and preview create/update/delete/toggle actions without writing them. Delete previews unless apply:true; explicit false still deletes when apply is omitted, for one compatibility cycle."
           }
         },
         "required": [
@@ -5216,7 +5216,7 @@
           },
           "dryRun": {
             "type": "boolean",
-            "description": "Legacy preview flag. Explicit false still applies for one compatibility cycle."
+            "description": "Legacy preview flag. Explicit false still applies when apply is omitted, for one compatibility cycle."
           }
         },
         "required": [
@@ -5947,7 +5947,7 @@
           },
           "dryRun": {
             "type": "boolean",
-            "description": "Legacy preview flag. Explicit false still applies for one compatibility cycle."
+            "description": "Legacy preview flag. Explicit false still applies when apply is omitted, for one compatibility cycle."
           }
         },
         "additionalProperties": false,

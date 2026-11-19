@@ -1,4 +1,11 @@
-import { z, applyGateFields, boundedText, resolveApplyGate, type ToolDefinition } from './shared.js'
+import {
+  z,
+  applyGateFields,
+  applyGatePreview,
+  boundedText,
+  resolveApplyGate,
+  type ToolDefinition,
+} from './shared.js'
 import { backupDatabase, restoreDatabase } from '../database.js'
 
 function databaseOperationError(error: unknown, fallbackReason: string): Record<string, unknown> {
@@ -103,7 +110,10 @@ export const restoreDatabaseTool: ToolDefinition = {
         ...(gate.warning ? { warning: gate.warning } : {}),
         restore,
         message: restore.dryRun
-          ? `Validated database backup ${restore.sourcePath}; no restore was applied. Re-run with apply:true to restore it.`
+          ? applyGatePreview(
+              `Validated database backup ${restore.sourcePath}; no restore was applied.`,
+              'restore it'
+            ).message
           : `Restored database from ${restore.sourcePath}. Rollback backup: ${restore.rollbackPath ?? 'none'}.`,
       }
     } catch (error) {

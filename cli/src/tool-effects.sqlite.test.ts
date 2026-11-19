@@ -13,10 +13,12 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { createStorageContext } from './app-data-dir.js'
 import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 import type * as DatabaseModule from './database.js'
-import { parseToolInput } from './tool-input.js'
+import { ACTION_TO_TIP } from './insights/education-content.js'
+import { parseToolInput, unwrapSchema } from './tool-input.js'
 import type { ToolDefinition } from './tools.js'
 
 const witnessInputs: Partial<Record<string, Record<string, unknown>>> = {
@@ -35,6 +37,27 @@ const witnessInputs: Partial<Record<string, Record<string, unknown>>> = {
     allocations: [{ transactionId: 'purchase', builtinRole: 'purchase' }],
   },
   'read-notebook': { path: 'fixture.md' },
+}
+
+const actionWitnesses: Partial<
+  Record<string, { freeTextAction?: true; inputs: Record<string, unknown>[] }>
+> = {
+  // These action strings select data rather than dispatch commands. Exercise meaningful
+  // selectors, a nonmatching string and omission; arbitrary filter text has no finite enum.
+  'audit-list': {
+    freeTextAction: true,
+    inputs: [
+      {},
+      ...['create', 'update', 'delete', 'fixture-unknown'].map((action) => ({ action })),
+    ],
+  },
+  'get-education-tip': {
+    freeTextAction: true,
+    inputs: [
+      {},
+      ...[...Object.keys(ACTION_TO_TIP), 'fixture-unknown'].map((action) => ({ action })),
+    ],
+  },
 }
 
 function seedLedger(dbPath: string) {
@@ -112,6 +135,12 @@ beforeAll(async () => {
   vi.stubEnv('XDG_CONFIG_HOME', join(home, '.config'))
   vi.stubEnv('SHIKIN_RESPECT_XDG_DATA_HOME', '0')
   vi.stubEnv('SHIKIN_MIGRATE_LEGACY_DATA', '0')
+  const temp = join(home, 'tmp')
+  mkdirSync(temp)
+  vi.stubEnv('TMPDIR', temp)
+  vi.stubEnv('TMP', temp)
+  vi.stubEnv('TEMP', temp)
+  expect(tmpdir()).toBe(temp)
   vi.setSystemTime(new Date('2026-05-15T12:00:00.000Z'))
 
   const storage = createStorageContext()
@@ -152,14 +181,53 @@ it('executes every declared read-only tool without changing SQLite or any file i
   for (const tool of readOnlyTools) {
     expect(tool.effects?.writesTo ?? [], tool.name).toEqual([])
     expect(tool.effects?.destructive, tool.name).not.toBe(true)
+    const { action, apply, dryRun } = tool.schema.shape
+    const witnesses = actionWitnesses[tool.name]
+    if ((action || apply || dryRun) && !witnesses) {
+      throw new Error(
+        `${tool.name} is declared read-only but has untested action/apply/dryRun options.`
+      )
+    }
+    if (action && witnesses) {
+      const actionSchema = unwrapSchema(action)
+      if (actionSchema instanceof z.ZodEnum) {
+        expect(
+          new Set(witnesses.inputs.map((input) => input.action)),
+          `${tool.name} actions`
+        ).toEqual(new Set(actionSchema.options))
+      } else {
+        expect(witnesses.freeTextAction, `${tool.name} needs enumerable action values`).toBe(true)
+        expect(actionSchema, `${tool.name} must still use a free-text action`).toBeInstanceOf(
+          z.ZodString
+        )
+      }
+    }
+
     // An empty input lets the real schema supply defaults; tools that need more get a witness above.
-    const result = await tool.execute(parseToolInput(tool.schema, witnessInputs[tool.name] ?? {}))
-    expect(result, tool.name).toBeTruthy()
-    expect(result, tool.name).not.toMatchObject({ success: false })
-    expect(
-      database!.query('SELECT total_changes() AS changes'),
-      `${tool.name} changed SQLite rows`
-    ).toEqual(changesBefore)
-    expect(snapshotHome(home!), `${tool.name} changed files under HOME`).toEqual(filesBefore)
+    let inputs = witnesses?.inputs ?? [witnessInputs[tool.name] ?? {}]
+    expect(inputs.length, `${tool.name} needs a witness input`).toBeGreaterThan(0)
+    for (const flag of ['apply', 'dryRun'] as const) {
+      if (!tool.schema.shape[flag]) continue
+      expect(unwrapSchema(tool.schema.shape[flag]), `${tool.name} ${flag}`).toBeInstanceOf(
+        z.ZodBoolean
+      )
+      inputs = inputs.flatMap((input) => [
+        input,
+        { ...input, [flag]: true },
+        { ...input, [flag]: false },
+      ])
+    }
+
+    for (const input of inputs) {
+      const witness = `${tool.name} ${JSON.stringify(input)}`
+      const result = await tool.execute(parseToolInput(tool.schema, input))
+      expect(result, witness).toBeTruthy()
+      expect(result, witness).not.toMatchObject({ success: false })
+      expect(
+        database!.query('SELECT total_changes() AS changes'),
+        `${witness} changed SQLite rows`
+      ).toEqual(changesBefore)
+      expect(snapshotHome(home!), `${witness} changed files under HOME`).toEqual(filesBefore)
+    }
   }
 })

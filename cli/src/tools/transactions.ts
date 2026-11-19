@@ -22,6 +22,7 @@ import {
   applyGateFields,
   applyGatePreview,
   resolveApplyGate,
+  DELETE_APPLY_GATE,
   type ToolDefinition,
 } from './shared.js'
 import {
@@ -1055,13 +1056,7 @@ export const deleteTransaction: ToolDefinition = {
     destructive: true,
   },
   execute: async ({ transactionId, apply, dryRun }) => {
-    const gate = resolveApplyGate(
-      { apply, dryRun },
-      {
-        conflictReason: 'delete_apply_conflict',
-        legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
-      }
-    )
+    const gate = resolveApplyGate({ apply, dryRun }, DELETE_APPLY_GATE)
     if (!gate.success) return gate
     return transaction(() => {
       const existing = query<TransactionRow>('SELECT * FROM transactions WHERE id = $1', [

@@ -216,7 +216,7 @@ describe.each(['cli', 'app'] as const)('%s strict ledger parity', (client) => {
     seed(patch as Record<string, unknown>)
     const before = state()
     if (client === 'cli')
-      expect(await deleteTransaction.execute({ transactionId: 't' })).toMatchObject({
+      expect(await deleteTransaction.execute({ transactionId: 't', apply: true })).toMatchObject({
         success: false,
         message: expect.stringContaining('audited financial correction'),
       })

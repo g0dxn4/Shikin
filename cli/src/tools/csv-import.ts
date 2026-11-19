@@ -82,8 +82,11 @@ type ImportRowOutput = Record<string, unknown>
 type CsvImportPlan = {
   dataRows: CsvRow[]
   headers: string[]
-  unsupportedHeaders: string[]
-  headerCellCount?: number
+  columnDiagnostics: {
+    ignoredColumns: string[]
+    headerCellCount?: number
+    unnamedIgnoredColumnCount?: number
+  }
   errors: ImportValidationIssue[]
   previewRows: ImportRowOutput[]
   atomicRows: AtomicImportRow[]
@@ -509,11 +512,7 @@ function createCsvImportPlan(text: string): CsvImportPlanResult {
   if (parsedCsv.rows.length === 0) return { kind: 'empty' }
 
   const [headerRow, ...dataRows] = parsedCsv.rows
-  // Do not expose arbitrary text as column names, or plan rows under an unsafe header.
-  const headerCellCount = headerRow.fields.length
-  const hasColumnNames =
-    headerCellCount >= 2 && headerRow.fields.every((field) => CSV_COLUMN_NAME.test(field))
-  const headers = hasColumnNames ? headerRow.fields.map(normalizeHeader) : []
+  const headers = headerRow.fields.map(normalizeHeader)
   const seenHeaders = new Set<string>()
   const duplicateHeaders = new Set<string>()
   for (const header of headers) {
@@ -521,28 +520,50 @@ function createCsvImportPlan(text: string): CsvImportPlanResult {
     else seenHeaders.add(header)
   }
   const missingRequired = REQUIRED_IMPORT_COLUMNS.filter((column) => !seenHeaders.has(column))
-  const unsupportedHeaders = headers.filter(
-    (header) => header && !SUPPORTED_IMPORT_COLUMNS.has(header)
-  )
   const errors: ImportValidationIssue[] = parsedCsv.errors.map((error) => ({
     row: null,
     lineNumber: error.lineNumber,
     messages: [error.message],
   }))
 
+  const ignoredColumns: string[] = []
+  const columnDiagnostics: CsvImportPlan['columnDiagnostics'] = { ignoredColumns }
   if (missingRequired.length > 0) {
+    columnDiagnostics.headerCellCount = headers.length
     errors.push({
       row: null,
       lineNumber: headerRow.lineNumber,
       messages: [`Missing required CSV columns: ${missingRequired.join(', ')}.`],
     })
-  }
-  if (duplicateHeaders.size > 0) {
-    errors.push({
-      row: null,
-      lineNumber: headerRow.lineNumber,
-      messages: [`Duplicate CSV columns: ${[...duplicateHeaders].join(', ')}.`],
-    })
+  } else {
+    // Only a transaction header may contribute names to the public diagnostics.
+    const displayableDuplicates = new Set<string>()
+    let unnamedIgnoredColumnCount = 0
+    for (const [index, header] of headers.entries()) {
+      const ignored = !SUPPORTED_IMPORT_COLUMNS.has(header)
+      const duplicated = duplicateHeaders.has(header)
+      if (!ignored && !duplicated) continue
+      const displayable =
+        CSV_COLUMN_NAME.test(headerRow.fields[index]) && CSV_COLUMN_NAME.test(header)
+      if (ignored) {
+        if (displayable) ignoredColumns.push(header)
+        else unnamedIgnoredColumnCount++
+      }
+      if (duplicated && displayable) displayableDuplicates.add(header)
+    }
+    if (unnamedIgnoredColumnCount > 0) {
+      columnDiagnostics.unnamedIgnoredColumnCount = unnamedIgnoredColumnCount
+    }
+    if (duplicateHeaders.size > 0) {
+      const names = [...duplicateHeaders].filter((header) => displayableDuplicates.has(header))
+      const unnamedDuplicateCount = duplicateHeaders.size - names.length
+      const messages: string[] = []
+      if (names.length > 0) messages.push(`Duplicate CSV columns: ${names.join(', ')}.`)
+      if (unnamedDuplicateCount > 0) {
+        messages.push(`Duplicate CSV columns with names not shown: ${unnamedDuplicateCount}.`)
+      }
+      errors.push({ row: null, lineNumber: headerRow.lineNumber, messages })
+    }
   }
 
   return {
@@ -550,8 +571,7 @@ function createCsvImportPlan(text: string): CsvImportPlanResult {
     plan: {
       dataRows,
       headers,
-      unsupportedHeaders,
-      ...(!hasColumnNames ? { headerCellCount } : {}),
+      columnDiagnostics,
       errors,
       previewRows: [],
       atomicRows: [],
@@ -811,8 +831,7 @@ function formatCsvValidationFailure({
     file,
     account: importAccountOutput(account),
     supportedColumns: importSupportedColumns(),
-    ignoredColumns: plan.unsupportedHeaders,
-    ...(plan.headerCellCount !== undefined ? { headerCellCount: plan.headerCellCount } : {}),
+    ...plan.columnDiagnostics,
     summary: previewImportSummary(plan),
     rows: plan.previewRows,
     errors: plan.errors,
@@ -986,7 +1005,7 @@ export const importTransactions: ToolDefinition = {
         file,
         account: importAccountOutput(resolvedAccount),
         supportedColumns: importSupportedColumns(),
-        ignoredColumns: plan.unsupportedHeaders,
+        ...plan.columnDiagnostics,
         ...(allowDuplicate
           ? {
               warning:

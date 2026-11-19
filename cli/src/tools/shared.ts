@@ -67,8 +67,14 @@ export function assertSingleRowUpdated(result: { rowsAffected: number }, message
 // ---------------------------------------------------------------------------
 
 export const APPLY_GATE_DRY_RUN_DESCRIPTION =
-  'Legacy preview flag. Explicit false still applies for one compatibility cycle.'
+  'Legacy preview flag. Explicit false still applies when apply is omitted, for one compatibility cycle.'
 export const APPLY_GATE_CONFLICT_MESSAGE = 'Use either apply:true or dryRun:true, not both.'
+
+/** Gate options shared by every preview-by-default delete. */
+export const DELETE_APPLY_GATE = {
+  conflictReason: 'delete_apply_conflict',
+  legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
+}
 
 /**
  * Zod fields for a tool that previews by default. Spread into the tool schema:
@@ -77,7 +83,8 @@ export const APPLY_GATE_CONFLICT_MESSAGE = 'Use either apply:true or dryRun:true
  * - `apply`: optional boolean, no default. Described as
  *   `Apply the <subject>. Omit to preview it without writing changes.` unless overridden.
  * - `dryRun`: optional boolean, NO default (a default would make omission mean "apply").
- *   Legacy: explicit `false` still applies, with a warning, for one compatibility cycle.
+ *   Legacy: explicit `false` still applies when `apply` is omitted, with a warning, for one
+ *   compatibility cycle.
  *
  * Pass `descriptions` only to keep an already published schema byte-identical
  * (as `restore-database` does) or when `dryRun` also previews non-gated actions of a
@@ -105,22 +112,25 @@ export type ApplyGateConflict = { success: false; reason: string; message: strin
 export type ApplyGateResolution = { success: true; apply: boolean; warning?: string }
 
 /**
- * Decide whether a gated tool applies or previews. Truth table:
+ * Decide whether a gated tool applies or previews. An explicit `apply` always wins; legacy
+ * `dryRun:false` applies only when `apply` is omitted. Truth table:
  *
  * | apply     | dryRun    | result                          |
  * |-----------|-----------|---------------------------------|
  * | true      | true      | conflict failure                |
- * | true      | undefined | apply                           |
- * | true      | false     | apply (no warning)              |
- * | not true  | false     | apply + `legacyWarning`         |
- * | not true  | not false | preview                         |
+ * | true      | not true  | apply (no warning)              |
+ * | false     | any       | preview                         |
+ * | undefined | false     | apply + `legacyWarning`         |
+ * | undefined | not false | preview                         |
  *
  * Conflict failure: `{ success: false, reason: conflictReason, message: APPLY_GATE_CONFLICT_MESSAGE }`;
  * return it unchanged (`if (!gate.success) return gate`). Validate the gate before reading data.
+ * Deletes pass `DELETE_APPLY_GATE`; other gated actions name their own reason and warning.
  *
  * On apply, add `...(gate.warning ? { warning: gate.warning } : {})` to the success result.
  * On preview, return `{ success: true, ...applyGatePreview(summary, action), wouldDelete, ... }`
- * so every gated tool shares one preview shape.
+ * so every gated tool shares one preview shape. Preview payloads must not claim the action
+ * happened: use would-be fields (`wouldDelete`) and non-past `action` values (`would_delete`).
  */
 export function resolveApplyGate(
   input: { apply?: boolean; dryRun?: boolean },
@@ -129,22 +139,22 @@ export function resolveApplyGate(
   if (input.apply === true && input.dryRun === true) {
     return { success: false, reason: options.conflictReason, message: APPLY_GATE_CONFLICT_MESSAGE }
   }
-  if (input.apply === true) return { success: true, apply: true }
+  if (input.apply !== undefined) return { success: true, apply: input.apply }
   if (input.dryRun === false) return { success: true, apply: true, warning: options.legacyWarning }
   return { success: true, apply: false }
 }
 
 /**
  * Shared preview fields for gated tools: `dryRun: true`, `requiresApply: true`, and a message
- * ending `Re-run with apply:true to <action>.` Keep the tool's existing `wouldDelete`-style
- * payload beside it. Example:
+ * ending `Re-run with apply:true (--apply on the command line) to <action>.` Keep the tool's
+ * existing `wouldDelete`-style payload beside it. Example:
  * `applyGatePreview('Dry run: budget b1 would be deleted; no changes were written.', 'delete it')`.
  */
 export function applyGatePreview(summary: string, action: string) {
   return {
     dryRun: true as const,
     requiresApply: true as const,
-    message: `${summary} Re-run with apply:true to ${action}.`,
+    message: `${summary} Re-run with apply:true (--apply on the command line) to ${action}.`,
   }
 }
 

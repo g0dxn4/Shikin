@@ -159,10 +159,28 @@ describe.each(cases)('$tool apply gate', ({ tool, seed, exists, auditEntity }) =
 
     expect(result).toMatchObject({ success: true, dryRun: true, requiresApply: true })
     expect(result.wouldDelete).toBeTruthy()
-    expect(result.message).toMatch(/ Re-run with apply:true to delete it\.$/)
+    expect(result.message).toMatch(
+      / Re-run with apply:true \(--apply on the command line\) to delete it\.$/
+    )
+    // A preview never claims the delete happened.
+    if ('action' in result) expect(result.action).toBe('would_delete')
     expect(result).not.toHaveProperty('warning')
     expect(snapshot()).toEqual(before)
   })
+
+  it.each([undefined, true, false])(
+    'previews with explicit apply:false (dryRun %s) and writes nothing',
+    async (dryRun) => {
+      const input = await seed()
+      const before = snapshot()
+
+      const result = await run(tool, { ...input, apply: false, dryRun })
+
+      expect(result).toMatchObject({ success: true, dryRun: true, requiresApply: true })
+      expect(result).not.toHaveProperty('warning')
+      expect(snapshot()).toEqual(before)
+    }
+  )
 
   it('previews with explicit dryRun:true and writes nothing', async () => {
     const input = await seed()
@@ -227,11 +245,13 @@ describe('delete side effects only happen on apply', () => {
       success: true,
       dryRun: true,
       requiresApply: true,
-      action: 'archived',
+      action: 'would_archive',
       wouldDelete: null,
       wouldArchive: { linkedTransactionCount: 1, linkedSubscriptionCount: 1 },
     })
-    expect(preview.message).toMatch(/ Re-run with apply:true to archive it\.$/)
+    expect(preview.message).toMatch(
+      / Re-run with apply:true \(--apply on the command line\) to archive it\.$/
+    )
     expect(snapshot()).toEqual(before)
 
     expect(await run('delete-account', { accountId: 'a', apply: true })).toMatchObject({

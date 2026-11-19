@@ -752,7 +752,9 @@ describe('CLI tools SQLite transaction rollback', () => {
     const deleteTransaction = tools.find((tool) => tool.name === 'delete-transaction')!
     const before = readTransactionDetails(dbPath)
     await expect(
-      deleteTransaction.execute(deleteTransaction.schema.parse({ transactionId: 'tx-1' }))
+      deleteTransaction.execute(
+        deleteTransaction.schema.parse({ transactionId: 'tx-1', apply: true })
+      )
     ).resolves.toMatchObject({
       success: false,
       message: expect.stringContaining('audited financial correction'),
@@ -2138,7 +2140,9 @@ describe('CLI tools SQLite transaction rollback', () => {
       )
     ).resolves.toMatchObject({ success: false, reason: 'protected_transaction_kind' })
     await expect(
-      deleteTransaction.execute(deleteTransaction.schema.parse({ transactionId: adjustmentId }))
+      deleteTransaction.execute(
+        deleteTransaction.schema.parse({ transactionId: adjustmentId, apply: true })
+      )
     ).resolves.toMatchObject({ success: false, reason: 'protected_transaction_kind' })
   })
 
@@ -2222,7 +2226,9 @@ describe('CLI tools SQLite transaction rollback', () => {
       )
     ).resolves.toMatchObject({ success: false, reason: 'finalized_statement_transaction' })
     await expect(
-      deleteTransaction.execute(deleteTransaction.schema.parse({ transactionId: 'staged-1' }))
+      deleteTransaction.execute(
+        deleteTransaction.schema.parse({ transactionId: 'staged-1', apply: true })
+      )
     ).resolves.toMatchObject({ success: false, reason: 'finalized_statement_transaction' })
   })
 
@@ -2263,10 +2269,14 @@ describe('CLI tools SQLite transaction rollback', () => {
     ).resolves.toMatchObject({ success: true, dryRun: false })
     const deleteTransaction = tools.find((tool) => tool.name === 'delete-transaction')!
     await expect(
-      deleteTransaction.execute(deleteTransaction.schema.parse({ transactionId: 'funding-row' }))
+      deleteTransaction.execute(
+        deleteTransaction.schema.parse({ transactionId: 'funding-row', apply: true })
+      )
     ).resolves.toMatchObject({ success: false, reason: 'matched_transaction' })
     await expect(
-      deleteTransaction.execute(deleteTransaction.schema.parse({ transactionId: 'mirror-row' }))
+      deleteTransaction.execute(
+        deleteTransaction.schema.parse({ transactionId: 'mirror-row', apply: true })
+      )
     ).resolves.toMatchObject({ success: false, reason: 'archived_transaction' })
 
     const verified = new Database(dbPath, { readonly: true })
@@ -2410,7 +2420,9 @@ describe('CLI tools SQLite transaction rollback', () => {
 
     const deleteTransaction = tools.find((tool) => tool.name === 'delete-transaction')!
     await expect(
-      deleteTransaction.execute(deleteTransaction.schema.parse({ transactionId: 'client-payment' }))
+      deleteTransaction.execute(
+        deleteTransaction.schema.parse({ transactionId: 'client-payment', apply: true })
+      )
     ).resolves.toMatchObject({ success: false, reason: 'referenced_financial_transaction' })
 
     const db = new Database(dbPath, { readonly: true })

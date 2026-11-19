@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import Database from 'better-sqlite3'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 const BRIDGE_ORIGIN = 'http://localhost:1420'
@@ -254,26 +255,101 @@ describe.each([
 
   it('still runs the statements the app sends, including its two schema checks', async () => {
     await expectServerAnswers()
-    const before = await sql('query', 'PRAGMA table_info(accounts)')
-    expect(before.status).toBe(200)
     const columnNames = (body: unknown) =>
       Array.isArray(body) ? body.map((column) => column?.name) : []
+
+    // Migrations already add is_primary; remove it out-of-band so the app's own
+    // ALTER really runs through the bridge.
+    const appData = await fetch(`${serverUrl}/api/fs/appdata`, { headers })
+    const { path: dataDir } = await appData.json()
+    const directDb = new Database(join(dataDir, 'shikin.db'))
+    try {
+      directDb.exec('ALTER TABLE accounts DROP COLUMN is_primary')
+    } finally {
+      directDb.close()
+    }
+
+    const before = await sql('query', 'PRAGMA table_info(accounts)')
+    expect(before.status).toBe(200)
     expect(columnNames(before.body)).toContain('id')
-    expect(columnNames(before.body)).not.toContain('sql_guard_probe')
+    expect(columnNames(before.body)).not.toContain('is_primary')
 
     expect(
-      await sql(
-        'execute',
-        'ALTER TABLE accounts ADD COLUMN sql_guard_probe INTEGER NOT NULL DEFAULT 0'
-      )
+      await sql('execute', 'ALTER TABLE accounts ADD COLUMN is_primary INTEGER NOT NULL DEFAULT 0')
     ).toMatchObject({ status: 200 })
 
     const after = await sql('query', 'PRAGMA main.table_info("accounts")')
     expect(after.status).toBe(200)
-    expect(columnNames(after.body)).toContain('sql_guard_probe')
+    expect(columnNames(after.body)).toContain('is_primary')
     expect(await sql('query', 'WITH x AS (SELECT 1 AS ok) SELECT ok FROM x')).toEqual({
       status: 200,
       body: [{ ok: 1 }],
     })
   })
+
+  it.each(ROUTES)(
+    'refuses any other ADD COLUMN on /api/db/%s and leaves the schema unchanged',
+    async (route) => {
+      const schema = async () =>
+        sql('query', "SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      const before = await schema()
+      expect(before.status).toBe(200)
+
+      for (const statement of [
+        "ALTER TABLE transactions ADD COLUMN zz TEXT CHECK (date < '2026-12-01')",
+        'ALTER TABLE _migrations ADD COLUMN zz INTEGER',
+        'ALTER TABLE accounts ADD COLUMN zz INTEGER',
+        'ALTER TABLE accounts ADD COLUMN is_primary INTEGER NOT NULL DEFAULT 0 CHECK (0)',
+      ]) {
+        expect(await sql(route, statement)).toEqual({
+          status: 400,
+          body: {
+            error:
+              'Bridge SQL refused: only the accounts.is_primary ADD COLUMN migration is allowed.',
+          },
+        })
+      }
+      expect((await sql(route, 'PRAGMA table_info(transactions)')).status).toBe(400)
+
+      expect(await schema()).toEqual(before)
+    }
+  )
+
+  it.each(ROUTES)(
+    'refuses table-valued pragma functions on /api/db/%s and never creates statistics tables',
+    async (route) => {
+      for (const statement of [
+        'SELECT * FROM pragma_optimize',
+        'SELECT * FROM pragma_optimize(0x10002)',
+        'SELECT * FROM "PRAGMA_OPTIMIZE"(0x10002)',
+        'SELECT * FROM main.[pragma_optimize]',
+      ]) {
+        expect(await sql(route, statement)).toEqual({
+          status: 400,
+          body: { error: 'Bridge SQL refused: table-valued PRAGMA functions are not allowed.' },
+        })
+      }
+      expect(await sql(route, "INSERT INTO sqlite_stat1 VALUES ('accounts', NULL, '1')")).toEqual({
+        status: 400,
+        body: { error: 'Bridge SQL refused: SQLite statistics tables are not allowed.' },
+      })
+
+      expect(
+        await sql('query', "SELECT name FROM sqlite_master WHERE name LIKE 'sqlite_stat%'")
+      ).toEqual({ status: 200, body: [] })
+
+      // The words are data inside a string literal, not a reference.
+      const key = `sql-guard-literal-${route}`
+      expect(
+        await sql(
+          'execute',
+          `INSERT INTO settings (key, value) VALUES ('${key}', 'SELECT * FROM pragma_optimize; sqlite_stat1')`
+        )
+      ).toMatchObject({ status: 200, body: { rowsAffected: 1 } })
+      expect(await sql('query', `SELECT value FROM settings WHERE key = '${key}'`)).toEqual({
+        status: 200,
+        body: [{ value: 'SELECT * FROM pragma_optimize; sqlite_stat1' }],
+      })
+    }
+  )
 })

@@ -342,6 +342,19 @@ describe('assertAutomationCatalog', () => {
     ).toThrow('CLI create-account did not declare its effects.')
   })
 
+  it.each([{ readOnly: false }, { readOnly: false, writesTo: [] }])(
+    'rejects writer effects without a write target: %j',
+    (effects) => {
+      const { cliCatalog, mcpTools } = createMatchingSurfaces()
+      cliCatalog.commands[commandIndex(cliCatalog, 'create-account')].effects = effects
+      mcpTools[toolIndex(mcpTools, 'create-account')].annotations = { readOnlyHint: false }
+
+      expect(() => assertAutomationCatalog(cliCatalog, mcpTools, inventory)).toThrow(
+        'CLI create-account must declare a non-empty writesTo list.'
+      )
+    }
+  )
+
   it('requires every apply-gated tool to expose apply and declare destructive effects', () => {
     expect(APPLY_GATED_TOOLS).toEqual(
       expect.arrayContaining([

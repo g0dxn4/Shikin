@@ -76,11 +76,7 @@ describe('CSV import file boundary', () => {
   it.each([
     ['one-line credential', 'https://user:SECRET123@example.com', 1],
     ['NUL-separated environment', 'KEY=SECRET123\0OTHER=VALUE\0', 1],
-    [
-      'unsafe duplicate header alongside required columns',
-      'Date,Description,Amount,KEY=SECRET123,KEY=SECRET123\n2026-05-01,SECRET123,-4.50,x,y\n',
-      5,
-    ],
+    ['column-shaped canary without required headers', 'user,SECRETLOOKINGTOKEN123', 2],
   ])('does not echo a %s file', async (_name, contents, headerCellCount) => {
     writeFileSync(file, contents)
     const result = await importFile()
@@ -94,6 +90,7 @@ describe('CSV import file boundary', () => {
     })
     expect(result).not.toHaveProperty('previewToken')
     expectNoFileContents(result)
+    expect(JSON.stringify(result)).not.toMatch(/SECRETLOOKINGTOKEN123/i)
   })
 
   it('does not plan rows or issue a token without required columns', async () => {
@@ -101,6 +98,8 @@ describe('CSV import file boundary', () => {
     const result = await importFile()
     expect(result).toMatchObject({
       success: false,
+      headerCellCount: 3,
+      ignoredColumns: [],
       rows: [],
       errors: [{ messages: ['Missing required CSV columns: amount.'] }],
     })
@@ -108,12 +107,28 @@ describe('CSV import file boundary', () => {
     expectNoFileContents(result)
   })
 
-  it('still names duplicate headers when every cell looks like a column name', async () => {
-    writeFileSync(file, 'Date,Description,Amount,Memo,Memo\n')
-    await expect(importFile()).resolves.toMatchObject({
+  it('only names displayable duplicates in a transaction header', async () => {
+    writeFileSync(
+      file,
+      'Date,Description,Amount,Memo,Memo,KEY=SECRET123,KEY=SECRET123\n2026-05-01,SECRET123,-4.50,x,y,a,b\n'
+    )
+    const result = await importFile()
+    expect(result).toMatchObject({
       success: false,
-      errors: [{ messages: ['Duplicate CSV columns: memo.'] }],
+      ignoredColumns: ['memo', 'memo'],
+      unnamedIgnoredColumnCount: 2,
+      rows: [],
+      errors: [
+        {
+          messages: [
+            'Duplicate CSV columns: memo.',
+            'Duplicate CSV columns with names not shown: 1.',
+          ],
+        },
+      ],
     })
+    expect(result).not.toHaveProperty('previewToken')
+    expectNoFileContents(result)
   })
 
   it.each(['directory', 'FIFO'])('refuses a %s for import and restore', async (kind) => {
@@ -174,26 +189,47 @@ describe('CSV import file boundary', () => {
     expectNoFileContents(result)
   })
 
-  it('previews and applies a BOM-prefixed bank CSV without importing Memo', async () => {
-    writeFileSync(file, '\uFEFFDate,Description,Amount,Memo\n2026-05-01,Café,-4.50,PRIVATE MEMO\n')
-    const preview = await importFile()
-    expect(preview).toMatchObject({
-      success: true,
-      mode: 'preview',
-      ignoredColumns: ['memo'],
-      previewToken: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
-    })
-    expect(database.query('SELECT id FROM transactions')).toEqual([])
+  it.each(['', 'Debit/Credit', 'Balance (€)', "Payee's name"])(
+    'preserves bank CSV mapping with extra header %j while only naming Memo',
+    async (extraHeader) => {
+      writeFileSync(
+        file,
+        `\uFEFFDate,Description,Amount,Memo,${extraHeader}\n2026-05-01,Café,-4.50,PRIVATE MEMO,PRIVATE EXTRA\n`
+      )
+      const preview = await importFile()
+      expect(preview).toMatchObject({
+        success: true,
+        mode: 'preview',
+        ignoredColumns: ['memo'],
+        unnamedIgnoredColumnCount: 1,
+        summary: { totalRows: 1 },
+        rows: [{ row: 2, lineNumber: 2, status: 'create' }],
+        previewToken: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+      })
+      expect(database.query('SELECT id FROM transactions')).toEqual([])
 
-    const applied = await importFile({ apply: true, previewToken: preview.previewToken })
-    expect(applied).toMatchObject({
-      success: true,
-      mode: 'reviewed_atomic',
-      ignoredColumns: ['memo'],
-      summary: { importedRows: 1 },
-    })
-    expect(database.query('SELECT description, amount, notes FROM transactions')).toEqual([
-      { description: 'Café', amount: 450, notes: null },
-    ])
-  })
+      const applied = await importFile({ apply: true, previewToken: preview.previewToken })
+      expect(applied).toMatchObject({
+        success: true,
+        mode: 'reviewed_atomic',
+        ignoredColumns: ['memo'],
+        unnamedIgnoredColumnCount: 1,
+        summary: { totalRows: 1, importedRows: 1 },
+      })
+      expect(
+        database.query(
+          'SELECT account_id, date, description, type, amount, notes FROM transactions'
+        )
+      ).toEqual([
+        {
+          account_id: 'bank',
+          date: '2026-05-01',
+          description: 'Café',
+          type: 'expense',
+          amount: 450,
+          notes: null,
+        },
+      ])
+    }
+  )
 })

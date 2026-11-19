@@ -29,6 +29,7 @@ import {
   applyGateFields,
   applyGatePreview,
   resolveApplyGate,
+  DELETE_APPLY_GATE,
   type ToolDefinition,
 } from './shared.js'
 import { confirmCreateCurrency, resolveCreateCurrency } from '../dated-read.js'
@@ -1138,13 +1139,7 @@ const deleteBucket: ToolDefinition = {
     writesTo: ['cashflow_buckets', 'audit_log', 'app_data_state'],
   },
   execute: async ({ bucketId, bucketName, apply, dryRun }) => {
-    const gate = resolveApplyGate(
-      { apply, dryRun },
-      {
-        conflictReason: 'delete_apply_conflict',
-        legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
-      }
-    )
+    const gate = resolveApplyGate({ apply, dryRun }, DELETE_APPLY_GATE)
     if (!gate.success) return gate
 
     const resolvedBucket = resolveBucket(bucketId, bucketName)
@@ -1161,7 +1156,7 @@ const deleteBucket: ToolDefinition = {
     if (!gate.apply) {
       return {
         success: true,
-        action: 'deleted' as const,
+        action: 'would_delete' as const,
         ...applyGatePreview(
           `Dry run: cashflow bucket "${resolvedBucket.bucket.name}" would be deleted; no changes were written. This cannot be undone.`,
           'delete it'

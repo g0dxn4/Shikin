@@ -254,6 +254,7 @@ Known limits:
 - Boundaries check direct imports: a component importing a `src/lib` re-export of the adapter is not flagged by that rule.
 - Hooks under `src/hooks` may import the adapter.
 - The production pass flags test-only files, not individual exports used only by tests.
+- The SQL text check recognizes uppercase keywords; lowercase SQL keywords are not detected.
 
 For other intentional findings, prefer an exact entry path or file/symbol rule in `.fallowrc.json`. Record its caller and reason here; do not hide a whole directory or add a page merely to silence a finding.
 

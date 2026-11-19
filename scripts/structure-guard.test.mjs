@@ -69,7 +69,7 @@ it('allows only remaining direct UI adapter users, and only snapshot operations 
 })
 
 // Fallow checks imports, not inline SQL. Scan syntax nodes rather than comments or JSX prose.
-const sqlStart = /^\s*(?:SELECT\s+(?:[\s\S]+?\bFROM\b|[\d*?('"]|\w+\s*\(|NULL\b|CURRENT_\w+)|WITH\s+(?:RECURSIVE\s+)?\w+\s+AS\s*\(|(?:INSERT(?:\s+OR\s+\w+)?|REPLACE)\s+INTO\b|UPDATE\s+\S+\s+SET\b|DELETE\s+FROM\b|(?:CREATE|DROP|ALTER)\s+(?:TABLE|INDEX|VIEW|TRIGGER)\b|PRAGMA\s+\w+)/i
+const sqlStart = /^\s*(?:SELECT\s+(?:[\s\S]+?\bFROM\b|[\d*?('"]|\w+\s*\(|NULL\b|CURRENT_\w+)|WITH\s+(?:RECURSIVE\s+)?\w+\s+AS\s*\([\s\S]*?\bSELECT\b|(?:INSERT(?:\s+OR\s+\w+)?|REPLACE)\s+INTO\b|UPDATE\s+\S+\s+SET\b|DELETE\s+FROM\b|(?:CREATE\s+(?:(?:TEMP|TEMPORARY|UNIQUE|VIRTUAL)\s+)*|DROP\s+)(?:TABLE|INDEX|VIEW|TRIGGER)\b|ALTER\s+TABLE\b|PRAGMA\s+\w+)/
 const isAddition = (node) => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken
 
 // Keep dynamic values as identifiers: `Select ${name} to continue` is a label,
@@ -114,11 +114,13 @@ function containsSql(file, source, allowBuilder = false) {
 
 it('recognizes SQL literals and interpolated queries without treating labels or comments as SQL', () => {
   for (const source of [
-    'run("select 1")',
+    'run("SELECT 1")',
     'run(`SELECT * FROM ${table}`)',
     'run(`SELECT ${cols} FROM accounts`)',
     'run("SELECT " + cols + " FROM accounts")',
-    'run("delete from t")',
+    'run("DELETE FROM t")',
+    'run("WITH balances AS (SELECT amount FROM accounts) SELECT * FROM balances")',
+    'run("CREATE UNIQUE INDEX by_name ON accounts(name)")',
     'db.execute(statement)',
   ]) {
     expect(containsSql('sample.ts', source), source).toBe(true)
@@ -128,6 +130,10 @@ it('recognizes SQL literals and interpolated queries without treating labels or 
     'const label = `To update ${name}, select a row or delete from the menu.`',
     'const label = "To update " + name + ", select a row or delete from the menu."',
     'const label = `Select ${name} to continue`',
+    "<p>{'Select the account to delete from the list'}</p>",
+    'const label = `Select ${n} items to delete from the list`',
+    '"Update Settings"',
+    '"Delete From Here"',
   ]) {
     expect(containsSql('sample.tsx', source), source).toBe(false)
   }
@@ -140,7 +146,9 @@ it('keeps SQL out of new UI code', () => {
     ['**/__tests__/**', '**/*.test.*', '**/*.spec.*'], ['pages/**/*', 'components/**/*'])
   for (const file of files) {
     // The pure batch builder may return a SQL template in its `sql` property, not execute it.
-    if (!exceptions.has(file) && containsSql(file, read(file), file === queryBuilder)) violations.push(file)
+    const usesSql = containsSql(file, read(file), file === queryBuilder)
+    if (exceptions.has(file)) expect(usesSql, `Remove fixed SQL exception: ${file}`).toBe(true)
+    else if (usesSql) violations.push(file)
   }
   expect(violations, 'Inline SQL belongs in a data service').toEqual([])
   expect(containsSql(queryBuilder, read(queryBuilder)), `Remove fixed SQL builder exception: ${queryBuilder}`).toBe(true)

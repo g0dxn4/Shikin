@@ -1,5 +1,13 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer as createNetServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -1117,6 +1125,47 @@ async function smokeHostedWeb(
   }
 }
 
+// Bin links created by `npm i -g`, `pnpm add -g` and manual `ln -s` start the packaged entry
+// points through a symlink; Node reports the canonical module URL but keeps argv[1] as typed.
+function smokeSymlinkedEntrypoints(cliEntrypoint, mcpEntrypoint, env, linkDir, expectedVersion) {
+  if (process.platform === 'win32') return
+
+  mkdirSync(linkDir, { recursive: true })
+  const cliLink = join(linkDir, 'shikin')
+  const mcpLink = join(linkDir, 'shikin-mcp')
+  symlinkSync(cliEntrypoint, cliLink)
+  symlinkSync(mcpEntrypoint, mcpLink)
+
+  const linkedVersion = runNode([cliLink, '--version'], env)
+  if (linkedVersion !== expectedVersion) {
+    throw new Error(`Symlinked CLI reported version ${JSON.stringify(linkedVersion)}.`)
+  }
+  const directHelp = runNode([cliEntrypoint, '--help'], env)
+  if (!directHelp || runNode([cliLink, '--help'], env) !== directHelp) {
+    throw new Error('Symlinked CLI --help differs from the direct invocation or printed nothing.')
+  }
+
+  const handshake = spawnSync(process.execPath, [mcpLink], {
+    cwd: root,
+    env,
+    encoding: 'utf8',
+    timeout: 15_000,
+    input: `${JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'shikin-smoke-symlink', version: '0.0.0' },
+      },
+    })}\n`,
+  })
+  if (!handshake.stdout?.includes('"id":1')) {
+    throw new Error(`Symlinked MCP server did not answer initialize.\n${handshake.stderr}`)
+  }
+}
+
 const actualPnpmVersion = runPnpm(['--version'], { capture: true })
 if (actualPnpmVersion !== pinnedPnpmVersion) {
   throw new Error(`Expected pnpm ${pinnedPnpmVersion}, received ${actualPnpmVersion}.`)
@@ -1193,6 +1242,13 @@ try {
   if (version !== rootPackage.version) {
     throw new Error(`Deployed CLI reported version ${version}; expected ${rootPackage.version}.`)
   }
+  smokeSymlinkedEntrypoints(
+    cliEntrypoint,
+    mcpEntrypoint,
+    isolatedEnv,
+    join(tempRoot, 'bin'),
+    rootPackage.version
+  )
   const runtimeAppDataDir =
     process.platform === 'win32'
       ? join(syntheticRoots.appData, 'com.asf.shikin')

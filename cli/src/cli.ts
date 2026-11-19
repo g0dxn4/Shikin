@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { pathToFileURL } from 'node:url'
+import { isDirectExecution } from './direct-execution.js'
 import { Command } from 'commander'
 import { APPLICATION_VERSION } from './version.js'
 import { tools, type ToolDefinition } from './tools.js'
@@ -214,15 +214,10 @@ async function runToolCommand(tool: ToolDefinition, opts: Record<string, unknown
 
 const program = createProgram()
 
-if (isDirectExecution()) {
+if (isDirectExecution(import.meta.url)) {
   void program.parseAsync().catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : String(error))
     close()
     process.exitCode = 1
   })
-}
-
-function isDirectExecution(): boolean {
-  const entry = process.argv[1]
-  return entry ? import.meta.url === pathToFileURL(entry).href : false
 }

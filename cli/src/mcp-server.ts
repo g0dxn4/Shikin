@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { pathToFileURL } from 'node:url'
+import { isDirectExecution } from './direct-execution.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { ListToolsRequestSchema, type ToolAnnotations } from '@modelcontextprotocol/sdk/types.js'
@@ -414,12 +414,6 @@ async function main() {
   const server = createMcpServer()
   const transport = new StdioServerTransport()
   await server.connect(transport)
-}
-
-function isDirectExecution(importMetaUrl: string): boolean {
-  const entryPoint = process.argv[1]
-  if (!entryPoint) return false
-  return pathToFileURL(entryPoint).href === importMetaUrl
 }
 
 if (isDirectExecution(import.meta.url)) {

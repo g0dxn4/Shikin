@@ -39,7 +39,7 @@ export interface SpendingInsight {
   severity: 'info' | 'warning' | 'alert'
 }
 
-export type SpendingInsightsReason =
+type SpendingInsightsReason =
   | 'main_currency_unconfigured'
   | 'missing_exchange_rates'
   | 'invalid_currency_data'

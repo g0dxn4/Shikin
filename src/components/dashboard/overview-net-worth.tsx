@@ -100,7 +100,7 @@ function historyFullDate(utcTimestamp: number, locale: string) {
   return formatRecordedAxisDate(utcTimestamp, locale, true)
 }
 
-export interface OverviewHistoryPoint {
+interface OverviewHistoryPoint {
   date: string
   netWorth: number
 }

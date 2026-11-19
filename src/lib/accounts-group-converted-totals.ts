@@ -37,7 +37,7 @@ export type ConvertedTotal =
       reason: ConversionIssueReason
     }
 
-export type IncompleteConvertedTotal = Extract<ConvertedTotal, { complete: false }>
+type IncompleteConvertedTotal = Extract<ConvertedTotal, { complete: false }>
 
 export type ConvertibleAmount = {
   amountCentavos: number
@@ -83,7 +83,7 @@ function emptyResult(preferredCurrency: string, mainCurrency: string | null): Co
   }
 }
 
-export function fromPreferredResult(result: PreferredAmountResult): ConvertedTotal {
+function fromPreferredResult(result: PreferredAmountResult): ConvertedTotal {
   if (result.complete) {
     return {
       complete: true,

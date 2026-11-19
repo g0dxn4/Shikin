@@ -19,7 +19,6 @@ vi.mock('@/lib/ulid', () => ({
 
 vi.mock('@/lib/split-service', () => ({
   getSplitCategoryMembership: vi.fn().mockResolvedValue(new Map()),
-  getSplitTransactionIds: vi.fn().mockResolvedValue(new Set()),
   getSplits: vi.fn().mockResolvedValue([]),
   createSplits: vi.fn().mockResolvedValue(undefined),
 }))

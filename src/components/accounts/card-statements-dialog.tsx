@@ -87,7 +87,7 @@ function ErrorNotice({ message }: { message: string | null }) {
   ) : null
 }
 
-export function StatementEditorDialog({
+function StatementEditorDialog({
   open,
   onOpenChange,
   account,

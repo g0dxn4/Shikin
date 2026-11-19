@@ -5,7 +5,7 @@ import type { BudgetSpendingRead } from '@/lib/budget-dated-read'
 import { budgetActualRange, type BudgetRangePreset } from '@/lib/budget-actual-range'
 import { useScopedReport } from './use-scoped-report'
 
-export interface CategoryActual {
+interface CategoryActual {
   categoryId: string
   spending: BudgetSpendingRead
 }

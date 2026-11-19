@@ -40,7 +40,7 @@ export function readConsumptionEvidence(): ConsumptionEvidence {
     typeRevisions: query<ClassificationTypeRevision>('SELECT * FROM classification_type_revisions'),
   }
 }
-export function activeTransactionEvidence(id: string) {
+function activeTransactionEvidence(id: string) {
   return {
     payments:
       query<{ id: string }>(

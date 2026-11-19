@@ -13,7 +13,7 @@ import {
 } from 'node:fs'
 import { relative, resolve } from 'node:path'
 
-export const RUNTIME_IDENTITY_FILE_NAME = 'runtime-identity.json'
+const RUNTIME_IDENTITY_FILE_NAME = 'runtime-identity.json'
 const RUNTIME_IDENTITY_VERSION = 1
 const MAX_IDENTITY_BYTES = 1024
 const PRIVATE_FILE_MODE = 0o600

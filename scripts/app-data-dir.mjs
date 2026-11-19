@@ -133,7 +133,6 @@ function createStorageContext(env = process.env, platform = process.platform) {
     legacyAppDataDir,
     databasePath: joinPath(platform, appDataDir, DB_FILE_NAME),
     backupDir: joinPath(platform, appDataDir, 'backups'),
-    notebookDir: joinPath(platform, appDataDir, 'notebook'),
     restoreLockPath: joinPath(platform, appDataDir, `${DB_FILE_NAME}.restore.lock`),
     isCustomDataRoot,
     explicitIsolation,
@@ -297,13 +296,9 @@ function prepareAppDataDir(env = process.env, platform = process.platform) {
   return prepareStorageContext(createStorageContext(env, platform))
 }
 export {
-  PRIVATE_DIR_MODE,
   PRIVATE_FILE_MODE,
-  SHIKIN_APP_ID,
   createStorageContext,
-  ensurePrivateDirectory,
   getAppDataDir,
-  getXdgDataHome,
   hardenPathMode,
   prepareAppDataDir,
   prepareStorageContext,

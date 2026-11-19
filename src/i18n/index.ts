@@ -15,7 +15,6 @@ import enForecast from './locales/en/forecast.json'
 import enGoals from './locales/en/goals.json'
 import enAnalytics from './locales/en/analytics.json'
 import enBillCalendar from './locales/en/billCalendar.json'
-import enInsights from './locales/en/insights.json'
 import enCategories from './locales/en/categories.json'
 import enExtensions from './locales/en/extensions.json'
 import enConsumption from './locales/en/consumption.json'
@@ -35,7 +34,6 @@ import esForecast from './locales/es/forecast.json'
 import esGoals from './locales/es/goals.json'
 import esAnalytics from './locales/es/analytics.json'
 import esBillCalendar from './locales/es/billCalendar.json'
-import esInsights from './locales/es/insights.json'
 import esCategories from './locales/es/categories.json'
 import esExtensions from './locales/es/extensions.json'
 import esConsumption from './locales/es/consumption.json'
@@ -57,7 +55,6 @@ export const resources = {
     goals: enGoals,
     analytics: enAnalytics,
     billCalendar: enBillCalendar,
-    insights: enInsights,
     categories: enCategories,
     extensions: enExtensions,
     consumption: enConsumption,
@@ -78,7 +75,6 @@ export const resources = {
     goals: esGoals,
     analytics: esAnalytics,
     billCalendar: esBillCalendar,
-    insights: esInsights,
     categories: esCategories,
     extensions: esExtensions,
     consumption: esConsumption,
@@ -108,7 +104,6 @@ i18n
       'goals',
       'analytics',
       'billCalendar',
-      'insights',
       'categories',
       'extensions',
       'consumption',

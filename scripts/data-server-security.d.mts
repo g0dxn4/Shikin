@@ -18,7 +18,6 @@ export const BRIDGE_TOKEN_ENV: string
 export const BRIDGE_ALLOW_HEADERS: string[]
 export const HOSTED_ALLOWED_HOSTS_ENV: string
 export function getBridgeToken(env?: Record<string, string | undefined>): string
-export function safePath(base: string, userPath: string): string
 export function createHostedHostPolicy(options: {
   port: number | string
   allowedHosts?: string

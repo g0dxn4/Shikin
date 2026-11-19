@@ -8,7 +8,7 @@ import {
 import type { RecurringRuleWithDetails } from '@/stores/recurring-store'
 import type { Transaction } from '@/types/database'
 
-export interface ScheduledBill {
+interface ScheduledBill {
   id: string
   date: string
   description: string

@@ -25,7 +25,7 @@ export interface BudgetFormData {
   /** Captured DB default; only checked when the user did not explicitly choose currency. */
   expectedMainCurrency?: string
 }
-export interface BudgetReadOptions extends ReportWindowInput {
+interface BudgetReadOptions extends ReportWindowInput {
   includeInactive?: boolean
   budgetId?: string
 }

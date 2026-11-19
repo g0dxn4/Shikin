@@ -55,12 +55,6 @@ vi.mock('@/stores/ui-store', () => ({
   }),
 }))
 
-vi.mock('@/lib/theme', () => ({
-  getAppliedAppearance: () => 'native-light',
-  subscribeAppearance: () => () => {},
-  setAppearance: vi.fn(),
-}))
-
 describe('Sidebar', () => {
   beforeEach(() => {
     vi.clearAllMocks()

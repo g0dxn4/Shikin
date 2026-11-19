@@ -196,7 +196,6 @@ const mockArchive = vi.fn()
 const mockUnarchive = vi.fn()
 const mockSetPrimary = vi.fn()
 const mockOpenAccountDialog = vi.fn()
-const mockAddTransaction = vi.fn()
 const mockQuery = vi.hoisted(() => vi.fn())
 
 vi.mock('@/lib/database', () => ({
@@ -235,17 +234,6 @@ vi.mock('@/stores/account-store', () => ({
   },
 }))
 
-let mockTransactionRefreshError: string | null = null
-vi.mock('@/stores/transaction-store', () => ({
-  useTransactionStore: Object.assign(
-    (selector?: (state: { add: typeof mockAddTransaction }) => unknown) => {
-      const state = { add: mockAddTransaction }
-      return selector ? selector(state) : state
-    },
-    { getState: () => ({ fetchError: mockTransactionRefreshError }) }
-  ),
-}))
-
 const fxRate = (fromCurrency: string, toCurrency: string, rateDecimal: string) => ({
   id: `${fromCurrency}-${toCurrency}-${rateDecimal}`,
   fromCurrency,
@@ -260,12 +248,10 @@ const fxRate = (fromCurrency: string, toCurrency: string, rateDecimal: string) =
 describe('Accounts', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockTransactionRefreshError = null
     mockRemove.mockReset()
     mockArchive.mockReset()
     mockUnarchive.mockReset()
     mockSetPrimary.mockReset()
-    mockAddTransaction.mockReset()
     mockAccounts = []
     mockArchivedAccounts = []
     mockIsLoading = false
@@ -759,69 +745,8 @@ describe('Accounts', () => {
     expect(screen.getByRole('button', { name: 'statements.action' })).toBeInTheDocument()
   })
 
-  it.each([false, true])(
-    'records a credit card payment as a transfer with separate refresh status (incomplete=%s)',
-    async (incomplete) => {
-      const { toast } = await import('sonner')
-      const user = userEvent.setup()
-      mockAddTransaction.mockImplementationOnce(async () => {
-        mockTransactionRefreshError = incomplete ? 'read unavailable' : null
-      })
-      mockAccounts = [
-        {
-          id: 'acc-checking',
-          name: 'Daily Checking',
-          type: 'checking',
-          currency: 'USD',
-          balance: 50000,
-          is_primary: 1,
-        },
-        {
-          id: 'acc-card',
-          name: 'Travel Card',
-          type: 'credit_card',
-          currency: 'USD',
-          balance: -10000,
-          credit_limit: 100000,
-        },
-      ]
-
-      renderAccounts()
-
-      await chooseAccountAction(user, 'Travel Card', 'credit.pay')
-      await user.clear(screen.getByLabelText('credit.amount'))
-      await user.type(screen.getByLabelText('credit.amount'), '25')
-      await user.click(screen.getByRole('button', { name: 'credit.confirmPayment' }))
-
-      await waitFor(() => {
-        expect(mockAddTransaction).toHaveBeenCalledWith(
-          expect.objectContaining({
-            amount: 25,
-            type: 'transfer',
-            accountId: 'acc-checking',
-            transferToAccountId: 'acc-card',
-            currency: 'USD',
-            categoryId: null,
-            description: 'credit.paymentDescriptionPrefix Travel Card',
-            notes: null,
-          })
-        )
-        expect(toast.success).toHaveBeenCalledWith('credit.paymentSuccess')
-      })
-      expect(mockAddTransaction).toHaveBeenCalledOnce()
-      expect(toast.error).not.toHaveBeenCalled()
-      if (incomplete) expect(toast.warning).toHaveBeenCalledWith('credit.savedRefreshFailed')
-      else expect(toast.warning).not.toHaveBeenCalled()
-      expect(
-        screen.queryByRole('button', { name: 'credit.confirmPayment' })
-      ).not.toBeInTheDocument()
-    }
-  )
-
-  it('shows a specific error toast when recording a credit card payment fails', async () => {
-    const { toast } = await import('sonner')
+  it('offers Statements and no direct pay action in a credit card menu', async () => {
     const user = userEvent.setup()
-    mockAddTransaction.mockRejectedValueOnce(new Error('Payment DB error'))
     mockAccounts = [
       {
         id: 'acc-checking',
@@ -843,16 +768,13 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    await chooseAccountAction(user, 'Travel Card', 'credit.pay')
-    await user.clear(screen.getByLabelText('credit.amount'))
-    await user.type(screen.getByLabelText('credit.amount'), '25')
-    await user.click(screen.getByRole('button', { name: 'credit.confirmPayment' }))
+    const card = screen.getByRole('article', { name: 'Travel Card' })
+    await user.click(within(card).getByRole('button', { name: 'actions.more — Travel Card' }))
+    expect(within(card).getByRole('button', { name: 'statements.action' })).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: /pay/i })).not.toBeInTheDocument()
 
-    await waitFor(() => {
-      expect(mockAddTransaction).toHaveBeenCalled()
-      expect(toast.error).toHaveBeenCalledWith('Payment DB error')
-    })
-    expect(toast.success).not.toHaveBeenCalled()
+    await user.click(within(card).getByRole('button', { name: 'statements.action' }))
+    expect(screen.getByRole('dialog', { name: 'Statements Travel Card' })).toBeInTheDocument()
   })
 
   it('keeps card maintenance attached to the selected account after the disclosure closes', async () => {

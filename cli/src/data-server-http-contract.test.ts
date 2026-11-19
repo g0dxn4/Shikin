@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import Database from 'better-sqlite3'
 import dayjs from 'dayjs'
+import { createStorageContext } from './app-data-dir.js'
 import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -105,6 +106,7 @@ afterAll(async () => {
 // IPC barriers keep queued/cancelled/restore ordering deterministic without sleeps.
 async function withObservedServer(
   run: (server: {
+    databasePath: string
     request: (id: string, path: string, body?: unknown, signal?: AbortSignal) => Promise<Response>
     observed: (event: string) => Promise<void>
     command: (command: string) => Promise<void>
@@ -162,11 +164,10 @@ Database.prototype.backup = async function (destination, ...args) {
   )
   const port = await getFreePort()
   const url = `http://127.0.0.1:${port}`
+  const storageEnv = { ...process.env, HOME: root, XDG_DATA_HOME: join(root, 'data') }
   const child = spawn('node', ['--import', preloadPath, resolve('scripts/data-server.mjs')], {
     env: {
-      ...process.env,
-      HOME: root,
-      XDG_DATA_HOME: join(root, 'data'),
+      ...storageEnv,
       SHIKIN_DATA_SERVER_PORT: String(port),
       SHIKIN_DATA_SERVER_BRIDGE_TOKEN: TOKEN,
       SHIKIN_SERVER_TRANSACTION_TTL_MS: '300',
@@ -191,6 +192,7 @@ Database.prototype.backup = async function (destination, ...args) {
   try {
     await waitForServerReady(child, url)
     await run({
+      databasePath: createStorageContext(storageEnv).databasePath,
       request: (id, path, body, signal) =>
         fetch(`${url}/api/${path}`, {
           method: body === undefined ? 'GET' : 'POST',
@@ -241,21 +243,14 @@ const FAIL_NEXT_TRANSACTION_CLOSE_PRELOAD = `process.on('message', command => {
 `
 
 describe('data-server authenticated contract', () => {
-  it('supports store, filesystem, and DB operations with valid bridge auth', async () => {
+  it('supports store and DB operations with valid bridge auth', async () => {
     const defaultHeaders = {
       Origin: ORIGIN,
       'X-Shikin-Bridge': TOKEN,
       'Content-Type': 'application/json',
     }
 
-    const appDataRes = await fetch(`${SERVER_URL}/api/fs/appdata`, {
-      headers: defaultHeaders,
-    })
-    const appDataJson = await appDataRes.json()
-
-    expect(appDataRes.status).toBe(200)
-    expect(appDataJson).toEqual({ path: join(tempDataHomeDir, 'com.asf.shikin') })
-    expect(statSync(appDataJson.path).mode & 0o777).toBe(0o700)
+    expect(statSync(join(tempDataHomeDir, 'com.asf.shikin')).mode & 0o777).toBe(0o700)
 
     // Store set/get
     const setStoreRes = await fetch(`${SERVER_URL}/api/store/contract-key`, {
@@ -273,38 +268,6 @@ describe('data-server authenticated contract', () => {
 
     expect(getStoreRes.status).toBe(200)
     expect(getStoreJson).toEqual({ value: 'contract-value' })
-
-    // FS write/read/readdir
-    const notePath = 'notebook/contract/note.md'
-    const noteContent = 'Contract test note'
-
-    const fsWriteRes = await fetch(`${SERVER_URL}/api/fs/write`, {
-      method: 'PUT',
-      headers: defaultHeaders,
-      body: JSON.stringify({ path: notePath, content: noteContent }),
-    })
-    const fsWriteJson = await fsWriteRes.json()
-
-    expect(fsWriteRes.status).toBe(200)
-    expect(fsWriteJson).toEqual({ ok: true })
-
-    const fsReadRes = await fetch(`${SERVER_URL}/api/fs/read?path=notebook/contract/note.md`, {
-      headers: defaultHeaders,
-    })
-    const fsReadJson = await fsReadRes.json()
-
-    expect(fsReadRes.status).toBe(200)
-    expect(fsReadJson).toEqual({ content: noteContent })
-
-    const fsReaddirRes = await fetch(`${SERVER_URL}/api/fs/readdir?path=notebook/contract`, {
-      headers: defaultHeaders,
-    })
-    const fsReaddirJson = await fsReaddirRes.json()
-
-    expect(fsReaddirRes.status).toBe(200)
-    expect(fsReaddirJson.entries).toEqual(
-      expect.arrayContaining([{ name: 'note.md', isDirectory: false }])
-    )
 
     // DB execute/query using positional SQL params
     const executeRes = await fetch(`${SERVER_URL}/api/db/execute`, {
@@ -471,7 +434,7 @@ describe('data-server authenticated contract', () => {
   })
 
   it('rolls back both due rules and their revisions when the second occurrence fails over HTTP', async () => {
-    await withObservedServer(async ({ request }) => {
+    await withObservedServer(async ({ request, databasePath }) => {
       for (const [id, sql] of [
         [
           'accounts',
@@ -486,8 +449,7 @@ describe('data-server authenticated contract', () => {
       }
       // The bridge refuses DDL, so the fault is installed in the child's
       // throwaway database file directly.
-      const { path: dataDir } = await (await request('appdata', 'fs/appdata')).json()
-      const faultDb = new Database(join(dataDir, 'shikin.db'))
+      const faultDb = new Database(databasePath, { fileMustExist: true })
       try {
         faultDb.exec(
           "CREATE TRIGGER fail_second BEFORE INSERT ON transactions WHEN NEW.recurring_rule_id = 'r2' BEGIN SELECT RAISE(ABORT, 'second occurrence failed'); END"
@@ -1300,17 +1262,14 @@ describe('data-server authenticated contract', () => {
   })
 
   it('rejects oversized JSON request bodies with a 413 response', async () => {
-    const response = await fetch(`${SERVER_URL}/api/fs/write`, {
+    const response = await fetch(`${SERVER_URL}/api/store/oversized`, {
       method: 'PUT',
       headers: {
         Origin: ORIGIN,
         'X-Shikin-Bridge': TOKEN,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        path: 'contract/oversized.txt',
-        content: 'x'.repeat(1_050_000),
-      }),
+      body: JSON.stringify({ value: 'x'.repeat(1_050_000) }),
     })
 
     const payload = await response.json()

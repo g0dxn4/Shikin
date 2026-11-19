@@ -82,42 +82,6 @@ describe('browser bridge headers', () => {
     expect(getBridgeHeader(putCallInitValue.headers)).toBe('storage-test-token')
   })
 
-  it('virtual-fs browser requests include the per-run bridge token', async () => {
-    vi.stubEnv('VITE_DATA_SERVER_BRIDGE_TOKEN', 'fs-test-token')
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-
-      if (url.includes('/api/fs/appdata')) {
-        return new Response(JSON.stringify({ path: '/tmp/data' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }
-
-      if (url.includes('/api/fs/write')) {
-        return new Response(JSON.stringify({ ok: true }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }
-
-      return new Response(JSON.stringify({}), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })
-    })
-    vi.stubGlobal('fetch', fetchMock)
-
-    const { appDataDir, writeTextFile } = await import('@/lib/virtual-fs')
-    await appDataDir()
-    await writeTextFile('/tmp/data/notes.md', '# note')
-
-    const getCallInitValue = getCallInit(fetchMock, 0)
-    const putCallInitValue = getCallInit(fetchMock, 1)
-    expect(getBridgeHeader(getCallInitValue.headers)).toBe('fs-test-token')
-    expect(getBridgeHeader(putCallInitValue.headers)).toBe('fs-test-token')
-  })
-
   it('exportDatabaseSnapshot browser request includes the per-run bridge token', async () => {
     vi.stubEnv('VITE_DATA_SERVER_BRIDGE_TOKEN', 'db-export-test-token')
 

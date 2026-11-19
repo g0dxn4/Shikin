@@ -6,7 +6,6 @@ import {
   BRIDGE_HEADER_NAME,
   createHostedHostPolicy,
   getBridgeToken,
-  safePath,
   validateBridgePreflight,
   validateBridgeRequest,
   validateHostedHost,
@@ -37,16 +36,6 @@ function hostError(host: string, policy: HostedHostPolicy) {
 }
 
 describe('data server security helpers', () => {
-  it('confines paths using path.relative instead of prefix matching', () => {
-    expect(safePath('/tmp/shikin/data', 'notebook/entry.md')).toBe(
-      '/tmp/shikin/data/notebook/entry.md'
-    )
-    expect(() => safePath('/tmp/shikin/data', '../data-evil/secrets.txt')).toThrow(
-      'Path traversal detected'
-    )
-    expect(() => safePath('/tmp/shikin/data', '/etc/passwd')).toThrow('Path traversal detected')
-  })
-
   it('accepts only the expected bridge request origin and header', () => {
     const token = 'test-bridge-token'
 

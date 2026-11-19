@@ -32,7 +32,7 @@ function readTypes() {
   }
 }
 
-export function listClassificationTypesService(includeArchived = false) {
+function listClassificationTypesService(includeArchived = false) {
   const rows = readTypes()
   return {
     definitions: classificationCatalog(rows.types, rows.revisions, includeArchived),
@@ -49,7 +49,7 @@ export function listClassificationTypesService(includeArchived = false) {
   }
 }
 
-export function createClassificationTypeService(input: {
+function createClassificationTypeService(input: {
   name: string
   financialTreatment: ConsumptionRole
   auditSource?: string
@@ -100,7 +100,7 @@ export function createClassificationTypeService(input: {
   })
 }
 
-export function reviseClassificationTypeService(input: {
+function reviseClassificationTypeService(input: {
   typeId: string
   expectedRevisionId: string
   name: string
@@ -171,7 +171,7 @@ export function reviseClassificationTypeService(input: {
   })
 }
 
-export function archiveClassificationTypeService(input: {
+function archiveClassificationTypeService(input: {
   typeId: string
   expectedRevisionId: string
   auditSource?: string
@@ -263,9 +263,7 @@ function buildBatch(targets: readonly ClassificationBatchTarget[]) {
   })
   return { evidence, state, plan, previewToken }
 }
-export function previewConsumptionClassificationsService(
-  targets: readonly ClassificationBatchTarget[]
-) {
+function previewConsumptionClassificationsService(targets: readonly ClassificationBatchTarget[]) {
   const result = buildBatch(targets)
   return {
     success: true,
@@ -278,7 +276,7 @@ export function previewConsumptionClassificationsService(
     guidance: result.plan.guidance,
   }
 }
-export function applyConsumptionClassificationsService(input: {
+function applyConsumptionClassificationsService(input: {
   targets: readonly ClassificationBatchTarget[]
   previewToken: string
   auditSource?: string

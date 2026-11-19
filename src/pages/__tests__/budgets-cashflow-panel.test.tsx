@@ -16,9 +16,6 @@ vi.mock('@/components/budgets/use-budget-display', () => ({
 vi.mock('@/components/budgets/category-spending-panel', () => ({
   CategorySpendingPanel: () => <section aria-label="category actuals">category-actuals</section>,
 }))
-vi.mock('@/components/budgets/cashflow-buckets-panel', () => ({
-  CashflowBucketsPanel: () => <section aria-label="virtual buckets">bucket-panel</section>,
-}))
 vi.mock('@/stores/ui-store', () => ({ useUIStore: () => ({ openBudgetDialog: vi.fn() }) }))
 vi.mock('@/stores/currency-store', () => ({
   useCurrencyStore: () => ({ preferredCurrency: 'USD' }),
@@ -53,7 +50,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 import { Budgets } from '../budgets'
 
 describe('Budgets page scope', () => {
-  it('shows category actuals beside current-plan cards but does not mount virtual buckets', async () => {
+  it('shows category actuals beside current-plan cards', async () => {
     render(
       <MemoryRouter>
         <Budgets />
@@ -68,11 +65,10 @@ describe('Budgets page scope', () => {
     expect(independence).toHaveTextContent('scoped.currentDefinition')
     expect(independence).toHaveTextContent('scoped.nonAdditive')
     expect(independence).toHaveTextContent('scoped.budgetScope')
-    expect(screen.queryByRole('region', { name: 'virtual buckets' })).not.toBeInTheDocument()
     expect(screen.queryByText('progress.title')).not.toBeInTheDocument()
   })
 
-  it('retains empty budget state without mounting virtual buckets', async () => {
+  it('retains the empty budget state', async () => {
     budgetStore.budgets = []
     render(
       <MemoryRouter>
@@ -80,6 +76,5 @@ describe('Budgets page scope', () => {
       </MemoryRouter>
     )
     expect(await screen.findByText('empty.title')).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'virtual buckets' })).not.toBeInTheDocument()
   })
 })

@@ -4,12 +4,11 @@ import {
   totalSubscriptionEquivalents,
   type SubscriptionEstimateCycle,
 } from '@shikin/finance-core'
-import { writeAuditLog } from '../tools/shared.js'
 import { readBudgetSpending, readConvertedCashFlow } from '../reporting-read.js'
 import { readCurrentAmounts, sumCentavos } from '../dated-read.js'
 import dayjs from 'dayjs'
 import weekOfYear from 'dayjs/plugin/weekOfYear.js'
-import { query, execute, transaction } from '../database.js'
+import { query } from '../database.js'
 import { generateId } from '../ulid.js'
 import { fromCentavos, formatMoney } from '../money.js'
 import { noteExists, writeNote } from '../notebook.js'
@@ -95,15 +94,6 @@ export type BudgetScoreRow = {
   amount: number
   category_id: string | null
   period: string
-}
-
-export type ReviewHolding = {
-  symbol: string
-  name: string
-  shares: number
-  currency: string
-  value: number
-  gainLossPercent: number
 }
 
 export type HealthSubscore = {
@@ -597,54 +587,4 @@ export function buildRecapRecord(
     highlights,
     generated_at: new Date().toISOString(),
   }
-}
-
-export async function saveRecap(record: RecapRecord): Promise<void> {
-  // Explicit save writes only recaps and audit_log, atomically. Unchanged re-saves are no-ops.
-  transaction(() => {
-    // Every recap in the current schema is gross_cashflow with currencyScope=all.
-    // Logical identity is (type, inclusive period, gross_cashflow, all), NOT the
-    // currencies observed in today's data. Reuse the latest matching ULID; preserve
-    // any historical duplicates. A future basis needs an explicit schema dimension.
-    const before = query<RecapRecord & { highlights_json: string }>(
-      `SELECT * FROM recaps WHERE type = $1 AND period_start = $2 AND period_end = $3
-       ORDER BY generated_at DESC, id DESC LIMIT 1`,
-      [record.type, record.period_start, record.period_end]
-    )[0]
-    if (before) record.id = before.id
-    const highlightsJson = JSON.stringify(record.highlights)
-    if (
-      before &&
-      before.title === record.title &&
-      before.summary === record.summary &&
-      before.highlights_json === highlightsJson
-    ) {
-      record.generated_at = before.generated_at
-      return
-    }
-    execute(
-      `INSERT INTO recaps (id, type, period_start, period_end, title, summary, highlights_json, generated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       ON CONFLICT(id) DO UPDATE SET title = excluded.title, summary = excluded.summary,
-         highlights_json = excluded.highlights_json, generated_at = excluded.generated_at`,
-      [
-        record.id,
-        record.type,
-        record.period_start,
-        record.period_end,
-        record.title,
-        record.summary,
-        highlightsJson,
-        record.generated_at,
-      ]
-    )
-    writeAuditLog({
-      entity: 'recap',
-      entityId: record.id,
-      action: before ? 'replace' : 'create',
-      before: before ?? null,
-      after: record,
-      source: 'save-spending-recap',
-    })
-  })
 }

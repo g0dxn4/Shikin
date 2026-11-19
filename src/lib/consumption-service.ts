@@ -21,7 +21,7 @@ import {
   validateConsumptionClassification,
   type CorrectionTransaction,
 } from '@shikin/finance-core/corrections'
-import { query, withTransaction, type TransactionClient } from '@/lib/database'
+import { withTransaction, type TransactionClient } from '@/lib/database'
 import {
   assertFrontendActivePaymentCapacity,
   auditFrontendCorrection,
@@ -317,14 +317,14 @@ export interface FrontendNetConsumptionReport {
 const REPORT_DATE_PATTERN = /^\d{4}-(0[1-9]|1[0-2])-([0-2]\d|3[01])$/
 
 /** Real YYYY-MM-DD calendar date. Rolled dates such as 2026-02-31 are rejected. */
-export function isRealCalendarDate(value: string): boolean {
+function isRealCalendarDate(value: string): boolean {
   if (!REPORT_DATE_PATTERN.test(value)) return false
   const parsed = new Date(`${value}T00:00:00.000Z`)
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
 }
 
 /** Inclusive report window with strict calendar dates. No future-observation rule. */
-export function isValidNetConsumptionPeriod(start: string, end: string): boolean {
+function isValidNetConsumptionPeriod(start: string, end: string): boolean {
   return isRealCalendarDate(start) && isRealCalendarDate(end) && start <= end
 }
 
@@ -425,9 +425,4 @@ export function readNetConsumptionReport(
         : 'Known net consumption subtotals only. Classification or independently verified source coverage is incomplete.',
     }
   })
-}
-
-/** Lightweight read for callers that only need current rows. */
-export function readConsumptionClassifications(): Promise<ConsumptionClassification[]> {
-  return query<ConsumptionClassification>('SELECT * FROM transaction_consumption_classifications')
 }

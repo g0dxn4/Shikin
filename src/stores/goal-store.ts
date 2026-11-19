@@ -31,7 +31,7 @@ export interface GoalWithProgress extends Goal {
   mainConversion: GoalMainConversion
 }
 
-export interface GoalFormData {
+interface GoalFormData {
   name: string
   targetAmount: number
   currentAmount: number

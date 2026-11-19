@@ -1,7 +1,7 @@
 import dayjs, { type Dayjs } from 'dayjs'
 
 /** Same six-month window as account-store `loadBalanceHistory` (months = 6). */
-export const ACCOUNT_HISTORY_MONTHS = 6
+const ACCOUNT_HISTORY_MONTHS = 6
 
 export type AccountHistoryPoint = {
   date: string

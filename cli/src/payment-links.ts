@@ -311,7 +311,7 @@ export function applyExistingPaymentLink(input: {
   return persistLinkPlan(plan, input.action ?? 'link')
 }
 
-export function previewExistingPaymentLink(input: {
+function previewExistingPaymentLink(input: {
   id?: string
   statementId: string
   transactionId: string

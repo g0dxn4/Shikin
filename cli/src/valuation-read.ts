@@ -5,7 +5,6 @@ import {
   calculateOwnershipValuation,
   decimalFromCentavos,
   decimalFromNumber,
-  valueHolding,
   type HoldingValuationInput,
   type OwnershipValuationResult,
   type ValuationRate,
@@ -158,14 +157,6 @@ export function readOwnershipValuation(
     })),
     holdings: investments.map(rowToHoldingInput),
   })
-}
-
-export function valueInvestmentRows(rows: InvestmentValuationRow[], targetCurrency: string) {
-  const rates = readValuationRates(targetCurrency)
-  return rows.map((row) => ({
-    row,
-    valuation: valueHolding(rowToHoldingInput(row), targetCurrency, rates),
-  }))
 }
 
 /** Native ownership evidence remains readable before setup; no target is asserted. */

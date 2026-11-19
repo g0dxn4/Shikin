@@ -12,11 +12,11 @@ const FOUNDATION_CREATED_TABLES = new Set([
   'card_statement_payment_links',
 ])
 
-export function convertPositionalSql(sql: string): string {
+function convertPositionalSql(sql: string): string {
   return sql.replace(/\$(\d+)/g, '?')
 }
 
-export type CashflowTestBindings = {
+type CashflowTestBindings = {
   query: <T = Record<string, unknown>>(sql: string, params?: unknown[]) => T[]
   execute: (sql: string, params?: unknown[]) => { rowsAffected: number; lastInsertId: number }
   transaction: <T>(fn: () => T) => T
@@ -31,7 +31,7 @@ export type CashflowBucketsTestHarness = CashflowTestBindings & {
   close: () => void
 }
 
-export function createCashflowBucketsTestDatabase(): Database.Database {
+function createCashflowBucketsTestDatabase(): Database.Database {
   const db = new Database(':memory:')
   db.pragma('foreign_keys = ON')
   db.exec(`
@@ -231,13 +231,13 @@ export function insertTransaction(
   )
 }
 
-export function readAccounts(db: Database.Database) {
+function readAccounts(db: Database.Database) {
   return db
     .prepare('SELECT id, name, type, currency, balance, is_archived FROM accounts ORDER BY id')
     .all()
 }
 
-export function readTransactions(db: Database.Database) {
+function readTransactions(db: Database.Database) {
   return db
     .prepare(
       `SELECT id, account_id, type, amount, currency, description, date, status,

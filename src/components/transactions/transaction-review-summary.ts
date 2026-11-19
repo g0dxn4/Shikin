@@ -5,7 +5,7 @@ import type { TransactionReviewCounts } from '@/lib/transaction-query'
  * all/total is a flagged-vs-other split only for Ledger with no reviewReason.
  * Review reasons overlap and must not be added or stacked against total.
  */
-export const REVIEW_REASON_KEYS = [
+const REVIEW_REASON_KEYS = [
   'needs-category',
   'pending',
   'placeholder',

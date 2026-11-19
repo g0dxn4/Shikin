@@ -13,7 +13,7 @@ import {
 import { relative, resolve } from 'node:path'
 import { PRIVATE_FILE_MODE, hardenPathMode } from './app-data-dir.js'
 
-export const RUNTIME_IDENTITY_FILE_NAME = 'runtime-identity.json'
+const RUNTIME_IDENTITY_FILE_NAME = 'runtime-identity.json'
 const RUNTIME_IDENTITY_VERSION = 1
 const MAX_IDENTITY_BYTES = 1024
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i

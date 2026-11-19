@@ -27,7 +27,7 @@ export interface ScopedSnapshot extends ScopedReferences {
 }
 
 /** One coherent snapshot. Never narrow reference, refund or repayment capacity evidence. */
-export async function loadScopedSnapshot(tx: TransactionClient): Promise<ScopedSnapshot> {
+async function loadScopedSnapshot(tx: TransactionClient): Promise<ScopedSnapshot> {
   const [
     accounts,
     categories,

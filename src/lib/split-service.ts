@@ -166,14 +166,6 @@ export async function getSplitCategoryMembership(): Promise<Map<string, Set<stri
   return membership
 }
 
-/**
- * Get all transaction IDs that have splits (for batch checking).
- */
-export async function getSplitTransactionIds(): Promise<Set<string>> {
-  const membership = await getSplitCategoryMembership()
-  return new Set(membership.keys())
-}
-
 async function assertSplitWorkflow(
   tx: TransactionClient,
   owner: CorrectionTransaction,

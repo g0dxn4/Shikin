@@ -28,7 +28,7 @@ vi.mock('@/lib/database', () => ({
 import { useSpendingInsightsStore } from '@/stores/spending-insights-store'
 import { useBudgetStore } from '@/stores/budget-store'
 import { useCurrencyStore } from '@/stores/currency-store'
-import { assertReportingReadComplete, CATEGORY_ALLOCATION_CTE } from '../reporting-read'
+import { assertReportingReadComplete } from '../reporting-read'
 import { aggregateHeatmapSpending, fetchHeatmapLedgerRows } from '../spending-heatmap'
 
 beforeEach(() => {
@@ -203,19 +203,6 @@ it('actual frontend validation withholds malformed split evidence', async () => 
   })
 })
 
-it('carries invalid allocation state even when a split category is null', () => {
-  state.db!.exec(
-    "UPDATE transaction_splits SET category_id = NULL, amount = NULL WHERE id = 'food-split'"
-  )
-  const rows = state
-    .db!.prepare(
-      `${CATEGORY_ALLOCATION_CTE} SELECT * FROM reporting_allocations
-       WHERE invalid_allocations = 1 AND transaction_id = 'split'`
-    )
-    .all()
-  expect(rows).toHaveLength(2)
-})
-
 it('does not let excluded staged malformed rows poison eligible category reads', async () => {
   state.db!.exec("UPDATE transactions SET amount = 'bad' WHERE id = 'staged'")
   await useSpendingInsightsStore.getState().loadComparisons()
@@ -247,8 +234,6 @@ it('reads heatmap split categories with SQLite while preserving parent counts an
 import { captureReportingContext, readGrossProjection } from '../dated-reporting-read'
 import { readBudgetSpending } from '../budget-dated-read'
 import { generateCashFlowForecast } from '../forecast-service'
-import { calculateHealthScore } from '../health-score-service'
-import { checkAchievements } from '../achievement-service'
 import type { DatedExchangeRate } from '@shikin/finance-core/fx'
 vi.mock('@/lib/storage', () => ({
   load: async () => ({ get: async () => null, set: async () => {} }),
@@ -493,41 +478,6 @@ it.each([
     { id: 'after', amount: 10000, currency: 'USD' },
     { id: 'before', amount: 10000, currency: 'USD' },
   ])
-})
-
-it('health compares the durable native plan and scoped usage without relabeling main valuations', async () => {
-  seedDatedRows()
-  seedServiceTables()
-  state.db!.exec(
-    `DELETE FROM transactions WHERE id = 'after'; UPDATE budgets SET amount = 9500, currency = 'USD';`
-  )
-  const score = await calculateHealthScore()
-  // Native USD spend100 exceeds plan95, regardless of an unrelated main-currency valuation.
-  expect(score.subscores.find((s) => s.name === 'Budget Adherence')?.score).toBe(0)
-  state.db!.exec(`UPDATE budgets SET currency = 'EUR'`)
-  await expect(calculateHealthScore()).rejects.toThrow(/unavailable/)
-})
-
-it('achievements use dated period money and never award an unknown savings ratio or currency stock', async () => {
-  seedDatedRows()
-  seedServiceTables()
-  state.db!.exec(`DELETE FROM transactions; DELETE FROM budgets;
-    INSERT INTO transactions (id,type,amount,currency,date,status,is_archived,account_id) VALUES
-    ('inc','income',10000,'USD','2026-05-14','posted',0,'usd'),
-    ('exp','expense',8000,'USD','2026-05-15','posted',0,'usd');`)
-  useCurrencyStore.setState({
-    manualRates: [
-      manualRate('income', '18', '2026-05-01'),
-      manualRate('expense', '17', '2026-05-15'),
-    ],
-  })
-  expect((await checkAchievements()).map((a) => a.id)).toContain('savings_star')
-  useCurrencyStore.setState({ manualRates: [manualRate('too-late', '18', '2026-06-01')] })
-  expect((await checkAchievements()).map((a) => a.id)).not.toContain('savings_star')
-  useCurrencyStore.setState({ mainCurrency: null })
-  const ids = (await checkAchievements()).map((a) => a.id)
-  expect(ids).not.toContain('goal_getter')
-  expect(ids).not.toContain('budget_boss')
 })
 
 it('returns nullable full totals for unsafe converted aggregates and malformed dated source, never complete zero', async () => {

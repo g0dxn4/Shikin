@@ -16,7 +16,7 @@ export const DEFAULT_GOAL_ICON = '🎯'
 
 export const GOAL_ICONS = ['🎯', '🏠', '✈️', '🚗', '🎓', '💰', '🏖️', '💍', '🏥', '📱'] as const
 
-export type GoalIconValue = (typeof GOAL_ICONS)[number]
+type GoalIconValue = (typeof GOAL_ICONS)[number]
 
 export const GOAL_ICON_LABEL_KEYS = {
   '🎯': 'target',

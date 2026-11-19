@@ -18,7 +18,7 @@ import { currencyAuthorityKey } from './currency-authority'
 import type { Investment } from '@/types/database'
 import type { InvestmentType, CurrencyCode } from '@/types/common'
 
-export interface InvestmentFormData {
+interface InvestmentFormData {
   symbol: string
   name: string
   type: InvestmentType

@@ -4,13 +4,7 @@ import type {
   CurrencyGroup,
 } from '@/lib/accounts-group-converted-totals'
 
-export const POSITIVE_SEGMENT_KEYS = [
-  'checking',
-  'savings',
-  'cash',
-  'other',
-  'creditPositive',
-] as const
+const POSITIVE_SEGMENT_KEYS = ['checking', 'savings', 'cash', 'other', 'creditPositive'] as const
 
 export type PositiveSegmentKey = (typeof POSITIVE_SEGMENT_KEYS)[number]
 

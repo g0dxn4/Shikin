@@ -20,7 +20,7 @@ import {
 import { load } from '@/lib/storage'
 import type { Account } from '@/types/database'
 
-export type InvalidCurrencyDiagnostic = {
+type InvalidCurrencyDiagnostic = {
   accountId: string | null
   accountName: string | null
   value: string

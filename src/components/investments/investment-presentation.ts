@@ -7,7 +7,7 @@ import {
 /** Must match the page's `fetchPriceHistory(..., 365)` read. The read omits row currency. */
 export const QUOTE_HISTORY_FETCH_LIMIT = 365
 
-export const ALLOCATION_TYPE_ORDER = [
+const ALLOCATION_TYPE_ORDER = [
   'stock',
   'etf',
   'crypto',
@@ -18,7 +18,7 @@ export const ALLOCATION_TYPE_ORDER = [
 ] as const
 
 /** Chart tokens only. Extra types stay token-mixed so series are not one bone wash. */
-export const ALLOCATION_COLORS: Record<string, string> = {
+const ALLOCATION_COLORS: Record<string, string> = {
   stock: 'var(--color-chart-1)',
   etf: 'var(--color-chart-2)',
   crypto: 'var(--color-chart-3)',

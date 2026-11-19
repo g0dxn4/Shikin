@@ -7,10 +7,7 @@ import {
   openSync,
   closeSync,
   existsSync,
-  mkdirSync,
-  unlinkSync,
   rmSync,
-  readdirSync,
   lstatSync,
   statSync,
   realpathSync,
@@ -26,10 +23,8 @@ import {
 } from '@shikin/finance-core'
 import { runMigrations } from './data-server-migrations.mjs'
 import {
-  PRIVATE_DIR_MODE,
   PRIVATE_FILE_MODE,
   createStorageContext,
-  ensurePrivateDirectory,
   hardenPathMode,
   prepareStorageContext,
 } from './app-data-dir.mjs'
@@ -39,7 +34,6 @@ import {
   buildBridgeCorsHeaders,
   createHostedHostPolicy,
   HOSTED_ALLOWED_HOSTS_ENV,
-  safeNotebookPath,
   validateBridgePreflight,
   validateBridgeRequest,
   validateHostedHost,
@@ -292,7 +286,7 @@ function initializeDataServer({
 
   const HOSTED_SECURITY_HEADERS = {
     'Content-Security-Policy':
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://www.alphavantage.co https://api.coingecko.com https://api.frankfurter.app https://finnhub.io https://newsapi.org https://house-stock-watcher-data.s3-us-west-2.amazonaws.com https://senate-stock-watcher-data.s3-us-west-2.amazonaws.com https://github.com https://objects.githubusercontent.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://www.alphavantage.co https://api.coingecko.com https://finnhub.io https://github.com https://objects.githubusercontent.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Resource-Policy': 'same-origin',
     'Permissions-Policy': 'camera=(), geolocation=(), microphone=()',
@@ -609,92 +603,6 @@ function initializeDataServer({
     return sendJson(res, { ok: true })
   }
 
-  function handleFsAppData(res) {
-    return sendJson(res, { path: DATA_DIR })
-  }
-
-  function handleFsJoin(res, url) {
-    const parts = url.searchParams.getAll('parts')
-    if (parts.length === 0) {
-      return sendError(res, 'Missing parts parameter', 400)
-    }
-    return sendJson(res, { path: join(...parts) })
-  }
-
-  // File endpoints exist for the notebook only; app data also holds settings,
-  // the database, CLI support code and plugins, which must stay unreachable.
-  function notebookPath(userPath, options) {
-    return safeNotebookPath(DATA_DIR, STORAGE_CONTEXT.notebookDir, userPath, options)
-  }
-
-  function handleFsRead(res, url) {
-    const filePath = url.searchParams.get('path')
-    if (!filePath) return sendError(res, 'Missing path parameter', 400)
-    const safe = notebookPath(filePath, { allowMissing: true })
-    if (!existsSync(safe)) return sendError(res, 'File not found', 404)
-    const content = readFileSync(safe, 'utf-8')
-    return sendJson(res, { content })
-  }
-
-  async function handleFsWrite(req, res) {
-    const body = await readBody(req)
-    if (!body.path) return sendError(res, 'Missing path', 400)
-    const safe = notebookPath(body.path, { allowMissing: true })
-    // Ensure parent directory exists
-    const parentDir = resolve(safe, '..')
-    notebookPath(parentDir, { allowMissing: true })
-    ensurePrivateDirectory(parentDir)
-    notebookPath(parentDir)
-    notebookPath(safe, { allowMissing: true })
-    writeFileSync(safe, body.content || '', { encoding: 'utf-8', mode: PRIVATE_FILE_MODE })
-    hardenPathMode(safe, PRIVATE_FILE_MODE)
-    notebookPath(safe)
-    return sendJson(res, { ok: true })
-  }
-
-  function handleFsExists(res, url) {
-    const filePath = url.searchParams.get('path')
-    if (!filePath) return sendError(res, 'Missing path parameter', 400)
-    const safe = notebookPath(filePath, { allowMissing: true })
-    return sendJson(res, { exists: existsSync(safe) })
-  }
-
-  function handleFsRemove(res, url) {
-    const filePath = url.searchParams.get('path')
-    if (!filePath) return sendError(res, 'Missing path parameter', 400)
-    const safe = notebookPath(filePath, { allowMissing: true })
-    if (existsSync(safe)) unlinkSync(safe)
-    return sendJson(res, { ok: true })
-  }
-
-  function handleFsReadDirectory(res, url) {
-    const dirPath = url.searchParams.get('path')
-    if (!dirPath) return sendError(res, 'Missing path parameter', 400)
-    const safe = notebookPath(dirPath, { allowMissing: true })
-    if (!existsSync(safe)) return sendJson(res, { entries: [] })
-    const entries = readdirSync(safe).map((name) => {
-      const fullPath = join(safe, name)
-      let isDirectory = false
-      try {
-        isDirectory = lstatSync(fullPath).isDirectory()
-      } catch {
-        /* ignore */
-      }
-      return { name, isDirectory }
-    })
-    return sendJson(res, { entries })
-  }
-
-  async function handleFsMakeDirectory(req, res) {
-    const body = await readBody(req)
-    if (!body.path) return sendError(res, 'Missing path', 400)
-    const safe = notebookPath(body.path, { allowMissing: true })
-    mkdirSync(safe, { recursive: body.recursive !== false, mode: PRIVATE_DIR_MODE })
-    ensurePrivateDirectory(safe)
-    notebookPath(safe)
-    return sendJson(res, { ok: true })
-  }
-
   async function handleRuntimeDiagnostics(req, res) {
     return databaseSession.runSynchronous(req, res, 'runtime-diagnostics', (db) => {
       const migration = db
@@ -761,7 +669,7 @@ function initializeDataServer({
     return databaseSession.importSnapshot(req, res, buffer, (result) => sendJson(res, result))
   }
 
-  function dispatchRequest(req, res, url, path) {
+  function dispatchRequest(req, res, path) {
     const requestMethod = HOSTED_MODE && req.method === 'HEAD' ? 'GET' : req.method
     const route = `${requestMethod} ${path}`
 
@@ -802,38 +710,6 @@ function initializeDataServer({
       // ── Runtime diagnostics (read-only, no public paths) ───────────
       case 'GET /api/runtime/diagnostics':
         return handleRuntimeDiagnostics(req, res)
-
-      // ── FS: App data path ──────────────────────────────────────────
-      case 'GET /api/fs/appdata':
-        return handleFsAppData(res)
-
-      // ── FS: Join paths ─────────────────────────────────────────────
-      case 'GET /api/fs/join':
-        return handleFsJoin(res, url)
-
-      // ── FS: Read file ──────────────────────────────────────────────
-      case 'GET /api/fs/read':
-        return handleFsRead(res, url)
-
-      // ── FS: Write file ─────────────────────────────────────────────
-      case 'PUT /api/fs/write':
-        return handleFsWrite(req, res)
-
-      // ── FS: Check exists ───────────────────────────────────────────
-      case 'GET /api/fs/exists':
-        return handleFsExists(res, url)
-
-      // ── FS: Remove file ────────────────────────────────────────────
-      case 'DELETE /api/fs/remove':
-        return handleFsRemove(res, url)
-
-      // ── FS: Read directory ─────────────────────────────────────────
-      case 'GET /api/fs/readdir':
-        return handleFsReadDirectory(res, url)
-
-      // ── FS: Make directory ─────────────────────────────────────────
-      case 'POST /api/fs/mkdir':
-        return handleFsMakeDirectory(req, res)
 
       // ── DB: Export (binary) ────────────────────────────────────────
       case 'GET /api/db/export':
@@ -891,7 +767,7 @@ function initializeDataServer({
     }
 
     try {
-      await dispatchRequest(req, res, url, path)
+      await dispatchRequest(req, res, path)
     } catch (err) {
       console.error('[data-server] Error:', err.message)
       if (!res.destroyed && !res.writableEnded) {

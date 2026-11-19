@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import Database from 'better-sqlite3'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createStorageContext } from './app-data-dir.js'
 
 const BRIDGE_ORIGIN = 'http://localhost:1420'
 const TOKEN = 'server-sql-guard-token'
@@ -35,6 +36,7 @@ describe.each([
   { mode: 'hosted', hosted: true },
 ])('bridge SQL guard in $mode mode', ({ hosted }) => {
   let root = ''
+  let databasePath = ''
   let serverUrl = ''
   let serverProcess: ChildProcessWithoutNullStreams | null = null
   let headers: Record<string, string> = {}
@@ -94,6 +96,7 @@ describe.each([
       }
     }
 
+    databasePath = createStorageContext(env).databasePath
     serverProcess = spawn('node', [resolve(process.cwd(), 'scripts/data-server.mjs')], {
       env,
       stdio: 'pipe',
@@ -260,9 +263,7 @@ describe.each([
 
     // Migrations already add is_primary; remove it out-of-band so the app's own
     // ALTER really runs through the bridge.
-    const appData = await fetch(`${serverUrl}/api/fs/appdata`, { headers })
-    const { path: dataDir } = await appData.json()
-    const directDb = new Database(join(dataDir, 'shikin.db'))
+    const directDb = new Database(databasePath, { fileMustExist: true })
     try {
       directDb.exec('ALTER TABLE accounts DROP COLUMN is_primary')
     } finally {

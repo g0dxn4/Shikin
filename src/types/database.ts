@@ -156,16 +156,6 @@ export interface Investment {
   updated_at: DateTimeStr
 }
 
-export interface StockPrice {
-  id: ULID
-  symbol: string
-  price: Money
-  currency: CurrencyCode
-  quote_currency: CurrencyCode
-  date: DateStr
-  created_at: DateTimeStr
-}
-
 export interface RecurringRule {
   id: ULID
   description: string
@@ -213,17 +203,6 @@ export interface CategoryRule {
   hit_count: number
   created_at: DateTimeStr
   updated_at: DateTimeStr
-}
-
-export interface ManualExchangeRate {
-  id: ULID
-  from_currency: CurrencyCode
-  to_currency: CurrencyCode
-  rate_decimal: string
-  effective_from: DateStr
-  supersedes_rate_id: ULID | null
-  source_note: string | null
-  created_at: DateTimeStr
 }
 
 /** Original acceptance snapshot, not current transaction/balance authority. */

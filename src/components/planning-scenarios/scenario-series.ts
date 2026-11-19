@@ -3,7 +3,7 @@ import type { ForecastPoint } from '@/lib/forecast-service'
 import type { DebtStrategy } from '@/stores/debt-store'
 
 /** Trajectory stroke for the selected payoff strategy. Never primary or accent. */
-export const STRATEGY_TRAJECTORY_COLOR = {
+const STRATEGY_TRAJECTORY_COLOR = {
   avalanche: 'var(--color-chart-1)',
   snowball: 'var(--color-chart-3)',
 } as const

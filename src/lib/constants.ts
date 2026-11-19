@@ -34,4 +34,3 @@ export const CHART_LABEL_STYLE = { color: 'var(--color-muted-foreground)' } as c
 export const CHART_ITEM_STYLE = { color: 'var(--color-foreground)' } as const
 export const CHART_GRID_COLOR = 'var(--color-chart-grid)'
 export const CHART_AXIS_COLOR = 'var(--color-chart-axis)'
-export const CHART_LEGEND_STYLE = { color: 'var(--color-muted-foreground)' } as const

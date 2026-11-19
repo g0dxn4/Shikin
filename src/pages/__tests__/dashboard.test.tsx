@@ -205,16 +205,6 @@ vi.mock('@/stores/currency-store', () => ({
   },
 }))
 
-vi.mock('@/stores/achievement-store', () => ({
-  useAchievementStore: () => ({
-    currentStreak: 0,
-    longestStreak: 0,
-    newlyUnlocked: [],
-    checkForNew: vi.fn(),
-    dismissNew: vi.fn(),
-  }),
-}))
-
 vi.mock('@/stores/spending-insights-store', () => ({
   useSpendingInsightsStore: () => ({
     insights: [],
@@ -539,7 +529,7 @@ describe('Dashboard', () => {
     })
   })
 
-  it('does not render removed dashboard intelligence sections', () => {
+  it('does not render dashboard alerts or forecasts', () => {
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 100000 },
     ]
@@ -561,8 +551,6 @@ describe('Dashboard', () => {
 
     expect(screen.queryByText('alerts.title')).not.toBeInTheDocument()
     expect(screen.queryByText('forecast.title')).not.toBeInTheDocument()
-    expect(screen.queryByText('healthScore.title')).not.toBeInTheDocument()
-    expect(screen.queryByText('recap.title')).not.toBeInTheDocument()
   })
 
   it('shows a visible error banner when core dashboard data fails', () => {

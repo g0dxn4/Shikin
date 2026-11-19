@@ -303,7 +303,6 @@ export async function withTransaction<T>(fn: (tx: TransactionClient) => Promise<
 // ── Public API ─────────────────────────────────────────────────────────────
 // These signatures are consumed by 74+ files — do NOT change them.
 
-// fallow-ignore-next-line unused-export
 export async function getDb(): Promise<TauriDatabase> {
   if (isTauri) {
     return getTauriDb()

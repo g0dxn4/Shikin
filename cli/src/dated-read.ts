@@ -10,7 +10,7 @@ export type MainCurrencyUnconfigured = {
 }
 
 /** The single refusal shape for writes that need a main currency the ledger has not configured. */
-export function mainCurrencyUnconfigured(message: string): MainCurrencyUnconfigured {
+function mainCurrencyUnconfigured(message: string): MainCurrencyUnconfigured {
   return {
     success: false as const,
     complete: false as const,

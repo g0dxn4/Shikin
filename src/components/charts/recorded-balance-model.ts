@@ -21,13 +21,13 @@
  */
 
 /** Line pad on each side of the recorded span. Product choice, not a new balance. */
-export const RECORDED_BALANCE_LINE_PAD_RATIO = 0.08
+const RECORDED_BALANCE_LINE_PAD_RATIO = 0.08
 /** Minimum line pad relative to the largest absolute recorded centavo value. */
-export const RECORDED_BALANCE_MAGNITUDE_FLOOR_RATIO = 0.005
+const RECORDED_BALANCE_MAGNITUDE_FLOOR_RATIO = 0.005
 /** Include 0 on a line when the nearer extreme is within this fraction of the span. */
-export const RECORDED_BALANCE_NEAR_ZERO_SPAN_RATIO = 0.25
+const RECORDED_BALANCE_NEAR_ZERO_SPAN_RATIO = 0.25
 /** Lower bound for the Y band so a sign or currency glyph is not clipped. */
-export const RECORDED_BALANCE_MIN_Y_WIDTH = 64
+const RECORDED_BALANCE_MIN_Y_WIDTH = 64
 
 const DAY_MS = 86_400_000
 const CENTAVOS_PER_UNIT = 100

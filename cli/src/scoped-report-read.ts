@@ -11,7 +11,7 @@ import {
   type ScopedReportGroupBy,
   type ScopedReportResult,
 } from '@shikin/finance-core'
-import { query, transaction } from './database.js'
+import { query } from './database.js'
 import { listExchangeRates } from './fx-service.js'
 import { readConsumptionEvidence } from './transaction-corrections.js'
 
@@ -32,7 +32,7 @@ export function loadScopedDataset(): ScopedReportDataset {
   }
 }
 
-export function loadScopedEstimates(dataset: ScopedReportDataset): ScopedEstimateDataset {
+function loadScopedEstimates(dataset: ScopedReportDataset): ScopedEstimateDataset {
   return {
     accounts: dataset.accounts,
     categories: dataset.categories,
@@ -112,5 +112,3 @@ export function contributorInspection(result: ReturnType<typeof scopedActual>, d
     contributorQuery: { ...descriptor, limit: 20 },
   }
 }
-
-export { transaction }

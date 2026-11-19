@@ -335,7 +335,7 @@ export function formatBalanceImpactPreview(
   }
 }
 
-export function transactionDuplicateWarnings(duplicateCheck: TransactionDuplicateCheck) {
+function transactionDuplicateWarnings(duplicateCheck: TransactionDuplicateCheck) {
   const match = duplicateCheck.match
   if (!match) return []
 
@@ -410,7 +410,7 @@ export function buildTransactionBalanceAuditPreview({
   }
 }
 
-export function transactionDuplicateFailure(duplicateCheck: TransactionDuplicateCheck) {
+function transactionDuplicateFailure(duplicateCheck: TransactionDuplicateCheck) {
   const match = duplicateCheck.match
   if (!match) return null
 

@@ -46,7 +46,7 @@ const fs = {
   writeFileSync(fd, value) { marker = JSON.parse(value); trace.push(['marker:write', marker]) },
   closeSync() { trace.push(['marker:close']) },
   rmSync() { marker = null; trace.push(['marker:release']) },
-  mkdirSync() {}, unlinkSync() {}, readdirSync() {}, lstatSync() {}, realpathSync() {}, createReadStream() {},
+  lstatSync() {}, realpathSync() {}, createReadStream() {},
 }
 const modules = new Map()
 const evaluations = new Map()
@@ -85,10 +85,10 @@ async function link(specifier, parent) {
     close() { trace.push(['probe:close']) }
   } })
   if (specifier.endsWith('/app-data-dir.mjs')) return synthetic(specifier, {
-    PRIVATE_DIR_MODE: 448, PRIVATE_FILE_MODE: 384,
+    PRIVATE_FILE_MODE: 384,
     createStorageContext() { trace.push(['context']); return { databasePath: '/data/shikin.db', restoreLockPath: '/data/restore.lock' } },
     prepareStorageContext() { trace.push(['prepare']); return '/data' },
-    ensurePrivateDirectory() {}, hardenPathMode() { trace.push(['harden']) },
+    hardenPathMode() { trace.push(['harden']) },
   })
   if (specifier.endsWith('/data-server-session.mjs')) return synthetic(specifier, { createDatabaseSession() {
     trace.push(['session'])
@@ -319,7 +319,7 @@ describe('hosted startup boundary characterization', () => {
         200,
         {
           'Content-Security-Policy':
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://www.alphavantage.co https://api.coingecko.com https://api.frankfurter.app https://finnhub.io https://newsapi.org https://house-stock-watcher-data.s3-us-west-2.amazonaws.com https://senate-stock-watcher-data.s3-us-west-2.amazonaws.com https://github.com https://objects.githubusercontent.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://www.alphavantage.co https://api.coingecko.com https://finnhub.io https://github.com https://objects.githubusercontent.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
           'Cross-Origin-Opener-Policy': 'same-origin',
           'Cross-Origin-Resource-Policy': 'same-origin',
           'Permissions-Policy': 'camera=(), geolocation=(), microphone=()',

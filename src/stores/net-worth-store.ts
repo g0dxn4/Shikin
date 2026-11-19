@@ -34,7 +34,7 @@ interface NetWorthSnapshot {
   created_at: string
 }
 
-export interface NetWorthChartPoint {
+interface NetWorthChartPoint {
   date: string
   netWorth: number
   assets: number

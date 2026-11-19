@@ -1065,16 +1065,6 @@ export function applyAppearance(preference: AppearancePreference) {
   }
 }
 
-export async function setAppearance(appearance: Appearance, customTheme = defaultTheme) {
-  await saveAppearance(appearance)
-  applyAppearance({ appearance, customTheme })
-}
-
-export function getAppliedAppearance(): Appearance {
-  const value = document.documentElement.dataset.appearance
-  return VALID_APPEARANCES.has(value as Appearance) ? (value as Appearance) : 'native-light'
-}
-
 export function subscribeAppearance(listener: (appearance: Appearance) => void) {
   const handler = (event: Event) => listener((event as CustomEvent<Appearance>).detail)
   window.addEventListener(APPEARANCE_EVENT, handler)

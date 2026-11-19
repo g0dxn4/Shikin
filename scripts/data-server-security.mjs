@@ -1,6 +1,4 @@
-import { lstatSync } from 'node:fs'
 import { isIPv6 } from 'node:net'
-import { isAbsolute, relative, resolve } from 'node:path'
 
 export const BRIDGE_ALLOWED_ORIGIN = 'http://localhost:1420'
 export const BRIDGE_HEADER_NAME = 'x-shikin-bridge'
@@ -25,12 +23,6 @@ function getHeaderValue(headers, name) {
 
 function isMutationMethod(method) {
   return !['GET', 'HEAD', 'OPTIONS'].includes(String(method || '').toUpperCase())
-}
-
-function createStatusError(message, statusCode) {
-  const error = new Error(message)
-  error.statusCode = statusCode
-  return error
 }
 
 /**
@@ -115,68 +107,6 @@ function forbiddenHostMessage(label, value, policy) {
 
 export function getBridgeToken(env = process.env) {
   return env[BRIDGE_TOKEN_ENV] || ''
-}
-
-export function safePath(base, userPath) {
-  if (typeof userPath !== 'string' || userPath.length === 0) {
-    throw createStatusError('Path is required', 400)
-  }
-
-  const resolvedBase = resolve(base)
-  const resolvedPath = resolve(resolvedBase, userPath)
-  const confinedPath = relative(resolvedBase, resolvedPath)
-
-  if (confinedPath === '' || (!confinedPath.startsWith('..') && !isAbsolute(confinedPath))) {
-    return resolvedPath
-  }
-
-  throw createStatusError('Path traversal detected', 403)
-}
-
-function safePathNoSymlinks(base, userPath, { allowMissing = false } = {}) {
-  const resolvedBase = resolve(base)
-  const resolvedPath = safePath(resolvedBase, userPath)
-
-  const baseStats = lstatSync(resolvedBase)
-  if (baseStats.isSymbolicLink() || !baseStats.isDirectory()) {
-    throw new Error('App data directory is not a safe directory')
-  }
-
-  const confinedPath = relative(resolvedBase, resolvedPath)
-  if (!confinedPath) return resolvedPath
-
-  let currentPath = resolvedBase
-  for (const segment of confinedPath.split(/[\\/]+/)) {
-    currentPath = resolve(currentPath, segment)
-    try {
-      const stats = lstatSync(currentPath)
-      if (stats.isSymbolicLink()) {
-        throw createStatusError('Path symlink detected', 403)
-      }
-    } catch (error) {
-      if (error?.code === 'ENOENT' && allowMissing) {
-        break
-      }
-      throw error
-    }
-  }
-
-  return resolvedPath
-}
-
-/**
- * Data-server file endpoints serve only the notebook. Paths are resolved against
- * app data (absolute paths inside it are accepted) and must land in notebookDir
- * without passing through a symlink.
- */
-export function safeNotebookPath(appDataDir, notebookDir, userPath, options) {
-  const resolvedPath = safePath(appDataDir, userPath)
-  const confinedPath = relative(resolve(notebookDir), resolvedPath)
-  if (confinedPath !== '' && (confinedPath.startsWith('..') || isAbsolute(confinedPath))) {
-    throw createStatusError('Path must be inside the notebook directory', 403)
-  }
-
-  return safePathNoSymlinks(appDataDir, resolvedPath, options)
 }
 
 export function validateBridgeRequest(req, expectedToken = getBridgeToken()) {

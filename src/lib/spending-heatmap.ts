@@ -8,7 +8,7 @@ import {
 } from '@/lib/dated-reporting-read'
 import type { ReportingTreatment, TransactionKind, TransactionStatus } from '@/types/database'
 
-export const HEATMAP_UNCATEGORIZED_ID = 'uncategorized'
+const HEATMAP_UNCATEGORIZED_ID = 'uncategorized'
 
 export interface HeatmapLedgerRow {
   id: string

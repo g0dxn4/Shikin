@@ -33,7 +33,7 @@ import { guardFrontendEvidence, auditFrontendCorrection } from '@/lib/transactio
 import type { Account, Transaction, TransactionSplitWithCategory } from '@/types/database'
 import type { TransactionType, CurrencyCode } from '@/types/common'
 
-export interface TransactionFormData {
+interface TransactionFormData {
   /** Original entered amount when inputCurrency differs from the selected account. */
   amount: number
   inputCurrency?: CurrencyCode

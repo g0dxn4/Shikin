@@ -201,8 +201,12 @@ describe('hosted data-server', () => {
     expect(indexResponse.headers.get('x-content-type-options')).toBe('nosniff')
     expect(indexResponse.headers.get('x-frame-options')).toBe('DENY')
     expect(indexResponse.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
-    expect(indexResponse.headers.get('content-security-policy')).toContain(
-      'https://api.frankfurter.app'
+    const connectSrc = indexResponse.headers
+      .get('content-security-policy')
+      ?.split('; ')
+      .find((directive) => directive.startsWith('connect-src '))
+    expect(connectSrc).toBe(
+      "connect-src 'self' https://www.alphavantage.co https://api.coingecko.com https://finnhub.io https://github.com https://objects.githubusercontent.com"
     )
     expect(indexResponse.headers.get('access-control-allow-origin')).toBeNull()
 
@@ -276,6 +280,20 @@ describe('hosted data-server', () => {
     expect(forwardedTailscaleMutation.headers.get('access-control-allow-origin')).toBeNull()
   })
 
+  it('returns the unknown-route response for same-origin notebook reads and writes', async () => {
+    const headers = { Origin: serverUrl, 'Content-Type': 'application/json' }
+    const write = await hostedRequest('/api/fs/write', {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ path: 'notebook/removed.md', content: 'removed' }),
+    })
+    const read = await hostedRequest('/api/fs/read?path=notebook/removed.md', { headers })
+    for (const response of [write, read]) {
+      expect(response.status).toBe(404)
+      expect(JSON.parse(response.body)).toEqual({ error: 'Not found' })
+    }
+  })
+
   it('allows exports but blocks database import and restore while hosted access is active', async () => {
     const headers = { Origin: serverUrl }
     const exportResponse = await fetch(`${serverUrl}/api/db/export`, { headers })
@@ -297,11 +315,10 @@ describe('hosted data-server', () => {
     )
   })
 
-  it('refuses DNS-rebinding requests on SQL, store, file and static endpoints', async () => {
+  it('refuses DNS-rebinding requests on SQL, store and static endpoints', async () => {
     const { port } = new URL(serverUrl)
     const rebound = { Host: `evil.example:${port}`, Origin: `http://evil.example:${port}` }
     const json = { ...rebound, 'Content-Type': 'application/json' }
-    const notePath = join(tempDataHomeDir, 'com.asf.shikin', 'notebook', 'rebound.md')
 
     const query = await hostedRequest('/api/db/query', {
       method: 'POST',
@@ -334,17 +351,6 @@ describe('hosted data-server', () => {
     expect(await (await fetch(`${serverUrl}/api/store/rebound-key`)).json()).toEqual({
       value: null,
     })
-
-    const fileWrite = await hostedRequest('/api/fs/write', {
-      method: 'PUT',
-      headers: json,
-      body: JSON.stringify({ path: 'notebook/rebound.md', content: 'attacker' }),
-    })
-    expect(fileWrite.status).toBe(403)
-    expect(existsSync(notePath)).toBe(false)
-    expect(
-      (await hostedRequest('/api/fs/read?path=notebook/rebound.md', { headers: rebound })).status
-    ).toBe(403)
 
     expect((await hostedRequest('/', { headers: { Host: rebound.Host } })).status).toBe(403)
     expect(
@@ -386,17 +392,17 @@ describe('hosted data-server', () => {
     expect(JSON.parse(tailnetQuery.body)).toEqual([{ ok: 1 }])
     expect((await hostedRequest('/api/store', { headers: tailnet })).status).toBe(200)
 
-    const tailnetWrite = await hostedRequest('/api/fs/write', {
+    const tailnetWrite = await hostedRequest('/api/store/tailnet-key', {
       method: 'PUT',
       headers: tailnetJson,
-      body: JSON.stringify({ path: 'notebook/tailnet.md', content: 'from tailnet' }),
+      body: JSON.stringify({ value: 'from tailnet' }),
     })
     expect(tailnetWrite.status).toBe(200)
-    const tailnetRead = await hostedRequest('/api/fs/read?path=notebook/tailnet.md', {
+    const tailnetRead = await hostedRequest('/api/store/tailnet-key', {
       headers: tailnet,
     })
     expect(tailnetRead.status).toBe(200)
-    expect(JSON.parse(tailnetRead.body)).toEqual({ content: 'from tailnet' })
+    expect(JSON.parse(tailnetRead.body)).toEqual({ value: 'from tailnet' })
 
     const tailnetIndex = await hostedRequest('/', { headers: { Host: ALLOWED_TAILNET_HOST } })
     expect(tailnetIndex.status).toBe(200)

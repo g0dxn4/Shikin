@@ -6316,7 +6316,7 @@ describe('CLI tool validation regressions', () => {
           },
         ]
       }
-      if (sql.includes("lower(COALESCE(c.name, '')) IN ('other', 'other expenses')")) {
+      if (sql.includes('FROM category_allocations')) {
         return [{ category_id: 'cat-other', category_name: 'Other Expenses', total: 50000 }]
       }
       if (sql.includes('FROM audit_log') && sql.includes('created_at >=')) {

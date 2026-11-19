@@ -51,6 +51,47 @@ export function reportingReadFailure(
   }
 }
 
+type CategorySpendRow = {
+  currency: string
+  category_id: string | null
+  category_name: string
+  total: number
+  count: number
+}
+
+/** Split-aware native gross expense; count is distinct parents. The caller owns preflight. */
+export function readNativeCategorySpend(
+  start: string,
+  end: string,
+  by?: 'group_order'
+): CategorySpendRow[]
+export function readNativeCategorySpend(
+  start: string,
+  end: string,
+  by: 'month'
+): (CategorySpendRow & { month: string })[]
+export function readNativeCategorySpend(
+  start: string,
+  end: string,
+  by?: 'month' | 'group_order'
+): CategorySpendRow[] {
+  const monthColumn = by === 'month' ? "strftime('%Y-%m', t.date) AS month, " : ''
+  const monthKey = by === 'month' ? 'month, ' : ''
+  // Keep legacy GROUP BY key order for anomalies and sanity (SQLite BINARY, nulls first).
+  const totalOrder = by === 'group_order' ? '' : 'total DESC, '
+  return query<CategorySpendRow>(
+    `${REPORTING_CTE} SELECT ${monthColumn}t.currency, t.category_id,
+            COALESCE(c.name, 'Uncategorized') AS category_name,
+            SUM(t.amount) AS total, COUNT(DISTINCT t.id) AS count
+     FROM category_allocations t
+     LEFT JOIN categories c ON t.category_id = c.id
+     WHERE t.type = 'expense' AND t.date >= $1 AND t.date <= $2
+     GROUP BY ${monthKey}t.currency, t.category_id, c.name
+     ORDER BY ${monthKey}t.currency ASC, ${totalOrder}t.category_id ASC`,
+    [start, end]
+  )
+}
+
 type CashFlowParent = {
   id: string
   type: 'income' | 'expense'

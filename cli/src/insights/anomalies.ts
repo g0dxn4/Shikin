@@ -9,10 +9,13 @@ import {
   calculateStdDev,
   type AnomalyType,
   type AnomalyTransactionRow,
-  type CategorySpendRow,
   type AnomalySeverity,
 } from './shared.js'
-import { REPORTING_CTE, reportingReadFailure, readConvertedCashFlow } from '../reporting-read.js'
+import {
+  reportingReadFailure,
+  readConvertedCashFlow,
+  readNativeCategorySpend,
+} from '../reporting-read.js'
 
 export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: number) {
   const thresholdCentavos = Math.round(largeTransactionThreshold * 100)
@@ -135,25 +138,11 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
   const currentMonthStart = dayjs().startOf('month').format('YYYY-MM-DD')
   const historicalStart = dayjs().subtract(3, 'month').startOf('month').format('YYYY-MM-DD')
   const historicalEnd = dayjs().subtract(1, 'month').endOf('month').format('YYYY-MM-DD')
-  const currentCategorySpend = query<CategorySpendRow>(
-    `${REPORTING_CTE}
-     SELECT t.currency, t.category_id, COALESCE(c.name, '${UNCATEGORIZED}') AS category_name,
-            SUM(t.amount) AS total, COUNT(DISTINCT t.id) AS count
-     FROM category_allocations t
-     LEFT JOIN categories c ON t.category_id = c.id
-     WHERE t.type = 'expense' AND t.date >= $1 AND t.date <= $2
-     GROUP BY t.currency, t.category_id`,
-    [currentMonthStart, today]
-  )
-  const historicalCategorySpend = query<CategorySpendRow>(
-    `${REPORTING_CTE}
-     SELECT t.currency, t.category_id, COALESCE(c.name, '${UNCATEGORIZED}') AS category_name,
-            SUM(t.amount) AS total, COUNT(DISTINCT t.id) AS count
-     FROM category_allocations t
-     LEFT JOIN categories c ON t.category_id = c.id
-     WHERE t.type = 'expense' AND t.date >= $1 AND t.date <= $2
-     GROUP BY t.currency, t.category_id`,
-    [historicalStart, historicalEnd]
+  const currentCategorySpend = readNativeCategorySpend(currentMonthStart, today, 'group_order')
+  const historicalCategorySpend = readNativeCategorySpend(
+    historicalStart,
+    historicalEnd,
+    'group_order'
   )
   const averagesByCategory = new Map<string, number>()
   for (const row of historicalCategorySpend) {

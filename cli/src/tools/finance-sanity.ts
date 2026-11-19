@@ -1,4 +1,4 @@
-import { REPORTING_CTE, reportingReadFailure } from '../reporting-read.js'
+import { reportingReadFailure, readNativeCategorySpend } from '../reporting-read.js'
 import { z, query, fromCentavos, dayjs, isoDate, type ToolDefinition } from './shared.js'
 import { findTransactionDuplicate, transactionDuplicateReason } from '../duplicate-detection.js'
 import { paymentAmounts, effectiveStatementStatus } from '../statement-read.js'
@@ -518,37 +518,28 @@ function getOtherExpensesFindings(input: {
   const failure = reportingReadFailure(monthStart, input.asOf)
   if (failure)
     return [{ severity: 'warning' as const, type: 'incomplete_cashflow_reporting', ...failure }]
-  const rows = query<{
-    currency: string
-    category_id: string | null
-    category_name: string | null
-    total: number
-  }>(
-    `${REPORTING_CTE}
-     SELECT t.currency, t.category_id, c.name AS category_name, SUM(t.amount) AS total
-     FROM category_allocations t
-     LEFT JOIN categories c ON c.id = t.category_id
-     WHERE t.type = 'expense' AND t.date >= $1 AND t.date <= $2
-       AND lower(COALESCE(c.name, '')) IN ('other', 'other expenses')
-     GROUP BY t.currency, t.category_id, c.name
-     HAVING total >= $3`,
-    [monthStart, input.asOf, input.thresholdCentavos]
-  )
-  return rows.map((row) => ({
-    severity: 'warning' as const,
-    type: 'high_other_expenses',
-    basis: 'gross_cashflow',
-    currency: row.currency,
-    categoryId: row.category_id,
-    categoryName: maybeRedactText(row.category_name, input.redacted),
-    periodStart: monthStart,
-    periodEnd: input.asOf,
-    amount: fromCentavos(row.total),
-    amountCentavos: row.total,
-    threshold: fromCentavos(input.thresholdCentavos),
-    thresholdCentavos: input.thresholdCentavos,
-    message: `Other Expenses are above the configured threshold for the current month.`,
-  }))
+  const findings: FinanceSanityFinding[] = []
+  for (const row of readNativeCategorySpend(monthStart, input.asOf, 'group_order')) {
+    if (row.total < input.thresholdCentavos) continue
+    const name = String(row.category_name).toLowerCase()
+    if (name !== 'other' && name !== 'other expenses') continue
+    findings.push({
+      severity: 'warning',
+      type: 'high_other_expenses',
+      basis: 'gross_cashflow',
+      currency: row.currency,
+      categoryId: row.category_id,
+      categoryName: maybeRedactText(row.category_name, input.redacted),
+      periodStart: monthStart,
+      periodEnd: input.asOf,
+      amount: fromCentavos(row.total),
+      amountCentavos: row.total,
+      threshold: fromCentavos(input.thresholdCentavos),
+      thresholdCentavos: input.thresholdCentavos,
+      message: `Other Expenses are above the configured threshold for the current month.`,
+    })
+  }
+  return findings
 }
 
 function getRecentAuditSanityFindings(input: { asOf: string; redacted: boolean; limit: number }) {

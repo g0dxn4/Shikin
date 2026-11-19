@@ -1,5 +1,10 @@
 import { readNetConsumption } from '../consumption-read.js'
-import { REPORTING_CTE, reportingReadFailure, readConvertedCashFlow } from '../reporting-read.js'
+import {
+  REPORTING_CTE,
+  reportingReadFailure,
+  readConvertedCashFlow,
+  readNativeCategorySpend,
+} from '../reporting-read.js'
 import {
   dayjs,
   query,
@@ -136,20 +141,7 @@ export async function generateSpendingRecapSummary(
      GROUP BY currency, type`,
     [previousStart, previousEnd]
   )
-  const categories = query<{
-    currency: string
-    category_name: string
-    total: number
-    count: number
-  }>(
-    `${REPORTING_CTE} SELECT t.currency, COALESCE(c.name, '${UNCATEGORIZED}') AS category_name, SUM(t.amount) AS total, COUNT(DISTINCT t.id) AS count
-     FROM category_allocations t
-     LEFT JOIN categories c ON t.category_id = c.id
-     WHERE t.type = 'expense' AND t.date >= $1 AND t.date <= $2
-     GROUP BY t.currency, t.category_id, c.name
-     ORDER BY t.currency ASC, total DESC`,
-    [start, end]
-  )
+  const categories = readNativeCategorySpend(start, end)
   const biggestExpenseRows = query<{
     currency: string
     description: string

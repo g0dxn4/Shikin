@@ -1,5 +1,10 @@
 import { readCurrentAmountsWithUnknown } from '../dated-read.js'
-import { REPORTING_CTE, reportingReadFailure, readConvertedCashFlow } from '../reporting-read.js'
+import {
+  REPORTING_CTE,
+  reportingReadFailure,
+  readConvertedCashFlow,
+  readNativeCategorySpend,
+} from '../reporting-read.js'
 import {
   z,
   query,
@@ -210,27 +215,7 @@ const analyzeSpendingTrends: ToolDefinition = {
     const failure = reportingReadFailure(startDate, endDate)
     if (failure) return failure
 
-    const breakdown = await query<{
-      month: string
-      currency: string
-      category_id: string | null
-      category_name: string
-      total: number
-    }>(
-      `${REPORTING_CTE} SELECT
-         strftime('%Y-%m', t.date) as month,
-         t.currency as currency,
-         t.category_id as category_id,
-         COALESCE(c.name, 'Uncategorized') as category_name,
-         SUM(t.amount) as total
-       FROM category_allocations t
-       LEFT JOIN categories c ON t.category_id = c.id
-        WHERE t.type = 'expense'
-          AND t.date >= $1 AND t.date <= $2
-        GROUP BY month, t.currency, t.category_id, category_name
-        ORDER BY month, t.currency, total DESC`,
-      [startDate, endDate]
-    )
+    const breakdown = readNativeCategorySpend(startDate, endDate, 'month')
 
     const aggregates = await query<{
       month: string

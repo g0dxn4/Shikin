@@ -60,14 +60,6 @@ export type AnomalyTransactionRow = {
   type: string
 }
 
-export type CategorySpendRow = {
-  currency: string
-  category_id: string | null
-  category_name: string
-  total: number
-  count: number
-}
-
 export type RecapHighlight = {
   label: string
   value: string

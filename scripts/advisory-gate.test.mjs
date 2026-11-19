@@ -1,4 +1,7 @@
 // @vitest-environment node
+import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { evaluate, report } from './advisory-gate.mjs'
 
@@ -152,5 +155,29 @@ describe('advisory policy', () => {
     input.cargoAudit = inputs().cargoAudit
     delete input.graphs[linux]
     expect(messages(input)).toContain(linux)
+  })
+})
+
+describe('advisory CLI (offline)', () => {
+  const script = fileURLToPath(new URL('./advisory-gate.mjs', import.meta.url))
+  const invoke = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' })
+
+  it('prints the rules version when executed directly', () => {
+    const { stdout, status } = invoke('--self-check')
+    expect(status).toBe(0)
+    expect(stdout.trim()).toMatch(/^Advisory gate rules v\d+$/)
+  })
+
+  it('rejects unknown flags', () => {
+    const { stderr, status } = invoke('--unknown-flag')
+    expect(status).toBe(1)
+    expect(stderr).toContain('--unknown-flag')
+  })
+
+  it('fails before auditing if the allowlist is missing', () => {
+    const missing = join(process.env.HOME, 'missing-allowlist.json')
+    const { stdout, status } = invoke('--json', '--allowlist', missing)
+    expect(status).toBe(1)
+    expect(JSON.parse(stdout).failures).toEqual([expect.stringContaining(missing)])
   })
 })

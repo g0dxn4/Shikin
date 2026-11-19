@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { isDirectExecution } from './release-preflight.mjs'
 
 // Release matrix: the Ubuntu/Windows host defaults and both explicit Darwin targets.
 const targets = [
@@ -358,13 +359,18 @@ async function run(allowlistFile) {
   return report(input)
 }
 
-if (import.meta.main) {
+async function main() {
   const { values } = parseArgs({
     options: {
       json: { type: 'boolean' },
+      'self-check': { type: 'boolean' },
       allowlist: { type: 'string', default: resolve(root, '.github/advisory-allowlist.json') },
     },
   })
+  if (values['self-check']) {
+    console.log('Advisory gate rules v1')
+    return
+  }
   const result = await run(values.allowlist).catch((error) => ({
     findings: [],
     failures: [error.message],
@@ -377,3 +383,5 @@ if (import.meta.main) {
   }
   process.exitCode = result.failures.length ? 1 : 0
 }
+
+if (isDirectExecution(import.meta.url)) await main()

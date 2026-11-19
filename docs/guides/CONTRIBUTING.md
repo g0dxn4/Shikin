@@ -287,6 +287,8 @@ It executes:
 
 `.github/workflows/advisories.yml` runs daily on the default branch, on manual dispatch, and on PRs changing the lockfiles, advisory gate, its fixtures, workflow or allowlist. It is separate from normal PR CI. From the repository root:
 
+The live gate needs Node.js 22.13 or newer for the pinned pnpm version; `node scripts/advisory-gate.mjs --self-check` prints the rules version without contacting any advisory source.
+
 ```bash
 cargo install cargo-audit --version 0.22.0 --locked --no-default-features
 node scripts/advisory-gate.mjs          # Add --json for machine-readable findings and failures

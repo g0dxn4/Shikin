@@ -8,7 +8,7 @@ import { storageContext } from './storage-context.js'
 
 it('loads the CLI and starts bridge children with only a fresh test home', () => {
   const home = process.env.HOME!
-  expect(dirname(home)).toBe(realpathSync(tmpdir()))
+  expect(dirname(home)).toBe(realpathSync.native(tmpdir()))
   expect(basename(home)).toMatch(/^shikin-vitest-/)
   expect(Object.keys(process.env).filter((key) => key.startsWith('SHIKIN_'))).toEqual([])
   for (const key of [

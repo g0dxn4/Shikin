@@ -1,6 +1,6 @@
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { afterAll } from 'vitest'
 
 const pathOverrides = [
@@ -26,12 +26,38 @@ function atOrBelow(directory: string, root: string) {
   return rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest)
 }
 
-export function assertOutsideDataRoots(directory: string, roots: string[]) {
-  for (const root of roots) {
-    if (atOrBelow(directory, root)) {
-      throw new Error(
-        `Refusing Vitest directory ${directory}: inside real Shikin data root ${root}`
-      )
+// A ledger need not exist yet. Resolve symlinks in its existing parent directories
+// and append the missing suffix. Permission errors and symlink loops must fail closed.
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync.native(path)
+  } catch (error) {
+    const parent = dirname(path)
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === path) throw error
+    return join(canonicalPath(parent), basename(path))
+  }
+}
+
+function comparisonPath(path: string) {
+  const absolute = resolve(path)
+  return process.platform === 'darwin' || process.platform === 'win32'
+    ? absolute.toLowerCase()
+    : absolute
+}
+
+export function guardDataRoots(roots: string[]) {
+  const protectedPaths = new Set(
+    roots.flatMap((root) => [comparisonPath(root), comparisonPath(canonicalPath(root))])
+  )
+  return (directory: string, kind: 'home' | 'temp-parent' = 'home') => {
+    for (const path of [comparisonPath(directory), comparisonPath(canonicalPath(directory))]) {
+      for (const root of protectedPaths) {
+        if (atOrBelow(path, root) || (kind === 'home' && atOrBelow(root, path))) {
+          throw new Error(
+            `Refusing Vitest directory ${directory}: overlaps real Shikin data root ${root}`
+          )
+        }
+      }
     }
   }
 }
@@ -49,22 +75,17 @@ const protectedRoots = [
   process.env.LOCALAPPDATA,
 ]
   .filter((path): path is string => !!path && isAbsolute(path))
-  .map((path) => join(path, 'com.asf.shikin'))
+  .map((path) => `${path}${sep}com.asf.shikin`)
 
 // TMPDIR itself is inherited and might point (even via a symlink) into the ledger.
 const temporaryRoot = tmpdir()
-assertOutsideDataRoots(temporaryRoot, protectedRoots)
-const canonicalRoot = realpathSync(temporaryRoot)
-assertOutsideDataRoots(canonicalRoot, protectedRoots)
+const assertOutsideDataRoots = guardDataRoots(protectedRoots)
+assertOutsideDataRoots(temporaryRoot, 'temp-parent')
+const canonicalRoot = realpathSync.native(temporaryRoot)
 scrubStorageEnv(process.env)
 const home = mkdtempSync(join(canonicalRoot, 'shikin-vitest-'))
+// Check the narrower, owned HOME in both directions before registering recursive cleanup.
+if (dirname(home) !== canonicalRoot) throw new Error(`Refusing unsafe Vitest HOME: ${home}`)
+assertOutsideDataRoots(home)
 afterAll(() => rmSync(home, { recursive: true, force: true }))
 process.env.HOME = home
-// HOME is now the only source of every storage path, including legacy migration paths.
-if (
-  dirname(process.env.HOME) !== canonicalRoot ||
-  protectedRoots.some((root) => atOrBelow(root, process.env.HOME!))
-) {
-  throw new Error(`Refusing unsafe Vitest HOME: ${process.env.HOME}`)
-}
-assertOutsideDataRoots(process.env.HOME, protectedRoots)

@@ -67,9 +67,17 @@ interface ObservedServer {
   stop: (signal?: NodeJS.Signals) => Promise<void>
 }
 
+interface ObservedServerOptions {
+  preload?: string
+  clock?: 'controlled' | 'real'
+}
+
 // Observe HTTP dispatch and pause native backups, not the server's ownership internals.
 // IPC barriers keep queued/cancelled/restore ordering deterministic without sleeps.
-async function startObservedServer(port: number, preload = ''): Promise<ObservedServer> {
+async function startObservedServer(
+  port: number,
+  { preload = '', clock = 'controlled' }: ObservedServerOptions = {}
+): Promise<ObservedServer> {
   const root = mkdtempSync(join(tmpdir(), 'shikin-session-boundary-'))
   const dataHome = join(root, 'data')
   const preloadPath = join(root, 'observe.mjs')
@@ -109,7 +117,7 @@ Server.prototype.emit = function (event, ...args) {
 }
 
 // Transaction leases are controlled in the child; HTTP and SQLite are real.
-mock.timers.enable({ apis: ['setTimeout'] })
+if ('${clock}' === 'controlled') mock.timers.enable({ apis: ['setTimeout'] })
 let elapsed = 0
 
 let pause = null
@@ -122,6 +130,9 @@ process.on('message', command => {
     const target = Number(command.slice('advance:'.length))
     mock.timers.tick(target - elapsed)
     elapsed = target
+    // The timer can release queued work whose response is written in microtasks.
+    setImmediate(() => process.send('command:' + command))
+    return
   } else {
     pause = command
   }
@@ -246,9 +257,9 @@ Database.prototype.backup = async function (destination, ...args) {
 
 async function withObservedServer(
   run: (server: ObservedServer) => Promise<void>,
-  preload = ''
+  options?: ObservedServerOptions
 ): Promise<void> {
-  const server = await startObservedServer(await getFreePort(), preload)
+  const server = await startObservedServer(await getFreePort(), options)
   try {
     await run(server)
   } finally {
@@ -829,13 +840,16 @@ describe('data-server authenticated contract', () => {
       await server.observed('handled:queued')
       expect(server.hasObserved('response:queued')).toBe(false)
       await server.command('advance:300')
+      expect(
+        server.hasObserved('response:queued'),
+        'lease expiry did not release the queued begin'
+      ).toBe(true)
 
       const expiredResponse = await server.request('expired', 'db/transaction', {
         action: 'rollback',
         transactionId: first.transactionId,
       })
       expect(await expiredResponse.json()).toEqual({ ok: true, status: 'expired_rolled_back' })
-
       const secondResponse = await queued
       const second = await secondResponse.json()
       expect(secondResponse.status).toBe(200)
@@ -846,6 +860,29 @@ describe('data-server authenticated contract', () => {
       })
       expect(secondRollbackResponse.status).toBe(200)
     })
+  })
+
+  it('releases waiting SQL when the real lease timer fires', async () => {
+    await withObservedServer(
+      async (server) => {
+        const begin = await server.request('begin', 'db/transaction', { action: 'begin' })
+        expect(begin.status).toBe(200)
+        expect(await begin.json()).toEqual({ transactionId: expect.any(String) })
+
+        // No request closes or renews the owner. The real timer must release it.
+        const queued = server.request(
+          'queued',
+          'db/query',
+          { sql: 'SELECT 1 AS available' },
+          AbortSignal.timeout(4_000)
+        )
+        await expect(
+          queued.then(async (response) => ({ status: response.status, rows: await response.json() })),
+          'the native lease timer did not release the waiting query'
+        ).resolves.toEqual({ status: 200, rows: [{ available: 1 }] })
+      },
+      { clock: 'real' }
+    )
   })
 
   it('queues autocommit SQL without blocking the active transaction commit', async () => {
@@ -904,7 +941,7 @@ describe('data-server authenticated contract', () => {
         params: [],
       })
       expect(await queryResponse.json()).toEqual([{ ok: 1 }])
-    }, FAIL_NEXT_TRANSACTION_CLOSE_PRELOAD)
+    }, { preload: FAIL_NEXT_TRANSACTION_CLOSE_PRELOAD })
   })
 
   it('treats recurring rule and account currencies with casing or whitespace drift as equivalent', async () => {
@@ -1404,7 +1441,7 @@ describe('database session ownership boundaries', () => {
           expect(repeated.status).toBe(200)
           expect(await repeated.json()).toEqual({ ok: true, status })
         }
-      }, FAIL_NEXT_TRANSACTION_CLOSE_PRELOAD)
+      }, { preload: FAIL_NEXT_TRANSACTION_CLOSE_PRELOAD })
     }
   )
 })

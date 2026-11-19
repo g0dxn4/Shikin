@@ -98,14 +98,16 @@ node cli/dist/cli.js web --port 8480
 shikin web --port 8480
 ```
 
-For private HTTPS access from another device, configure Tailscale Serve once on the host:
+For private HTTPS access from another device, allow your Tailscale host name and configure Tailscale Serve once on the host:
 
 ```bash
+SHIKIN_WEB_ALLOWED_HOSTS=my-machine.my-tailnet.ts.net shikin web --port 8480
+# in another terminal
 tailscale serve --bg http://127.0.0.1:8480
 tailscale serve status
 ```
 
-Use the tailnet-only URL printed by Tailscale. Run `tailscale serve reset` to remove the proxy. Do not use Tailscale Funnel, which exposes the service publicly. The desktop app can start this loopback server automatically from **Settings → General → Hosted web access**; the app must remain running. Hosted mode refuses database restore—stop it and use the desktop restore flow instead.
+Hosted mode answers only requests addressed to `localhost`, `127.0.0.1` or `[::1]` on its port, plus the comma-separated host names (optionally `name:port`) in `SHIKIN_WEB_ALLOWED_HOSTS`; other `Host` or `X-Forwarded-Host` values get `403`. Use the tailnet-only URL printed by Tailscale and put that host name in the variable. Run `tailscale serve reset` to remove the proxy. Do not use Tailscale Funnel, which exposes the service publicly; hosted web has no login. The desktop app can start this loopback server automatically from **Settings → General → Hosted web access**; it passes its own environment, so launch the app with `SHIKIN_WEB_ALLOWED_HOSTS` set for tailnet access. The app must remain running. Hosted mode refuses database restore—stop it and use the desktop restore flow instead. Its file endpoints serve only the `notebook/` folder.
 
 Notes:
 

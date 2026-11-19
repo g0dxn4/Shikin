@@ -281,6 +281,10 @@ describe('hosted startup boundary characterization', () => {
       ...bootstrap,
       ['log', '[data-server] Listening on http://127.0.0.1:8480'],
       ['log', '[data-server] Data directory: /data'],
+      [
+        'log',
+        'Only loopback hosts are allowed. Before using Tailscale Serve, restart with SHIKIN_WEB_ALLOWED_HOSTS=<machine>.<tailnet>.ts.net',
+      ],
       ['log', 'tailscale serve --bg http://127.0.0.1:8480'],
       ['log', 'Stop hosted access with: tailscale serve reset'],
       [

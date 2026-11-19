@@ -42,7 +42,14 @@ export async function startWebHost(portOption: unknown = WEB_DEFAULT_PORT): Prom
 
   // Concurrent calls used the last validated configuration before module loading
   // completed. Retain that ordering without using env as the startup transport.
-  pendingStartup = { port, hostedMode: true, staticRoot, storageEnvironment: process.env }
+  // Extra hosted host names (e.g. a Tailscale Serve name) are an explicit operator opt-in.
+  pendingStartup = {
+    port,
+    hostedMode: true,
+    staticRoot,
+    storageEnvironment: process.env,
+    allowedHosts: process.env.SHIKIN_WEB_ALLOWED_HOSTS,
+  }
 
   // Load only after CLI validation: loading the runtime also reads package metadata.
   // tsup follows this local import and bundles the runtime and its helpers.

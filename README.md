@@ -94,15 +94,15 @@ Finance records are stored locally (SQLite under the platform app-data directory
 
 Shikin is not an offline-only app. Optional market quotes contact Alpha Vantage, CoinGecko, or Finnhub. Optional CLI/MCP clients and external AI tools follow their own privacy practices. Do not assume requests or data never leave the device.
 
-`shikin web` serves the production app on **127.0.0.1** only. For private access from another machine on your tailnet:
+`shikin web` serves the production app on **127.0.0.1** only and, by default, answers only requests addressed to localhost. For private access from another machine on your tailnet, list your machine's Tailscale host name when you start it:
 
 ```bash
-shikin web --port 8480
+SHIKIN_WEB_ALLOWED_HOSTS=my-machine.my-tailnet.ts.net shikin web --port 8480
 # in another terminal
 tailscale serve --bg http://127.0.0.1:8480
 ```
 
-That is private tailnet access, not public SaaS. Do not use Tailscale Funnel. Keep the app running (or in the tray) while Settings → General → Hosted web access is on.
+`SHIKIN_WEB_ALLOWED_HOSTS` takes a comma-separated list of host names (optionally `name:port`). Requests for any other host are refused. The desktop app's hosted web server reads the same variable from the environment the app was launched with. That is private tailnet access, not public SaaS, and it has no login: anyone who can reach the allowed host can use your data. Do not use Tailscale Funnel. Keep the app running (or in the tray) while Settings → General → Hosted web access is on.
 
 ## Automation example
 

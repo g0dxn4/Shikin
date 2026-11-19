@@ -8,6 +8,8 @@ export function startDataServer(options: {
   hostedMode: boolean
   staticRoot: string | null | undefined
   storageEnvironment: NodeJS.ProcessEnv
+  /** Comma-separated host names (optional `:port`) accepted in hosted mode besides loopback. */
+  allowedHosts?: string
 }): {
   server: Server
   shutdown(signal: NodeJS.Signals): Promise<void>

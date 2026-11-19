@@ -37,9 +37,12 @@ import { createDatabaseSession } from './data-server-session.mjs'
 import { initializeRuntimeIdentity, readRuntimeIdentity } from './runtime-identity.mjs'
 import {
   buildBridgeCorsHeaders,
-  safePathNoSymlinks,
+  createHostedHostPolicy,
+  HOSTED_ALLOWED_HOSTS_ENV,
+  safeNotebookPath,
   validateBridgePreflight,
   validateBridgeRequest,
+  validateHostedHost,
   validateHostedRequest,
 } from './data-server-security.mjs'
 
@@ -73,6 +76,7 @@ function initializeDataServer({
   hostedMode: HOSTED_MODE,
   staticRoot: STATIC_ROOT,
   storageEnvironment,
+  allowedHosts,
 }) {
   if (HOSTED_MODE && !STATIC_ROOT) {
     throw new Error('Hosted web mode requires SHIKIN_WEB_STATIC_ROOT.')
@@ -84,6 +88,10 @@ function initializeDataServer({
       throw new Error(`Hosted web static root is not a directory: ${STATIC_ROOT}`)
     }
   }
+
+  const HOSTED_HOST_POLICY = HOSTED_MODE
+    ? createHostedHostPolicy({ port: PORT, allowedHosts })
+    : null
 
   const STORAGE_CONTEXT = createStorageContext(storageEnvironment)
 
@@ -613,10 +621,16 @@ function initializeDataServer({
     return sendJson(res, { path: join(...parts) })
   }
 
+  // File endpoints exist for the notebook only; app data also holds settings,
+  // the database, CLI support code and plugins, which must stay unreachable.
+  function notebookPath(userPath, options) {
+    return safeNotebookPath(DATA_DIR, STORAGE_CONTEXT.notebookDir, userPath, options)
+  }
+
   function handleFsRead(res, url) {
     const filePath = url.searchParams.get('path')
     if (!filePath) return sendError(res, 'Missing path parameter', 400)
-    const safe = safePathNoSymlinks(DATA_DIR, filePath, { allowMissing: true })
+    const safe = notebookPath(filePath, { allowMissing: true })
     if (!existsSync(safe)) return sendError(res, 'File not found', 404)
     const content = readFileSync(safe, 'utf-8')
     return sendJson(res, { content })
@@ -625,30 +639,30 @@ function initializeDataServer({
   async function handleFsWrite(req, res) {
     const body = await readBody(req)
     if (!body.path) return sendError(res, 'Missing path', 400)
-    const safe = safePathNoSymlinks(DATA_DIR, body.path, { allowMissing: true })
+    const safe = notebookPath(body.path, { allowMissing: true })
     // Ensure parent directory exists
     const parentDir = resolve(safe, '..')
-    safePathNoSymlinks(DATA_DIR, parentDir, { allowMissing: true })
+    notebookPath(parentDir, { allowMissing: true })
     ensurePrivateDirectory(parentDir)
-    safePathNoSymlinks(DATA_DIR, parentDir)
-    safePathNoSymlinks(DATA_DIR, safe, { allowMissing: true })
+    notebookPath(parentDir)
+    notebookPath(safe, { allowMissing: true })
     writeFileSync(safe, body.content || '', { encoding: 'utf-8', mode: PRIVATE_FILE_MODE })
     hardenPathMode(safe, PRIVATE_FILE_MODE)
-    safePathNoSymlinks(DATA_DIR, safe)
+    notebookPath(safe)
     return sendJson(res, { ok: true })
   }
 
   function handleFsExists(res, url) {
     const filePath = url.searchParams.get('path')
     if (!filePath) return sendError(res, 'Missing path parameter', 400)
-    const safe = safePathNoSymlinks(DATA_DIR, filePath, { allowMissing: true })
+    const safe = notebookPath(filePath, { allowMissing: true })
     return sendJson(res, { exists: existsSync(safe) })
   }
 
   function handleFsRemove(res, url) {
     const filePath = url.searchParams.get('path')
     if (!filePath) return sendError(res, 'Missing path parameter', 400)
-    const safe = safePathNoSymlinks(DATA_DIR, filePath, { allowMissing: true })
+    const safe = notebookPath(filePath, { allowMissing: true })
     if (existsSync(safe)) unlinkSync(safe)
     return sendJson(res, { ok: true })
   }
@@ -656,7 +670,7 @@ function initializeDataServer({
   function handleFsReadDirectory(res, url) {
     const dirPath = url.searchParams.get('path')
     if (!dirPath) return sendError(res, 'Missing path parameter', 400)
-    const safe = safePathNoSymlinks(DATA_DIR, dirPath, { allowMissing: true })
+    const safe = notebookPath(dirPath, { allowMissing: true })
     if (!existsSync(safe)) return sendJson(res, { entries: [] })
     const entries = readdirSync(safe).map((name) => {
       const fullPath = join(safe, name)
@@ -674,10 +688,10 @@ function initializeDataServer({
   async function handleFsMakeDirectory(req, res) {
     const body = await readBody(req)
     if (!body.path) return sendError(res, 'Missing path', 400)
-    const safe = safePathNoSymlinks(DATA_DIR, body.path, { allowMissing: true })
+    const safe = notebookPath(body.path, { allowMissing: true })
     mkdirSync(safe, { recursive: body.recursive !== false, mode: PRIVATE_DIR_MODE })
     ensurePrivateDirectory(safe)
-    safePathNoSymlinks(DATA_DIR, safe)
+    notebookPath(safe)
     return sendJson(res, { ok: true })
   }
 
@@ -849,8 +863,10 @@ function initializeDataServer({
       return res.end()
     }
 
-    if (HOSTED_MODE && isApiRequest) {
-      const hostedRequestError = validateHostedRequest(req)
+    if (HOSTED_MODE) {
+      const hostedRequestError = isApiRequest
+        ? validateHostedRequest(req, HOSTED_HOST_POLICY)
+        : validateHostedHost(req, HOSTED_HOST_POLICY)
       if (hostedRequestError) return sendForbidden(res, hostedRequestError)
     }
 
@@ -890,6 +906,12 @@ function initializeDataServer({
     console.log(`[data-server] Listening on http://127.0.0.1:${PORT}`)
     console.log(`[data-server] Data directory: ${DATA_DIR}`)
     if (HOSTED_MODE) {
+      const extraHosts = HOSTED_HOST_POLICY.allowedHosts.map((entry) => entry.host)
+      console.log(
+        extraHosts.length > 0
+          ? `Allowed hosts besides loopback: ${extraHosts.join(', ')}`
+          : `Only loopback hosts are allowed. Before using Tailscale Serve, restart with ${HOSTED_ALLOWED_HOSTS_ENV}=<machine>.<tailnet>.ts.net`
+      )
       console.log(`tailscale serve --bg http://127.0.0.1:${PORT}`)
       console.log('Stop hosted access with: tailscale serve reset')
     }

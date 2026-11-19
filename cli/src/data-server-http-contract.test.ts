@@ -260,7 +260,7 @@ describe('data-server authenticated contract', () => {
     expect(getStoreJson).toEqual({ value: 'contract-value' })
 
     // FS write/read/readdir
-    const notePath = 'contract/notebook/note.md'
+    const notePath = 'notebook/contract/note.md'
     const noteContent = 'Contract test note'
 
     const fsWriteRes = await fetch(`${SERVER_URL}/api/fs/write`, {
@@ -273,7 +273,7 @@ describe('data-server authenticated contract', () => {
     expect(fsWriteRes.status).toBe(200)
     expect(fsWriteJson).toEqual({ ok: true })
 
-    const fsReadRes = await fetch(`${SERVER_URL}/api/fs/read?path=contract/notebook/note.md`, {
+    const fsReadRes = await fetch(`${SERVER_URL}/api/fs/read?path=notebook/contract/note.md`, {
       headers: defaultHeaders,
     })
     const fsReadJson = await fsReadRes.json()
@@ -281,7 +281,7 @@ describe('data-server authenticated contract', () => {
     expect(fsReadRes.status).toBe(200)
     expect(fsReadJson).toEqual({ content: noteContent })
 
-    const fsReaddirRes = await fetch(`${SERVER_URL}/api/fs/readdir?path=contract/notebook`, {
+    const fsReaddirRes = await fetch(`${SERVER_URL}/api/fs/readdir?path=notebook/contract`, {
       headers: defaultHeaders,
     })
     const fsReaddirJson = await fsReaddirRes.json()

@@ -1,5 +1,13 @@
 // @vitest-environment node
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createServer } from 'node:net'
@@ -94,8 +102,14 @@ afterAll(async () => {
 
 describe('data-server request gating', () => {
   it('rejects missing/invalid bridge headers and wrong origin before filesystem side effects', async () => {
-    const blockedPath = 'security-test/blocked.md'
-    const expectedFile = join(tempDataHomeDir, 'com.asf.shikin', 'security-test', 'blocked.md')
+    const blockedPath = 'notebook/security-test/blocked.md'
+    const expectedFile = join(
+      tempDataHomeDir,
+      'com.asf.shikin',
+      'notebook',
+      'security-test',
+      'blocked.md'
+    )
 
     const missingHeaderRes = await fetch(`${SERVER_URL}/api/fs/write`, {
       method: 'PUT',
@@ -167,7 +181,143 @@ describe('data-server request gating', () => {
       body: JSON.stringify({ path: 'symlinked/escape.md', content: 'escaped' }),
     })
 
-    expect(response.status).not.toBe(200)
+    expect(response.status).toBe(403)
     expect(existsSync(escapedFile)).toBe(false)
+  })
+})
+
+describe('data-server file endpoints are confined to notebook/', () => {
+  const bridgeHeaders = {
+    Origin: ORIGIN,
+    'X-Shikin-Bridge': TOKEN,
+    'Content-Type': 'application/json',
+  }
+  const appDataDir = () => join(tempDataHomeDir, 'com.asf.shikin')
+  const query = (path: string) => `path=${encodeURIComponent(path)}`
+
+  const readFile = (path: string) =>
+    fetch(`${SERVER_URL}/api/fs/read?${query(path)}`, { headers: bridgeHeaders })
+  const fileExists = (path: string) =>
+    fetch(`${SERVER_URL}/api/fs/exists?${query(path)}`, { headers: bridgeHeaders })
+  const readDirectory = (path: string) =>
+    fetch(`${SERVER_URL}/api/fs/readdir?${query(path)}`, { headers: bridgeHeaders })
+  const removeFile = (path: string) =>
+    fetch(`${SERVER_URL}/api/fs/remove?${query(path)}`, {
+      method: 'DELETE',
+      headers: bridgeHeaders,
+    })
+  const writeFile = (path: string, content: string) =>
+    fetch(`${SERVER_URL}/api/fs/write`, {
+      method: 'PUT',
+      headers: bridgeHeaders,
+      body: JSON.stringify({ path, content }),
+    })
+  const makeDirectory = (path: string) =>
+    fetch(`${SERVER_URL}/api/fs/mkdir`, {
+      method: 'POST',
+      headers: bridgeHeaders,
+      body: JSON.stringify({ path, recursive: true }),
+    })
+
+  it('refuses CLI support code, plugins, settings and the database', async () => {
+    const cliPath = join(appDataDir(), 'cli-support', 'dist', 'cli.js')
+    const settingsPath = join(appDataDir(), 'settings.json')
+    const databasePath = join(appDataDir(), 'shikin.db')
+    mkdirSync(join(appDataDir(), 'cli-support', 'dist'), { recursive: true })
+    writeFileSync(cliPath, 'original cli')
+    writeFileSync(settingsPath, JSON.stringify({ quoteApiKey: 'secret-key' }))
+    expect(existsSync(databasePath)).toBe(true)
+
+    for (const path of ['cli-support/dist/cli.js', cliPath, 'settings.json', 'shikin.db']) {
+      const response = await readFile(path)
+      expect(response.status, path).toBe(403)
+      expect(await response.json()).toEqual({
+        error: 'Path must be inside the notebook directory',
+      })
+      expect((await fileExists(path)).status, path).toBe(403)
+    }
+
+    expect((await writeFile('cli-support/dist/cli.js', 'replaced')).status).toBe(403)
+    expect((await writeFile(cliPath, 'replaced')).status).toBe(403)
+    expect(readFileSync(cliPath, 'utf8')).toBe('original cli')
+
+    expect((await writeFile('extensions/x/index.js', 'plugin')).status).toBe(403)
+    expect((await makeDirectory('extensions/x')).status).toBe(403)
+    expect(existsSync(join(appDataDir(), 'extensions', 'x'))).toBe(false)
+
+    expect((await writeFile('settings.json', '{}')).status).toBe(403)
+    expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toEqual({ quoteApiKey: 'secret-key' })
+
+    expect((await removeFile('shikin.db')).status).toBe(403)
+    expect(existsSync(databasePath)).toBe(true)
+
+    for (const path of ['cli-support', appDataDir(), '.']) {
+      expect((await readDirectory(path)).status, path).toBe(403)
+    }
+  })
+
+  it('refuses traversal out of the notebook and out of app data', async () => {
+    const outsideFile = join(tempHomeDir, 'outside-traversal.md')
+
+    for (const path of [
+      'notebook/../settings.json',
+      'notebook/../cli-support/dist/cli.js',
+      '../outside-traversal.md',
+      'notebook/../../outside-traversal.md',
+      outsideFile,
+      '/etc/passwd',
+    ]) {
+      expect((await readFile(path)).status, path).toBe(403)
+      expect((await writeFile(path, 'escaped')).status, path).toBe(403)
+    }
+    expect(existsSync(outsideFile)).toBe(false)
+  })
+
+  it('refuses symlinks inside the notebook that point out of it', async () => {
+    const notebookDir = join(appDataDir(), 'notebook')
+    const outsideDir = join(tempHomeDir, 'outside-notebook-target')
+    mkdirSync(notebookDir, { recursive: true })
+    mkdirSync(outsideDir, { recursive: true })
+    writeFileSync(join(outsideDir, 'secret.md'), 'outside secret')
+    symlinkSync(outsideDir, join(notebookDir, 'linked'), 'dir')
+    symlinkSync(join(appDataDir(), 'settings.json'), join(notebookDir, 'settings-link.md'))
+
+    expect((await writeFile('notebook/linked/escape.md', 'escaped')).status).toBe(403)
+    expect(existsSync(join(outsideDir, 'escape.md'))).toBe(false)
+    expect((await readFile('notebook/linked/secret.md')).status).toBe(403)
+    expect((await readDirectory('notebook/linked')).status).toBe(403)
+
+    const linkedSettings = await readFile('notebook/settings-link.md')
+    expect(linkedSettings.status).toBe(403)
+    expect(await linkedSettings.json()).toEqual({ error: 'Path symlink detected' })
+  })
+
+  it('still reads, writes, lists and removes notes inside notebook/', async () => {
+    const notePath = join(appDataDir(), 'notebook', 'reviews', 'week.md')
+
+    expect((await makeDirectory('notebook/reviews')).status).toBe(200)
+    expect((await writeFile('notebook/reviews/week.md', 'weekly review')).status).toBe(200)
+    expect(readFileSync(notePath, 'utf8')).toBe('weekly review')
+
+    const relativeRead = await readFile('notebook/reviews/week.md')
+    expect(relativeRead.status).toBe(200)
+    expect(await relativeRead.json()).toEqual({ content: 'weekly review' })
+
+    // The frontend notebook sends absolute paths built from /api/fs/appdata.
+    const absoluteRead = await readFile(notePath)
+    expect(absoluteRead.status).toBe(200)
+    expect(await absoluteRead.json()).toEqual({ content: 'weekly review' })
+
+    const exists = await fileExists(notePath)
+    expect(await exists.json()).toEqual({ exists: true })
+
+    const rootListing = await readDirectory(join(appDataDir(), 'notebook'))
+    expect(rootListing.status).toBe(200)
+    expect((await rootListing.json()).entries).toEqual(
+      expect.arrayContaining([{ name: 'reviews', isDirectory: true }])
+    )
+
+    expect((await removeFile('notebook/reviews/week.md')).status).toBe(200)
+    expect(existsSync(notePath)).toBe(false)
   })
 })

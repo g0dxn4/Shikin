@@ -25,7 +25,8 @@ This is a practical backend map for the current repo layout. It is a documentati
 - **`scripts/data-server.mjs`**
   - HTTP listener: `createServer(...).listen(1480, '127.0.0.1')` (loopback only).
   - Access is guarded by local bridge auth: origin must be `http://localhost:1420` and `X-Shikin-Bridge` must match `SHIKIN_DATA_SERVER_BRIDGE_TOKEN`.
-  - Public endpoints: `/api/db/*`, `/api/store/*`, and `/api/fs/*`.
+  - Public endpoints: `/api/db/*`, `/api/store/*`, and `/api/fs/*`. `/api/fs/*` paths are confined to `notebook/` under app data (no symlinks); anything else gets `403`.
+  - Hosted mode (`shikin web`) has no bridge token; every request must name a loopback host on the server port or a host in `SHIKIN_WEB_ALLOWED_HOSTS`, and API requests with an `Origin` must match that host.
 
 ## 2) CLI flow
 

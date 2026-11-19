@@ -14,4 +14,5 @@ startDataServer({
   hostedMode: HOSTED_MODE,
   staticRoot: STATIC_ROOT,
   storageEnvironment: process.env,
+  allowedHosts: process.env.SHIKIN_WEB_ALLOWED_HOSTS,
 })

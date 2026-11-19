@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -13,6 +14,33 @@ let tempHomeDir = ''
 let tempDataHomeDir = ''
 let tempWebRoot = ''
 let serverOutput = ''
+
+const ALLOWED_TAILNET_HOST = 'shikin.tailnet.ts.net'
+
+// fetch() cannot send an arbitrary Host header, so host-shaped cases use node:http.
+async function hostedRequest(
+  path: string,
+  {
+    method = 'GET',
+    headers = {},
+    body,
+  }: { method?: string; headers?: Record<string, string>; body?: string } = {}
+): Promise<{ status: number; body: string }> {
+  const { port } = new URL(serverUrl)
+  // The CLI targets ES2022, before Promise.withResolvers is available.
+  return new Promise((resolveResponse, reject) => {
+    const req = httpRequest({ host: '127.0.0.1', port, path, method, headers }, (res) => {
+      let text = ''
+      res.setEncoding('utf8')
+      res.on('data', (chunk) => {
+        text += chunk
+      })
+      res.on('end', () => resolveResponse({ status: res.statusCode ?? 0, body: text }))
+    })
+    req.once('error', reject)
+    req.end(body)
+  })
+}
 
 async function getFreePort(): Promise<number> {
   return new Promise((resolvePort, reject) => {
@@ -78,6 +106,7 @@ beforeAll(async () => {
       SHIKIN_DATA_SERVER_PORT: String(port),
       SHIKIN_WEB_HOSTED: '1',
       SHIKIN_WEB_STATIC_ROOT: tempWebRoot,
+      SHIKIN_WEB_ALLOWED_HOSTS: ALLOWED_TAILNET_HOST,
     },
     stdio: 'pipe',
   })
@@ -99,8 +128,35 @@ afterAll(async () => {
 
 describe('hosted data-server', () => {
   it('prints Tailscale Serve and reset guidance without invoking Tailscale', () => {
+    expect(serverOutput).toContain(`Allowed hosts besides loopback: ${ALLOWED_TAILNET_HOST}`)
     expect(serverOutput).toContain(`tailscale serve --bg ${serverUrl}`)
     expect(serverOutput).toContain('tailscale serve reset')
+  })
+
+  it('refuses to start with a malformed allowed-host list', async () => {
+    const invalidProcess = spawn('node', [resolve(process.cwd(), 'scripts/data-server.mjs')], {
+      env: {
+        ...process.env,
+        HOME: tempHomeDir,
+        XDG_DATA_HOME: tempDataHomeDir,
+        SHIKIN_DATA_SERVER_PORT: String(await getFreePort()),
+        SHIKIN_WEB_HOSTED: '1',
+        SHIKIN_WEB_STATIC_ROOT: tempWebRoot,
+        SHIKIN_WEB_ALLOWED_HOSTS: '*',
+      },
+      stdio: 'pipe',
+    })
+    let invalidError = ''
+    invalidProcess.stderr.setEncoding('utf8')
+    invalidProcess.stderr.on('data', (chunk) => {
+      invalidError += chunk
+    })
+    const exitCode = await new Promise<number | null>((resolveExit) =>
+      invalidProcess.once('exit', resolveExit)
+    )
+
+    expect(exitCode).toBe(1)
+    expect(invalidError).toContain('Invalid SHIKIN_WEB_ALLOWED_HOSTS entry "*"')
   })
 
   it('owns one hosted process marker and refuses a second hosted server', async () => {
@@ -239,5 +295,150 @@ describe('hosted data-server', () => {
     expect((await importResponse.json()).error).toContain(
       'Stop hosted access and use the desktop app'
     )
+  })
+
+  it('refuses DNS-rebinding requests on SQL, store, file and static endpoints', async () => {
+    const { port } = new URL(serverUrl)
+    const rebound = { Host: `evil.example:${port}`, Origin: `http://evil.example:${port}` }
+    const json = { ...rebound, 'Content-Type': 'application/json' }
+    const notePath = join(tempDataHomeDir, 'com.asf.shikin', 'notebook', 'rebound.md')
+
+    const query = await hostedRequest('/api/db/query', {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ sql: 'SELECT 1 AS ok', params: [] }),
+    })
+    expect(query.status).toBe(403)
+    expect(JSON.parse(query.body).error).toBe(
+      `Forbidden host "evil.example:${port}". Hosted access accepts localhost on port ${port} and hosts listed in SHIKIN_WEB_ALLOWED_HOSTS.`
+    )
+
+    const execute = await hostedRequest('/api/db/execute', {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ sql: 'DELETE FROM accounts', params: [] }),
+    })
+    expect(execute.status).toBe(403)
+
+    // Same-origin reads after rebinding carry no Origin header at all.
+    expect((await hostedRequest('/api/store', { headers: { Host: rebound.Host } })).status).toBe(
+      403
+    )
+    expect((await hostedRequest('/api/store', { headers: rebound })).status).toBe(403)
+    const storeWrite = await hostedRequest('/api/store/rebound-key', {
+      method: 'PUT',
+      headers: json,
+      body: JSON.stringify({ value: 'attacker' }),
+    })
+    expect(storeWrite.status).toBe(403)
+    expect(await (await fetch(`${serverUrl}/api/store/rebound-key`)).json()).toEqual({
+      value: null,
+    })
+
+    const fileWrite = await hostedRequest('/api/fs/write', {
+      method: 'PUT',
+      headers: json,
+      body: JSON.stringify({ path: 'notebook/rebound.md', content: 'attacker' }),
+    })
+    expect(fileWrite.status).toBe(403)
+    expect(existsSync(notePath)).toBe(false)
+    expect(
+      (await hostedRequest('/api/fs/read?path=notebook/rebound.md', { headers: rebound })).status
+    ).toBe(403)
+
+    expect((await hostedRequest('/', { headers: { Host: rebound.Host } })).status).toBe(403)
+    expect(
+      (await hostedRequest('/assets/app-abc12345.js', { headers: { Host: rebound.Host } })).status
+    ).toBe(403)
+  })
+
+  it('accepts loopback hosts on the server port and explicitly allowed hosts', async () => {
+    const { port } = new URL(serverUrl)
+    const selectOne = JSON.stringify({ sql: 'SELECT 1 AS ok', params: [] })
+
+    const localhostQuery = await hostedRequest('/api/db/query', {
+      method: 'POST',
+      headers: {
+        Host: `localhost:${port}`,
+        Origin: `http://localhost:${port}`,
+        'Content-Type': 'application/json',
+      },
+      body: selectOne,
+    })
+    expect(localhostQuery.status).toBe(200)
+    expect(JSON.parse(localhostQuery.body)).toEqual([{ ok: 1 }])
+
+    // Tailscale Serve keeps the tailnet Host and adds X-Forwarded-Host/Proto.
+    const tailnet = {
+      Host: ALLOWED_TAILNET_HOST,
+      Origin: `https://${ALLOWED_TAILNET_HOST}`,
+      'X-Forwarded-Host': ALLOWED_TAILNET_HOST,
+      'X-Forwarded-Proto': 'https',
+    }
+    const tailnetJson = { ...tailnet, 'Content-Type': 'application/json' }
+
+    const tailnetQuery = await hostedRequest('/api/db/query', {
+      method: 'POST',
+      headers: tailnetJson,
+      body: selectOne,
+    })
+    expect(tailnetQuery.status).toBe(200)
+    expect(JSON.parse(tailnetQuery.body)).toEqual([{ ok: 1 }])
+    expect((await hostedRequest('/api/store', { headers: tailnet })).status).toBe(200)
+
+    const tailnetWrite = await hostedRequest('/api/fs/write', {
+      method: 'PUT',
+      headers: tailnetJson,
+      body: JSON.stringify({ path: 'notebook/tailnet.md', content: 'from tailnet' }),
+    })
+    expect(tailnetWrite.status).toBe(200)
+    const tailnetRead = await hostedRequest('/api/fs/read?path=notebook/tailnet.md', {
+      headers: tailnet,
+    })
+    expect(tailnetRead.status).toBe(200)
+    expect(JSON.parse(tailnetRead.body)).toEqual({ content: 'from tailnet' })
+
+    const tailnetIndex = await hostedRequest('/', { headers: { Host: ALLOWED_TAILNET_HOST } })
+    expect(tailnetIndex.status).toBe(200)
+    expect(tailnetIndex.body).toContain('Hosted Shikin')
+  })
+
+  it('refuses forwarded hosts that are not allowed and loopback on another port', async () => {
+    const { port } = new URL(serverUrl)
+    const forwarded = {
+      Host: `127.0.0.1:${port}`,
+      Origin: 'http://evil.example',
+      'X-Forwarded-Host': 'evil.example',
+      'Content-Type': 'application/json',
+    }
+
+    const forwardedQuery = await hostedRequest('/api/db/query', {
+      method: 'POST',
+      headers: forwarded,
+      body: JSON.stringify({ sql: 'SELECT 1 AS ok', params: [] }),
+    })
+    expect(forwardedQuery.status).toBe(403)
+    expect(JSON.parse(forwardedQuery.body).error).toContain(
+      'Forbidden forwarded host "evil.example"'
+    )
+    expect(
+      (
+        await hostedRequest('/api/store', {
+          headers: { Host: `127.0.0.1:${port}`, 'X-Forwarded-Host': 'evil.example' },
+        })
+      ).status
+    ).toBe(403)
+    expect(
+      (
+        await hostedRequest('/', {
+          headers: { Host: `127.0.0.1:${port}`, 'X-Forwarded-Host': 'evil.example' },
+        })
+      ).status
+    ).toBe(403)
+
+    const otherPort = String(Number(port) === 65535 ? 1024 : Number(port) + 1)
+    expect(
+      (await hostedRequest('/api/store', { headers: { Host: `localhost:${otherPort}` } })).status
+    ).toBe(403)
   })
 })

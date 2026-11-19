@@ -33,6 +33,7 @@ type UpcomingBillEntry = {
 // ---------------------------------------------------------------------------
 export const getUpcomingBills: ToolDefinition = {
   name: 'get-upcoming-bills',
+  effects: { readOnly: true, writesTo: [] },
   description:
     'Get upcoming bills from credit card due dates and recurring transactions. Returns a sorted list of bills due within the specified number of days.',
   schema: z.object({

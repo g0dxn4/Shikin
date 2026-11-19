@@ -22,6 +22,7 @@ type AccountBalanceRow = {
 
 const getBalanceOverview: ToolDefinition = {
   name: 'get-balance-overview',
+  effects: { readOnly: true, writesTo: [] },
   description:
     'Get a complete balance overview including total balance, per-account breakdown, and month-over-month change.',
   schema: z.object({}),
@@ -186,6 +187,7 @@ const getBalanceOverview: ToolDefinition = {
 // ---------------------------------------------------------------------------
 const analyzeSpendingTrends: ToolDefinition = {
   name: 'analyze-spending-trends',
+  effects: { readOnly: true, writesTo: [] },
   description:
     'Analyze spending trends over multiple months with category breakdowns and trend detection.',
   schema: z.object({

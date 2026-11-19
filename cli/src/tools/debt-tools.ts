@@ -57,6 +57,7 @@ function planForCurrency(
 
 const getDebtPayoffPlan: ToolDefinition = {
   name: 'get-debt-payoff-plan',
+  effects: { readOnly: true, writesTo: [] },
   description:
     'Calculate a debt payoff plan using snowball or avalanche strategy. Pulls credit card debts from accounts automatically and plans each currency separately; MVP projections use 0% APR because accounts do not store APR yet.',
   schema: z.object({

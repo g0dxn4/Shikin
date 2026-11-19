@@ -13,6 +13,24 @@ Catalog groups: transactions/corrections/consumption/transfers/tags/placeholders
 - `notes` are transaction-facing details stored on the transaction itself.
 - Write workflows that mutate finance data should be used dry-run-first when available and should include `source`/`note` when automation is involved.
 
+## Deletes Preview By Default
+
+These deletes preview when called without flags: `delete-transaction`, `delete-account`, `delete-subscription`, `delete-budget`, `delete-bucket`, `delete-credit-card-statement`, `unlink-card-statement-payment`, and the `delete` action of `manage-investment`, `manage-recurring-transaction`, and `manage-category-rules`.
+
+- Without flags (or with `dryRun: true`) the tool writes nothing and returns `dryRun: true`, `requiresApply: true`, a `wouldDelete`-style payload, and a message ending `Re-run with apply:true to …`.
+- Pass `apply: true` (CLI: `--apply`) to delete. Passing both `apply: true` and `dryRun: true` fails with `delete_apply_conflict` (`unlink_apply_conflict` for unlink) and writes nothing.
+- `dryRun: false` is a legacy way to apply: it still deletes for one compatibility cycle and adds a `warning` to the result. Move scripts to `apply: true`.
+- `undo` can restore only `delete-transaction` and `delete-credit-card-statement`. The other gated deletes cannot be undone; an unlinked card payment must be linked again.
+- Create, update, and toggle actions of the three multi-action tools are unchanged: they still write when `dryRun` is omitted.
+
+## Declared Effects And MCP Hints
+
+Every built-in tool declares its effects in `shikin tools --json`. MCP `tools/list` annotations follow them: `readOnlyHint: true` for tools that only read, `readOnlyHint: false` for tools that write, and `destructiveHint: true` for tools that delete, overwrite, or remove records (even when `undo` can restore them). MCP clients can use these hints to skip confirmation for reads and ask before destructive calls.
+
+## Imports
+
+`import-transactions` reads only a regular UTF-8 CSV file up to 20 MB. Directories, devices, and other special files are refused.
+
 ## Added And Hardened Workflows
 
 | Workflow                      | What changed                                                                                                                                                                                                                                                        |
@@ -51,7 +69,7 @@ Recent hard smoke coverage exercised catalog discovery, strict record failure, t
 
 ## Operational Guidance
 
-- Prefer `--dry-run` before writes and review `balanceImpact`, duplicate warnings, and audit previews.
+- Prefer `--dry-run` before writes and review `balanceImpact`, duplicate warnings, and audit previews. Gated deletes already preview by default; review the preview, then re-run with `--apply`.
 - Use explicit account ids, aliases, or exact names when multiple accounts could match.
 - Use `--allow-duplicate` only when a duplicate warning is expected and intentional.
 - Use `--redacted` or tool-level `redacted: true` before sharing finance output in logs or transcripts.

@@ -68,7 +68,7 @@ describe('public automation contract', () => {
     expect(mcpTool.mock.calls.map(([name]) => name)).toEqual(inventory.toolOrder)
     expect(program.version()).toBe(cliPackageVersion)
     expect(APPLICATION_VERSION).toBe(cliPackageVersion)
-    expect(COMMAND_CATALOG_VERSION).toBe('2026-09-19.backend-remediation')
+    expect(COMMAND_CATALOG_VERSION).toBe('2026-11-19.safer-tools')
     expect(EXPOSED_CATALOG_VERSION).toBe(COMMAND_CATALOG_VERSION)
     expect(COMMAND_CATALOG_VERSION).not.toBe(APPLICATION_VERSION)
     expect(catalog).toMatchObject({

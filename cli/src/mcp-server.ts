@@ -2,7 +2,7 @@
 import { pathToFileURL } from 'node:url'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { ListToolsRequestSchema, type ToolAnnotations } from '@modelcontextprotocol/sdk/types.js'
 import { APPLICATION_VERSION } from './version.js'
 import { z } from 'zod'
 import { tools, type ToolDefinition } from './tools.js'
@@ -277,11 +277,13 @@ export function createMcpToolHandler(tool: ToolDefinition) {
 function toMcpToolAnnotations(effects: ToolDefinition['effects']) {
   if (!effects) return undefined
 
-  const annotations: {
-    readOnlyHint?: boolean
-    idempotentHint?: boolean
-  } = {}
-  if (typeof effects.readOnly === 'boolean') annotations.readOnlyHint = effects.readOnly
+  const annotations: ToolAnnotations = {}
+  if (effects.destructive === true) annotations.destructiveHint = true
+  if (effects.writesTo?.length || effects.destructive === true) {
+    annotations.readOnlyHint = false
+  } else if (typeof effects.readOnly === 'boolean') {
+    annotations.readOnlyHint = effects.readOnly
+  }
   if (typeof effects.idempotent === 'boolean') annotations.idempotentHint = effects.idempotent
 
   return Object.keys(annotations).length > 0 ? annotations : undefined

@@ -15,6 +15,7 @@ const pluginId = boundedText(
 
 const listPlugins: ToolDefinition = {
   name: 'list-plugins',
+  effects: { readOnly: true, writesTo: [] },
   description: 'List local Shikin plugins discovered under the app data extensions directory.',
   schema: z.object({}),
   async execute() {
@@ -35,7 +36,11 @@ const enablePlugin: ToolDefinition = {
   // Plugin code runs in-process with the user's full access, so approval must come from a person
   // at the command line, never from an AI client filling in the confirmation flags.
   mcpUnavailableMessage: `Enabling a plugin lets its code run with full access to your computer, so an AI client cannot do it. If you trust the plugin, run this yourself in a terminal: ${enablePluginCommand('<plugin-id>')}`,
-  effects: { readOnly: false, idempotent: false, writesTo: ['plugin_state', 'audit_log'] },
+  effects: {
+    readOnly: false,
+    idempotent: false,
+    writesTo: ['plugin_state', 'plugin_state_lock', 'plugin_state_temp', 'audit_log'],
+  },
   schema: z.object({
     pluginId,
     trustedLocal: z
@@ -66,7 +71,11 @@ const enablePlugin: ToolDefinition = {
 const disablePluginTool: ToolDefinition = {
   name: 'disable-plugin',
   description: 'Disable a local plugin so its tools no longer appear in new CLI/MCP catalogs.',
-  effects: { readOnly: false, idempotent: false, writesTo: ['plugin_state', 'audit_log'] },
+  effects: {
+    readOnly: false,
+    idempotent: false,
+    writesTo: ['plugin_state', 'plugin_state_lock', 'plugin_state_temp', 'audit_log'],
+  },
   schema: z.object({
     pluginId,
     source: boundedText(

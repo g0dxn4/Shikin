@@ -16,6 +16,9 @@ import {
   resolveCategoryId,
   normalizeCurrencyCode,
   writeAuditLog,
+  applyGateFields,
+  applyGatePreview,
+  resolveApplyGate,
   type ToolDefinition,
 } from './shared.js'
 import { confirmCreateCurrency, resolveCreateCurrency } from '../dated-read.js'
@@ -195,6 +198,7 @@ export const createSubscription: ToolDefinition = {
       .default(false)
       .describe('Validate and preview the subscription without writing it'),
   }),
+  effects: { writesTo: ['subscriptions', 'audit_log', 'app_data_state'] },
   execute: async ({
     name,
     amount,
@@ -337,6 +341,7 @@ export const createSubscriptionFromTransaction: ToolDefinition = {
       .default(false)
       .describe('Validate and preview the subscription without writing it'),
   }),
+  effects: { writesTo: ['subscriptions', 'audit_log', 'app_data_state'] },
   execute: async ({
     transactionId,
     name,
@@ -550,6 +555,7 @@ export const updateSubscription: ToolDefinition = {
       .default(false)
       .describe('Validate and preview the subscription update without writing it'),
   }),
+  effects: { writesTo: ['subscriptions', 'audit_log', 'app_data_state'] },
   execute: async ({
     subscriptionId,
     name,
@@ -752,16 +758,23 @@ export const updateSubscription: ToolDefinition = {
 
 export const deleteSubscription: ToolDefinition = {
   name: 'delete-subscription',
-  description: 'Delete a subscription by ID with a dry-run preview.',
+  description:
+    'Delete a subscription by ID. Previews by default; pass apply:true to delete. This cannot be undone.',
   schema: z.object({
     subscriptionId: boundedText('Subscription ID', 'Subscription ID to delete', 128),
-    dryRun: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe('Validate and preview the subscription deletion without writing it'),
+    ...applyGateFields('deletion'),
   }),
-  execute: async ({ subscriptionId, dryRun }) => {
+  effects: { writesTo: ['subscriptions', 'audit_log', 'app_data_state'], destructive: true },
+  execute: async ({ subscriptionId, apply, dryRun }) => {
+    const gate = resolveApplyGate(
+      { apply, dryRun },
+      {
+        conflictReason: 'delete_apply_conflict',
+        legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
+      }
+    )
+    if (!gate.success) return gate
+
     const existing = getSubscription(subscriptionId)
     if (!existing) {
       return {
@@ -771,13 +784,15 @@ export const deleteSubscription: ToolDefinition = {
       }
     }
 
-    if (dryRun) {
+    if (!gate.apply) {
       return {
         success: true,
         action: 'deleted' as const,
-        dryRun: true,
+        ...applyGatePreview(
+          `Dry run: subscription "${existing.name}" would be deleted.`,
+          'delete it'
+        ),
         wouldDelete: subscriptionSnapshot(existing),
-        message: `Dry run: subscription "${existing.name}" would be deleted.`,
       }
     }
 
@@ -796,6 +811,7 @@ export const deleteSubscription: ToolDefinition = {
       success: true,
       action: 'deleted' as const,
       subscription: subscriptionSnapshot(existing),
+      ...(gate.warning ? { warning: gate.warning } : {}),
       message: `Deleted subscription "${existing.name}".`,
     }
   },
@@ -815,6 +831,7 @@ export const listSubscriptions: ToolDefinition = {
       .default(true)
       .describe('Only show active subscriptions (default: true)'),
   }),
+  effects: { readOnly: true, writesTo: [] },
   execute: async ({ activeOnly }) => listSubscriptionsSummary(activeOnly),
 }
 
@@ -826,5 +843,6 @@ export const getSubscriptionSpending: ToolDefinition = {
   description:
     'Analyze subscription spending from Shikin data. Groups active subscriptions by category and billing cycle with monthly/yearly totals.',
   schema: z.object({}),
+  effects: { readOnly: true, writesTo: [] },
   execute: async () => getSubscriptionSpendingSummary(),
 }

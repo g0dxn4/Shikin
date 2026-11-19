@@ -63,6 +63,7 @@ function resolveGoalAccountId(accountId: string | null) {
 
 const createGoal: ToolDefinition = {
   name: 'create-goal',
+  effects: { writesTo: ['goals', 'app_data_state'] },
   description:
     'Create a savings goal. Use this when the user wants to set a savings target, like an emergency fund, vacation, or big purchase.',
   schema: z.object({
@@ -145,6 +146,7 @@ const createGoal: ToolDefinition = {
 // ---------------------------------------------------------------------------
 const updateGoal: ToolDefinition = {
   name: 'update-goal',
+  effects: { writesTo: ['goals', 'app_data_state'] },
   description:
     'Update a savings goal. Can add/withdraw saved amounts, change the target, deadline, or other details. Null or clear flags remove optional deadline, notes, and account; omission preserves them.',
   schema: z.object({
@@ -300,6 +302,7 @@ const updateGoal: ToolDefinition = {
 // ---------------------------------------------------------------------------
 const getGoalStatus: ToolDefinition = {
   name: 'get-goal-status',
+  effects: { readOnly: true, writesTo: [] },
   description: 'Get savings goal status showing progress toward each goal.',
   schema: z.object({
     goalId: z.string().optional().describe('Filter by specific goal ID. Omit to see all goals.'),

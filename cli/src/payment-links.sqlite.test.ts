@@ -156,6 +156,7 @@ describe('card statement payment links on real SQLite', () => {
         linkId,
         auditSource: 'operator',
         auditNote: 'wrong statement',
+        apply: true,
       })
     ).toMatchObject({ success: true })
     expect(rows('credit_card_statements')[0]).toMatchObject({
@@ -195,6 +196,7 @@ describe('card statement payment links on real SQLite', () => {
       linkId: (result.link as { id: string }).id,
       auditSource: 'operator',
       auditNote: 'reverse attribution',
+      apply: true,
     })
     expect(rows('credit_card_statements')[0]).toMatchObject({
       paid_amount: 600,
@@ -263,6 +265,7 @@ describe('card statement payment links on real SQLite', () => {
       linkId: (linked.link as { id: string }).id,
       auditSource: 'operator',
       auditNote: 'test',
+      apply: true,
     })
     state.db!.exec("UPDATE transactions SET amount=999 WHERE id='mirror'")
     expect(await run('link-card-statement-payment', linkInput('s1', 'mirror', 1))).toMatchObject({
@@ -350,6 +353,7 @@ describe('card statement payment links on real SQLite', () => {
       linkId: (linked.link as { id: string }).id,
       auditSource: 'operator',
       auditNote: 'remove evidence',
+      apply: true,
     })
     expect(
       await run('update-credit-card-statement', { statementId: 's1', paidAmount: 8 })

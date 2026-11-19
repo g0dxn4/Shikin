@@ -13,6 +13,8 @@ import {
 import type { ConsumptionClassification, CorrectionSplit } from '@shikin/finance-core/corrections'
 import type { ClassificationTypeRevision } from '@shikin/finance-core'
 import {
+  applyGateFields,
+  applyGatePreview,
   boundedText,
   dayjs,
   execute,
@@ -20,6 +22,7 @@ import {
   generateId,
   positiveMoneyAmount,
   query,
+  resolveApplyGate,
   toCentavos,
   transaction,
   writeAuditLog,
@@ -440,14 +443,15 @@ function planUnlink(linkId: string) {
 const unlinkCardStatementPayment: ToolDefinition = {
   name: 'unlink-card-statement-payment',
   description:
-    'Void a statement payment allocation while retaining immutable historical IDs. Does not delete or change its transaction or account balances.',
+    'Void a statement payment allocation while retaining immutable historical IDs. Does not delete or change its transaction or account balances. Previews by default; pass apply:true to void. This cannot be undone; link the payment again to re-allocate it.',
   schema: z.object({
     linkId: boundedText('Payment link ID', 'Active payment link to void', 128),
     auditSource: z.string().trim().min(1).max(120),
     auditNote: z.string().trim().min(1).max(1000),
-    dryRun: z.boolean().optional().default(false),
+    ...applyGateFields('unlink'),
   }),
   effects: {
+    destructive: true,
     writesTo: [
       'card_statement_payment_links',
       'credit_card_statements',
@@ -456,12 +460,21 @@ const unlinkCardStatementPayment: ToolDefinition = {
     ],
   },
   execute: async (input) => {
+    const gate = resolveApplyGate(input, {
+      conflictReason: 'unlink_apply_conflict',
+      legacyWarning: 'dryRun:false is deprecated; use apply:true for future unlinks.',
+    })
+    if (!gate.success) return gate
+
     try {
-      if (input.dryRun) {
+      if (!gate.apply) {
         const plan = planUnlink(input.linkId)
         return {
           success: true,
-          dryRun: true,
+          ...applyGatePreview(
+            `Dry run: payment link ${plan.link.id} would be voided; no changes were written.`,
+            'void it'
+          ),
           wouldVoid: linkPublic(plan.link),
           wouldUpdateStatement: {
             before: statementPublic(plan.statementBefore),
@@ -520,6 +533,7 @@ const unlinkCardStatementPayment: ToolDefinition = {
         statement: statementPublic(plan.statementAfter),
         balanceImpact: { affectsBalances: false, accounts: [], deltas: [] },
         transactionImpact: { creates: [], updates: [], deletes: [] },
+        ...(gate.warning ? { warning: gate.warning } : {}),
       }
     } catch (error) {
       return paymentFailure(error)

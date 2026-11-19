@@ -710,7 +710,7 @@ describe('plugin foundation MVP', () => {
     for (const name of ['enable-plugin', 'disable-plugin']) {
       expect(managementTool(name).effects).toMatchObject({
         readOnly: false,
-        writesTo: ['plugin_state', 'audit_log'],
+        writesTo: ['plugin_state', 'plugin_state_lock', 'plugin_state_temp', 'audit_log'],
       })
     }
   })

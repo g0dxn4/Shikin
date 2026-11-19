@@ -1,1 +1,1 @@
-export const COMMAND_CATALOG_VERSION = '2026-09-19.backend-remediation'
+export const COMMAND_CATALOG_VERSION = '2026-11-19.safer-tools'

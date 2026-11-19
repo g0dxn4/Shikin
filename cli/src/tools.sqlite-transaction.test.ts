@@ -711,7 +711,9 @@ describe('CLI tools SQLite transaction rollback', () => {
     const deleteTransaction = tools.find((tool) => tool.name === 'delete-transaction')!
 
     await expect(
-      deleteTransaction.execute(deleteTransaction.schema.parse({ transactionId: 'tx-1' }))
+      deleteTransaction.execute(
+        deleteTransaction.schema.parse({ transactionId: 'tx-1', apply: true })
+      )
     ).resolves.toMatchObject({ success: true })
 
     expect(readAccountBalances(dbPath)).toEqual([{ id: 'acct-1', balance: 10_000 }])
@@ -838,6 +840,7 @@ describe('CLI tools SQLite transaction rollback', () => {
 
     const input = deleteTransaction.schema.parse({
       transactionId: 'tx-1',
+      apply: true,
     })
 
     await expect(deleteTransaction.execute(input)).rejects.toThrow(

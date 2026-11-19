@@ -914,6 +914,7 @@ async function getSetupContext(redacted: boolean) {
 
 export const automationContext: ToolDefinition = {
   name: 'automation-context',
+  effects: { readOnly: true, writesTo: [] },
   description:
     'Return one consolidated automation context payload for setup readiness, accounts, aliases, budgets, subscriptions, cards, recurring bills, support surfaces, and recent audits.',
   schema: z.object({

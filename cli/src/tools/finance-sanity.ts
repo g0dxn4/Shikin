@@ -578,6 +578,7 @@ function getRecentAuditSanityFindings(input: { asOf: string; redacted: boolean; 
 
 export const financeSanityCheck: ToolDefinition = {
   name: 'finance-sanity-check',
+  effects: { readOnly: true, writesTo: [] },
   description:
     'Run generic automation-safe finance checks for card statements, placeholders, duplicate-looking transactions, subscriptions, recurring rules, balances, uncategorized spending, and recent provenance writes.',
   schema: z.object({

@@ -46,6 +46,38 @@ function assertExactUniqueNames(actualNames, expectedNames, label) {
   }
 }
 
+/** Tools that preview by default and only write with apply:true (or legacy dryRun:false). */
+export const APPLY_GATED_TOOLS = [
+  'restore-database',
+  'delete-transaction',
+  'delete-account',
+  'delete-budget',
+  'delete-bucket',
+  'delete-credit-card-statement',
+  'delete-subscription',
+  'unlink-card-statement-payment',
+  'manage-investment',
+  'manage-recurring-transaction',
+  'manage-category-rules',
+]
+
+/** Mirrors the MCP server's mapping from declared effects to tool annotations. */
+export function annotationsFromEffects(effects) {
+  const annotations = {}
+  if (effects?.writesTo?.length > 0 || effects?.destructive === true) {
+    annotations.readOnlyHint = false
+  } else if (typeof effects?.readOnly === 'boolean') {
+    annotations.readOnlyHint = effects.readOnly
+  }
+  if (effects?.destructive === true) annotations.destructiveHint = true
+  if (typeof effects?.idempotent === 'boolean') annotations.idempotentHint = effects.idempotent
+  return annotations
+}
+
+function sortedEntries(record) {
+  return Object.entries(record).sort(([left], [right]) => left.localeCompare(right))
+}
+
 export function assertAutomationCatalog(cliCatalog, mcpTools, inventory) {
   if (!inventory || typeof inventory !== 'object') {
     throw new Error('Versioned public automation inventory is required.')
@@ -96,7 +128,7 @@ export function assertAutomationCatalog(cliCatalog, mcpTools, inventory) {
     'set-transaction-consumption': ['transactionId', 'role'],
     'clear-transaction-consumption': ['classificationId'],
     'update-bucket': ['bucketId', 'bucketName', 'dryRun'],
-    'delete-bucket': ['bucketId', 'bucketName', 'dryRun'],
+    'delete-bucket': ['bucketId', 'bucketName', 'apply', 'dryRun'],
     'reverse-bucket-allocation': ['allocationId', 'dryRun'],
     'correct-bucket-allocation': ['allocationId', 'amount', 'dryRun'],
     'set-source-coverage': ['sourceNamespace', 'periodStart', 'periodEnd', 'status'],
@@ -105,7 +137,7 @@ export function assertAutomationCatalog(cliCatalog, mcpTools, inventory) {
     'supersede-reconciliation-bridge': ['transactionIds', 'coverageIds', 'previewToken'],
     'bind-transaction-import-identity': ['transactionId', 'sourceNamespace', 'externalId'],
     'link-card-statement-payment': ['statementId', 'transactionId', 'amount', 'mode'],
-    'unlink-card-statement-payment': ['linkId', 'dryRun'],
+    'unlink-card-statement-payment': ['linkId', 'apply', 'dryRun'],
     'list-card-statement-payment-links': ['statementId', 'transactionId', 'status'],
     'get-runtime-diagnostics': [],
   }
@@ -174,8 +206,26 @@ export function assertAutomationCatalog(cliCatalog, mcpTools, inventory) {
       throw new Error(`CLI ${name} effects were invalid: ${JSON.stringify(cliByName.get(name))}`)
     }
   }
-  if (cliByName.get('create-account')?.effects !== undefined) {
-    throw new Error('CLI catalog claimed effects for unaudited create-account.')
+
+  for (const cliTool of cliByName.values()) {
+    if (cliTool.kind !== 'tool') continue
+    const effects = cliTool.effects
+    if (typeof effects?.readOnly !== 'boolean' && !(effects?.writesTo?.length > 0)) {
+      throw new Error(`CLI ${cliTool.name} did not declare its effects.`)
+    }
+  }
+
+  for (const name of APPLY_GATED_TOOLS) {
+    const cliTool = cliByName.get(name)
+    const mcpTool = mcpByName.get(name)
+    const cliOptions = new Set((cliTool?.options ?? []).map((option) => option.name))
+    const mcpProperties = new Set(Object.keys(mcpTool?.inputSchema?.properties ?? {}))
+    if (!cliOptions.has('apply') || !mcpProperties.has('apply')) {
+      throw new Error(`${name} discovery omitted the apply option.`)
+    }
+    if (cliTool?.effects?.destructive !== true) {
+      throw new Error(`CLI ${name} effects were not marked destructive.`)
+    }
   }
 
   if (JSON.stringify(mcpGet?.annotations) !== JSON.stringify({ readOnlyHint: true })) {
@@ -194,15 +244,9 @@ export function assertAutomationCatalog(cliCatalog, mcpTools, inventory) {
 
   for (const cliTool of cliByName.values()) {
     if (cliTool.kind !== 'tool') continue
-    const expected = {}
-    if (typeof cliTool.effects?.readOnly === 'boolean') {
-      expected.readOnlyHint = cliTool.effects.readOnly
-    }
-    if (typeof cliTool.effects?.idempotent === 'boolean') {
-      expected.idempotentHint = cliTool.effects.idempotent
-    }
+    const expected = annotationsFromEffects(cliTool.effects)
     const actual = mcpByName.get(cliTool.name)?.annotations ?? {}
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    if (JSON.stringify(sortedEntries(actual)) !== JSON.stringify(sortedEntries(expected))) {
       throw new Error(
         `MCP ${cliTool.name} annotations did not match declared effects: ${JSON.stringify({ expected, actual })}`
       )

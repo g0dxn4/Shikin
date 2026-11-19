@@ -27,6 +27,9 @@ import {
   resolveCategoryId,
   assertSingleRowUpdated,
   writeAuditLog,
+  applyGateFields,
+  applyGatePreview,
+  resolveApplyGate,
   type ToolDefinition,
 } from './shared.js'
 import { reportingReadFailure } from '../reporting-read.js'
@@ -1402,6 +1405,7 @@ const creditCardCycleExplain: ToolDefinition = {
     closingDate: isoDate('Explicit current cycle closing date override').optional(),
     dueDate: isoDate('Explicit current cycle expected due date override').optional(),
   }),
+  effects: { readOnly: true, writesTo: [] },
   execute: async ({ accountId, account, asOf, purchaseDate, closingDate, dueDate }) => {
     const resolved = resolveCreditCardAccount(accountId, account)
     if (!resolved.success) return resolved
@@ -2073,14 +2077,16 @@ const listCreditCardStatements: ToolDefinition = {
 
 const deleteCreditCardStatement: ToolDefinition = {
   name: 'delete-credit-card-statement',
-  description: 'Delete a persisted credit-card statement with a dry-run preview.',
+  description:
+    'Delete a persisted credit-card statement. Previews by default; pass apply:true to delete. The undo tool can restore it.',
   schema: z.object({
     statementId: boundedText('Statement ID', 'Credit card statement ID to delete', 128),
     source: z.string().trim().max(120).optional().describe('Optional source identifier'),
     note: z.string().trim().max(1000).optional().describe('Optional note'),
-    dryRun: z.boolean().optional().default(false).describe('Validate and preview without writing'),
+    ...applyGateFields('statement deletion'),
   }),
   effects: {
+    destructive: true,
     writesTo: [
       'credit_card_statements',
       'card_statement_payment_links',
@@ -2088,7 +2094,16 @@ const deleteCreditCardStatement: ToolDefinition = {
       'app_data_state',
     ],
   },
-  execute: async ({ statementId, source, note, dryRun }) => {
+  execute: async ({ statementId, source, note, apply, dryRun }) => {
+    const gate = resolveApplyGate(
+      { apply, dryRun },
+      {
+        conflictReason: 'delete_apply_conflict',
+        legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
+      }
+    )
+    if (!gate.success) return gate
+
     const existing = getStatement(statementId)
     if (!existing) {
       return {
@@ -2109,13 +2124,15 @@ const deleteCreditCardStatement: ToolDefinition = {
       }
     }
 
-    if (dryRun) {
+    if (!gate.apply) {
       return {
         success: true,
         action: 'deleted' as const,
-        dryRun: true,
+        ...applyGatePreview(
+          `Dry run: statement ${statementId} would be deleted; no changes were written.`,
+          'delete it'
+        ),
         wouldDelete: statementSnapshot(existing),
-        message: `Dry run: statement ${statementId} would be deleted.`,
       }
     }
 
@@ -2147,6 +2164,7 @@ const deleteCreditCardStatement: ToolDefinition = {
       action: 'deleted' as const,
       statement: statementSnapshot(existing),
       message: `Deleted statement ${statementId}.`,
+      ...(gate.warning ? { warning: gate.warning } : {}),
     }
   },
 }
@@ -2161,6 +2179,7 @@ const getCreditCardStatus: ToolDefinition = {
       .optional()
       .describe('Specific credit card account ID. Omit to get all credit cards.'),
   }),
+  effects: { readOnly: true, writesTo: [] },
   execute: async ({ accountId }) => {
     let cards: CreditCardAccountRow[]
 

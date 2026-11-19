@@ -14,6 +14,9 @@ import {
   resolveAccountId,
   normalizeCurrencyCode,
   writeAuditLog,
+  applyGateFields,
+  applyGatePreview,
+  resolveApplyGate,
   type ToolDefinition,
 } from './shared.js'
 import {
@@ -192,7 +195,7 @@ function manualPriceIdentity(input: {
 export const manageInvestment: ToolDefinition = {
   name: 'manage-investment',
   description:
-    'Add, update, or delete an investment holding. Use this to track US/MX stocks, ETFs, crypto, bonds, CETES, mutual funds, and other investments.',
+    'Add, update, or delete an investment holding. Use this to track US/MX stocks, ETFs, crypto, bonds, CETES, mutual funds, and other investments. Delete previews by default; pass apply:true to delete. Deletion cannot be undone.',
   schema: z.object({
     action: z.enum(['add', 'update', 'delete']).describe('The action to perform'),
     investmentId: boundedText(
@@ -281,12 +284,17 @@ export const manageInvestment: ToolDefinition = {
       120
     ).optional(),
     note: boundedText('Note', 'Workflow changelog note for audit provenance', 500).optional(),
-    dryRun: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe('Validate and preview the investment change without writing it'),
+    ...applyGateFields('deletion', {
+      apply:
+        'Apply a delete action. Omit to preview the delete without writing changes. Not used by add or update.',
+      dryRun:
+        'Validate and preview the investment change without writing it. Delete previews unless apply:true; explicit false still deletes for one compatibility cycle.',
+    }),
   }),
+  effects: {
+    writesTo: ['investments', 'instrument_prices', 'audit_log', 'app_data_state'],
+    destructive: true,
+  },
   execute: async ({
     action,
     investmentId,
@@ -310,6 +318,7 @@ export const manageInvestment: ToolDefinition = {
     notes,
     source,
     note,
+    apply,
     dryRun,
   }) => {
     if (action === 'add') {
@@ -728,6 +737,15 @@ export const manageInvestment: ToolDefinition = {
     }
 
     if (action === 'delete') {
+      const gate = resolveApplyGate(
+        { apply, dryRun },
+        {
+          conflictReason: 'delete_apply_conflict',
+          legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
+        }
+      )
+      if (!gate.success) return gate
+
       if (!investmentId) {
         return {
           success: false,
@@ -746,13 +764,15 @@ export const manageInvestment: ToolDefinition = {
       }
       const beforeSnapshot = investmentSnapshot(existing)
 
-      if (dryRun) {
+      if (!gate.apply) {
         return {
           success: true,
           action: 'deleted' as const,
-          dryRun: true,
+          ...applyGatePreview(
+            `Dry run: investment "${existing.name}" (${existing.symbol}) would be deleted.`,
+            'delete it'
+          ),
           wouldDelete: beforeSnapshot,
-          message: `Dry run: investment "${existing.name}" (${existing.symbol}) would be deleted.`,
         }
       }
 
@@ -778,6 +798,7 @@ export const manageInvestment: ToolDefinition = {
         action: 'deleted' as const,
         dryRun: false,
         investment: beforeSnapshot,
+        ...(gate.warning ? { warning: gate.warning } : {}),
         message: `Deleted investment "${existing.name}" (${existing.symbol}).`,
       }
     }
@@ -807,6 +828,7 @@ export const listInvestments: ToolDefinition = {
       .describe('Redact investment names, account names, and notes in output'),
     limit: z.number().int().min(1).max(500).optional().default(100),
   }),
+  effects: { readOnly: true, writesTo: [] },
   execute: async ({ type, accountId, account, symbol, search, redacted, limit }) => {
     const conditions: string[] = []
     const params: unknown[] = []

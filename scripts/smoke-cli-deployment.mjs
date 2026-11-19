@@ -902,12 +902,17 @@ async function smokeMcp({
           'deployment-smoke',
           '--audit-note',
           'Unlink synthetic transfer evidence',
+          '--apply',
           '--json',
         ],
         env
       )
     )
-    if (unlinked.success !== true || unlinked.balanceImpact?.affectsBalances !== false) {
+    if (
+      unlinked.success !== true ||
+      unlinked.dryRun !== false ||
+      unlinked.balanceImpact?.affectsBalances !== false
+    ) {
       throw new Error(`CLI unlink-card-statement-payment failed: ${JSON.stringify(unlinked)}`)
     }
     const afterPaymentUnlink = await snapshotHostedTables(port)

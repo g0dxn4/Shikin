@@ -2302,7 +2302,9 @@ describe('CLI tool validation regressions', () => {
       return []
     })
 
-    const result = await deleteAccount.execute(deleteAccount.schema.parse({ accountId: 'acct-1' }))
+    const result = await deleteAccount.execute(
+      deleteAccount.schema.parse({ accountId: 'acct-1', apply: true })
+    )
 
     expect(result).toMatchObject({ success: true, action: 'deleted', aliasesRemoved: ['main'] })
     expect(mockExecute).toHaveBeenCalledWith(
@@ -2418,7 +2420,7 @@ describe('CLI tool validation regressions', () => {
       createBudget.schema.parse({ name: 'Monthly Food', amount: 500, period: 'monthly' })
     )
     await upsertBudget.execute(upsertBudget.schema.parse({ name: 'Monthly Food', amount: 600 }))
-    await deleteBudget.execute(deleteBudget.schema.parse({ budgetId: 'tx_test_123' }))
+    await deleteBudget.execute(deleteBudget.schema.parse({ budgetId: 'tx_test_123', apply: true }))
     expect(
       db
         .prepare(
@@ -8515,6 +8517,7 @@ describe('CLI tool validation regressions', () => {
         investmentId: 'inv-1',
         source: 'operator',
         note: 'Closed position',
+        apply: true,
       })
     )
 
@@ -9388,7 +9391,11 @@ describe('CLI tool validation regressions', () => {
       .mockReturnValueOnce([{ count: 1 }])
 
     const result = await manageRecurringTransaction.execute(
-      manageRecurringTransaction.schema.parse({ action: 'delete', ruleId: 'rule-delete' })
+      manageRecurringTransaction.schema.parse({
+        action: 'delete',
+        ruleId: 'rule-delete',
+        apply: true,
+      })
     )
 
     expect(mockTransaction).toHaveBeenCalledTimes(1)
@@ -9464,9 +9471,21 @@ describe('CLI tool validation regressions', () => {
   })
 
   it('deletes category rules from the migrated category_rules table', async () => {
+    mockQuery.mockReturnValueOnce([
+      {
+        id: 'rule-1',
+        pattern: 'coffee shop',
+        category_id: 'cat-food',
+        subcategory_id: null,
+        confidence: 1,
+        hit_count: 3,
+        category_name: 'Food',
+      },
+    ])
     const input = manageCategoryRules.schema.parse({
       action: 'delete',
       ruleId: 'rule-1',
+      apply: true,
     })
     const result = await manageCategoryRules.execute(input)
 
@@ -10172,6 +10191,7 @@ describe('CLI tool validation regressions', () => {
 
     const input = deleteTransaction.schema.parse({
       transactionId: 'tx-1',
+      apply: true,
     })
 
     const result = await deleteTransaction.execute(input)
@@ -10292,6 +10312,7 @@ describe('CLI tool validation regressions', () => {
 
     const input = deleteTransaction.schema.parse({
       transactionId: 'tx-transfer',
+      apply: true,
     })
 
     const result = await deleteTransaction.execute(input)

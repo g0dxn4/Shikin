@@ -547,7 +547,7 @@ describe('additional account boundaries', () => {
   })
   it('archives accounts with only zero-row coverage, retaining readable evidence', async () => {
     const c = await coverage({ zeroRows: true })
-    const result = await call('delete-account', { accountId: 'a' })
+    const result = await call('delete-account', { accountId: 'a', apply: true })
     expect(result.action).toBe('archived')
     expect((await call('list-source-coverage', { accountId: 'a' })).coverage[0].id).toBe(c)
   })

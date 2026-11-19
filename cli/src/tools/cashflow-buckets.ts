@@ -26,6 +26,9 @@ import {
   resolveAccountId,
   assertSingleRowUpdated,
   writeAuditLog,
+  applyGateFields,
+  applyGatePreview,
+  resolveApplyGate,
   type ToolDefinition,
 } from './shared.js'
 import { confirmCreateCurrency, resolveCreateCurrency } from '../dated-read.js'
@@ -1123,17 +1126,27 @@ const updateBucket: ToolDefinition = {
 const deleteBucket: ToolDefinition = {
   name: 'delete-bucket',
   description:
-    'Delete a cashflow bucket only when it is truly empty and has no allocation history. Funded or referenced buckets must be deactivated with update-bucket.',
+    'Delete a cashflow bucket only when it is truly empty and has no allocation history. Funded or referenced buckets must be deactivated with update-bucket. Previews by default; pass apply:true to delete. This cannot be undone.',
   schema: z.object({
     bucketId: boundedText('Bucket ID', 'Cashflow bucket ID', 128).optional(),
     bucketName: boundedText('Bucket name', 'Cashflow bucket name', 120).optional(),
-    dryRun: z.boolean().optional().default(false).describe('Validate and preview without writing'),
+    ...applyGateFields('bucket deletion'),
   }),
   effects: {
     readOnly: false,
+    destructive: true,
     writesTo: ['cashflow_buckets', 'audit_log', 'app_data_state'],
   },
-  execute: async ({ bucketId, bucketName, dryRun }) => {
+  execute: async ({ bucketId, bucketName, apply, dryRun }) => {
+    const gate = resolveApplyGate(
+      { apply, dryRun },
+      {
+        conflictReason: 'delete_apply_conflict',
+        legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
+      }
+    )
+    if (!gate.success) return gate
+
     const resolvedBucket = resolveBucket(bucketId, bucketName)
     if (!resolvedBucket.success) return resolvedBucket
     const historyCount =
@@ -1145,14 +1158,16 @@ const deleteBucket: ToolDefinition = {
       return cannotDeleteBucketFailure(resolvedBucket.bucket)
     }
 
-    if (dryRun) {
+    if (!gate.apply) {
       return {
         success: true,
         action: 'deleted' as const,
-        dryRun: true,
+        ...applyGatePreview(
+          `Dry run: cashflow bucket "${resolvedBucket.bucket.name}" would be deleted; no changes were written. This cannot be undone.`,
+          'delete it'
+        ),
         matchedBy: resolvedBucket.matchedBy,
         wouldDelete: bucketSnapshot(resolvedBucket.bucket),
-        message: `Dry run: cashflow bucket "${resolvedBucket.bucket.name}" would be deleted.`,
       }
     }
 
@@ -1192,6 +1207,7 @@ const deleteBucket: ToolDefinition = {
       matchedBy: resolvedBucket.matchedBy,
       bucket: bucketSnapshot(deleteResult.current),
       message: `Deleted cashflow bucket "${deleteResult.current.name}".`,
+      ...(gate.warning ? { warning: gate.warning } : {}),
     }
   },
 }

@@ -623,6 +623,7 @@ export const queryTransactions: ToolDefinition = {
 
 export const listTags: ToolDefinition = {
   name: 'list-tags',
+  effects: { readOnly: true, writesTo: [] },
   description: 'List transaction tags with usage counts.',
   schema: z.object({}),
   execute: async () => {
@@ -674,6 +675,7 @@ export const listTags: ToolDefinition = {
 
 export const listPlaceholderTransactions: ToolDefinition = {
   name: 'list-placeholder-transactions',
+  effects: { readOnly: true, writesTo: [] },
   description:
     'List transactions marked as placeholders, optionally filtered by placeholder status.',
   schema: z.object({

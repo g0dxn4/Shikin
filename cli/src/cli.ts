@@ -15,7 +15,12 @@ import { CURRENT_SHIKIN_MIGRATIONS } from '@shikin/finance-core'
 import { toCentavos } from './money.js'
 import { startWebHost, WEB_DEFAULT_PORT } from './web-host.js'
 import { z } from 'zod'
-import { parseToolInput, safeParseToolInput, schemaDescription, unwrapSchema } from './tool-input.js'
+import {
+  parseToolInput,
+  safeParseToolInput,
+  schemaDescription,
+  unwrapSchema,
+} from './tool-input.js'
 import dayjs from 'dayjs'
 
 export const EXPECTED_MIGRATIONS = CURRENT_SHIKIN_MIGRATIONS
@@ -314,10 +319,12 @@ function describeToolEffects(effects: ToolDefinition['effects']) {
     readOnly?: boolean
     idempotent?: boolean
     writesTo?: string[]
+    destructive?: boolean
   } = {}
   if (typeof effects.readOnly === 'boolean') described.readOnly = effects.readOnly
   if (typeof effects.idempotent === 'boolean') described.idempotent = effects.idempotent
   if (Array.isArray(effects.writesTo)) described.writesTo = [...effects.writesTo]
+  if (typeof effects.destructive === 'boolean') described.destructive = effects.destructive
 
   return Object.keys(described).length > 0 ? described : undefined
 }

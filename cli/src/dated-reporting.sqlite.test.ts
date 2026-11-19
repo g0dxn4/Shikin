@@ -705,8 +705,10 @@ describe('scoped budget replay and audited deletion', () => {
         excludeTags: ['personal'],
       },
     })
+    expect(dry).toMatchObject({ requiresApply: true, wouldDelete: { budgetPeriodCount: 1 } })
     expect(rows('budgets')[0]).toEqual(prior)
-    const deletion = await run('delete-budget', { budgetId: 'advanced' })
+    expect(rows('budget_periods')).toHaveLength(1)
+    const deletion = await run('delete-budget', { budgetId: 'advanced', apply: true })
     expect(deletion).toMatchObject({
       success: true,
       undoSupport: 'unsupported_budget_undo',
@@ -759,7 +761,9 @@ describe('budget delete audit atomicity', () => {
     }
     state.db.exec(`CREATE TRIGGER reject_delete_audit BEFORE INSERT ON audit_log
       WHEN NEW.entity='budget' AND NEW.action='delete' BEGIN SELECT RAISE(ABORT,'audit failure'); END`)
-    await expect(run('delete-budget', { budgetId: 'keep' })).rejects.toThrow('audit failure')
+    await expect(run('delete-budget', { budgetId: 'keep', apply: true })).rejects.toThrow(
+      'audit failure'
+    )
     expect({
       budgets: rows('budgets'),
       periods: rows('budget_periods'),

@@ -47,6 +47,7 @@ export const backupDatabaseTool: ToolDefinition = {
   name: 'backup-database',
   description:
     'Create a consistent manual SQLite database backup under the Shikin app data backups directory.',
+  effects: { readOnly: false, writesTo: ['backups', 'settings', 'app_data_state'] },
   schema: z.object({}),
   execute: async () => {
     try {
@@ -67,6 +68,11 @@ export const restoreDatabaseTool: ToolDefinition = {
   name: 'restore-database',
   description:
     'Preview a Shikin SQLite restore by default. Pass apply:true to restore after validation and create a rollback backup.',
+  effects: {
+    readOnly: false,
+    destructive: true,
+    writesTo: ['database', 'backups', 'settings', 'app_data_state'],
+  },
   schema: z.object({
     file: boundedText(
       'Database backup file',

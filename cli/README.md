@@ -130,6 +130,8 @@ Generic CLI/MCP workflows are available for automation clients and local scripts
 - `tag-transaction`, `untag-transaction`, `list-tags`, and `query-transactions --tag <tag>` use the existing transaction tags JSON field for project-style labels and audit tag changes. Shikin does not create a separate project entity for these labels.
 - `create-subscription-from-transaction` turns an existing expense or income transaction into a subscription using transaction defaults, with optional account/category/date/amount overrides, dry-run previews, transfer rejection, and audit provenance.
 - `undo` is dry-run-first and can roll back transaction or credit-card-statement audit entries. Pass `--apply` only after reviewing the preview, `balanceImpact`, source/command filters, and dependent-write warnings.
+- Deletes preview by default: `delete-transaction`, `delete-account`, `delete-subscription`, `delete-budget`, `delete-bucket`, `delete-credit-card-statement`, `unlink-card-statement-payment`, and the `delete` action of `manage-investment`, `manage-recurring-transaction`, and `manage-category-rules` write nothing without `--apply`. An explicit `dryRun: false` still deletes for one compatibility cycle with a warning. Only transaction and credit-card-statement deletes can be undone.
+- `import-transactions` reads only a regular UTF-8 CSV file up to 20 MB.
 - `finance-sanity-check` is the neutral daily-review-style command for overdue/due-soon card statements, unresolved placeholders, duplicate-looking transactions, upcoming subscriptions/recurring rules, low balances, balance mismatches, transaction hygiene issues, high Other Expenses, and recent provenance-tagged writes. Use `--redacted` and `--limit` for safer automation output.
 - `get-currency-settings`, `set-main-currency`, `list-exchange-rates`, and `set-exchange-rate` manage the explicit database-backed main currency and immutable effective-dated manual direct rates. Mutations support dry-run validation and declare their audited table effects.
 - `list-plugins`, `enable-plugin`, and `disable-plugin` manage trusted-local CLI/MCP plugins. Plugin tools are disabled by default and appear as `plugin-<plugin-id>-<tool-name>` after explicit trusted-local approval.
@@ -145,7 +147,7 @@ See [`../docs/reference/AUTOMATION-WORKFLOWS.md`](../docs/reference/AUTOMATION-W
 - `shikin diagnose` prints CLI/MCP surface counts plus available/unavailable tool names.
 - `shikin diagnose --deep` adds migration/integrity/balance diagnostics.
 - MCP clients can discover the same tool set via the standard MCP `tools/list` flow and read resources listed below.
-- A few tools declare optional `effects` (`readOnly`, `idempotent`, `writesTo`) in `shikin tools --json`. Declared tools also expose conservative MCP `readOnlyHint` / `idempotentHint` annotations. Unannotated tools have not been audited; missing effects is not a read-only or no-write claim.
+- Every built-in tool declares `effects` (`readOnly`, `idempotent`, `writesTo`, `destructive`) in `shikin tools --json`, and MCP exposes matching `readOnlyHint`, `idempotentHint`, and `destructiveHint` annotations. Plugin tools may be unannotated; missing effects is not a read-only or no-write claim.
 
 ## Currency conversion behavior
 
@@ -229,7 +231,7 @@ The MCP server also exposes read-only resources:
 ## Current Scope
 
 - CLI and MCP share the same 118-tool catalog in `cli/src/tools/index.ts`. Groups: transactions/corrections/consumption/classification-type catalog and atomic batch previews/transfers/tags/placeholders; accounts/reconciliation/coverage; credit cards and payment evidence; budgets/net worth/buckets; investments/subscriptions/bills; receivables; analytics/recaps/forecast/health/goals/debt; category rules; notebook/portfolio review; backup/import/export; audit/undo/sanity; runtime diagnostics; plugins.
-- `shikin tools --json` is the authoritative discovery contract and includes `catalogVersion`, `schemaVersion`, generation time, CLI/MCP compatibility counts, validation-scope notes, required migration metadata, and optional declared tool `effects`. Effects are opt-in annotations, not a complete audit of the catalog.
+- `shikin tools --json` is the authoritative discovery contract and includes `catalogVersion`, `schemaVersion`, generation time, CLI/MCP compatibility counts, validation-scope notes, required migration metadata, and declared tool `effects` (every built-in tool declares them; plugin tools may not).
 - `setup-status` and the automation context tool expose existing goal, debt, and investment support surfaces. Investment support remains limited to stored holdings (`manage-investment`) and portfolio review (`generate-portfolio-review`).
 - All shipped tools are available end-to-end against the local database.
 - Debt payoff projections infer debts from negative credit-card account balances. Accounts do not store APR yet, so CLI payoff estimates default card APR to 0% and exclude interest for automatically inferred cards.

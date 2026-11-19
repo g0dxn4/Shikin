@@ -29,6 +29,9 @@ import {
   currencyCode,
   resolveCategoryId,
   writeAuditLog,
+  applyGateFields,
+  applyGatePreview,
+  resolveApplyGate,
   type ToolDefinition,
 } from './shared.js'
 
@@ -502,28 +505,50 @@ const getBudgetStatus: ToolDefinition = {
 
 const deleteBudget: ToolDefinition = {
   name: 'delete-budget',
-  effects: { writesTo: ['budgets', 'audit_log', 'budget_periods', 'app_data_state'] },
+  effects: {
+    destructive: true,
+    writesTo: ['budgets', 'audit_log', 'budget_periods', 'app_data_state'],
+  },
   description:
-    'Delete a budget. Use this when the user wants to remove a budget they no longer need.',
+    'Delete a budget and its budget periods. Use this when the user wants to remove a budget they no longer need. Previews by default; pass apply:true to delete. This cannot be undone.',
   schema: z.object({
     budgetId: z.string().describe('The ID of the budget to delete'),
-    dryRun: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe('Validate and preview the budget deletion without writing it'),
+    ...applyGateFields('budget deletion'),
   }),
-  execute: async ({ budgetId, dryRun }) =>
-    transaction(() => {
+  execute: async ({ budgetId, apply, dryRun }) => {
+    const gate = resolveApplyGate(
+      { apply, dryRun },
+      {
+        conflictReason: 'delete_apply_conflict',
+        legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
+      }
+    )
+    if (!gate.success) return gate
+
+    return transaction(() => {
       const existing = query<BudgetRow>(`${budgetSelect} WHERE b.id = $1`, [budgetId])[0]
       if (!existing) return { success: false, message: `Budget ${budgetId} not found.` }
-      if (dryRun)
+      if (!gate.apply) {
+        const budgetPeriodCount =
+          query<{ count: number }>(
+            'SELECT COUNT(*) AS count FROM budget_periods WHERE budget_id = $1',
+            [budgetId]
+          )[0]?.count ?? 0
         return {
           success: true,
-          dryRun: true,
-          wouldDelete: { id: existing.id, name: existing.name, budget: budgetSnapshot(existing) },
-          message: `Dry run: budget "${existing.name}" would be deleted.`,
+          ...applyGatePreview(
+            `Dry run: budget "${existing.name}" and its ${budgetPeriodCount} budget period(s) would be deleted; no changes were written. This cannot be undone.`,
+            'delete it'
+          ),
+          wouldDelete: {
+            id: existing.id,
+            name: existing.name,
+            budget: budgetSnapshot(existing),
+            budgetPeriodCount,
+          },
+          undoSupport: 'unsupported_budget_undo',
         }
+      }
       const result = execute('DELETE FROM budgets WHERE id = $1', [budgetId])
       if (result.rowsAffected !== 1)
         throw new Error(`Budget ${budgetId} could not be deleted safely.`)
@@ -539,8 +564,10 @@ const deleteBudget: ToolDefinition = {
         message: `Deleted budget "${existing.name}".`,
         undoSupport: 'unsupported_budget_undo',
         budgetPeriods: 'deleted_by_foreign_key_cascade_not_restorable_by_generic_undo',
+        ...(gate.warning ? { warning: gate.warning } : {}),
       }
-    }),
+    })
+  },
 }
 
 // ---------------------------------------------------------------------------

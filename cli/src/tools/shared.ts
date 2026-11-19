@@ -34,8 +34,10 @@ export type ToolEffects = {
   idempotent?: boolean
   writesTo?: string[]
   /**
-   * True when the tool can delete or overwrite data that the generic `undo` cannot fully
-   * restore. Such tools must preview by default behind `applyGateFields`/`resolveApplyGate`.
+   * True when the tool can irreversibly delete or overwrite data, or removes records (even
+   * when `undo` can restore them). Maps to MCP `destructiveHint`. It does not imply a preview
+   * gate: gated deletes use `applyGateFields`/`resolveApplyGate`, while some destructive tools
+   * (for example `write-notebook`, `finance-profile`) write directly.
    */
   destructive?: boolean
 }

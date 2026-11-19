@@ -225,6 +225,21 @@ Database.prototype.backup = async function (destination, ...args) {
   }
 }
 
+// The bridge refuses raw transaction control, so failing COMMIT/ROLLBACK paths
+// are forced in the child: after `fail-next-close`, the next COMMIT or ROLLBACK
+// first rolls its connection back, and SQLite then rejects the requested one.
+const FAIL_NEXT_TRANSACTION_CLOSE_PRELOAD = `process.on('message', command => {
+  if (command !== 'fail-next-close') return
+  const exec = Database.prototype.exec
+  Database.prototype.exec = function (sql) {
+    if (sql !== 'COMMIT' && sql !== 'ROLLBACK') return exec.call(this, sql)
+    Database.prototype.exec = exec
+    exec.call(this, 'ROLLBACK')
+    return exec.call(this, sql)
+  }
+})
+`
+
 describe('data-server authenticated contract', () => {
   it('supports store, filesystem, and DB operations with valid bridge auth', async () => {
     const defaultHeaders = {
@@ -466,12 +481,19 @@ describe('data-server authenticated contract', () => {
           'rules',
           "INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, account_id, active, anchor_kind, anchor_day, end_date) VALUES ('r1', 'R1', 100, 'USD', 'expense', 'monthly', '2026-11-08', 'a', 1, 'fixed_day', 8, '2026-11-08'), ('r2', 'R2', 100, 'USD', 'expense', 'monthly', '2026-11-08', 'a', 1, 'fixed_day', 8, '2026-11-08')",
         ],
-        [
-          'fault',
-          "CREATE TRIGGER fail_second BEFORE INSERT ON transactions WHEN NEW.recurring_rule_id = 'r2' BEGIN SELECT RAISE(ABORT, 'second occurrence failed'); END",
-        ],
       ]) {
         expect((await request(id, 'db/execute', { sql })).status).toBe(200)
+      }
+      // The bridge refuses DDL, so the fault is installed in the child's
+      // throwaway database file directly.
+      const { path: dataDir } = await (await request('appdata', 'fs/appdata')).json()
+      const faultDb = new Database(join(dataDir, 'shikin.db'))
+      try {
+        faultDb.exec(
+          "CREATE TRIGGER fail_second BEFORE INSERT ON transactions WHEN NEW.recurring_rule_id = 'r2' BEGIN SELECT RAISE(ABORT, 'second occurrence failed'); END"
+        )
+      } finally {
+        faultDb.close()
       }
       const before = await (
         await request('before', 'db/query', { sql: 'SELECT * FROM app_data_state' })
@@ -1013,50 +1035,30 @@ describe('data-server authenticated contract', () => {
   })
 
   it('releases ownership and reports a truthful status when COMMIT fails', async () => {
-    const defaultHeaders = {
-      Origin: ORIGIN,
-      'X-Shikin-Bridge': TOKEN,
-      'Content-Type': 'application/json',
-    }
+    await withObservedServer(async (server) => {
+      const beginResponse = await server.request('begin', 'db/transaction', { action: 'begin' })
+      const transaction = await beginResponse.json()
 
-    const beginResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'begin' }),
-    })
-    const transaction = await beginResponse.json()
+      await server.command('fail-next-close')
 
-    const forceRollbackResponse = await fetch(`${SERVER_URL}/api/db/execute`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({
-        sql: 'ROLLBACK',
-        params: [],
+      const failedCommitResponse = await server.request('commit', 'db/transaction', {
+        action: 'commit',
         transactionId: transaction.transactionId,
-      }),
-    })
-    expect(forceRollbackResponse.status).toBe(200)
+      })
+      expect(failedCommitResponse.status).toBe(500)
 
-    const failedCommitResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'commit', transactionId: transaction.transactionId }),
-    })
-    expect(failedCommitResponse.status).toBe(500)
+      const repeatedCommitResponse = await server.request('repeat', 'db/transaction', {
+        action: 'commit',
+        transactionId: transaction.transactionId,
+      })
+      expect(await repeatedCommitResponse.json()).toEqual({ ok: true, status: 'commit_failed' })
 
-    const repeatedCommitResponse = await fetch(`${SERVER_URL}/api/db/transaction`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ action: 'commit', transactionId: transaction.transactionId }),
-    })
-    expect(await repeatedCommitResponse.json()).toEqual({ ok: true, status: 'commit_failed' })
-
-    const queryResponse = await fetch(`${SERVER_URL}/api/db/query`, {
-      method: 'POST',
-      headers: defaultHeaders,
-      body: JSON.stringify({ sql: 'SELECT 1 AS ok', params: [] }),
-    })
-    expect(await queryResponse.json()).toEqual([{ ok: 1 }])
+      const queryResponse = await server.request('query', 'db/query', {
+        sql: 'SELECT 1 AS ok',
+        params: [],
+      })
+      expect(await queryResponse.json()).toEqual([{ ok: 1 }])
+    }, FAIL_NEXT_TRANSACTION_CLOSE_PRELOAD)
   })
 
   it('treats recurring rule and account currencies with casing or whitespace drift as equivalent', async () => {
@@ -1663,38 +1665,27 @@ process.on('message', command => {
   it.each(['committed', 'rolled_back', 'rollback_failed'] as const)(
     'retains %s across repeated terminal requests',
     async (status) => {
-      const headers = {
-        Origin: ORIGIN,
-        'X-Shikin-Bridge': TOKEN,
-        'Content-Type': 'application/json',
-      }
-      const transaction = async (body: unknown) =>
-        fetch(`${SERVER_URL}/api/db/transaction`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(body),
+      await withObservedServer(async (server) => {
+        let requestCount = 0
+        const transaction = async (body: unknown) =>
+          server.request(`transaction:${(requestCount += 1)}`, 'db/transaction', body)
+        const begin = await transaction({ action: 'begin' })
+        expect(begin.status).toBe(200)
+        const { transactionId } = await begin.json()
+        if (status === 'rollback_failed') {
+          await server.command('fail-next-close')
+        }
+        const close = await transaction({
+          action: status === 'committed' ? 'commit' : 'rollback',
+          transactionId,
         })
-      const begin = await transaction({ action: 'begin' })
-      expect(begin.status).toBe(200)
-      const { transactionId } = await begin.json()
-      if (status === 'rollback_failed') {
-        const forced = await fetch(`${SERVER_URL}/api/db/execute`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ sql: 'ROLLBACK', transactionId }),
-        })
-        expect(forced.status).toBe(200)
-      }
-      const close = await transaction({
-        action: status === 'committed' ? 'commit' : 'rollback',
-        transactionId,
-      })
-      expect(close.status).toBe(status === 'rollback_failed' ? 500 : 200)
-      for (const action of ['commit', 'rollback']) {
-        const repeated = await transaction({ action, transactionId })
-        expect(repeated.status).toBe(200)
-        expect(await repeated.json()).toEqual({ ok: true, status })
-      }
+        expect(close.status).toBe(status === 'rollback_failed' ? 500 : 200)
+        for (const action of ['commit', 'rollback']) {
+          const repeated = await transaction({ action, transactionId })
+          expect(repeated.status).toBe(200)
+          expect(await repeated.json()).toEqual({ ok: true, status })
+        }
+      }, FAIL_NEXT_TRANSACTION_CLOSE_PRELOAD)
     }
   )
 })

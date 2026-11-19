@@ -88,6 +88,7 @@ function getBackupReadiness() {
 
 const setupStatus: ToolDefinition = {
   name: 'setup-status',
+  effects: { readOnly: true, writesTo: [] },
   description: 'Show missing or incomplete setup that affects CLI and automation workflows.',
   schema: z.object({}),
   execute: async () => {

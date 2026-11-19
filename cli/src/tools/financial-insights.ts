@@ -9,6 +9,7 @@ import {
 
 const getFinancialHealthScore: ToolDefinition = {
   name: 'get-financial-health-score',
+  effects: { readOnly: true, writesTo: [] },
   description:
     "Calculate the user's financial health score (0-100) with a breakdown across savings rate, budget adherence, debt-to-income, emergency fund, and spending consistency. Native scores are retained; mainConversion uses dated cash flow, current balances at today’s manual rates, and budgets in their durable currencies.",
   schema: z.object({}),
@@ -62,6 +63,7 @@ const saveSpendingRecap: ToolDefinition = {
 // ---------------------------------------------------------------------------
 const getEducationTip: ToolDefinition = {
   name: 'get-education-tip',
+  effects: { readOnly: true, writesTo: [] },
   description:
     'Get a contextual financial education tip. Use this when the user asks about financial concepts or when educational context would enhance the conversation.',
   schema: z.object({

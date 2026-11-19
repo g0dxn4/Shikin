@@ -16,6 +16,9 @@ import {
   boundedText,
   assertSingleRowUpdated,
   writeAuditLog,
+  applyGateFields,
+  applyGatePreview,
+  resolveApplyGate,
   type ToolDefinition,
 } from './shared.js'
 
@@ -253,7 +256,7 @@ function saveCategoryRule(input: {
 const manageCategoryRules: ToolDefinition = {
   name: 'manage-category-rules',
   description:
-    'Manage auto-categorization rules. List learned rules, create new rules, delete rules, or suggest a category for a description.',
+    'Manage auto-categorization rules. List learned rules, create new rules, delete rules, or suggest a category for a description. Delete previews by default; pass apply:true to delete. Deletion cannot be undone.',
   schema: z.object({
     action: z
       .enum(['list', 'create', 'delete', 'suggest'])
@@ -267,8 +270,15 @@ const manageCategoryRules: ToolDefinition = {
     categoryId: z.string().optional().describe('For create: the category ID to map the pattern to'),
     subcategoryId: z.string().optional().describe('For create: optional subcategory ID'),
     ruleId: z.string().optional().describe('For delete: the rule ID to remove'),
+    ...applyGateFields('deletion', {
+      apply:
+        'For delete: apply the deletion. Omit to preview it without writing changes. Not used by list, create, or suggest.',
+      dryRun:
+        'For delete only: true previews; explicit false still deletes for one compatibility cycle. Not used by list, create, or suggest.',
+    }),
   }),
-  execute: async ({ action, pattern, categoryId, subcategoryId, ruleId }) => {
+  effects: { writesTo: ['category_rules', 'app_data_state'], destructive: true },
+  execute: async ({ action, pattern, categoryId, subcategoryId, ruleId, apply, dryRun }) => {
     switch (action) {
       case 'list': {
         const rules = await query<CategoryRuleRow>(
@@ -330,11 +340,57 @@ const manageCategoryRules: ToolDefinition = {
       }
 
       case 'delete': {
+        const gate = resolveApplyGate(
+          { apply, dryRun },
+          {
+            conflictReason: 'delete_apply_conflict',
+            legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
+          }
+        )
+        if (!gate.success) return gate
         if (!ruleId) {
           return { success: false, message: 'ruleId is required to delete a rule.' }
         }
-        await execute('DELETE FROM category_rules WHERE id = $1', [ruleId])
-        return { success: true, message: 'Rule deleted successfully.' }
+        const rule = query<CategoryRuleRow>(
+          `SELECT r.id, r.pattern, r.category_id, r.subcategory_id, r.confidence, r.hit_count,
+                  c.name as category_name
+           FROM category_rules r
+           LEFT JOIN categories c ON r.category_id = c.id
+           WHERE r.id = $1`,
+          [ruleId]
+        )[0]
+        if (!rule) {
+          return {
+            success: false,
+            reason: 'category_rule_not_found',
+            message: `Category rule ${ruleId} not found.`,
+          }
+        }
+        const snapshot = {
+          id: rule.id,
+          pattern: rule.pattern,
+          category_name: rule.category_name,
+          category_id: rule.category_id,
+          subcategory_id: rule.subcategory_id,
+          hit_count: rule.hit_count,
+          confidence: rule.confidence,
+        }
+        if (!gate.apply) {
+          return {
+            success: true,
+            ...applyGatePreview(
+              `Dry run: category rule "${rule.pattern}" would be deleted; no changes were written.`,
+              'delete it'
+            ),
+            wouldDelete: snapshot,
+          }
+        }
+        execute('DELETE FROM category_rules WHERE id = $1', [ruleId])
+        return {
+          success: true,
+          ...(gate.warning ? { warning: gate.warning } : {}),
+          message: 'Rule deleted successfully.',
+        }
       }
 
       case 'suggest': {
@@ -386,6 +442,7 @@ const suggestCategory: ToolDefinition = {
     note: z.string().trim().max(1000).optional().describe('Optional note'),
     dryRun: z.boolean().optional().default(false).describe('Validate and preview queue writes'),
   }),
+  effects: { writesTo: ['category_suggestions', 'audit_log', 'app_data_state'] },
   execute: async ({
     description,
     enqueue,
@@ -507,6 +564,7 @@ const reviewSuggestions: ToolDefinition = {
     status: z.enum(['pending', 'approved', 'rejected', 'all']).optional().default('pending'),
     limit: z.number().int().min(1).max(500).optional().default(100),
   }),
+  effects: { readOnly: true, writesTo: [] },
   execute: async ({ status, limit }) => {
     const params: unknown[] = []
     const where = status === 'all' ? '' : 'WHERE s.status = $1'
@@ -571,6 +629,9 @@ const approveSuggestion: ToolDefinition = {
       .default(false)
       .describe('Validate and preview approval without writing'),
   }),
+  effects: {
+    writesTo: ['category_suggestions', 'category_rules', 'audit_log', 'app_data_state'],
+  },
   execute: async ({
     id,
     categoryId,
@@ -722,6 +783,7 @@ const rejectSuggestion: ToolDefinition = {
       .default(false)
       .describe('Validate and preview rejection without writing'),
   }),
+  effects: { writesTo: ['category_suggestions', 'audit_log', 'app_data_state'] },
   execute: async ({ id, source, note, dryRun }) => {
     const existing = getReviewSuggestion(id)
     if (!existing) {

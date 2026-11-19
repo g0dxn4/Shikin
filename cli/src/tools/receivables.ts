@@ -165,6 +165,7 @@ function getLinkedAccount(accountId: string | null): ReceivablePolicyAccount | n
 
 const manageReceivable: ToolDefinition = {
   name: 'manage-receivable',
+  effects: { writesTo: ['receivables', 'audit_log', 'app_data_state'], destructive: true },
   description:
     'Create, update, cancel, or delete a receivable. Amount inputs and display fields use the receivable currency unit; stored values use centavos.',
   schema: z.object({
@@ -637,6 +638,7 @@ const manageReceivable: ToolDefinition = {
 
 const listReceivables: ToolDefinition = {
   name: 'list-receivables',
+  effects: { readOnly: true, writesTo: [] },
   description:
     'List receivables with lifecycle, due-date, payer, account, overdue, and text filters. Returns stable centavo and display fields.',
   schema: z.object({
@@ -765,6 +767,7 @@ const listReceivables: ToolDefinition = {
 
 const matchReceivable: ToolDefinition = {
   name: 'match-receivable',
+  effects: { writesTo: ['receivables', 'audit_log', 'app_data_state'] },
   description:
     'Preview or apply a posted/cleared income transaction against an open receivable. Matching defaults to dry-run; set apply to true to write.',
   schema: z.object({
@@ -1030,6 +1033,7 @@ const matchReceivable: ToolDefinition = {
 
 const unmatchReceivable: ToolDefinition = {
   name: 'unmatch-receivable',
+  effects: { writesTo: ['receivables', 'audit_log', 'app_data_state'] },
   description:
     'Preview or atomically detach a matched income transaction from a receivable while preserving both records.',
   schema: z.object({

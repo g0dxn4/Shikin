@@ -23,8 +23,10 @@ import {
 import Database from 'better-sqlite3'
 import {
   closeSync,
+  constants,
   copyFileSync,
   existsSync,
+  fstatSync,
   openSync,
   readFileSync,
   readSync,
@@ -440,23 +442,14 @@ function assertSqliteHeader(path: string): void {
   }
 }
 
-function assertRestoreSourceUsable(sourcePath: string): string {
-  const resolvedSourcePath = resolve(sourcePath)
-  if (!existsSync(resolvedSourcePath)) {
-    throw new Error(`Restore source does not exist: ${resolvedSourcePath}`)
-  }
-
-  if (!statSync(resolvedSourcePath).isFile()) {
-    throw new Error(`Restore source is not a file: ${resolvedSourcePath}`)
-  }
-
+function assertRestoreSourceUsable(resolvedSourcePath: string, sourceIdentity: string): void {
   const dbFamily = comparableSqliteFamilyPaths()
   let sourceComparablePath = resolvedSourcePath
   try {
     sourceComparablePath = realpathSync(resolvedSourcePath)
   } catch {
-    // The existence check above succeeded; if realpath fails, the resolved path
-    // is still enough to reject the active database family by pathname.
+    // The file is already open. If realpath fails, still check the resolved
+    // pathname and the opened file's identity against the active database family.
   }
 
   if (dbFamily.has(resolvedSourcePath) || dbFamily.has(sourceComparablePath)) {
@@ -467,8 +460,7 @@ function assertRestoreSourceUsable(sourcePath: string): string {
     )
   }
 
-  const sourceIdentity = fileIdentity(resolvedSourcePath)
-  if (sourceIdentity && sqliteFamilyFileIdentities().has(sourceIdentity)) {
+  if (sqliteFamilyFileIdentities().has(sourceIdentity)) {
     throw new DatabaseRestoreBlockedError(
       'Refusing to restore from the active database file or a file-system alias to one of its SQLite files. Choose a backup file from the backups directory or another safe location.',
       [],
@@ -488,8 +480,6 @@ function assertRestoreSourceUsable(sourcePath: string): string {
       sourceSidecars
     )
   }
-
-  return resolvedSourcePath
 }
 
 function sqliteErrorCode(error: unknown): string | undefined {
@@ -694,27 +684,57 @@ function validateDatabaseFile(
 }
 
 function stageRestoreCandidate(sourcePath: string): RestoreCandidate {
-  const resolvedSourcePath = assertRestoreSourceUsable(sourcePath)
-  const tempPath = `${DB_PATH}.restore-candidate-${process.pid}-${Date.now()}`
-  removeSqliteSidecarFiles(tempPath)
+  const resolvedSourcePath = resolve(sourcePath)
+  let sourceFd: number
+  try {
+    // A FIFO must not block open before we can check the file type.
+    sourceFd = openSync(resolvedSourcePath, constants.O_RDONLY | constants.O_NONBLOCK)
+  } catch (error) {
+    if (sqliteErrorCode(error) === 'ENOENT') {
+      throw new Error(`Restore source does not exist: ${resolvedSourcePath}`, { cause: error })
+    }
+    throw error
+  }
 
   try {
-    copyFileSync(resolvedSourcePath, tempPath)
-    hardenPathMode(tempPath, PRIVATE_FILE_MODE)
-    const validation = validateDatabaseFile(tempPath, resolvedSourcePath, {
-      allowPreviousSchema: true,
-    })
-
-    return {
-      sourcePath: resolvedSourcePath,
-      tempPath,
-      sizeBytes: statSync(resolvedSourcePath).size,
-      ...validation,
+    const sourceStats = fstatSync(sourceFd)
+    if (!sourceStats.isFile()) {
+      throw new Error(`Restore source is not a file: ${resolvedSourcePath}`)
     }
-  } catch (error) {
-    rmSync(tempPath, { force: true })
+    assertRestoreSourceUsable(resolvedSourcePath, `${sourceStats.dev}:${sourceStats.ino}`)
+
+    const tempPath = `${DB_PATH}.restore-candidate-${process.pid}-${Date.now()}`
     removeSqliteSidecarFiles(tempPath)
-    throw error
+    try {
+      const destinationFd = openSync(tempPath, 'w', PRIVATE_FILE_MODE)
+      try {
+        const buffer = Buffer.allocUnsafe(64 * 1024)
+        let bytesRead: number
+        while ((bytesRead = readSync(sourceFd, buffer, 0, buffer.length, null)) > 0) {
+          writeFileSync(destinationFd, buffer.subarray(0, bytesRead))
+        }
+      } finally {
+        closeSync(destinationFd)
+      }
+
+      hardenPathMode(tempPath, PRIVATE_FILE_MODE)
+      const validation = validateDatabaseFile(tempPath, resolvedSourcePath, {
+        allowPreviousSchema: true,
+      })
+
+      return {
+        sourcePath: resolvedSourcePath,
+        tempPath,
+        sizeBytes: sourceStats.size,
+        ...validation,
+      }
+    } catch (error) {
+      rmSync(tempPath, { force: true })
+      removeSqliteSidecarFiles(tempPath)
+      throw error
+    }
+  } finally {
+    closeSync(sourceFd)
   }
 }
 

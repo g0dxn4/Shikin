@@ -13,6 +13,7 @@ import { generatePortfolioReview as generatePortfolioReviewSummary } from '../in
 
 const writeNotebookTool: ToolDefinition = {
   name: 'write-notebook',
+  effects: { writesTo: ['notebook'], destructive: true },
   description:
     'Write or update a markdown note in the notebook. Use for research findings, portfolio reviews, market signals, and educational content.',
   schema: z.object({
@@ -50,6 +51,7 @@ const writeNotebookTool: ToolDefinition = {
 
 const readNotebookTool: ToolDefinition = {
   name: 'read-notebook',
+  effects: { readOnly: true, writesTo: [] },
   description:
     'Read a note from the notebook. Use to reference previous research, reviews, or educational content.',
   schema: z.object({
@@ -78,6 +80,7 @@ const readNotebookTool: ToolDefinition = {
 
 const listNotebookTool: ToolDefinition = {
   name: 'list-notebook',
+  effects: { readOnly: true, writesTo: [] },
   description:
     'List notes and directories in the notebook. Use to discover available research, reviews, and educational content.',
   schema: z.object({
@@ -110,6 +113,7 @@ const listNotebookTool: ToolDefinition = {
 
 const generatePortfolioReview: ToolDefinition = {
   name: 'generate-portfolio-review',
+  effects: { writesTo: ['notebook'], destructive: true },
   description:
     'Generate a portfolio review and save it to the notebook. Reviews include performance summary, top/worst performers, and a holdings table.',
   schema: z.object({

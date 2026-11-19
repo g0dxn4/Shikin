@@ -16,6 +16,7 @@ import {
 
 export const auditList: ToolDefinition = {
   name: 'audit-list',
+  effects: { readOnly: true, writesTo: [] },
   description:
     'List audit history entries with filters for automation-safe triage. Supports redaction of free-text before/after/source/note details.',
   schema: z.object({
@@ -74,6 +75,7 @@ export const auditList: ToolDefinition = {
 
 export const auditShow: ToolDefinition = {
   name: 'audit-show',
+  effects: { readOnly: true, writesTo: [] },
   description: 'Show one audit history entry by ID with optional free-text redaction.',
   schema: z.object({
     id: boundedText('Audit ID', 'Audit log entry ID to fetch', 160),

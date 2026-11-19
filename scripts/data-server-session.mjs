@@ -3,6 +3,7 @@ import { ulid } from 'ulidx'
 import { existsSync, unlinkSync } from 'node:fs'
 import { PRIVATE_FILE_MODE, hardenPathMode } from './app-data-dir.mjs'
 import { exportDatabaseBuffer, importDatabaseBuffer } from './data-server-db.mjs'
+import { classifyBridgeStatement } from './data-server-sql-guard.mjs'
 
 export function createDatabaseSession({ dbPath: DB_PATH, runMigrations }) {
   function sqliteErrorCode(error) {
@@ -403,7 +404,15 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations }) {
     }
   }
 
+  // Bridge SQL is checked before ownership or a transaction connection is touched,
+  // so a refused statement never queues, refreshes a transaction or reaches SQLite.
+  function assertBridgeStatementAllowed(sql) {
+    const verdict = classifyBridgeStatement(sql)
+    if (!verdict.allowed) throw createHttpError(verdict.reason, 400)
+  }
+
   async function query(req, res, sql, params, requestTransactionId, respond) {
+    assertBridgeStatementAllowed(sql)
     const transactionId = normalizeTransactionId(requestTransactionId, { allowUndefined: true })
 
     if (transactionId) {
@@ -424,6 +433,7 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations }) {
   }
 
   async function execute(req, res, sql, params, requestTransactionId, respond) {
+    assertBridgeStatementAllowed(sql)
     const transactionId = normalizeTransactionId(requestTransactionId, { allowUndefined: true })
 
     let releaseOwnership = null

@@ -19,6 +19,9 @@ import {
   resolveCategoryId,
   assertSingleRowUpdated,
   writeAuditLog,
+  applyGateFields,
+  applyGatePreview,
+  resolveApplyGate,
   type ToolDefinition,
 } from './shared.js'
 import {
@@ -1036,14 +1039,10 @@ export const updateTransaction: ToolDefinition = {
 export const deleteTransaction: ToolDefinition = {
   name: 'delete-transaction',
   description:
-    'Delete a transaction. Use this when the user wants to remove a transaction. The account balance will be adjusted accordingly.',
+    'Delete a transaction. Use this when the user wants to remove a transaction. The account balance will be adjusted accordingly. Previews by default; pass apply:true to delete.',
   schema: z.object({
     transactionId: z.string().describe('The ID of the transaction to delete'),
-    dryRun: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe('Validate and preview the deletion without writing it'),
+    ...applyGateFields('deletion'),
   }),
   effects: {
     writesTo: [
@@ -1053,8 +1052,17 @@ export const deleteTransaction: ToolDefinition = {
       'audit_log',
       'app_data_state',
     ],
+    destructive: true,
   },
-  execute: async ({ transactionId, dryRun }) => {
+  execute: async ({ transactionId, apply, dryRun }) => {
+    const gate = resolveApplyGate(
+      { apply, dryRun },
+      {
+        conflictReason: 'delete_apply_conflict',
+        legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
+      }
+    )
+    if (!gate.success) return gate
     return transaction(() => {
       const existing = query<TransactionRow>('SELECT * FROM transactions WHERE id = $1', [
         transactionId,
@@ -1081,8 +1089,8 @@ export const deleteTransaction: ToolDefinition = {
       const referencedFinancialFailure = protectedFinancialTransactionFailure(tx, 'delete')
       if (referencedFinancialFailure) return referencedFinancialFailure
       const balancesBefore = readAccountBalances([...balanceDeltas.keys()])
-      const accountNames = dryRun ? readAccountNames([...balanceDeltas.keys()]) : new Map()
-      if (dryRun) {
+      const accountNames = gate.apply ? new Map() : readAccountNames([...balanceDeltas.keys()])
+      if (!gate.apply) {
         const auditPreview = buildTransactionBalanceAuditPreview({
           action: 'delete',
           before: tx,
@@ -1094,7 +1102,10 @@ export const deleteTransaction: ToolDefinition = {
 
         return {
           success: true,
-          dryRun: true,
+          ...applyGatePreview(
+            `Dry run: transaction ${transactionId} would be deleted; no changes were written.`,
+            'delete it'
+          ),
           balanceImpact: formatBalanceImpactPreview(auditPreview.balanceChanges, accountNames),
           wouldDelete: {
             transactionId,
@@ -1103,7 +1114,6 @@ export const deleteTransaction: ToolDefinition = {
             balanceDeltas: auditPreview.balanceChanges,
             auditPreview,
           },
-          message: `Dry run: transaction ${transactionId} would be deleted; no changes were written.`,
         }
       }
       applyBalanceDeltas(balanceDeltas)
@@ -1122,6 +1132,7 @@ export const deleteTransaction: ToolDefinition = {
       return {
         success: true,
         dryRun: false,
+        ...(gate.warning ? { warning: gate.warning } : {}),
         message: `Deleted ${tx.type}: ${normalizeCurrencyCode(tx.currency) || 'unknown-currency'} ${fromCentavos(tx.amount).toFixed(2)} "${tx.description}" from ${tx.date}`,
       }
     })
@@ -1155,6 +1166,15 @@ export const matchTransferTransactions: ToolDefinition = {
     source: boundedText('Source', 'Optional audit source', 120).optional(),
     note: boundedText('Note', 'Optional audit note', 500).optional(),
   }),
+  effects: {
+    writesTo: [
+      'transactions',
+      'accounts',
+      'transfer_match_provenance',
+      'audit_log',
+      'app_data_state',
+    ],
+  },
   execute: async ({
     sourceTransactionId,
     mirrorTransactionId,
@@ -1419,6 +1439,15 @@ export const unmatchTransferTransactions: ToolDefinition = {
     source: boundedText('Source', 'Automation source or origin label', 120).optional(),
     note: boundedText('Note', 'Workflow changelog note', 500).optional(),
   }),
+  effects: {
+    writesTo: [
+      'transactions',
+      'accounts',
+      'transfer_match_provenance',
+      'audit_log',
+      'app_data_state',
+    ],
+  },
   execute: async ({ sourceTransactionId, apply, source, note }) => {
     const buildUnmatch = () => {
       const sourceTransaction = query<TransactionRow>(
@@ -1656,6 +1685,7 @@ export const tagTransaction: ToolDefinition = {
     note: boundedText('Note', 'Workflow changelog note', 500).optional(),
     dryRun: z.boolean().optional().default(false),
   }),
+  effects: { writesTo: ['transactions', 'audit_log', 'app_data_state'] },
   execute: async ({ transactionId, tag, source, note, dryRun }) => {
     const normalizedTag = normalizeTransactionTagKey(tag)
     if (!normalizedTag) return { success: false, message: 'Tag must not be empty.' }
@@ -1741,6 +1771,7 @@ export const untagTransaction: ToolDefinition = {
     note: boundedText('Note', 'Workflow changelog note', 500).optional(),
     dryRun: z.boolean().optional().default(false),
   }),
+  effects: { writesTo: ['transactions', 'audit_log', 'app_data_state'] },
   execute: async ({ transactionId, tag, source, note, dryRun }) => {
     const normalizedTag = normalizeTransactionTagKey(tag)
     if (!normalizedTag) return { success: false, message: 'Tag must not be empty.' }
@@ -1844,6 +1875,7 @@ export const createPlaceholderTransaction: ToolDefinition = {
     note: boundedText('Note', 'Workflow changelog note', 500).optional(),
     dryRun: z.boolean().optional().default(false),
   }),
+  effects: { writesTo: ['transactions', 'accounts', 'audit_log', 'app_data_state'] },
   execute: async ({
     amount,
     type,
@@ -1988,6 +2020,7 @@ export const resolvePlaceholderTransaction: ToolDefinition = {
     note: boundedText('Note', 'Workflow changelog note', 500).optional(),
     dryRun: z.boolean().optional().default(false),
   }),
+  effects: { writesTo: ['transactions', 'accounts', 'audit_log', 'app_data_state'] },
   execute: async ({
     transactionId,
     amount,
@@ -2126,6 +2159,7 @@ export const splitPlaceholderTransaction: ToolDefinition = {
     note: boundedText('Note', 'Workflow changelog note', 500).optional(),
     dryRun: z.boolean().optional().default(false),
   }),
+  effects: { writesTo: ['transactions', 'accounts', 'audit_log', 'app_data_state'] },
   execute: async ({ transactionId, splits, source, note, dryRun }) => {
     return transaction(() => {
       const rows = query<TransactionRow>('SELECT * FROM transactions WHERE id = $1 LIMIT 1', [

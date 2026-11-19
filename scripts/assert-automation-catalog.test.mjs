@@ -3,7 +3,11 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { assertAutomationCatalog } from './assert-automation-catalog.mjs'
+import {
+  APPLY_GATED_TOOLS,
+  annotationsFromEffects,
+  assertAutomationCatalog,
+} from './assert-automation-catalog.mjs'
 
 const inventory = JSON.parse(
   readFileSync(
@@ -20,7 +24,7 @@ const REQUIRED_SCHEMAS = {
   'set-transaction-consumption': ['transactionId', 'role'],
   'clear-transaction-consumption': ['classificationId'],
   'update-bucket': ['bucketId', 'bucketName', 'dryRun'],
-  'delete-bucket': ['bucketId', 'bucketName', 'dryRun'],
+  'delete-bucket': ['bucketId', 'bucketName', 'apply', 'dryRun'],
   'reverse-bucket-allocation': ['allocationId', 'dryRun'],
   'correct-bucket-allocation': ['allocationId', 'amount', 'dryRun'],
   'set-source-coverage': ['sourceNamespace', 'periodStart', 'periodEnd', 'status'],
@@ -29,7 +33,7 @@ const REQUIRED_SCHEMAS = {
   'supersede-reconciliation-bridge': ['transactionIds', 'coverageIds', 'previewToken'],
   'bind-transaction-import-identity': ['transactionId', 'sourceNamespace', 'externalId'],
   'link-card-statement-payment': ['statementId', 'transactionId', 'amount', 'mode'],
-  'unlink-card-statement-payment': ['linkId', 'dryRun'],
+  'unlink-card-statement-payment': ['linkId', 'apply', 'dryRun'],
   'list-card-statement-payment-links': ['statementId', 'transactionId', 'status'],
   'get-runtime-diagnostics': [],
 }
@@ -72,36 +76,40 @@ const EXPECTED_EFFECTS = {
   'list-accounts': { readOnly: true, writesTo: [] },
 }
 
-function annotationsFromEffects(effects) {
-  const annotations = {}
-  if (typeof effects?.readOnly === 'boolean') annotations.readOnlyHint = effects.readOnly
-  if (typeof effects?.idempotent === 'boolean') annotations.idempotentHint = effects.idempotent
-  return annotations
+/** Placeholder effects so every fixture tool passes the completeness check. */
+function fixtureEffects(name) {
+  if (EXPECTED_EFFECTS[name]) return EXPECTED_EFFECTS[name]
+  if (APPLY_GATED_TOOLS.includes(name)) return { destructive: true, writesTo: ['fixture_table'] }
+  return { writesTo: ['fixture_table'] }
+}
+
+function fixtureOptions(name) {
+  const options = REQUIRED_SCHEMAS[name] ?? []
+  return APPLY_GATED_TOOLS.includes(name) && !options.includes('apply')
+    ? [...options, 'apply']
+    : options
 }
 
 function createMatchingSurfaces() {
   const commands = inventory.commands.map((name) => {
-    const effects = EXPECTED_EFFECTS[name]
+    const isTool = inventory.tools.includes(name)
     return {
       name,
-      kind: inventory.tools.includes(name) ? 'tool' : 'command',
-      options: (REQUIRED_SCHEMAS[name] ?? []).map((option) => ({ name: option })),
-      ...(effects === undefined ? {} : { effects }),
+      kind: isTool ? 'tool' : 'command',
+      options: fixtureOptions(name).map((option) => ({ name: option })),
+      ...(isTool ? { effects: fixtureEffects(name) } : {}),
     }
   })
-  const mcpTools = inventory.tools.map((name) => {
-    const effects = EXPECTED_EFFECTS[name]
-    return {
-      name,
-      inputSchema: {
-        type: 'object',
-        properties: Object.fromEntries(
-          (REQUIRED_SCHEMAS[name] ?? []).map((option) => [option, { type: 'string' }])
-        ),
-      },
-      annotations: annotationsFromEffects(effects),
-    }
-  })
+  const mcpTools = inventory.tools.map((name) => ({
+    name,
+    inputSchema: {
+      type: 'object',
+      properties: Object.fromEntries(
+        fixtureOptions(name).map((option) => [option, { type: 'string' }])
+      ),
+    },
+    annotations: annotationsFromEffects(fixtureEffects(name)),
+  }))
 
   return {
     cliCatalog: {
@@ -313,28 +321,93 @@ describe('assertAutomationCatalog', () => {
     ).toThrow(/MCP list-accounts annotations did not match declared effects/)
   })
 
-  it('rejects falsely claimed effects on unaudited create-account', () => {
-    const claimedEffects = createMatchingSurfaces()
-    claimedEffects.cliCatalog.commands[
-      commandIndex(claimedEffects.cliCatalog, 'create-account')
-    ].effects = { readOnly: true, writesTo: [] }
-    claimedEffects.mcpTools[toolIndex(claimedEffects.mcpTools, 'create-account')].annotations = {
-      readOnlyHint: true,
-    }
+  it('rejects a tool without declared effects', () => {
+    const missingEffects = createMatchingSurfaces()
+    delete missingEffects.cliCatalog.commands[
+      commandIndex(missingEffects.cliCatalog, 'create-account')
+    ].effects
+    missingEffects.mcpTools[toolIndex(missingEffects.mcpTools, 'create-account')].annotations = {}
 
-    const claimedReadOnly = createMatchingSurfaces()
-    claimedReadOnly.cliCatalog.commands[
-      commandIndex(claimedReadOnly.cliCatalog, 'create-account')
-    ].effects = { readOnly: true }
-    claimedReadOnly.mcpTools[toolIndex(claimedReadOnly.mcpTools, 'create-account')].annotations = {
-      readOnlyHint: true,
+    const emptyEffects = createMatchingSurfaces()
+    emptyEffects.cliCatalog.commands[
+      commandIndex(emptyEffects.cliCatalog, 'create-account')
+    ].effects = { writesTo: [] }
+    emptyEffects.mcpTools[toolIndex(emptyEffects.mcpTools, 'create-account')].annotations = {}
+
+    expect(() =>
+      assertAutomationCatalog(missingEffects.cliCatalog, missingEffects.mcpTools, inventory)
+    ).toThrow('CLI create-account did not declare its effects.')
+    expect(() =>
+      assertAutomationCatalog(emptyEffects.cliCatalog, emptyEffects.mcpTools, inventory)
+    ).toThrow('CLI create-account did not declare its effects.')
+  })
+
+  it('requires every apply-gated tool to expose apply and declare destructive effects', () => {
+    expect(APPLY_GATED_TOOLS).toEqual(
+      expect.arrayContaining([
+        'delete-budget',
+        'delete-bucket',
+        'delete-credit-card-statement',
+        'unlink-card-statement-payment',
+        'restore-database',
+      ])
+    )
+
+    const missingCliApply = createMatchingSurfaces()
+    const cliBudget =
+      missingCliApply.cliCatalog.commands[commandIndex(missingCliApply.cliCatalog, 'delete-budget')]
+    cliBudget.options = cliBudget.options.filter((option) => option.name !== 'apply')
+
+    const missingMcpApply = createMatchingSurfaces()
+    delete missingMcpApply.mcpTools[toolIndex(missingMcpApply.mcpTools, 'delete-budget')]
+      .inputSchema.properties.apply
+
+    const notDestructive = createMatchingSurfaces()
+    notDestructive.cliCatalog.commands[
+      commandIndex(notDestructive.cliCatalog, 'delete-budget')
+    ].effects = { writesTo: ['budgets'] }
+    notDestructive.mcpTools[toolIndex(notDestructive.mcpTools, 'delete-budget')].annotations = {
+      readOnlyHint: false,
     }
 
     expect(() =>
-      assertAutomationCatalog(claimedEffects.cliCatalog, claimedEffects.mcpTools, inventory)
-    ).toThrow(/claimed effects for unaudited create-account/)
+      assertAutomationCatalog(missingCliApply.cliCatalog, missingCliApply.mcpTools, inventory)
+    ).toThrow('delete-budget discovery omitted the apply option.')
     expect(() =>
-      assertAutomationCatalog(claimedReadOnly.cliCatalog, claimedReadOnly.mcpTools, inventory)
-    ).toThrow(/claimed effects for unaudited create-account/)
+      assertAutomationCatalog(missingMcpApply.cliCatalog, missingMcpApply.mcpTools, inventory)
+    ).toThrow('delete-budget discovery omitted the apply option.')
+    expect(() =>
+      assertAutomationCatalog(notDestructive.cliCatalog, notDestructive.mcpTools, inventory)
+    ).toThrow('CLI delete-budget effects were not marked destructive.')
+  })
+
+  it('rejects a missing MCP destructiveHint on a destructive tool', () => {
+    const missingHint = createMatchingSurfaces()
+    missingHint.mcpTools[toolIndex(missingHint.mcpTools, 'delete-bucket')].annotations = {
+      readOnlyHint: false,
+    }
+
+    expect(() =>
+      assertAutomationCatalog(missingHint.cliCatalog, missingHint.mcpTools, inventory)
+    ).toThrow(/MCP delete-bucket annotations did not match declared effects/)
+  })
+
+  it('maps declared effects to MCP annotations like the MCP server', () => {
+    expect(annotationsFromEffects(undefined)).toEqual({})
+    expect(annotationsFromEffects({ readOnly: true, writesTo: [] })).toEqual({
+      readOnlyHint: true,
+    })
+    expect(annotationsFromEffects({ writesTo: ['budgets'] })).toEqual({ readOnlyHint: false })
+    expect(annotationsFromEffects({ destructive: true, writesTo: ['budgets'] })).toEqual({
+      readOnlyHint: false,
+      destructiveHint: true,
+    })
+    expect(annotationsFromEffects({ readOnly: true, writesTo: ['budgets'] })).toEqual({
+      readOnlyHint: false,
+    })
+    expect(annotationsFromEffects({ readOnly: false, idempotent: true })).toEqual({
+      readOnlyHint: false,
+      idempotentHint: true,
+    })
   })
 })

@@ -42,7 +42,7 @@ _Screenshots show synthetic demo data._
 
 - 112 shared CLI/MCP tools and 117 CLI commands on the same local database
 - Imports, reconciliation, payments, buckets, backup, audit, and diagnostics
-- `shikin tools --json` is the catalog (missing `effects` means unaudited, not read-only)
+- `shikin tools --json` is the catalog; every built-in tool declares its effects (plugin tools may not; missing `effects` means unaudited, not read-only)
 - Connect Claude Desktop, Cursor, or any MCP client — Shikin does not ship a chat UI
 
 ### Current limits
@@ -125,7 +125,7 @@ shikin mcp
 }
 ```
 
-`shikin tools --json` is the catalog. Missing `effects` means unaudited, not read-only. More: [cli/README.md](cli/README.md) and [Automation Workflows](docs/reference/AUTOMATION-WORKFLOWS.md).
+`shikin tools --json` is the catalog. Every built-in tool declares its effects; a plugin tool without `effects` is unaudited, not read-only. Deletes preview by default; pass `--apply` to delete. More: [cli/README.md](cli/README.md) and [Automation Workflows](docs/reference/AUTOMATION-WORKFLOWS.md).
 
 ## Development
 

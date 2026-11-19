@@ -707,6 +707,7 @@ function readExportTables(redacted: boolean): ReadExportTablesResult {
 
 export const exportData: ToolDefinition = {
   name: 'export-data',
+  effects: { readOnly: true, writesTo: [] },
   description:
     'Export core Shikin tables plus CLI QOL tables as deterministic JSON, CSV file map, or Markdown.',
   schema: z.object({

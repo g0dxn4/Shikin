@@ -241,7 +241,7 @@ describe('audited transaction correction SQLite preservation', () => {
       })
     }
 
-    await run('delete-transaction', { transactionId })
+    await run('delete-transaction', { transactionId, apply: true })
     const deleteAudit = state
       .db!.prepare("SELECT id FROM audit_log WHERE entity_id=? AND action='delete'")
       .get(transactionId) as { id: string }
@@ -609,7 +609,9 @@ describe('audited transaction correction SQLite preservation', () => {
     state.db!.exec(
       "INSERT INTO cashflow_buckets (id,name) VALUES ('bucket','Synthetic'); INSERT INTO cashflow_bucket_allocations (id,bucket_id,transaction_id,amount,allocation_date) VALUES ('allocation','bucket','pay',100,'2026-01-15')"
     )
-    await expect(run('delete-transaction', { transactionId: 'pay' })).rejects.toThrow(/bucket/)
+    await expect(run('delete-transaction', { transactionId: 'pay', apply: true })).rejects.toThrow(
+      /bucket/
+    )
   })
   it('matches excluded ordinary rows deliberately and restores both originals exactly; rejects ambiguous legacy', async () => {
     add('debit')

@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
@@ -14,7 +16,7 @@ vi.mock('./database.js', () => ({
 
 const { query, execute, transaction } = await import('./database.js')
 const { tools } = await import('./tools.js')
-const { createMcpToolHandler, registerMcpResources, registerMcpTools } =
+const { createMcpServer, createMcpToolHandler, registerMcpResources, registerMcpTools } =
   await import('./mcp-server.js')
 
 describe('MCP tool registration', () => {
@@ -107,7 +109,13 @@ describe('MCP tool registration', () => {
   it('passes conservative MCP annotations only for tools that declare effects', () => {
     const registerTool = vi.fn()
 
-    registerMcpTools({ tool: registerTool } as never, tools)
+    const unauditedTool = {
+      name: 'unaudited-tool',
+      description: 'A tool without an effects declaration',
+      schema: z.object({}),
+      execute: async () => ({ success: true }),
+    }
+    registerMcpTools({ tool: registerTool } as never, [...tools, unauditedTool])
 
     const byName = new Map(registerTool.mock.calls.map((call) => [call[0], call]))
     const getRecap = byName.get('get-spending-recap')
@@ -129,6 +137,8 @@ describe('MCP tool registration', () => {
       .filter(
         (tool) =>
           typeof tool.effects?.readOnly === 'boolean' ||
+          Boolean(tool.effects?.writesTo?.length) ||
+          tool.effects?.destructive === true ||
           typeof tool.effects?.idempotent === 'boolean'
       )
       .map((tool) => tool.name)
@@ -139,8 +149,30 @@ describe('MCP tool registration', () => {
       readOnlyHint: true,
       idempotentHint: true,
     })
-    expect(typeof byName.get('import-transactions')?.[3]).toBe('function')
-    expect(byName.get('import-transactions')?.[4]).toBeUndefined()
+    expect(byName.get('import-transactions')?.[3]).toMatchObject({ readOnlyHint: false })
+    expect(typeof byName.get('unaudited-tool')?.[3]).toBe('function')
+    expect(byName.get('unaudited-tool')?.[4]).toBeUndefined()
+  })
+
+  it('lists a destructive delete and a read tool with the right MCP hints', async () => {
+    const server = createMcpServer()
+    const client = new Client({ name: 'annotation-test', version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    try {
+      await server.connect(serverTransport)
+      await client.connect(clientTransport)
+
+      const { tools: listedTools } = await client.listTools()
+      const byName = new Map(listedTools.map((tool) => [tool.name, tool.annotations]))
+      expect(byName.get('delete-budget')).toMatchObject({
+        readOnlyHint: false,
+        destructiveHint: true,
+      })
+      expect(byName.get('list-accounts')).toEqual({ readOnlyHint: true })
+    } finally {
+      await client.close()
+      await server.close()
+    }
   })
 
   it('executes real shared tools through the MCP handler without CLI-only coercion', async () => {

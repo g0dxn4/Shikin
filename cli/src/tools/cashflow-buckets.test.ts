@@ -108,12 +108,15 @@ describe('cashflow bucket maintenance', () => {
         ],
       })
     }
-    for (const tool of [updateBucket, deleteBucket]) {
-      expect(tool.effects).toEqual({
-        readOnly: false,
-        writesTo: ['cashflow_buckets', 'audit_log', 'app_data_state'],
-      })
-    }
+    expect(updateBucket.effects).toEqual({
+      readOnly: false,
+      writesTo: ['cashflow_buckets', 'audit_log', 'app_data_state'],
+    })
+    expect(deleteBucket.effects).toEqual({
+      readOnly: false,
+      destructive: true,
+      writesTo: ['cashflow_buckets', 'audit_log', 'app_data_state'],
+    })
   })
 
   it('updates listed fields, omits unchanged values, and clears nullable fields explicitly', async () => {
@@ -181,7 +184,9 @@ describe('cashflow bucket maintenance', () => {
     expect(emptyDeletePreview).toMatchObject({ success: true, dryRun: true })
     expect(readBuckets(db())).toEqual([expect.objectContaining({ id: empty.id })])
 
-    const deleted = await deleteBucket.execute(deleteBucket.schema.parse({ bucketId: empty.id }))
+    const deleted = await deleteBucket.execute(
+      deleteBucket.schema.parse({ bucketId: empty.id, apply: true })
+    )
     expect(deleted).toMatchObject({ success: true, action: 'deleted', bucket: { id: empty.id } })
     expect(readBuckets(db())).toEqual([])
 

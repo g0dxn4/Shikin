@@ -39,6 +39,7 @@ function hasFinanceProfile(value: unknown): boolean {
 
 export const financeProfile: ToolDefinition = {
   name: 'finance-profile',
+  effects: { writesTo: ['settings', 'app_data_state'], destructive: true },
   description:
     'Get, set, or clear stable automation finance profile preferences stored in settings.',
   schema: z.object({

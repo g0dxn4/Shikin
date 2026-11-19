@@ -33,6 +33,9 @@ import {
   validateAccountAlias,
   assertSingleRowUpdated,
   writeAuditLog,
+  applyGateFields,
+  applyGatePreview,
+  resolveApplyGate,
   type ToolDefinition,
 } from './shared.js'
 
@@ -678,6 +681,16 @@ const createAccount: ToolDefinition = {
       .default(false)
       .describe('Validate and preview the account without writing it'),
   }),
+  effects: {
+    writesTo: [
+      'accounts',
+      'transactions',
+      'account_reconciliations',
+      'account_balance_history',
+      'audit_log',
+      'app_data_state',
+    ],
+  },
   execute: async ({
     name,
     type,
@@ -892,6 +905,17 @@ const upsertAccount: ToolDefinition = {
       .default(false)
       .describe('Validate and preview the account upsert without writing it'),
   }),
+  effects: {
+    writesTo: [
+      'accounts',
+      'transactions',
+      'account_reconciliations',
+      'account_balance_history',
+      'settings',
+      'audit_log',
+      'app_data_state',
+    ],
+  },
   execute: async ({
     accountId,
     account,
@@ -1296,6 +1320,16 @@ const updateAccount: ToolDefinition = {
       .default(false)
       .describe('Validate and preview the account update without writing it'),
   }),
+  effects: {
+    writesTo: [
+      'accounts',
+      'transactions',
+      'account_reconciliations',
+      'account_balance_history',
+      'audit_log',
+      'app_data_state',
+    ],
+  },
   execute: async ({
     accountId,
     name,
@@ -1467,6 +1501,7 @@ const setAccountAliasTool: ToolDefinition = {
       .default(false)
       .describe('Validate and preview the alias without writing it'),
   }),
+  effects: { writesTo: ['settings', 'app_data_state'] },
   execute: async ({ accountId, alias, dryRun }) => {
     const existing = await query<AccountRow>('SELECT * FROM accounts WHERE id = $1 LIMIT 1', [
       accountId,
@@ -1554,6 +1589,7 @@ const balanceSnapshot: ToolDefinition = {
       .default(false)
       .describe('Validate and preview the balance snapshot without writing it'),
   }),
+  effects: { writesTo: ['account_balance_history', 'app_data_state'] },
   execute: async ({ accountId, account, balance, date, source, note, dryRun }) => {
     const resolvedAccount = resolveAccountId(accountId, account)
     if (!resolvedAccount.success) {
@@ -1599,16 +1635,32 @@ const balanceSnapshot: ToolDefinition = {
 const deleteAccount: ToolDefinition = {
   name: 'delete-account',
   description:
-    'Delete or archive an account. If the account has linked transactions it will be archived instead of deleted.',
+    'Delete or archive an account. If the account has linked transactions it will be archived instead of deleted. Previews by default; pass apply:true to delete or archive. This cannot be undone.',
   schema: z.object({
     accountId: z.string().describe('The ID of the account to delete'),
-    dryRun: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe('Validate and preview the account deletion/archive without writing it'),
+    ...applyGateFields('account deletion or archive'),
   }),
-  execute: async ({ accountId, dryRun }) => {
+  effects: {
+    writesTo: [
+      'accounts',
+      'recurring_rules',
+      'subscriptions',
+      'settings',
+      'audit_log',
+      'app_data_state',
+    ],
+    destructive: true,
+  },
+  execute: async ({ accountId, apply, dryRun }) => {
+    const gate = resolveApplyGate(
+      { apply, dryRun },
+      {
+        conflictReason: 'delete_apply_conflict',
+        legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
+      }
+    )
+    if (!gate.success) return gate
+
     const existing = await query<AccountRow>('SELECT * FROM accounts WHERE id = $1', [accountId])
 
     if (existing.length === 0) {
@@ -1694,10 +1746,15 @@ const deleteAccount: ToolDefinition = {
     } = referenceCounts
     const hasLinkedReferences = linkedReferenceCount > 0
 
-    if (dryRun) {
+    if (!gate.apply) {
       return {
         success: true,
-        dryRun: true,
+        ...applyGatePreview(
+          hasLinkedReferences
+            ? `Dry run: account "${account.name}" would be archived (has ${linkedReferenceCount} linked reference${linkedReferenceCount === 1 ? '' : 's'}).${aliasesForAccount.length > 0 ? ` ${aliasesForAccount.length} alias${aliasesForAccount.length === 1 ? '' : 'es'} would be removed.` : ''}`
+            : `Dry run: account "${account.name}" would be deleted.${aliasesForAccount.length > 0 ? ` ${aliasesForAccount.length} alias${aliasesForAccount.length === 1 ? '' : 'es'} would be removed.` : ''}`,
+          hasLinkedReferences ? 'archive it' : 'delete it'
+        ),
         action: hasLinkedReferences ? 'archived' : 'deleted',
         wouldDelete: hasLinkedReferences ? null : accountAuditSnapshot(account),
         wouldArchive: hasLinkedReferences
@@ -1716,9 +1773,6 @@ const deleteAccount: ToolDefinition = {
             }
           : null,
         aliasesRemoved: aliasesForAccount,
-        message: hasLinkedReferences
-          ? `Dry run: account "${account.name}" would be archived (has ${linkedReferenceCount} linked reference${linkedReferenceCount === 1 ? '' : 's'}).${aliasesForAccount.length > 0 ? ` ${aliasesForAccount.length} alias${aliasesForAccount.length === 1 ? '' : 'es'} would be removed.` : ''}`
-          : `Dry run: account "${account.name}" would be deleted.${aliasesForAccount.length > 0 ? ` ${aliasesForAccount.length} alias${aliasesForAccount.length === 1 ? '' : 'es'} would be removed.` : ''}`,
       }
     }
 
@@ -1751,6 +1805,7 @@ const deleteAccount: ToolDefinition = {
           success: true,
           action: 'archived',
           aliasesRemoved,
+          ...(gate.warning ? { warning: gate.warning } : {}),
           message: `Archived account "${account.name}" (has ${appliedLinkedReferenceCount} linked reference${appliedLinkedReferenceCount === 1 ? '' : 's'}).${aliasesRemoved.length > 0 ? ` Removed ${aliasesRemoved.length} alias${aliasesRemoved.length === 1 ? '' : 'es'}.` : ''}`,
         }
       }
@@ -1769,6 +1824,7 @@ const deleteAccount: ToolDefinition = {
         success: true,
         action: 'deleted',
         aliasesRemoved,
+        ...(gate.warning ? { warning: gate.warning } : {}),
         message: `Deleted account "${account.name}".${aliasesRemoved.length > 0 ? ` Removed ${aliasesRemoved.length} alias${aliasesRemoved.length === 1 ? '' : 'es'}.` : ''}`,
       }
     })
@@ -1785,6 +1841,7 @@ const listCategories: ToolDefinition = {
   schema: z.object({
     type: z.enum(['expense', 'income', 'transfer']).optional().describe('Filter by category type'),
   }),
+  effects: { readOnly: true, writesTo: [] },
   execute: async ({ type }) => {
     const params: unknown[] = []
     let sql = 'SELECT * FROM categories'

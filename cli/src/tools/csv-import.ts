@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { open } from 'node:fs/promises'
 import {
   z,
   query,
@@ -82,6 +83,7 @@ type CsvImportPlan = {
   dataRows: CsvRow[]
   headers: string[]
   unsupportedHeaders: string[]
+  headerCellCount?: number
   errors: ImportValidationIssue[]
   previewRows: ImportRowOutput[]
   atomicRows: AtomicImportRow[]
@@ -99,6 +101,9 @@ type ImportRowPlan = {
   error?: ImportValidationIssue
   atomicRow?: AtomicImportRow
 }
+
+const MAX_CSV_FILE_BYTES = 20 * 1024 * 1024
+const CSV_COLUMN_NAME = /^[\p{L}\p{N} _\-.()#%&]{1,64}$/u
 
 const REQUIRED_IMPORT_COLUMNS = ['date', 'description', 'amount'] as const
 
@@ -459,7 +464,32 @@ async function readCsvImportFile(
   file: string
 ): Promise<{ success: true; text: string } | { success: false; result: Record<string, unknown> }> {
   try {
-    return { success: true, text: await readFile(file, 'utf8') }
+    // A FIFO must not block open before we can check the file type.
+    const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK)
+    try {
+      const stat = await handle.stat()
+      if (!stat.isFile()) throw new Error('CSV import requires a regular file.')
+      if (stat.size > MAX_CSV_FILE_BYTES) throw new Error('CSV file exceeds the 20 MB size limit.')
+
+      const buffer = Buffer.allocUnsafe(64 * 1024)
+      // Keep a leading BOM in the import digest; the CSV parser already handles it.
+      const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+      let text = ''
+      let totalBytes = 0
+      while (true) {
+        const length = Math.min(buffer.length, MAX_CSV_FILE_BYTES + 1 - totalBytes)
+        const { bytesRead } = await handle.read(buffer, 0, length, null)
+        if (bytesRead === 0) break
+        totalBytes += bytesRead
+        if (totalBytes > MAX_CSV_FILE_BYTES) {
+          throw new Error('CSV file exceeds the 20 MB size limit.')
+        }
+        text += decoder.decode(buffer.subarray(0, bytesRead), { stream: true })
+      }
+      return { success: true, text: text + decoder.decode() }
+    } finally {
+      await handle.close()
+    }
   } catch (error) {
     return {
       success: false,
@@ -479,9 +509,18 @@ function createCsvImportPlan(text: string): CsvImportPlanResult {
   if (parsedCsv.rows.length === 0) return { kind: 'empty' }
 
   const [headerRow, ...dataRows] = parsedCsv.rows
-  const headers = headerRow.fields.map(normalizeHeader)
-  const duplicateHeaders = headers.filter((header, index) => headers.indexOf(header) !== index)
-  const missingRequired = REQUIRED_IMPORT_COLUMNS.filter((column) => !headers.includes(column))
+  // Do not expose arbitrary text as column names, or plan rows under an unsafe header.
+  const headerCellCount = headerRow.fields.length
+  const hasColumnNames =
+    headerCellCount >= 2 && headerRow.fields.every((field) => CSV_COLUMN_NAME.test(field))
+  const headers = hasColumnNames ? headerRow.fields.map(normalizeHeader) : []
+  const seenHeaders = new Set<string>()
+  const duplicateHeaders = new Set<string>()
+  for (const header of headers) {
+    if (seenHeaders.has(header)) duplicateHeaders.add(header)
+    else seenHeaders.add(header)
+  }
+  const missingRequired = REQUIRED_IMPORT_COLUMNS.filter((column) => !seenHeaders.has(column))
   const unsupportedHeaders = headers.filter(
     (header) => header && !SUPPORTED_IMPORT_COLUMNS.has(header)
   )
@@ -498,17 +537,25 @@ function createCsvImportPlan(text: string): CsvImportPlanResult {
       messages: [`Missing required CSV columns: ${missingRequired.join(', ')}.`],
     })
   }
-  if (duplicateHeaders.length > 0) {
+  if (duplicateHeaders.size > 0) {
     errors.push({
       row: null,
       lineNumber: headerRow.lineNumber,
-      messages: [`Duplicate CSV columns: ${[...new Set(duplicateHeaders)].join(', ')}.`],
+      messages: [`Duplicate CSV columns: ${[...duplicateHeaders].join(', ')}.`],
     })
   }
 
   return {
     kind: 'plan',
-    plan: { dataRows, headers, unsupportedHeaders, errors, previewRows: [], atomicRows: [] },
+    plan: {
+      dataRows,
+      headers,
+      unsupportedHeaders,
+      ...(!hasColumnNames ? { headerCellCount } : {}),
+      errors,
+      previewRows: [],
+      atomicRows: [],
+    },
   }
 }
 
@@ -765,6 +812,7 @@ function formatCsvValidationFailure({
     account: importAccountOutput(account),
     supportedColumns: importSupportedColumns(),
     ignoredColumns: plan.unsupportedHeaders,
+    ...(plan.headerCellCount !== undefined ? { headerCellCount: plan.headerCellCount } : {}),
     summary: previewImportSummary(plan),
     rows: plan.previewRows,
     errors: plan.errors,
@@ -775,9 +823,13 @@ function formatCsvValidationFailure({
 export const importTransactions: ToolDefinition = {
   name: 'import-transactions',
   description:
-    'Preview or apply a UTF-8 CSV import. Required columns: date, description, amount. Optional: type, category, notes, status, currency, source, note, externalId.',
+    'Preview or apply an import from a regular UTF-8 CSV file up to 20 MB. Required columns: date, description, amount. Optional: type, category, notes, status, currency, source, note, externalId.',
   schema: z.object({
-    file: boundedText('CSV file', 'Path to a UTF-8 CSV file with a header row', 4096),
+    file: boundedText(
+      'CSV file',
+      'Path to a regular UTF-8 CSV file up to 20 MB with a header row',
+      4096
+    ),
     accountId: boundedText('Account ID', 'Account ID to import transactions into', 128).optional(),
     account: boundedText(
       'Account reference',

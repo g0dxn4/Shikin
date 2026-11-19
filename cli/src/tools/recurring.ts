@@ -27,6 +27,9 @@ import {
   invalidAccountCurrencyMessage,
   unsupportedRecurringTransferFailure,
   resolveCategoryId,
+  applyGateFields,
+  applyGatePreview,
+  resolveApplyGate,
   type ToolDefinition,
 } from './shared.js'
 
@@ -315,6 +318,7 @@ type RecurringRuleActionInput = {
   clearEndDate?: boolean
   clearNotes?: boolean
   clearCategory?: boolean
+  apply?: boolean
   dryRun?: boolean
 }
 
@@ -842,10 +846,18 @@ async function updateRecurringRule(input: RecurringRuleActionInput) {
 }
 
 async function deleteRecurringRule(input: RecurringRuleActionInput) {
+  const gate = resolveApplyGate(
+    { apply: input.apply, dryRun: input.dryRun },
+    {
+      conflictReason: 'delete_apply_conflict',
+      legacyWarning: 'dryRun:false is deprecated; use apply:true for future deletes.',
+    }
+  )
+  if (!gate.success) return gate
+
   const ruleIdResult = requireRecurringRuleId('delete', input.ruleId)
   if (!ruleIdResult.success) return ruleIdResult
   const { ruleId } = ruleIdResult
-  const { dryRun } = input
 
   const rule = await findRecurringRule(ruleId)
   if (!rule) {
@@ -854,10 +866,13 @@ async function deleteRecurringRule(input: RecurringRuleActionInput) {
 
   const linkedTransactionCount = await countLinkedRecurringTransactions(ruleId)
 
-  if (dryRun) {
+  if (!gate.apply) {
     return {
       success: true,
-      dryRun: true,
+      ...applyGatePreview(
+        `Dry run: recurring rule "${rule.description}" would be deleted${linkedTransactionCount > 0 ? ` after unlinking ${linkedTransactionCount} linked transaction${linkedTransactionCount === 1 ? '' : 's'}` : ''}.`,
+        'delete it'
+      ),
       wouldDelete: {
         id: rule.id,
         description: rule.description,
@@ -868,7 +883,6 @@ async function deleteRecurringRule(input: RecurringRuleActionInput) {
         active: Boolean(rule.active),
         linkedTransactionCount,
       },
-      message: `Dry run: recurring rule "${rule.description}" would be deleted${linkedTransactionCount > 0 ? ` after unlinking ${linkedTransactionCount} linked transaction${linkedTransactionCount === 1 ? '' : 's'}` : ''}.`,
     }
   }
 
@@ -881,6 +895,7 @@ async function deleteRecurringRule(input: RecurringRuleActionInput) {
 
   return {
     success: true,
+    ...(gate.warning ? { warning: gate.warning } : {}),
     message: `Deleted recurring rule "${rule.description}"${linkedTransactionCount > 0 ? ` and unlinked ${linkedTransactionCount} transaction${linkedTransactionCount === 1 ? '' : 's'}` : ''}.`,
   }
 }
@@ -924,7 +939,7 @@ async function toggleRecurringRule(input: RecurringRuleActionInput) {
 const manageRecurringTransaction: ToolDefinition = {
   name: 'manage-recurring-transaction',
   description:
-    'Create, update, delete, list, or toggle recurring transaction rules. Recurring rules automatically generate transactions on a schedule.',
+    'Create, update, delete, list, or toggle recurring transaction rules. Recurring rules automatically generate transactions on a schedule. Delete previews by default; pass apply:true to delete. Deletion cannot be undone.',
   schema: z.object({
     action: z
       .enum(['create', 'update', 'delete', 'list', 'toggle'])
@@ -964,12 +979,17 @@ const manageRecurringTransaction: ToolDefinition = {
       'Optional account ID for the recurring rule. Required when multiple accounts exist.',
       128
     ).optional(),
-    dryRun: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe('Validate and preview create/update/delete/toggle actions without writing them'),
+    ...applyGateFields('deletion', {
+      apply:
+        'Apply a delete action. Omit to preview the delete without writing changes. Not used by create, update, list, or toggle.',
+      dryRun:
+        'Validate and preview create/update/delete/toggle actions without writing them. Delete previews unless apply:true; explicit false still deletes for one compatibility cycle.',
+    }),
   }),
+  effects: {
+    writesTo: ['recurring_rules', 'transactions', 'app_data_state'],
+    destructive: true,
+  },
   execute: async (input: RecurringRuleActionInput) => {
     switch (input.action) {
       case 'list':
@@ -1092,6 +1112,7 @@ const materializeRecurring: ToolDefinition = {
   description:
     'Manually trigger materialization of due recurring transactions. Creates actual transactions for any recurring rules whose next_date has passed.',
   schema: z.object({}),
+  effects: { writesTo: ['recurring_rules', 'transactions', 'accounts', 'app_data_state'] },
   execute: materializeDueRecurringRules,
 }
 
@@ -1127,6 +1148,7 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
       .describe('Date tolerance for legacy fallback matching'),
     asOfDate: isoDate('Date used to decide whether unpaid occurrences are late').optional(),
   }),
+  effects: { readOnly: true, writesTo: [] },
   execute: async ({
     startDate,
     endDate,

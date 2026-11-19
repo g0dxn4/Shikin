@@ -1,4 +1,5 @@
 import { startDataServer } from './data-server-runtime.mjs'
+import { HOSTED_ALLOWED_HOSTS_ENV } from './data-server-security.mjs'
 
 // The direct bridge deliberately retains its permissive parser and import-to-start
 // contract; the CLI validates its own port before calling the inert runtime.
@@ -14,5 +15,5 @@ startDataServer({
   hostedMode: HOSTED_MODE,
   staticRoot: STATIC_ROOT,
   storageEnvironment: process.env,
-  allowedHosts: process.env.SHIKIN_WEB_ALLOWED_HOSTS,
+  allowedHosts: process.env[HOSTED_ALLOWED_HOSTS_ENV],
 })

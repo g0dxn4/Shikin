@@ -7,6 +7,11 @@ const BRIDGE_TOKEN_ENV = 'SHIKIN_DATA_SERVER_BRIDGE_TOKEN'
 const BRIDGE_ALLOW_HEADERS = ['Content-Type', 'Authorization', 'originator', 'X-Shikin-Bridge']
 export const HOSTED_ALLOWED_HOSTS_ENV = 'SHIKIN_WEB_ALLOWED_HOSTS'
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]'])
+// Ports a browser leaves out of Host for http and https.
+const DEFAULT_PORTS = new Set(['80', '443'])
+const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
+const IPV4_OCTET = /^(?:0|[1-9]\d{0,2})$/
+const PORT_PATTERN = /^[1-9]\d{0,4}$/
 
 function hasAllowedOrigin(headers) {
   return headers?.origin === BRIDGE_ALLOWED_ORIGIN
@@ -15,13 +20,6 @@ function hasAllowedOrigin(headers) {
 function getHeaderValue(headers, name) {
   const value = headers?.[name]
   return Array.isArray(value) ? value[0] : value
-}
-
-function getHostedRequestHosts(headers) {
-  return [getHeaderValue(headers, 'host'), getHeaderValue(headers, 'x-forwarded-host')]
-    .flatMap((value) => String(value || '').split(','))
-    .map((value) => value.trim().toLowerCase())
-    .filter(Boolean)
 }
 
 function isMutationMethod(method) {
@@ -34,26 +32,46 @@ function createStatusError(message, statusCode) {
   return error
 }
 
-/** Parses a Host-style value (`name`, `name:port`, `[v6]:port`); null when malformed. */
+/**
+ * Literal Host parser for `name`, `name:port`, canonical dotted-quad IPv4 and
+ * `[ipv6]`. Nothing is rewritten the way URL parsing would (`127.1`, `1.2.3`,
+ * trailing dots, empty ports and bare `.`/`-` labels are malformed), so allowlist
+ * entries and request hosts are compared exactly as written. Null when malformed.
+ */
 function parseHost(value) {
-  const host = String(value ?? '')
+  const text = String(value ?? '')
     .trim()
     .toLowerCase()
-  if (!host || /[^a-z0-9.:[\]-]/.test(host)) return null
+  const match = /^(\[[0-9a-f:.]+\]|[^:[\]]+)(?::([^:]*))?$/.exec(text)
+  if (!match) return null
 
-  try {
-    const url = new URL(`http://${host}`)
-    if (!url.hostname) return null
-    return { host, hostname: url.hostname, port: url.port || '80', hasPort: /:\d+$/.test(host) }
-  } catch {
-    return null
+  const [, hostname, port] = match
+  if (port !== undefined && !(PORT_PATTERN.test(port) && Number(port) <= 65535)) return null
+
+  if (!hostname.startsWith('[')) {
+    const labels = hostname.split('.')
+    if (!labels.every((label) => HOST_LABEL.test(label))) return null
+    // URL parsers read a numeric last label as IPv4 and rewrite it; accept only
+    // the canonical four-octet form so nothing matches after silent rewriting.
+    const isNumericName = /^(?:\d+|0x[0-9a-f]*)$/.test(labels[labels.length - 1])
+    const isDottedQuad =
+      labels.length === 4 && labels.every((label) => IPV4_OCTET.test(label) && Number(label) <= 255)
+    if (isNumericName && !isDottedQuad) return null
+  }
+
+  return {
+    host: port === undefined ? hostname : `${hostname}:${port}`,
+    hostname,
+    port: port ?? null,
   }
 }
 
 /**
- * Hosted mode accepts loopback host names on its own port, plus host names the
- * operator listed explicitly (comma-separated, optional `:port`). Anything else,
- * including a DNS-rebound attacker domain, is refused.
+ * Hosted mode accepts loopback host names only on its own port, plus host names
+ * the operator listed explicitly (comma-separated, optional `:port`). An entry
+ * without a port matches that name on any port; an entry with a port matches that
+ * port, and also a port-less Host when the port is 80 or 443 (the defaults a
+ * browser omits). Anything else, including a DNS-rebound attacker domain, is refused.
  */
 export function createHostedHostPolicy({ port, allowedHosts } = {}) {
   const entries = String(allowedHosts ?? '')
@@ -73,12 +91,17 @@ export function createHostedHostPolicy({ port, allowedHosts } = {}) {
   return Object.freeze({ port: String(port), allowedHosts: Object.freeze(entries) })
 }
 
-function isAllowedHost(value, policy) {
-  const parsed = parseHost(value)
-  if (!parsed) return false
-  if (LOOPBACK_HOSTNAMES.has(parsed.hostname) && parsed.port === policy.port) return true
+function isAllowedHost(parsed, policy) {
+  if (LOOPBACK_HOSTNAMES.has(parsed.hostname)) {
+    // The server speaks plain HTTP, so a port-less loopback Host means port 80.
+    return (parsed.port ?? '80') === policy.port
+  }
   return policy.allowedHosts.some(
-    (entry) => entry.hostname === parsed.hostname && (!entry.hasPort || entry.port === parsed.port)
+    (entry) =>
+      entry.hostname === parsed.hostname &&
+      (entry.port === null ||
+        entry.port === parsed.port ||
+        (parsed.port === null && DEFAULT_PORTS.has(entry.port)))
   )
 }
 
@@ -107,7 +130,7 @@ export function safePath(base, userPath) {
   throw createStatusError('Path traversal detected', 403)
 }
 
-export function safePathNoSymlinks(base, userPath, { allowMissing = false } = {}) {
+function safePathNoSymlinks(base, userPath, { allowMissing = false } = {}) {
   const resolvedBase = resolve(base)
   const resolvedPath = safePath(resolvedBase, userPath)
 
@@ -189,34 +212,37 @@ export function validateBridgePreflight(req) {
 /**
  * Every hosted request must name an allowed host. X-Forwarded-Host is trusted
  * only when each forwarded value is itself allowed, so a rebound or spoofed name
- * never reaches the API, store, files or static assets.
+ * never reaches the API, store, files or static assets. On success `hosts` holds
+ * the normalized Host and forwarded hosts for the Origin check.
  */
 export function validateHostedHost(req, policy) {
   const host = getHeaderValue(req.headers, 'host')
-  if (!host) return 'Missing Host header'
-  if (!isAllowedHost(host, policy)) return forbiddenHostMessage('host', host, policy)
+  if (!host) return { error: 'Missing Host header', hosts: [] }
 
+  const values = [['host', host]]
   const forwardedHost = getHeaderValue(req.headers, 'x-forwarded-host')
   if (forwardedHost !== undefined) {
-    for (const value of String(forwardedHost).split(',')) {
-      if (!isAllowedHost(value, policy)) {
-        return forbiddenHostMessage('forwarded host', value.trim(), policy)
-      }
-    }
+    for (const value of String(forwardedHost).split(',')) values.push(['forwarded host', value])
   }
 
-  return null
+  const hosts = []
+  for (const [label, value] of values) {
+    const parsed = parseHost(value)
+    if (!parsed || !isAllowedHost(parsed, policy)) {
+      return { error: forbiddenHostMessage(label, String(value).trim(), policy), hosts: [] }
+    }
+    hosts.push(parsed.host)
+  }
+
+  return { error: null, hosts }
 }
 
 /**
- * Hosted mode is reached on loopback or through a proxy whose host the operator
- * allowed. A supplied Origin must still name that same host so a page on another
- * site cannot issue state-changing requests.
+ * Hosted API requests come from loopback or through a proxy whose host the
+ * operator allowed. A supplied Origin must still name one of those validated
+ * hosts so a page on another site cannot issue state-changing requests.
  */
-export function validateHostedRequest(req, policy) {
-  const hostError = validateHostedHost(req, policy)
-  if (hostError) return hostError
-
+export function validateHostedOrigin(req, hosts) {
   const origin = getHeaderValue(req.headers, 'origin')
   const mutation = isMutationMethod(req.method)
 
@@ -235,8 +261,7 @@ export function validateHostedRequest(req, policy) {
     return 'Invalid Origin header'
   }
 
-  const requestHosts = getHostedRequestHosts(req.headers)
-  if (!requestHosts.includes(originHost)) {
+  if (!hosts.includes(originHost)) {
     return 'Forbidden origin. Origin host must match Host or X-Forwarded-Host'
   }
 

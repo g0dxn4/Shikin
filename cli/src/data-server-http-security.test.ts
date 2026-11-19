@@ -4,8 +4,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -163,7 +165,7 @@ describe('data-server request gating', () => {
     expect(existsSync(expectedFile)).toBe(true)
   })
 
-  it('rejects filesystem writes through symlinks inside app data', async () => {
+  it('refuses writes through an app-data symlink outside notebook/', async () => {
     const appDataDir = join(tempDataHomeDir, 'com.asf.shikin')
     const outsideDir = join(tempHomeDir, 'outside-symlink-target')
     const linkPath = join(appDataDir, 'symlinked')
@@ -273,6 +275,26 @@ describe('data-server file endpoints are confined to notebook/', () => {
     expect(existsSync(outsideFile)).toBe(false)
   })
 
+  it('refuses a sibling folder that only shares the notebook name prefix', async () => {
+    const siblingDir = join(appDataDir(), 'notebook-evil')
+    mkdirSync(siblingDir, { recursive: true })
+    writeFileSync(join(siblingDir, 'secret.md'), 'sibling secret')
+
+    for (const path of [
+      'notebook-evil/secret.md',
+      join(siblingDir, 'secret.md'),
+      'notebook/../notebook-evil/secret.md',
+    ]) {
+      const response = await readFile(path)
+      expect(response.status, path).toBe(403)
+      expect(await response.json()).toEqual({
+        error: 'Path must be inside the notebook directory',
+      })
+    }
+    expect((await writeFile('notebook-evil/new.md', 'escaped')).status).toBe(403)
+    expect(existsSync(join(siblingDir, 'new.md'))).toBe(false)
+  })
+
   it('refuses symlinks inside the notebook that point out of it', async () => {
     const notebookDir = join(appDataDir(), 'notebook')
     const outsideDir = join(tempHomeDir, 'outside-notebook-target')
@@ -319,5 +341,30 @@ describe('data-server file endpoints are confined to notebook/', () => {
 
     expect((await removeFile('notebook/reviews/week.md')).status).toBe(200)
     expect(existsSync(notePath)).toBe(false)
+  })
+
+  it('refuses everything when the notebook directory itself is a symlink', async () => {
+    const notebookDir = join(appDataDir(), 'notebook')
+    const movedNotebookDir = join(appDataDir(), 'notebook-moved-for-test')
+    const outsideDir = join(tempHomeDir, 'outside-notebook-root')
+    mkdirSync(outsideDir, { recursive: true })
+    writeFileSync(join(outsideDir, 'secret.md'), 'outside secret')
+    renameSync(notebookDir, movedNotebookDir)
+    symlinkSync(outsideDir, notebookDir, 'dir')
+
+    try {
+      const read = await readFile('notebook/secret.md')
+      expect(read.status).toBe(403)
+      expect(await read.json()).toEqual({ error: 'Path symlink detected' })
+      expect((await readDirectory('notebook')).status).toBe(403)
+      expect((await fileExists('notebook')).status).toBe(403)
+      expect((await makeDirectory('notebook/sub')).status).toBe(403)
+      expect((await writeFile('notebook/escape.md', 'escaped')).status).toBe(403)
+      expect(existsSync(join(outsideDir, 'escape.md'))).toBe(false)
+      expect(existsSync(join(outsideDir, 'sub'))).toBe(false)
+    } finally {
+      unlinkSync(notebookDir)
+      renameSync(movedNotebookDir, notebookDir)
+    }
   })
 })

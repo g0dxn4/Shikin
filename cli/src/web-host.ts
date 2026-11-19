@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { startDataServer } from '../../scripts/data-server-runtime.mjs'
+import { HOSTED_ALLOWED_HOSTS_ENV } from '../../scripts/data-server-security.mjs'
 
 export const WEB_DEFAULT_PORT = 8480
 const WEB_MIN_PORT = 1024
@@ -48,7 +49,7 @@ export async function startWebHost(portOption: unknown = WEB_DEFAULT_PORT): Prom
     hostedMode: true,
     staticRoot,
     storageEnvironment: process.env,
-    allowedHosts: process.env.SHIKIN_WEB_ALLOWED_HOSTS,
+    allowedHosts: process.env[HOSTED_ALLOWED_HOSTS_ENV],
   }
 
   // Load only after CLI validation: loading the runtime also reads package metadata.

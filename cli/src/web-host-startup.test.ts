@@ -21,6 +21,7 @@ if (environment === 'formats') Object.assign(env, {
   SHIKIN_WEB_HOSTED: 'False',
   SHIKIN_WEB_STATIC_ROOT: ' ./unchanged root\t',
 })
+if (environment === 'allowlist') env.SHIKIN_WEB_ALLOWED_HOSTS = 'shikin.tailnet.ts.net'
 if (scenario === 'direct') {
   delete env.SHIKIN_WEB_HOSTED
   delete env.SHIKIN_WEB_STATIC_ROOT
@@ -142,7 +143,8 @@ trace.push(['completed', !!listening])
 if (listening) {
   listening()
   const response = { req: { method: 'GET' }, writeHead(status, headers) { trace.push(['http:headers', status, headers]) }, end(body) { trace.push(['http:body', body]) } }
-  await requestHandler({ url: '/api/store', method: 'GET', headers: { host: '127.0.0.1:8480' } }, response)
+  const requestHost = environment === 'allowlist' ? 'shikin.tailnet.ts.net' : '127.0.0.1:8480'
+  await requestHandler({ url: '/api/store', method: 'GET', headers: { host: requestHost } }, response)
   signals.get('SIGTERM')()
 }
 const inherited = spawnSync(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(process.env))'], {
@@ -268,6 +270,31 @@ describe('hosted startup boundary characterization', () => {
       }
     }
   )
+
+  it('passes SHIKIN_WEB_ALLOWED_HOSTS to the server as an explicit option without rewriting env', () => {
+    const expectedEnv = {
+      SHIKIN_DATA_SERVER_PORT: 'old-port',
+      SHIKIN_WEB_HOSTED: 'old-mode',
+      SHIKIN_WEB_STATIC_ROOT: 'old-root',
+      SHIKIN_WEB_ALLOWED_HOSTS: 'shikin.tailnet.ts.net',
+    }
+    const result = probe('cli', 'default', '', 'allowlist')
+
+    expect(result.outcomes).toEqual(['resolved', 'resolved'])
+    expect(result.env).toEqual(expectedEnv)
+    expect(result.childEnv).toEqual(expectedEnv)
+    expect(result.trace).toContainEqual([
+      'log',
+      'Allowed hosts besides loopback: shikin.tailnet.ts.net',
+    ])
+    // The runtime never reads env for this, so a 200 for the tailnet Host proves
+    // web-host.ts handed the allowlist over in the startup options.
+    expect(
+      result.trace
+        .filter((event: unknown[]) => event[0] === 'http:headers')
+        .map((event: unknown[]) => event[1])
+    ).toEqual([200])
+  })
 
   it('keeps one startup, prior env, pre-listen completion, logs, HTTP and cleanup', () => {
     const result = probe('cli')

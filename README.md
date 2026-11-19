@@ -102,7 +102,7 @@ SHIKIN_WEB_ALLOWED_HOSTS=my-machine.my-tailnet.ts.net shikin web --port 8480
 tailscale serve --bg http://127.0.0.1:8480
 ```
 
-`SHIKIN_WEB_ALLOWED_HOSTS` takes a comma-separated list of host names (optionally `name:port`). Requests for any other host are refused. The desktop app's hosted web server reads the same variable from the environment the app was launched with. That is private tailnet access, not public SaaS, and it has no login: anyone who can reach the allowed host can use your data. Do not use Tailscale Funnel. Keep the app running (or in the tray) while Settings → General → Hosted web access is on.
+`SHIKIN_WEB_ALLOWED_HOSTS` takes a comma-separated list of host names; `name` matches any port and `name:port` only that port (a port-less request matches `name:80`/`name:443`). Requests for any other host are refused. The desktop app's hosted web server reads the same variable from the environment the app was launched with. That is private tailnet access, not public SaaS, and it has no login: anyone who can reach the allowed host can use your data. Do not use Tailscale Funnel. Keep the app running (or in the tray) while Settings → General → Hosted web access is on.
 
 ## Automation example
 

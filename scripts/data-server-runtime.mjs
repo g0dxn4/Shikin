@@ -43,7 +43,7 @@ import {
   validateBridgePreflight,
   validateBridgeRequest,
   validateHostedHost,
-  validateHostedRequest,
+  validateHostedOrigin,
 } from './data-server-security.mjs'
 
 // ── Configuration ──────────────────────────────────────────────────────────
@@ -851,10 +851,6 @@ function initializeDataServer({
   // ── Server ─────────────────────────────────────────────────────────────────
 
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url, `http://localhost:${PORT}`)
-    const path = url.pathname
-    const isApiRequest = path === '/api' || path.startsWith('/api/')
-
     if (!HOSTED_MODE && req.method === 'OPTIONS') {
       const preflightError = validateBridgePreflight(req)
       if (preflightError) return sendForbidden(res, preflightError)
@@ -863,16 +859,27 @@ function initializeDataServer({
       return res.end()
     }
 
-    if (HOSTED_MODE) {
-      const hostedRequestError = isApiRequest
-        ? validateHostedRequest(req, HOSTED_HOST_POLICY)
-        : validateHostedHost(req, HOSTED_HOST_POLICY)
-      if (hostedRequestError) return sendForbidden(res, hostedRequestError)
-    }
+    // Header-only gates run before the request target is parsed.
+    const hostedHost = HOSTED_MODE ? validateHostedHost(req, HOSTED_HOST_POLICY) : null
+    if (hostedHost?.error) return sendForbidden(res, hostedHost.error)
 
     if (!HOSTED_MODE) {
       const bridgeError = validateBridgeRequest(req)
       if (bridgeError) return sendForbidden(res, bridgeError)
+    }
+
+    let url
+    try {
+      url = new URL(req.url, `http://localhost:${PORT}`)
+    } catch {
+      return sendError(res, 'Invalid request URL', 400)
+    }
+    const path = url.pathname
+    const isApiRequest = path === '/api' || path.startsWith('/api/')
+
+    if (HOSTED_MODE && isApiRequest) {
+      const originError = validateHostedOrigin(req, hostedHost.hosts)
+      if (originError) return sendForbidden(res, originError)
     }
 
     if (HOSTED_MODE && !isApiRequest) {

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
-import { createServer } from 'node:net'
+import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -440,5 +440,33 @@ describe('hosted data-server', () => {
     expect(
       (await hostedRequest('/api/store', { headers: { Host: `localhost:${otherPort}` } })).status
     ).toBe(403)
+  })
+
+  it('answers an unparsable request target with 400 and keeps serving', async () => {
+    const { port } = new URL(serverUrl)
+    // HTTP clients normalize `//`, so write the request line on a raw socket.
+    const sendRaw = (host: string) =>
+      new Promise<string>((resolveResponse, reject) => {
+        const socket = connect(Number(port), '127.0.0.1')
+        let text = ''
+        socket.setEncoding('utf8')
+        socket.on('data', (chunk) => {
+          text += chunk
+        })
+        socket.once('end', () => resolveResponse(text))
+        socket.once('error', reject)
+        socket.write(`GET // HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`)
+      })
+
+    const loopbackResponse = await sendRaw(`127.0.0.1:${port}`)
+    expect(loopbackResponse).toMatch(/^HTTP\/1\.1 400 /)
+    expect(loopbackResponse).toContain('{"error":"Invalid request URL"}')
+
+    // The Host gate runs before the target is parsed.
+    expect(await sendRaw(`evil.example:${port}`)).toMatch(/^HTTP\/1\.1 403 /)
+
+    const nextResponse = await fetch(`${serverUrl}/api/store`)
+    expect(nextResponse.status).toBe(200)
+    expect(serverProcess?.exitCode).toBeNull()
   })
 })

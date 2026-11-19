@@ -4,6 +4,12 @@ All notable changes to Shikin are documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- Hosted web access now refuses requests for any host name except localhost and the names you list in `SHIKIN_WEB_ALLOWED_HOSTS`, blocking DNS-rebinding attacks from websites. Its file access is limited to the notebook folder. If you use Tailscale Serve, start Shikin with `SHIKIN_WEB_ALLOWED_HOSTS=<your-machine>.<tailnet>.ts.net`; Settings shows this hint.
+- A malformed web request can no longer crash the hosted server; it is answered with an error instead.
+- AI assistants can no longer turn on plugins over MCP; you enable a plugin yourself with `shikin enable-plugin` in a terminal. Shikin now remembers exactly which plugin files you approved and turns a plugin off if any of them change, including hidden files such as `.DS_Store`, until you approve it again. Plugin folders that contain symbolic links are refused. Plugins you enabled before this update need to be approved once more.
+
 ### Fixed
 
 - Bills no longer assumes US dollars for a recurring bill that has no currency on the rule or its account. The bill stays listed with an "unknown currency" marker, and the monthly run rate is unavailable with a reason naming it. Without a configured main currency, the run rate is unavailable instead of showing zero in the setup-screen currency.

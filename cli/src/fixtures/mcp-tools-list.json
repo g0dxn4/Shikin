@@ -4538,7 +4538,7 @@
     },
     {
       "name": "suggest-category",
-      "description": "Suggest a category for a transaction description using the existing auto-categorization rules, optionally enqueueing the suggestion for review.",
+      "description": "Suggest a category for a transaction description using saved rules or transaction history, optionally enqueueing the suggestion for review.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4563,7 +4563,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
-            "description": "Optional category ID to enqueue instead of the rule suggestion"
+            "description": "Optional category ID to enqueue instead of the automatic suggestion"
           },
           "subcategoryId": {
             "type": "string",

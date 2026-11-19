@@ -10,28 +10,15 @@ vi.mock('@/lib/ulid', () => ({
 }))
 
 import { query, execute } from '@/lib/database'
-import { suggestCategory, learnFromTransaction, normalizePattern } from '../auto-categorize'
+import { suggestCategory, learnFromTransaction } from '../auto-categorize'
 
 const mockQuery = vi.mocked(query)
 const mockExecute = vi.mocked(execute)
 
 describe('auto-categorize', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
-  })
-
-  describe('normalizePattern', () => {
-    it('lowercases and trims', () => {
-      expect(normalizePattern('  WHOLE FOODS  ')).toBe('whole foods')
-    })
-
-    it('collapses multiple spaces', () => {
-      expect(normalizePattern('coffee   shop')).toBe('coffee shop')
-    })
-
-    it('returns empty for whitespace-only input', () => {
-      expect(normalizePattern('   ')).toBe('')
-    })
+    mockQuery.mockReset()
+    mockExecute.mockReset()
   })
 
   describe('suggestCategory', () => {
@@ -61,12 +48,11 @@ describe('auto-categorize', () => {
       expect(result!.category_id).toBe('cat-food')
       expect(result!.subcategory_id).toBe('sub-grocery')
       expect(result!.rule_id).toBe('r1')
+      expect(mockQuery).toHaveBeenCalledTimes(1)
+      expect(mockExecute).not.toHaveBeenCalled()
     })
 
     it('returns confidence 0.8 for partial match', async () => {
-      // No exact match
-      mockQuery.mockResolvedValueOnce([])
-      // Partial match
       mockQuery.mockResolvedValueOnce([
         {
           id: 'r2',
@@ -87,12 +73,9 @@ describe('auto-categorize', () => {
     })
 
     it('returns confidence 0.6 for historical match', async () => {
-      // No exact match
-      mockQuery.mockResolvedValueOnce([])
-      // No partial match
-      mockQuery.mockResolvedValueOnce([])
-      // Historical match
-      mockQuery.mockResolvedValueOnce([{ category_id: 'cat-transport', cnt: 10 }])
+      mockQuery
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ category_id: 'cat-transport', count: 10 }])
 
       const result = await suggestCategory('Uber Trip')
       expect(result).not.toBeNull()
@@ -102,12 +85,31 @@ describe('auto-categorize', () => {
     })
 
     it('returns null when no match found', async () => {
-      mockQuery.mockResolvedValueOnce([]) // no exact
-      mockQuery.mockResolvedValueOnce([]) // no partial
-      mockQuery.mockResolvedValueOnce([]) // no historical
+      mockQuery.mockResolvedValueOnce([]).mockResolvedValueOnce([])
 
       const result = await suggestCategory('Random Unknown Merchant')
       expect(result).toBeNull()
+    })
+
+    it('preserves the rule id and category id when the category row is missing', async () => {
+      mockQuery.mockResolvedValueOnce([
+        {
+          id: 'orphan',
+          pattern: 'corner shop',
+          category_id: 'missing-category',
+          subcategory_id: null,
+          hit_count: 1,
+        },
+      ])
+
+      expect(await suggestCategory('Corner Shop')).toEqual({
+        category_id: 'missing-category',
+        subcategory_id: null,
+        confidence: 1,
+        rule_id: 'orphan',
+      })
+      expect(mockQuery).toHaveBeenCalledTimes(1)
+      expect(mockExecute).not.toHaveBeenCalled()
     })
   })
 

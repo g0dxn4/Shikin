@@ -1,3 +1,10 @@
+import {
+  CATEGORY_HISTORY_SQL,
+  normalizeCategoryText,
+  suggestCategory as calculateCategorySuggestion,
+  type CategoryHistoryCandidate,
+  type CategoryRuleCandidate,
+} from '@shikin/finance-core'
 import { query, execute } from '@/lib/database'
 import { generateId } from '@/lib/ulid'
 import type { CategoryRule } from '@/types/database'
@@ -9,77 +16,29 @@ export interface CategorySuggestion {
   rule_id?: string
 }
 
-/**
- * Normalize a description for matching: lowercase, trim, collapse whitespace.
- */
-export function normalizePattern(description: string): string {
-  return description.toLowerCase().trim().replace(/\s+/g, ' ')
-}
-
-/**
- * Suggest a category for the given description using learned rules and history.
- *
- * Algorithm:
- *  1. Exact match on category_rules.pattern
- *  2. Partial match (pattern contains description or description contains pattern)
- *  3. Historical: most common category from transactions with similar descriptions
- */
 export async function suggestCategory(description: string): Promise<CategorySuggestion | null> {
-  const normalized = normalizePattern(description)
+  const normalized = normalizeCategoryText(description)
   if (!normalized) return null
 
-  // 1. Exact match
-  const exact = await query<CategoryRule>(
-    `SELECT * FROM category_rules WHERE pattern = ? ORDER BY hit_count DESC LIMIT 1`,
-    [normalized]
+  const rules = await query<CategoryRuleCandidate>(
+    'SELECT id, pattern, category_id, subcategory_id, hit_count FROM category_rules'
   )
-  if (exact.length > 0) {
-    return {
-      category_id: exact[0].category_id,
-      subcategory_id: exact[0].subcategory_id,
-      confidence: 1.0,
-      rule_id: exact[0].id,
-    }
-  }
+  const ruleSuggestion = calculateCategorySuggestion({ description, rules, history: [] })
+  const suggestion =
+    ruleSuggestion ??
+    calculateCategorySuggestion({
+      description,
+      rules: [],
+      history: await query<CategoryHistoryCandidate>(CATEGORY_HISTORY_SQL, [normalized]),
+    })
 
-  // 2. Partial match — description contains a known pattern, or pattern contains description
-  const partial = await query<CategoryRule>(
-    `SELECT * FROM category_rules
-     WHERE ? LIKE '%' || pattern || '%' OR pattern LIKE '%' || ? || '%'
-     ORDER BY hit_count DESC LIMIT 1`,
-    [normalized, normalized]
-  )
-  if (partial.length > 0) {
-    return {
-      category_id: partial[0].category_id,
-      subcategory_id: partial[0].subcategory_id,
-      confidence: 0.8,
-      rule_id: partial[0].id,
-    }
+  if (!suggestion) return null
+  return {
+    category_id: suggestion.categoryId,
+    subcategory_id: suggestion.subcategoryId,
+    confidence: suggestion.confidence,
+    ...(suggestion.ruleId !== null ? { rule_id: suggestion.ruleId } : {}),
   }
-
-  // 3. Historical — most common category from transactions with similar descriptions
-  const historical = await query<{ category_id: string; cnt: number }>(
-    `SELECT category_id, COUNT(*) as cnt
-      FROM transactions
-      WHERE category_id IS NOT NULL
-        AND COALESCE(reporting_treatment, 'normal') = 'normal'
-        AND COALESCE(is_archived, 0) = 0
-        AND (LOWER(description) LIKE '%' || ? || '%' OR ? LIKE '%' || LOWER(description) || '%')
-     GROUP BY category_id
-     ORDER BY cnt DESC
-     LIMIT 1`,
-    [normalized, normalized]
-  )
-  if (historical.length > 0) {
-    return {
-      category_id: historical[0].category_id,
-      subcategory_id: null,
-      confidence: 0.6,
-    }
-  }
-
-  return null
 }
 
 /**
@@ -92,7 +51,7 @@ export async function learnFromTransaction(
   categoryId: string,
   subcategoryId?: string | null
 ): Promise<void> {
-  const pattern = normalizePattern(description)
+  const pattern = normalizeCategoryText(description)
   if (!pattern || !categoryId) return
 
   // Check for existing rule with same pattern + category

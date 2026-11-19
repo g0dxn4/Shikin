@@ -1,4 +1,12 @@
 import {
+  CATEGORY_HISTORY_SQL,
+  normalizeCategoryText,
+  suggestCategory as calculateCategorySuggestion,
+  type CategoryHistoryCandidate,
+  type CategoryRuleCandidate,
+  type CategorySuggestion,
+} from '@shikin/finance-core'
+import {
   z,
   query,
   execute,
@@ -24,10 +32,46 @@ type CategoryRuleIdRow = {
   id: string
 }
 
-type RuleSuggestionRow = {
-  category_id: string | null
-  category_name: string | null
-  confidence: number
+type DirectCategorySuggestion = Pick<CategorySuggestion, 'categoryId' | 'confidence'> & {
+  categoryName: string
+}
+
+function readCategorySuggestion(description: string): DirectCategorySuggestion | null {
+  const normalized = normalizeCategoryText(description)
+  if (!normalized) return null
+
+  const rules = query<CategoryRuleCandidate>(
+    'SELECT id, pattern, category_id, subcategory_id, hit_count FROM category_rules'
+  )
+  const suggestion =
+    calculateCategorySuggestion({ description, rules, history: [] }) ??
+    calculateCategorySuggestion({
+      description,
+      rules: [],
+      history: query<CategoryHistoryCandidate>(CATEGORY_HISTORY_SQL, [normalized]),
+    })
+
+  if (!suggestion) return null
+  const category = query<{ name: string }>('SELECT name FROM categories WHERE id = $1', [
+    suggestion.categoryId,
+  ])[0]
+  if (!category) return null
+
+  return {
+    categoryId: suggestion.categoryId,
+    categoryName: category.name,
+    confidence: suggestion.confidence,
+  }
+}
+
+function presentCategorySuggestion(description: string, suggestion: DirectCategorySuggestion | null) {
+  return {
+    success: true,
+    suggestion,
+    message: suggestion
+      ? `Suggested category for "${description}" with ${Math.round(suggestion.confidence * 100)}% confidence.`
+      : `No category suggestion found for "${description}".`,
+  }
 }
 
 type ReviewSuggestionRow = {
@@ -132,7 +176,7 @@ function upsertCategoryRuleForSuggestion(input: {
   categoryId: string
   subcategoryId: string | null
 }) {
-  const pattern = input.pattern.trim().toLowerCase()
+  const { pattern } = input
   const existing = query<CategoryRuleIdRow>(
     'SELECT id FROM category_rules WHERE LOWER(pattern) = LOWER($1) ORDER BY id ASC LIMIT 1',
     [pattern]
@@ -211,11 +255,15 @@ const manageCategoryRules: ToolDefinition = {
             message: 'Both pattern and categoryId are required to create a rule.',
           }
         }
+        const normalized = normalizeCategoryText(pattern)
+        if (!normalized) {
+          return { success: false, message: 'A non-blank pattern is required to create a rule.' }
+        }
 
         // Check for existing rule with same pattern
         const existing = await query<CategoryRuleIdRow>(
           'SELECT id FROM category_rules WHERE LOWER(pattern) = LOWER($1)',
-          [pattern]
+          [normalized]
         )
 
         if (existing.length > 0) {
@@ -231,7 +279,7 @@ const manageCategoryRules: ToolDefinition = {
           await execute(
             `INSERT INTO category_rules (id, pattern, category_id, subcategory_id, confidence, hit_count)
              VALUES ($1, $2, $3, $4, 1.0, 0)`,
-            [id, pattern.toLowerCase(), categoryId, subcategoryId ?? null]
+            [id, normalized, categoryId, subcategoryId ?? null]
           )
         }
 
@@ -254,33 +302,7 @@ const manageCategoryRules: ToolDefinition = {
           return { success: false, message: 'pattern is required to suggest a category.' }
         }
 
-        const rules = await query<RuleSuggestionRow>(
-          `SELECT r.*, c.name as category_name
-           FROM category_rules r
-           LEFT JOIN categories c ON r.category_id = c.id
-           WHERE LOWER($1) LIKE '%' || r.pattern || '%'
-           ORDER BY r.confidence DESC, r.hit_count DESC
-           LIMIT 1`,
-          [pattern.toLowerCase()]
-        )
-
-        if (rules.length === 0) {
-          return {
-            success: true,
-            suggestion: null,
-            message: `No category suggestion found for "${pattern}".`,
-          }
-        }
-
-        return {
-          success: true,
-          suggestion: {
-            categoryId: rules[0].category_id,
-            categoryName: rules[0].category_name,
-            confidence: rules[0].confidence,
-          },
-          message: `Suggested category for "${pattern}" with ${Math.round(rules[0].confidence * 100)}% confidence.`,
-        }
+        return presentCategorySuggestion(pattern, readCategorySuggestion(pattern))
       }
 
       default:
@@ -292,7 +314,7 @@ const manageCategoryRules: ToolDefinition = {
 const suggestCategory: ToolDefinition = {
   name: 'suggest-category',
   description:
-    'Suggest a category for a transaction description using the existing auto-categorization rules, optionally enqueueing the suggestion for review.',
+    'Suggest a category for a transaction description using saved rules or transaction history, optionally enqueueing the suggestion for review.',
   schema: z.object({
     description: boundedText(
       'Description',
@@ -311,7 +333,7 @@ const suggestCategory: ToolDefinition = {
     ).optional(),
     categoryId: boundedText(
       'Category ID',
-      'Optional category ID to enqueue instead of the rule suggestion',
+      'Optional category ID to enqueue instead of the automatic suggestion',
       128
     ).optional(),
     subcategoryId: boundedText(
@@ -335,24 +357,9 @@ const suggestCategory: ToolDefinition = {
     note,
     dryRun,
   }) => {
-    const directResult = await manageCategoryRules.execute({
-      action: 'suggest',
-      pattern: description,
-    })
-    if (!enqueue) return directResult
+    const directSuggestion = readCategorySuggestion(description)
+    if (!enqueue) return presentCategorySuggestion(description, directSuggestion)
 
-    const directSuggestion =
-      directResult &&
-      typeof directResult === 'object' &&
-      'suggestion' in directResult &&
-      directResult.suggestion &&
-      typeof directResult.suggestion === 'object'
-        ? (directResult.suggestion as {
-            categoryId?: string | null
-            categoryName?: string | null
-            confidence?: number
-          })
-        : null
     const suggestedCategoryId = categoryId ?? directSuggestion?.categoryId ?? null
     if (!suggestedCategoryId) {
       return {
@@ -571,11 +578,14 @@ const approveSuggestion: ToolDefinition = {
     }
     const rulePreview = createRule
       ? {
-          pattern: (rulePattern ?? existing.description).trim().toLowerCase(),
+          pattern: normalizeCategoryText(rulePattern ?? existing.description),
           categoryId: approved.suggested_category_id,
           subcategoryId: approved.suggested_subcategory_id,
         }
       : null
+    if (rulePreview && !rulePreview.pattern) {
+      return { success: false, message: 'A non-blank pattern is required to create a rule.' }
+    }
 
     if (dryRun) {
       return {
@@ -611,11 +621,11 @@ const approveSuggestion: ToolDefinition = {
         updateResult,
         `Category suggestion ${id} could not be approved because it was already reviewed.`
       )
-      if (createRule) {
+      if (rulePreview) {
         ruleResult = upsertCategoryRuleForSuggestion({
-          pattern: rulePattern ?? existing.description,
-          categoryId: approved.suggested_category_id!,
-          subcategoryId: approved.suggested_subcategory_id,
+          pattern: rulePreview.pattern,
+          categoryId: approvedCategoryId,
+          subcategoryId: approvedSubcategoryId,
         })
       }
       writeAuditLog({

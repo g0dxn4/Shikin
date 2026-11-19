@@ -148,6 +148,7 @@ Investment, subscription, and automation tools:
 - `get-subscription-spending`
 - `create-subscription-from-transaction`
 - `manage-category-rules`
+- `suggest-category` (read-only by default; tries saved rules before transaction history; `enqueue: true` writes an item for review)
 - `manage-recurring-transaction`
 - `materialize-recurring`
 - `get-spending-anomalies`

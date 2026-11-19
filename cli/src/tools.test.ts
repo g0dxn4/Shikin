@@ -4549,7 +4549,10 @@ describe('CLI tool validation regressions', () => {
   })
 
   it('queues, reviews, approves, and rejects category suggestions', async () => {
-    mockQuery.mockReturnValueOnce([]).mockReturnValueOnce([{ id: 'cat-food', name: 'Food' }])
+    mockQuery
+      .mockReturnValueOnce([])
+      .mockReturnValueOnce([])
+      .mockReturnValueOnce([{ id: 'cat-food', name: 'Food' }])
 
     const queued = await suggestCategory.execute(
       suggestCategory.schema.parse({
@@ -9449,7 +9452,7 @@ describe('CLI tool validation regressions', () => {
 
     expect(mockQuery).toHaveBeenCalledWith(
       'SELECT id FROM category_rules WHERE LOWER(pattern) = LOWER($1)',
-      ['Coffee Shop']
+      ['coffee shop']
     )
     expect(mockExecute).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO category_rules'),
@@ -9475,11 +9478,14 @@ describe('CLI tool validation regressions', () => {
   it('suggests categories from the migrated category_rules table', async () => {
     mockQuery.mockReturnValueOnce([
       {
+        id: 'rule-1',
+        pattern: 'coffee shop',
         category_id: 'cat-1',
-        category_name: 'Food & Dining',
-        confidence: 0.91,
+        subcategory_id: null,
+        hit_count: 2,
       },
     ])
+    mockQuery.mockReturnValueOnce([{ name: 'Food & Dining' }])
 
     const input = manageCategoryRules.schema.parse({
       action: 'suggest',
@@ -9487,17 +9493,16 @@ describe('CLI tool validation regressions', () => {
     })
     const result = await manageCategoryRules.execute(input)
 
-    expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining('FROM category_rules r'), [
-      'coffee shop downtown',
-    ])
+    expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining('FROM category_rules'))
+    expect(mockQuery).toHaveBeenCalledWith('SELECT name FROM categories WHERE id = $1', ['cat-1'])
     expect(result).toEqual({
       success: true,
       suggestion: {
         categoryId: 'cat-1',
         categoryName: 'Food & Dining',
-        confidence: 0.91,
+        confidence: 0.8,
       },
-      message: 'Suggested category for "Coffee Shop Downtown" with 91% confidence.',
+      message: 'Suggested category for "Coffee Shop Downtown" with 80% confidence.',
     })
   })
 

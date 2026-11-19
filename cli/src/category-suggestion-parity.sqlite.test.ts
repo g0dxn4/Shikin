@@ -1,0 +1,195 @@
+// @vitest-environment node
+import Database from 'better-sqlite3'
+import {
+  CATEGORY_HISTORY_SQL,
+  normalizeCategoryText,
+  suggestCategory,
+  type CategoryHistoryCandidate,
+  type CategoryRuleCandidate,
+} from '@shikin/finance-core'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
+import { categoryRulesTools } from './tools/category-rules.js'
+
+const sqlite = vi.hoisted(() => {
+  const state = { db: null as unknown as Database.Database }
+  const prepare = (sql: string) => state.db.prepare(sql.replace(/\$\d+/g, '?'))
+  return {
+    state,
+    query: <T>(sql: string, params: unknown[] = []) => prepare(sql).all(...params) as T[],
+    execute: (sql: string, params: unknown[] = []) => {
+      const result = prepare(sql).run(...params)
+      return { rowsAffected: result.changes, lastInsertId: Number(result.lastInsertRowid) }
+    },
+    transaction: (fn: () => unknown) => state.db.transaction(fn).immediate(),
+  }
+})
+vi.mock('./database.js', () => ({
+  query: sqlite.query,
+  execute: sqlite.execute,
+  transaction: sqlite.transaction,
+}))
+vi.mock('@/lib/database', () => ({
+  query: async (sql: string, params?: unknown[]) => sqlite.query(sql, params),
+  execute: async (sql: string, params?: unknown[]) => sqlite.execute(sql, params),
+}))
+
+// Vitest resolves the frontend alias; CLI's TypeScript project does not include app source.
+const app = await vi.importActual<{
+  suggestCategory(description: string): Promise<unknown>
+  learnFromTransaction(description: string, categoryId: string, subcategoryId?: string): Promise<void>
+}>('@/lib/auto-categorize')
+
+const run = (name: string, input: Record<string, unknown>) => {
+  const tool = categoryRulesTools.find((item) => item.name === name)!
+  return tool.execute(tool.schema.parse(input))
+}
+
+const changes = () => sqlite.query('SELECT total_changes() AS count')
+
+beforeEach(() => {
+  sqlite.state.db = new Database(':memory:')
+  sqlite.state.db.pragma('foreign_keys = ON')
+  runHostedTestMigrations(sqlite.state.db)
+  sqlite.state.db.exec(`
+    INSERT INTO accounts(id, name, type, currency) VALUES ('a', 'Probe cash', 'cash', 'MXN');
+    INSERT INTO categories(id, name, type) VALUES
+      ('food', 'Probe Food', 'expense'), ('transport', 'Probe Transport', 'expense'),
+      ('groceries', 'Probe Groceries', 'expense'), ('entertainment', 'Probe Entertainment', 'expense');
+    INSERT INTO subcategories(id, category_id, name) VALUES ('takeout', 'food', 'Probe Takeout');
+    INSERT INTO category_rules(id, pattern, category_id, subcategory_id, hit_count) VALUES
+      ('uber', 'uber', 'transport', NULL, 50),
+      ('uber-eats', 'uber eats', 'food', 'takeout', 1),
+      ('literal', '100%_market\\shop', 'groceries', NULL, 1),
+      ('legacy', '  CAFÉ   LOCAL  ', 'food', NULL, 1),
+      ('blank', '   ', 'transport', NULL, 100);
+    INSERT INTO transactions
+      (id, account_id, category_id, type, amount, currency, description, date, reporting_treatment, is_archived)
+    VALUES
+      ('t1', 'a', 'groceries', 'expense', 1500, 'MXN', 'Café Oxxo', '2026-05-01', 'normal', 0),
+      ('t2', 'a', 'groceries', 'expense', 1700, 'MXN', 'Café Oxxo Plaza', '2026-05-02', 'normal', 0),
+      ('t3', 'a', 'food', 'expense', 1700, 'MXN', 'Café Oxxo', '2026-05-03', 'normal', 0),
+      ('t4', 'a', 'food', 'expense', 700, 'MXN', 'Café Oxxo', '2026-05-04', 'normal', 1),
+      ('t5', 'a', 'food', 'expense', 800, 'MXN', 'Café Oxxo', '2026-05-05', 'exclude_from_cashflow', 0),
+      ('t6', 'a', NULL, 'expense', 900, 'MXN', 'No category', '2026-05-06', 'normal', 0);
+  `)
+})
+afterEach(() => sqlite.state.db.close())
+
+describe('category suggestions on one SQLite ledger', () => {
+  it('agrees with core on the same rows and never writes on direct reads', async () => {
+    await app.learnFromTransaction('Corner Deli', 'food', 'takeout')
+    expect(
+      await run('manage-category-rules', {
+        action: 'create',
+        pattern: '  NETFLIX   Premium  ',
+        categoryId: 'entertainment',
+      })
+    ).toMatchObject({ success: true })
+
+    const rules = sqlite.query<CategoryRuleCandidate>('SELECT * FROM category_rules')
+    expect(rules).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ pattern: 'corner deli', category_id: 'food' }),
+        expect.objectContaining({ pattern: 'netflix premium', category_id: 'entertainment' }),
+        expect.objectContaining({ id: 'legacy', pattern: '  CAFÉ   LOCAL  ' }),
+      ])
+    )
+    const before = changes()
+    const probes = [
+      ['UBER EATS 1234', 'food', 'Probe Food', 0.8],
+      ['Uber', 'transport', 'Probe Transport', 1],
+      ['ub', 'food', 'Probe Food', 0.8],
+      ['netf', 'entertainment', 'Probe Entertainment', 0.8],
+      ['Café Oxxo', 'groceries', 'Probe Groceries', 0.6],
+      ['uber  eats', 'food', 'Probe Food', 1],
+      ['100%_MARKET\\SHOP #42', 'groceries', 'Probe Groceries', 0.8],
+      ['100X_market\\shop', null, null, null],
+      ['100%Xmarket\\shop', null, null, null],
+      ['100%_marketshop', null, null, null],
+      ['CAFE\u0301 LOCAL', 'food', 'Probe Food', 1],
+      ['Corner Deli', 'food', 'Probe Food', 1],
+      ['Netflix Premium', 'entertainment', 'Probe Entertainment', 1],
+      ['No category', null, null, null],
+      ['Unknown merchant', null, null, null],
+    ] as const
+
+    for (const [description, categoryId, categoryName, confidence] of probes) {
+      const history = sqlite.query<CategoryHistoryCandidate>(CATEGORY_HISTORY_SQL, [
+        normalizeCategoryText(description),
+      ])
+      const core = suggestCategory({ description, rules, history })
+      expect(core?.categoryId ?? null, description).toBe(categoryId)
+      expect(core?.confidence ?? null, description).toBe(confidence)
+      expect(await app.suggestCategory(description), description).toEqual(
+        core && {
+          category_id: core.categoryId,
+          subcategory_id: core.subcategoryId,
+          confidence: core.confidence,
+          ...(core.ruleId !== null ? { rule_id: core.ruleId } : {}),
+        }
+      )
+      const cliSuggestion = core && {
+        categoryId: core.categoryId,
+        categoryName,
+        confidence: core.confidence,
+      }
+      expect(await run('suggest-category', { description }), description).toMatchObject({
+        success: true,
+        suggestion: cliSuggestion,
+      })
+      expect(
+        await run('manage-category-rules', { action: 'suggest', pattern: description }),
+        description
+      ).toMatchObject({ success: true, suggestion: cliSuggestion })
+    }
+    expect(changes()).toEqual(before)
+  })
+
+  it('uses history confidence for queue previews and rejects blank rules without writing', async () => {
+    const before = changes()
+    expect(
+      await run('suggest-category', { description: 'Café Oxxo', enqueue: true, dryRun: true })
+    ).toMatchObject({
+      success: true,
+      directSuggestion: { categoryId: 'groceries', confidence: 0.6 },
+      wouldEnqueue: { suggestedCategoryId: 'groceries', confidence: 0.6 },
+    })
+    expect(
+      await run('manage-category-rules', { action: 'create', pattern: ' \t ', categoryId: 'food' })
+    ).toEqual({
+      success: false,
+      message: 'A non-blank pattern is required to create a rule.',
+    })
+    expect(changes()).toEqual(before)
+  })
+
+  it('preserves an orphaned rule in core and frontend but does not offer it via the CLI', async () => {
+    sqlite.state.db.exec(`
+      INSERT INTO categories(id, name, type) VALUES ('deleted', 'Probe Deleted', 'expense');
+      INSERT INTO category_rules(id, pattern, category_id) VALUES ('orphan', 'corner shop', 'deleted');
+      PRAGMA foreign_keys = OFF;
+      DELETE FROM categories WHERE id = 'deleted';
+      PRAGMA foreign_keys = ON;
+    `)
+    const before = changes()
+    const description = 'Corner Shop'
+    const rules = sqlite.query<CategoryRuleCandidate>('SELECT * FROM category_rules')
+    expect(suggestCategory({ description, rules, history: [] })).toMatchObject({
+      categoryId: 'deleted',
+      confidence: 1,
+      ruleId: 'orphan',
+    })
+    expect(await app.suggestCategory(description)).toEqual({
+      category_id: 'deleted',
+      subcategory_id: null,
+      confidence: 1,
+      rule_id: 'orphan',
+    })
+    expect(await run('suggest-category', { description })).toMatchObject({
+      success: true,
+      suggestion: null,
+    })
+    expect(changes()).toEqual(before)
+  })
+})

@@ -5,6 +5,7 @@ export * from './recurrence.js'
 export * from './recurring-occurrence.js'
 export * from './receivable-policy.js'
 export * from './reporting.js'
+export * from './category-suggestion.js'
 export * from './statement-fingerprint.js'
 export * from './current-schema.js'
 export {

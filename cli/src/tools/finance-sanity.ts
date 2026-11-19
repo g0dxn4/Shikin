@@ -595,13 +595,17 @@ export const financeSanityCheck: ToolDefinition = {
       .positive()
       .optional()
       .default(SANITY_DEFAULT_LARGE_TRANSACTION)
-      .describe('Main-currency amount threshold for unusually large transactions'),
+      .describe(
+        'Amount threshold for unusually large transactions, compared with each amount in its own currency without conversion'
+      ),
     otherExpensesThreshold: z
       .number()
       .positive()
       .optional()
       .default(250)
-      .describe('Main-currency monthly threshold for Other Expenses warnings'),
+      .describe(
+        'Monthly Other Expenses threshold, compared with each currency total separately without conversion'
+      ),
     redacted: z
       .boolean()
       .optional()

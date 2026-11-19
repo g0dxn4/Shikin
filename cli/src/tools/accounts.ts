@@ -717,7 +717,7 @@ const createAccount: ToolDefinition = {
       valuationMode,
       creating: true,
     })
-    const resolvedCurrency = resolveCreateCurrency(requestedCurrency)
+    const resolvedCurrency = resolveCreateCurrency(requestedCurrency, 'account')
     if (!resolvedCurrency.success) return resolvedCurrency
     const currency = resolvedCurrency.currency
     const id = generateId()
@@ -970,7 +970,7 @@ const upsertAccount: ToolDefinition = {
           valuationMode,
           creating: true,
         })
-        const createdCurrency = resolveCreateCurrency(currency)
+        const createdCurrency = resolveCreateCurrency(currency, 'account')
         if (!createdCurrency.success) return createdCurrency
         const id = match.createId ?? generateId()
         const balanceCentavos = toCentavos(balance ?? 0)
@@ -1052,7 +1052,7 @@ const upsertAccount: ToolDefinition = {
           valuationMode,
           creating: true,
         })
-        const resolvedCurrency = resolveCreateCurrency(currency)
+        const resolvedCurrency = resolveCreateCurrency(currency, 'account')
         if (!resolvedCurrency.success) return resolvedCurrency
         const id = match.createId ?? generateId()
         const createdType: AccountType = type ?? 'checking'

@@ -218,7 +218,10 @@ export const createSubscription: ToolDefinition = {
     if (!resolvedCategory.success) return resolvedCategory
 
     // A linked account's currency is inherited; otherwise omission means the main currency.
-    const requestedCurrency = resolveCreateCurrency(currency ?? resolvedAccount.currency)
+    const requestedCurrency = resolveCreateCurrency(
+      currency ?? resolvedAccount.currency,
+      'subscription'
+    )
     if (!requestedCurrency.success) return requestedCurrency
     const resolvedCurrency = requestedCurrency.currency
     const currencyFailure = subscriptionCurrencyFailure(resolvedAccount.currency, resolvedCurrency)

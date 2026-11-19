@@ -324,7 +324,7 @@ export const manageInvestment: ToolDefinition = {
       const id = generateId()
       const normalizedSymbol = normalizeInvestmentSymbol(symbol)
       const resolvedType = type ?? 'stock'
-      const costCurrency = resolveCreateCurrency(currency)
+      const costCurrency = resolveCreateCurrency(currency, 'investment')
       if (!costCurrency.success) return costCurrency
       const resolvedCurrency = normalizeCurrencyCode(costCurrency.currency)
       const exactQuantity = nonNegativeDecimal(quantityDecimal ?? String(shares ?? 0), 'Quantity')

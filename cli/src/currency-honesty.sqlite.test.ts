@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:
 import { join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import type * as OsModule from 'node:os'
+import type * as DatabaseModule from './database.js'
 import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 import { parseToolInput } from './tool-input.js'
 
@@ -380,11 +381,22 @@ describe('creating records without a currency uses the configured main currency'
 
     const results = await createEverything(run)
 
+    const subjects: Record<string, string> = {
+      account: 'account',
+      upsertDryRun: 'account',
+      upsert: 'account',
+      bucket: 'cashflow bucket',
+      investment: 'investment',
+      receivable: 'receivable',
+      subscription: 'subscription',
+    }
     for (const [name, result] of Object.entries(results)) {
-      expect({ name, ...result }).toMatchObject({
+      expect({ name, ...result }).toEqual({
         name,
         success: false,
+        complete: false,
         reason: 'main_currency_unconfigured',
+        message: `No currency was given for the new ${subjects[name]} and no main currency is configured. Pass currency explicitly, or set the main currency first (set-main-currency). Nothing was written.`,
       })
     }
     expect(countRows(dbPath, [...tables, 'audit_log'])).toEqual(before)
@@ -522,6 +534,79 @@ describe("the shipped 022 DEFAULT 'USD' on budgets and goals is never relied on"
     expect(readRows(configured.dbPath, 'SELECT name, currency FROM goals')).toEqual([
       { name: 'Trip', currency: 'MXN' },
     ])
+  })
+})
+
+describe('the main currency changing between planning and the write', () => {
+  async function loadToolsWithMainCurrencyChange(tempHome: string, dbPath: string) {
+    const trigger = { armed: false }
+    vi.resetModules()
+    vi.stubEnv('HOME', tempHome)
+    vi.stubEnv('XDG_DATA_HOME', '')
+    vi.doMock('node:os', async () => {
+      const actual = await vi.importActual<typeof OsModule>('node:os')
+      return { ...actual, homedir: () => tempHome }
+    })
+    vi.doMock('./database.js', async () => {
+      const actual = await vi.importActual<typeof DatabaseModule>('./database.js')
+      return {
+        ...actual,
+        // Another writer changes the main currency just before the create's write transaction.
+        transaction: <T>(fn: () => T): T => {
+          if (trigger.armed) {
+            trigger.armed = false
+            const other = new Database(dbPath)
+            try {
+              other.prepare("UPDATE settings SET value = 'USD' WHERE key = 'main_currency'").run()
+            } finally {
+              other.close()
+            }
+          }
+          return actual.transaction(fn)
+        },
+      }
+    })
+    // Dynamic import on purpose: the mocked database module must be bound per temp HOME.
+    const { tools } = await import('./tools.js')
+    const databaseModule = await import('./database.js')
+    cleanupCallbacks.add(() => databaseModule.close())
+    const run: Run = async (name, input = {}) => {
+      const tool = tools.find((candidate) => candidate.name === name)
+      if (!tool) throw new Error(`Unknown tool ${name}`)
+      return (await tool.execute(parseToolInput(tool.schema, input))) as ToolResult
+    }
+    return { run, arm: () => (trigger.armed = true) }
+  }
+
+  afterEach(() => vi.doUnmock('./database.js'))
+
+  it('rolls back an account opening and a bucket instead of storing the stale currency', async () => {
+    const { tempHome, dbPath } = createLedger()
+    const { run, arm } = await loadToolsWithMainCurrencyChange(tempHome, dbPath)
+    await run('set-main-currency', { currency: 'MXN' })
+    const tables = [
+      'accounts',
+      'transactions',
+      'cashflow_buckets',
+      'investments',
+      'subscriptions',
+      'audit_log',
+    ]
+    const before = countRows(dbPath, tables)
+
+    arm()
+    await expect(run('create-account', { name: 'Opening', balance: 25 })).rejects.toThrow(
+      'The main currency changed while this record was being created. Nothing was written; retry.'
+    )
+    await run('set-main-currency', { currency: 'MXN' })
+    const beforeBucket = countRows(dbPath, tables)
+    arm()
+    await expect(run('create-bucket', { name: 'Rent' })).rejects.toThrow(
+      'The main currency changed while this record was being created.'
+    )
+
+    expect(countRows(dbPath, tables)).toEqual({ ...beforeBucket })
+    expect(beforeBucket).toEqual({ ...before, audit_log: before.audit_log + 1 })
   })
 })
 

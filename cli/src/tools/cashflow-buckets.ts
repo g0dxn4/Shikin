@@ -556,7 +556,7 @@ const createBucket: ToolDefinition = {
       }
     }
 
-    const resolvedCurrency = resolveCreateCurrency(currency)
+    const resolvedCurrency = resolveCreateCurrency(currency, 'cashflow bucket')
     if (!resolvedCurrency.success) return resolvedCurrency
 
     const bucket: CashflowBucketRow = {

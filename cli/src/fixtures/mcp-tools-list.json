@@ -5319,13 +5319,13 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "default": 1000,
-            "description": "Main-currency amount threshold for unusually large transactions"
+            "description": "Amount threshold for unusually large transactions, compared with each amount in its own currency without conversion"
           },
           "otherExpensesThreshold": {
             "type": "number",
             "exclusiveMinimum": 0,
             "default": 250,
-            "description": "Main-currency monthly threshold for Other Expenses warnings"
+            "description": "Monthly Other Expenses threshold, compared with each currency total separately without conversion"
           },
           "redacted": {
             "type": "boolean",

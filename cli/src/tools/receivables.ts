@@ -260,7 +260,10 @@ const manageReceivable: ToolDefinition = {
         const amounts = receivableStatusForAmounts(amountCentavos, 0)
         if (!amounts.success) return amounts
         // A linked account's currency is inherited; otherwise omission means the main currency.
-        const requestedCurrency = resolveCreateCurrency(currency ?? resolvedAccount.currency)
+        const requestedCurrency = resolveCreateCurrency(
+          currency ?? resolvedAccount.currency,
+          'receivable'
+        )
         if (!requestedCurrency.success) return requestedCurrency
         const resolvedCurrency = normalizeCurrencyCode(requestedCurrency.currency)
         const linkedAccount = getLinkedAccount(resolvedAccount.id)

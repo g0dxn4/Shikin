@@ -2,27 +2,49 @@ import dayjs from 'dayjs'
 import { convertDatedAmounts, FX_CURRENCIES, type DatedAmount } from '@shikin/finance-core/fx'
 import { getCurrencySettings, listExchangeRates } from './fx-service.js'
 
-export const mainCurrencySetupNeeded = {
-  success: false as const,
-  complete: false as const,
-  reason: 'main_currency_unconfigured' as const,
-  message: 'Configure the database main currency before creating a denominated plan.',
+export type MainCurrencyUnconfigured = {
+  success: false
+  complete: false
+  reason: 'main_currency_unconfigured'
+  message: string
+}
+
+/** The single refusal shape for writes that need a main currency the ledger has not configured. */
+export function mainCurrencyUnconfigured(message: string): MainCurrencyUnconfigured {
+  return {
+    success: false as const,
+    complete: false as const,
+    reason: 'main_currency_unconfigured' as const,
+    message,
+  }
+}
+
+export const mainCurrencySetupNeeded = mainCurrencyUnconfigured(
+  'Configure the database main currency before creating a denominated plan.'
+)
+
+function createCurrency(explicit: string | null | undefined): string | null {
+  return explicit?.trim().toUpperCase() || getCurrencySettings().mainCurrency
 }
 
 /** An omitted create currency means the configured main currency; never a USD fallback.
- * Call inside the write transaction so the resolved currency and the insert are atomic. */
+ * `subject` names the record in the refusal, e.g. "account". */
 export function resolveCreateCurrency(
-  explicit: string | null | undefined
-): { success: true; currency: string } | typeof mainCurrencySetupNeeded {
-  const currency = explicit?.trim().toUpperCase() || getCurrencySettings().mainCurrency
-  return currency ? { success: true, currency } : mainCurrencySetupNeeded
+  explicit: string | null | undefined,
+  subject: string
+): { success: true; currency: string } | MainCurrencyUnconfigured {
+  const currency = createCurrency(explicit)
+  return currency
+    ? { success: true, currency }
+    : mainCurrencyUnconfigured(
+        `No currency was given for the new ${subject} and no main currency is configured. Pass currency explicitly, or set the main currency first (set-main-currency). Nothing was written.`
+      )
 }
 
 /** Inside the write transaction: the currency planned before it must still resolve the same,
  * so the stored currency and the insert are atomic. Throwing rolls the write back. */
 export function confirmCreateCurrency(explicit: string | null | undefined, planned: string) {
-  const current = resolveCreateCurrency(explicit)
-  if (!current.success || current.currency !== planned)
+  if (createCurrency(explicit) !== planned)
     throw new Error(
       'The main currency changed while this record was being created. Nothing was written; retry.'
     )

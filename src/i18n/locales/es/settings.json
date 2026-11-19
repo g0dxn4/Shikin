@@ -181,6 +181,8 @@
       "errorTitle": "Problema con el servidor web alojado",
       "tailscaleTitle": "Comparte con tu tailnet",
       "tailscaleWarning": "Esto solo está disponible en tu tailnet. Ejecuta tailscale serve reset para detener la exposición.",
+      "tailscaleHostIntro": "Para abrir Shikin con un nombre de Tailscale, inicia Shikin con esta variable de entorno:",
+      "tailscaleHostOutro": "De lo contrario, solo este equipo podrá abrirlo.",
       "webSummary": "Disponible en la app de escritorio"
     }
   },

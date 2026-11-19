@@ -181,6 +181,8 @@
       "errorTitle": "Hosted web server issue",
       "tailscaleTitle": "Share with your tailnet",
       "tailscaleWarning": "This is tailnet-only. Run tailscale serve reset to stop exposure.",
+      "tailscaleHostIntro": "To open Shikin through a Tailscale name, start Shikin with this environment variable:",
+      "tailscaleHostOutro": "Otherwise only this computer can open it.",
       "webSummary": "Available in the desktop app"
     }
   },

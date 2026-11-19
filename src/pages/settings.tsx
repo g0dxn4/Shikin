@@ -1029,6 +1029,15 @@ export function SettingsPage() {
                     tailscale serve --bg http://127.0.0.1:{webServerDisplayPort}
                   </code>
                   <p className="text-muted-foreground text-[11px] leading-relaxed">
+                    {t('desktop.webServer.tailscaleHostIntro')}
+                  </p>
+                  <code className="text-accent bg-muted block overflow-x-auto rounded-lg px-3 py-2 font-mono text-[11px]">
+                    SHIKIN_WEB_ALLOWED_HOSTS=&lt;your-machine&gt;.&lt;tailnet&gt;.ts.net
+                  </code>
+                  <p className="text-muted-foreground text-[11px] leading-relaxed">
+                    {t('desktop.webServer.tailscaleHostOutro')}
+                  </p>
+                  <p className="text-muted-foreground text-[11px] leading-relaxed">
                     {t('desktop.webServer.tailscaleWarning')}
                   </p>
                 </div>

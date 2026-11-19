@@ -40,7 +40,7 @@ type CheckDef = {
 const DRAFT_07 = 'http://json-schema.org/draft-07/schema#'
 
 export function toolInputJsonSchema(tool: string, shape: Record<string, z.ZodType>): JsonSchema {
-  if (Object.keys(shape).length === 0) return { type: 'object', properties: {}, $schema: DRAFT_07 }
+  if (Object.keys(shape).length === 0) return { $schema: DRAFT_07, type: 'object', properties: {} }
   const root = parseShape(shape, undefined, {
     tool,
     currentPath: ['#'],

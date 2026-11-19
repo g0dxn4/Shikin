@@ -1148,9 +1148,9 @@
       "name": "list-tags",
       "description": "List transaction tags with usage counts.",
       "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
-        "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "properties": {}
       },
       "execution": {
         "taskSupport": "forbidden"
@@ -2729,9 +2729,9 @@
       "name": "get-balance-overview",
       "description": "Get a complete balance overview including total balance, per-account breakdown, and month-over-month change.",
       "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
-        "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "properties": {}
       },
       "execution": {
         "taskSupport": "forbidden"
@@ -3727,9 +3727,9 @@
       "name": "get-net-worth",
       "description": "Calculate ownership-aware net worth. Returns native-currency components and only returns a converted total when ownership, verified prices, and FX are complete.",
       "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
-        "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "properties": {}
       },
       "annotations": {
         "readOnlyHint": true
@@ -4397,9 +4397,9 @@
       "name": "get-subscription-spending",
       "description": "Analyze subscription spending from Shikin data. Groups active subscriptions by category and billing cycle with monthly/yearly totals.",
       "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
-        "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "properties": {}
       },
       "execution": {
         "taskSupport": "forbidden"
@@ -4861,9 +4861,9 @@
       "name": "materialize-recurring",
       "description": "Manually trigger materialization of due recurring transactions. Creates actual transactions for any recurring rules whose next_date has passed.",
       "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
-        "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "properties": {}
       },
       "execution": {
         "taskSupport": "forbidden"
@@ -4971,9 +4971,9 @@
       "name": "backup-database",
       "description": "Create a consistent manual SQLite database backup under the Shikin app data backups directory.",
       "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
-        "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "properties": {}
       },
       "execution": {
         "taskSupport": "forbidden"
@@ -5848,9 +5848,9 @@
       "name": "setup-status",
       "description": "Show missing or incomplete setup that affects CLI and automation workflows.",
       "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
-        "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "properties": {}
       },
       "execution": {
         "taskSupport": "forbidden"
@@ -6025,9 +6025,9 @@
       "name": "get-financial-health-score",
       "description": "Calculate the user's financial health score (0-100) with a breakdown across savings rate, budget adherence, debt-to-income, emergency fund, and spending consistency. Native scores are retained; mainConversion uses dated cash flow, current balances at today’s manual rates, and budgets in their durable currencies.",
       "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
-        "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "properties": {}
       },
       "execution": {
         "taskSupport": "forbidden"
@@ -6567,9 +6567,9 @@
       "name": "get-runtime-diagnostics",
       "description": "Read build, schema, database lineage, local-instance identity, revision, and last financial write diagnostics without changing storage.",
       "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
-        "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "properties": {}
       },
       "annotations": {
         "readOnlyHint": true,
@@ -6583,9 +6583,9 @@
       "name": "get-currency-settings",
       "description": "Read the explicitly configured database-backed main currency. An absent main currency is reported as unconfigured.",
       "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
-        "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "properties": {}
       },
       "annotations": {
         "readOnlyHint": true
@@ -6624,9 +6624,9 @@
       "name": "list-exchange-rates",
       "description": "List the complete immutable manual direct-rate history, including corrected rows and effective dates.",
       "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
-        "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "properties": {}
       },
       "annotations": {
         "readOnlyHint": true
@@ -7061,9 +7061,9 @@
       "name": "list-plugins",
       "description": "List local Shikin plugins discovered under the app data extensions directory.",
       "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
-        "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "properties": {}
       },
       "execution": {
         "taskSupport": "forbidden"

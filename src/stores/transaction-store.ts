@@ -35,7 +35,12 @@ import {
 } from '@/lib/split-service'
 import type { SplitInput } from '@/lib/split-service'
 import { guardFrontendEvidence, auditFrontendCorrection } from '@/lib/transaction-evidence'
-import type { Account, Transaction, TransactionSplitWithCategory } from '@/types/database'
+import type {
+  Account,
+  Transaction,
+  TransactionSplit,
+  TransactionSplitWithCategory,
+} from '@/types/database'
 import type { TransactionType, CurrencyCode } from '@/types/common'
 
 interface TransactionFormData {
@@ -423,6 +428,7 @@ function frontendAuditSnapshot(transaction: Transaction | TransactionForMutation
     id: transaction.id,
     accountId: transaction.account_id,
     categoryId: transaction.category_id,
+    subcategoryId: transaction.subcategory_id ?? null,
     transferToAccountId: transaction.transfer_to_account_id,
     type: transaction.type,
     amount: fromCentavos(transaction.amount),
@@ -456,6 +462,7 @@ function frontendAuditSnapshot(transaction: Transaction | TransactionForMutation
 /**
  * Writes the create/update/delete audit row in the snapshot shape the CLI's `undo` reads
  * (`{ transaction: { id, accountId, amountCentavos, … } }`). FX rows keep their evidence and source.
+ * A delete also records the stored split parts beside the transaction so undo can recreate them.
  */
 async function writeFrontendTransactionAudit(
   tx: TransactionClient,
@@ -464,7 +471,8 @@ async function writeFrontendTransactionAudit(
   after: Transaction | TransactionForMutation | null,
   balanceDeltas: ReadonlyMap<string, number>,
   balancesBefore: ReadonlyMap<string, number>,
-  fxEvidence: { before: unknown; after: unknown } | null = null
+  fxEvidence: { before: unknown; after: unknown } | null = null,
+  beforeSplits: TransactionSplit[] | null = null
 ) {
   const balanceChanges = [...balanceDeltas.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
@@ -480,6 +488,7 @@ async function writeFrontendTransactionAudit(
     })
   const snapshot = (transaction: Transaction | TransactionForMutation, evidence: unknown) => ({
     transaction: frontendAuditSnapshot(transaction),
+    ...(transaction === before && beforeSplits ? { splits: beforeSplits } : {}),
     ...(fxEvidence ? { fxEvidence: evidence } : {}),
     balances: balanceChanges.map((change) => ({
       accountId: change.accountId,
@@ -1009,7 +1018,8 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
           id,
           account_id: sourceAccount.id,
           category_id: isTransfer ? null : data.categoryId,
-          subcategory_id: data.subcategoryId ?? null,
+          // The INSERT below stores no subcategory; the audit must describe the stored row.
+          subcategory_id: null,
           transfer_to_account_id: transferDestination?.id ?? null,
           type: data.type,
           amount: amountCentavos,
@@ -1276,6 +1286,11 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
           -1
         )
 
+        // The cascade removes split parts with the row; the audit keeps them for undo.
+        const splits = await tx.query<TransactionSplit>(
+          'SELECT * FROM transaction_splits WHERE transaction_id = ? ORDER BY id',
+          [id]
+        )
         const deleteResult = await tx.execute('DELETE FROM transactions WHERE id = ?', [id])
         assertSingleRowAffected(deleteResult, `Transaction ${id} could not be deleted safely.`)
         await writeFrontendTransactionAudit(
@@ -1287,7 +1302,8 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
           balancesFrom(accountFacts),
           latestFxEvidence
             ? { before: publicTransactionFxEvidence(latestFxEvidence), after: null }
-            : null
+            : null,
+          splits
         )
         return true
       })

@@ -47,7 +47,7 @@ import {
   type ReportingTreatment,
   type TransactionFxEvidenceRow,
 } from './transaction-values.js'
-import { transactionAuditSnapshot } from './transaction-audit.js'
+import { transactionAuditSnapshot, type UndoSplitSnapshot } from './transaction-audit.js'
 
 type AccountRef = {
   id: string
@@ -368,6 +368,7 @@ export function buildTransactionBalanceAuditPreview({
   balancesBefore,
   beforeFxEvidence = null,
   afterFxEvidence = null,
+  beforeSplits,
 }: {
   action: 'create' | 'update' | 'delete' | 'match-transfer' | 'unmatch-transfer'
   before: TransactionRow | null
@@ -376,6 +377,8 @@ export function buildTransactionBalanceAuditPreview({
   balancesBefore: Map<string, number>
   beforeFxEvidence?: TransactionFxEvidenceRow | TransactionFxEvidenceSnapshot | null
   afterFxEvidence?: TransactionFxEvidenceRow | TransactionFxEvidenceSnapshot | null
+  /** Stored split parts of a deleted row, so undo can recreate them exactly. */
+  beforeSplits?: UndoSplitSnapshot[]
 }) {
   const balanceChanges = buildBalanceAuditChanges(balanceDeltas, balancesBefore)
   return {
@@ -385,6 +388,7 @@ export function buildTransactionBalanceAuditPreview({
     before: before
       ? {
           transaction: transactionAuditSnapshot(before),
+          ...(beforeSplits ? { splits: beforeSplits } : {}),
           fxEvidence: publicFxEvidence(beforeFxEvidence),
           balanceChanges,
           balances: balanceChanges.map((change) => ({

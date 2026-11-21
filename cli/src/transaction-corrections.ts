@@ -105,11 +105,14 @@ export function validateCategory(
   categoryId: string | null | undefined,
   subcategoryId: string | null | undefined,
   transactionType: string,
-  required = false
+  required = false,
+  /** Appended when the subcategory does not fit, e.g. to say how to drop a kept one. */
+  subcategoryHint = ''
 ) {
+  const subcategoryMismatch = `Subcategory must belong to the selected category.${subcategoryHint}`
   if (categoryId === null || categoryId === undefined) {
     if (required) throw new Error('A split category is required.')
-    if (subcategoryId) throw new Error('Subcategory must belong to the selected category.')
+    if (subcategoryId) throw new Error(subcategoryMismatch)
     return
   }
   if (!categoryId.trim()) throw new Error('Category cannot be blank.')
@@ -126,7 +129,7 @@ export function validateCategory(
       categoryId,
     ]).length
   )
-    throw new Error('Subcategory must belong to the selected category.')
+    throw new Error(subcategoryMismatch)
 }
 const splitSchema = z
   .object({
@@ -194,7 +197,16 @@ export function correctMetadataMutation(input: z.infer<typeof correctTransaction
       oldSplits.length > 0,
       input.splits !== undefined
     )
-    validateCategory(after.category_id, after.subcategory_id, before.type)
+    // An omitted subcategory is kept on purpose here; tell the caller how to drop a stale one.
+    validateCategory(
+      after.category_id,
+      after.subcategory_id,
+      before.type,
+      false,
+      input.subcategoryId === undefined && !input.clearSubcategory
+        ? ' Pass clearSubcategory to remove the old subcategory.'
+        : ''
+    )
     guardTransactionEvidence(before, after)
     if (input.splits) {
       const active = activeTransactionEvidence(before.id)

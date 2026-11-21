@@ -2163,6 +2163,24 @@ describe('D: linked card payments and deleted categories', () => {
     })
   })
 
+  it('excludes a split payment whose purchase part lowers the linkable amount and flags it ambiguous', async () => {
+    cardPaymentLedger()
+    split('repayment-part', 'card-payment', 'a-other', 20000)
+    split('purchase-part', 'card-payment', 'food', 10000)
+    state.db.exec(`
+      INSERT INTO transaction_consumption_classifications (id, transaction_id, split_id, role)
+        VALUES ('purchase-role', 'card-payment', 'purchase-part', 'purchase');
+    `)
+    link('link', 'statement', 'card-payment', 20000)
+    expect(await spendingFigures()).toStrictEqual({
+      ...excludedPaymentFigures,
+      summaryComplete: false,
+      issues: [ [ 'ambiguous_repayment', 'card-payment' ] ],
+      repayments: [ { transactionId: 'card-payment', linkIds: [ 'link' ], status: 'ambiguous' } ],
+      budget: [ null, 10, false ],
+    })
+  })
+
   it('excludes a payment linked to another-currency card statement and flags it ambiguous', async () => {
     cardPaymentLedger()
     link('link', 'usd-statement', 'card-payment', 30000)

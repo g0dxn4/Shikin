@@ -10,7 +10,10 @@ export function transactionErrorMessage(error: unknown, t: TFunction<'transactio
       return t(`writeRefusal.${error.reason}`)
     const { getById } = useAccountStore.getState()
     const accounts = error.accountIds.map((id) => getById(id)?.name ?? id).join(', ')
-    return t('writeRefusal.archived_account_balance_mutation', { accounts })
+    return t('writeRefusal.archived_account_balance_mutation', {
+      accounts,
+      count: error.accountIds.length,
+    })
   }
   return getErrorMessage(error, t('toast.error'))
 }

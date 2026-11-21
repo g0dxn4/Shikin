@@ -30,6 +30,7 @@ export function transactionAuditSnapshot(tx: TransactionRow) {
     id: tx.id,
     accountId: tx.account_id,
     categoryId: tx.category_id,
+    subcategoryId: tx.subcategory_id ?? null,
     transferToAccountId: tx.transfer_to_account_id,
     type: tx.type,
     amount: fromCentavos(tx.amount),
@@ -69,6 +70,8 @@ export type UndoTransactionSnapshot = {
   id: string
   accountId: string
   categoryId: string | null
+  /** Absent in audits written before subcategories were captured; undo then leaves it alone. */
+  subcategoryId?: string | null
   transferToAccountId: string | null
   type: 'expense' | 'income' | 'transfer'
   amountCentavos: number
@@ -87,6 +90,17 @@ export type UndoTransactionSnapshot = {
   placeholderReason: string | null
   placeholderParentTransactionId: string | null
   date: string
+}
+
+/** A stored split part exactly as `transaction_splits` holds it; delete audits carry these. */
+export type UndoSplitSnapshot = {
+  id: string
+  transaction_id: string
+  category_id: string
+  subcategory_id: string | null
+  amount: number
+  notes: string | null
+  created_at: string
 }
 
 function normalizeUndoTransactionStatus(value: unknown): UndoTransactionSnapshot['status'] {
@@ -117,6 +131,7 @@ export function transactionSnapshotFromAudit(value: unknown): UndoTransactionSna
     id,
     accountId,
     categoryId: asString(tx.categoryId),
+    ...('subcategoryId' in tx ? { subcategoryId: asString(tx.subcategoryId) } : {}),
     transferToAccountId: asString(tx.transferToAccountId),
     type,
     amountCentavos,
@@ -136,6 +151,92 @@ export function transactionSnapshotFromAudit(value: unknown): UndoTransactionSna
     placeholderParentTransactionId: asString(tx.placeholderParentTransactionId),
     date,
   }
+}
+
+/**
+ * The split parts a delete audit recorded beside its transaction snapshot. `null` means the audit
+ * predates split capture, so undo cannot know whether the deleted row had parts.
+ */
+export function splitSnapshotsFromAudit(
+  value: unknown,
+  transactionId: string
+): UndoSplitSnapshot[] | null {
+  if (!isPlainObject(value) || !('splits' in value)) return null
+  const malformed = () =>
+    new Error(`The split parts recorded for transaction ${transactionId} are malformed.`)
+  if (!Array.isArray(value.splits)) throw malformed()
+  return value.splits.map((split: unknown) => {
+    if (!isPlainObject(split)) throw malformed()
+    const id = asString(split.id)
+    const categoryId = asString(split.category_id)
+    const amount = asNumber(split.amount)
+    const createdAt = asString(split.created_at)
+    if (
+      !id ||
+      !categoryId ||
+      amount === null ||
+      !Number.isSafeInteger(amount) ||
+      !createdAt ||
+      split.transaction_id !== transactionId
+    )
+      throw malformed()
+    return {
+      id,
+      transaction_id: transactionId,
+      category_id: categoryId,
+      subcategory_id: asString(split.subcategory_id),
+      amount,
+      notes: asString(split.notes),
+      created_at: createdAt,
+    }
+  })
+}
+
+function missingIds(table: 'categories' | 'subcategories', ids: string[]) {
+  const unique = [...new Set(ids)]
+  if (unique.length === 0) return []
+  const placeholders = unique.map((_, index) => `$${index + 1}`).join(', ')
+  const found = new Set(
+    query<{ id: string }>(`SELECT id FROM ${table} WHERE id IN (${placeholders})`, unique).map(
+      (row) => row.id
+    )
+  )
+  return unique.filter((id) => !found.has(id))
+}
+
+/**
+ * Why recreating a deleted transaction with its subcategory and split parts would fail or
+ * overwrite data; checked before any write so undo refuses instead of half-restoring.
+ */
+export function undoRecreateConflict(
+  tx: UndoTransactionSnapshot,
+  splits: UndoSplitSnapshot[] | null
+): string | null {
+  const parts = splits ?? []
+  const [category] = missingIds(
+    'categories',
+    parts.map((split) => split.category_id)
+  )
+  if (category)
+    return `Split category ${category} no longer exists, so the split parts cannot be restored. Recreate the category first; nothing was restored.`
+  const [subcategory] = missingIds(
+    'subcategories',
+    [tx.subcategoryId, ...parts.map((split) => split.subcategory_id)].filter((id): id is string =>
+      Boolean(id)
+    )
+  )
+  if (subcategory)
+    return `Subcategory ${subcategory} no longer exists, so transaction ${tx.id} cannot be restored exactly. Recreate the subcategory first; nothing was restored.`
+  if (parts.length > 0) {
+    const placeholders = parts.map((_, index) => `$${index + 1}`).join(', ')
+    const existing = query<{ id: string }>(
+      `SELECT id FROM transaction_splits WHERE id IN (${placeholders}) LIMIT 1`,
+      parts.map((split) => split.id)
+    )[0]
+    if (existing)
+      return `Split part ${existing.id} already exists; restoring transaction ${tx.id} would overwrite it. Nothing was restored.`
+  }
+  return null
 }
 
 export function protectedUndoSemanticsFailure(entry: AuditLogRow) {
@@ -256,10 +357,18 @@ function serializedUndoTags(tx: UndoTransactionSnapshot) {
   return JSON.stringify(tx.tags ?? [])
 }
 
+/** Audits from before subcategory capture keep today's statements, so undo never guesses one. */
+function knowsSubcategory(tx: UndoTransactionSnapshot): tx is UndoTransactionSnapshot & {
+  subcategoryId: string | null
+} {
+  return tx.subcategoryId !== undefined
+}
+
 export function insertUndoTransaction(tx: UndoTransactionSnapshot) {
+  const subcategory = knowsSubcategory(tx)
   execute(
-    `INSERT INTO transactions (id, account_id, category_id, transfer_to_account_id, type, amount, currency, description, notes, status, source, note, recurring_rule_id, tags, is_placeholder, placeholder_status, resolved_at, resolved_by_transaction_id, placeholder_reason, placeholder_parent_transaction_id, date)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+    `INSERT INTO transactions (id, account_id, category_id, transfer_to_account_id, type, amount, currency, description, notes, status, source, note, recurring_rule_id, tags, is_placeholder, placeholder_status, resolved_at, resolved_by_transaction_id, placeholder_reason, placeholder_parent_transaction_id, date${subcategory ? ', subcategory_id' : ''})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21${subcategory ? ', $22' : ''})`,
     [
       tx.id,
       tx.accountId,
@@ -282,20 +391,39 @@ export function insertUndoTransaction(tx: UndoTransactionSnapshot) {
       tx.placeholderReason,
       tx.placeholderParentTransactionId,
       tx.date,
+      ...(subcategory ? [tx.subcategoryId] : []),
     ]
   )
 }
 
+/** Recreates a deleted transaction's split parts byte for byte, ids and timestamps included. */
+export function insertUndoSplits(splits: UndoSplitSnapshot[]) {
+  for (const split of splits)
+    execute(
+      'INSERT INTO transaction_splits (id, transaction_id, category_id, subcategory_id, amount, notes, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      [
+        split.id,
+        split.transaction_id,
+        split.category_id,
+        split.subcategory_id,
+        split.amount,
+        split.notes,
+        split.created_at,
+      ]
+    )
+}
+
 export function updateUndoTransaction(tx: UndoTransactionSnapshot) {
+  const subcategory = knowsSubcategory(tx)
   const result = execute(
     `UPDATE transactions
      SET account_id = $1, category_id = $2, transfer_to_account_id = $3, type = $4, amount = $5,
          currency = $6, description = $7, notes = $8, status = $9, source = $10, note = $11,
          recurring_rule_id = $12, tags = $13, is_placeholder = $14, placeholder_status = $15,
          resolved_at = $16, resolved_by_transaction_id = $17, placeholder_reason = $18,
-         placeholder_parent_transaction_id = $19, date = $20,
+         placeholder_parent_transaction_id = $19, date = $20,${subcategory ? ' subcategory_id = $21,' : ''}
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-     WHERE id = $21`,
+     WHERE id = $${subcategory ? 22 : 21}`,
     [
       tx.accountId,
       tx.categoryId,
@@ -317,6 +445,7 @@ export function updateUndoTransaction(tx: UndoTransactionSnapshot) {
       tx.placeholderReason,
       tx.placeholderParentTransactionId,
       tx.date,
+      ...(subcategory ? [tx.subcategoryId] : []),
       tx.id,
     ]
   )
@@ -355,6 +484,7 @@ function currentTransactionMatchesAudit(
   return (
     current.account_id === expected.accountId &&
     (current.category_id ?? null) === expected.categoryId &&
+    (!knowsSubcategory(expected) || (current.subcategory_id ?? null) === expected.subcategoryId) &&
     (current.transfer_to_account_id ?? null) === expected.transferToAccountId &&
     current.type === expected.type &&
     current.amount === expected.amountCentavos &&

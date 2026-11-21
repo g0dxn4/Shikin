@@ -21,13 +21,17 @@ import {
 } from '../audit-read.js'
 import {
   transactionSnapshotFromAudit,
+  splitSnapshotsFromAudit,
+  undoRecreateConflict,
   protectedUndoSemanticsFailure,
   transactionSnapshotPublic,
   transactionBalanceImpacts,
   insertUndoTransaction,
+  insertUndoSplits,
   updateUndoTransaction,
   deleteUndoTransaction,
   assertCurrentTransactionUndoState,
+  type UndoSplitSnapshot,
 } from '../transaction-audit.js'
 import {
   statementSnapshotFromAudit,
@@ -144,6 +148,21 @@ function buildUndoPlan(entry: AuditLogRow): UndoPlan | ReturnType<typeof failure
       )
     }
 
+    // A delete audit may carry the split parts it removed; they come back with the row or not at all.
+    let restoredSplits: UndoSplitSnapshot[] | null = null
+    if (entry.action === 'delete') {
+      try {
+        restoredSplits = splitSnapshotsFromAudit(before, sourceTx.id)
+      } catch (error) {
+        return failure(
+          'unsupported_undo_snapshot',
+          `Audit entry ${entry.id}: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+      const conflict = undoRecreateConflict(sourceTx, restoredSplits)
+      if (conflict) return failure('undo_restore_conflict', conflict)
+    }
+
     const deltas = new Map<string, number>()
     if (entry.action === 'create' && afterTx)
       addUndoImpact(deltas, transactionBalanceImpacts(afterTx), -1)
@@ -160,7 +179,13 @@ function buildUndoPlan(entry: AuditLogRow): UndoPlan | ReturnType<typeof failure
       action: entry.action,
       inverseAction,
       beforeUndo: entry.action === 'delete' ? null : transactionSnapshotPublic(afterTx!),
-      afterUndo: entry.action === 'create' ? null : transactionSnapshotPublic(beforeTx!),
+      afterUndo:
+        entry.action === 'create'
+          ? null
+          : {
+              ...transactionSnapshotPublic(beforeTx!),
+              ...(restoredSplits ? { splits: restoredSplits } : {}),
+            },
       balanceImpact: formatUndoBalanceImpact(deltas),
     }
   }
@@ -361,6 +386,8 @@ function applyUndoPlan(
         const tx = transactionSnapshotFromAudit(parseAuditJson(entry.before_json))
         if (!tx) throw new Error(`Audit entry ${entry.id} has no transaction snapshot to recreate.`)
         insertUndoTransaction(tx)
+        const splits = splitSnapshotsFromAudit(parseAuditJson(entry.before_json), tx.id)
+        if (splits) insertUndoSplits(splits)
       }
       applyUndoBalanceDeltas(plan.balanceImpact)
     } else {
@@ -466,6 +493,7 @@ export const undo: ToolDefinition = {
       'transactions',
       'accounts',
       'credit_card_statements',
+      'transaction_splits',
       'transaction_fx_evidence',
       'audit_log',
       'app_data_state',

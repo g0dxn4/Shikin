@@ -2803,7 +2803,7 @@
     },
     {
       "name": "get-balance-overview",
-      "description": "Get a complete balance overview including total balance, per-account breakdown, and month-over-month change. Card payments linked to a card statement are not counted as spending or income.",
+      "description": "Get a complete balance overview including total balance, per-account breakdown, and month-over-month change. Card payments linked to a card statement are not counted in the monthly change; balances include them.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",

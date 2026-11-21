@@ -8,6 +8,7 @@ export type TransactionRow = {
   id: string
   account_id: string
   category_id: string | null
+  subcategory_id?: string | null
   transfer_to_account_id: string | null
   type: 'expense' | 'income' | 'transfer'
   amount: number

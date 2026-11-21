@@ -85,7 +85,7 @@ export function OverviewCategories({
                 to={href}
                 className="hover:bg-muted focus-visible:ring-ring grid min-h-11 min-w-0 grid-cols-2 items-center gap-x-3 gap-y-1 rounded-md px-1 py-1 text-left focus-visible:ring-2 focus-visible:outline-none sm:min-h-9 sm:grid-cols-[minmax(0,140px)_minmax(0,1fr)_minmax(0,110px)] sm:gap-3"
               >
-                <span className="truncate text-sm">
+                <span className="min-w-0 text-sm [overflow-wrap:anywhere]">
                   {item.deleted
                     ? t('analytics.deletedCategory')
                     : item.categoryId === 'uncategorized'

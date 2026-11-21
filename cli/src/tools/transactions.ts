@@ -72,7 +72,7 @@ import {
   type TransactionTag,
   type TransactionFxEvidenceRow,
 } from '../transaction-values.js'
-import { transactionAuditSnapshot } from '../transaction-audit.js'
+import { transactionAuditSnapshot, type UndoSplitSnapshot } from '../transaction-audit.js'
 
 type PlaceholderSplitInput = {
   amount: number
@@ -1123,6 +1123,11 @@ export const deleteTransaction: ToolDefinition = {
       const referencedFinancialFailure = protectedFinancialTransactionFailure(tx, 'delete')
       if (referencedFinancialFailure) return referencedFinancialFailure
       const balancesBefore = readAccountBalances([...balanceDeltas.keys()])
+      // The cascade removes split parts with the row; the audit keeps them for undo.
+      const splits = query<UndoSplitSnapshot>(
+        'SELECT * FROM transaction_splits WHERE transaction_id = $1 ORDER BY id',
+        [transactionId]
+      )
       const accountNames = gate.apply ? new Map() : readAccountNames([...balanceDeltas.keys()])
       if (!gate.apply) {
         const auditPreview = buildTransactionBalanceAuditPreview({
@@ -1132,6 +1137,7 @@ export const deleteTransaction: ToolDefinition = {
           balanceDeltas,
           balancesBefore,
           beforeFxEvidence: latestFxEvidence,
+          beforeSplits: splits,
         })
 
         return {
@@ -1161,6 +1167,7 @@ export const deleteTransaction: ToolDefinition = {
         balanceDeltas,
         balancesBefore,
         beforeFxEvidence: latestFxEvidence,
+        beforeSplits: splits,
       })
 
       return {

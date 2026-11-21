@@ -317,7 +317,7 @@ describe('public audit replay protocol', () => {
       [
         {
           "action": "create",
-          "after_json": "{"transaction":{"id":"fixed-1","accountId":"a","categoryId":null,"transferToAccountId":null,"type":"expense","amount":1,"amountCentavos":100,"currency":"USD","description":"Meal","notes":null,"status":"posted","source":"test","note":"memo","recurringRuleId":null,"ledgerTreatment":"normal","reportingTreatment":"normal","transactionKind":"standard","stagingBatchId":null,"finalizationId":null,"importSource":null,"importExternalId":null,"importFingerprint":null,"importContentFingerprint":null,"reconciliationId":null,"matchedTransactionId":null,"isArchived":false,"tags":[],"tagDetails":[],"isPlaceholder":false,"placeholderStatus":null,"resolvedAt":null,"resolvedByTransactionId":null,"placeholderReason":null,"placeholderParentTransactionId":null,"date":"2026-01-10"},"fxEvidence":null,"balanceChanges":[{"accountId":"a","deltaCentavos":-100,"previousBalanceCentavos":1000,"newBalanceCentavos":900,"previousBalance":10,"newBalance":9}],"balances":[{"accountId":"a","balanceCentavos":900,"balance":9}]}",
+          "after_json": "{"transaction":{"id":"fixed-1","accountId":"a","categoryId":null,"subcategoryId":null,"transferToAccountId":null,"type":"expense","amount":1,"amountCentavos":100,"currency":"USD","description":"Meal","notes":null,"status":"posted","source":"test","note":"memo","recurringRuleId":null,"ledgerTreatment":"normal","reportingTreatment":"normal","transactionKind":"standard","stagingBatchId":null,"finalizationId":null,"importSource":null,"importExternalId":null,"importFingerprint":null,"importContentFingerprint":null,"reconciliationId":null,"matchedTransactionId":null,"isArchived":false,"tags":[],"tagDetails":[],"isPlaceholder":false,"placeholderStatus":null,"resolvedAt":null,"resolvedByTransactionId":null,"placeholderReason":null,"placeholderParentTransactionId":null,"date":"2026-01-10"},"fxEvidence":null,"balanceChanges":[{"accountId":"a","deltaCentavos":-100,"previousBalanceCentavos":1000,"newBalanceCentavos":900,"previousBalance":10,"newBalance":9}],"balances":[{"accountId":"a","balanceCentavos":900,"balance":9}]}",
           "before_json": "null",
           "created_at": "2026-01-15T12:00:00.000Z",
           "entity": "transaction",
@@ -331,29 +331,110 @@ describe('public audit replay protocol', () => {
     state.trace = []
     expect(await run('undo', { auditId: 'fixed-2', apply: true, note: 'revert' }))
       .toMatchInlineSnapshot(`
-      {
-        "auditEntry": {
-          "action": "create",
-          "after": {
-            "balanceChanges": [
-              {
+        {
+          "auditEntry": {
+            "action": "create",
+            "after": {
+              "balanceChanges": [
+                {
+                  "accountId": "a",
+                  "deltaCentavos": -100,
+                  "newBalance": 9,
+                  "newBalanceCentavos": 900,
+                  "previousBalance": 10,
+                  "previousBalanceCentavos": 1000,
+                },
+              ],
+              "balances": [
+                {
+                  "accountId": "a",
+                  "balance": 9,
+                  "balanceCentavos": 900,
+                },
+              ],
+              "fxEvidence": null,
+              "transaction": {
                 "accountId": "a",
-                "deltaCentavos": -100,
-                "newBalance": 9,
-                "newBalanceCentavos": 900,
-                "previousBalance": 10,
-                "previousBalanceCentavos": 1000,
+                "amount": 1,
+                "amountCentavos": 100,
+                "categoryId": null,
+                "currency": "USD",
+                "date": "2026-01-10",
+                "description": "Meal",
+                "finalizationId": null,
+                "id": "fixed-1",
+                "importContentFingerprint": null,
+                "importExternalId": null,
+                "importFingerprint": null,
+                "importSource": null,
+                "isArchived": false,
+                "isPlaceholder": false,
+                "ledgerTreatment": "normal",
+                "matchedTransactionId": null,
+                "note": "memo",
+                "notes": null,
+                "placeholderParentTransactionId": null,
+                "placeholderReason": null,
+                "placeholderStatus": null,
+                "reconciliationId": null,
+                "recurringRuleId": null,
+                "reportingTreatment": "normal",
+                "resolvedAt": null,
+                "resolvedByTransactionId": null,
+                "source": "test",
+                "stagingBatchId": null,
+                "status": "posted",
+                "subcategoryId": null,
+                "tagDetails": [],
+                "tags": [],
+                "transactionKind": "standard",
+                "transferToAccountId": null,
+                "type": "expense",
               },
-            ],
-            "balances": [
-              {
-                "accountId": "a",
-                "balance": 9,
-                "balanceCentavos": 900,
-              },
-            ],
-            "fxEvidence": null,
-            "transaction": {
+            },
+            "before": null,
+            "createdAt": "2026-01-15T12:00:00.000Z",
+            "entity": "transaction",
+            "entityId": "fixed-1",
+            "id": "fixed-2",
+            "note": "memo",
+            "source": "test",
+          },
+          "dependentWrites": [],
+          "dryRun": false,
+          "message": "Undid audit entry fixed-2 with inverse action delete.",
+          "success": true,
+          "undone": {
+            "action": "create",
+            "afterUndo": null,
+            "balanceImpact": {
+              "accounts": [
+                {
+                  "accountId": "a",
+                  "accountName": "Bank",
+                  "delta": 1,
+                  "deltaCentavos": 100,
+                  "newBalance": 10,
+                  "newBalanceCentavos": 1000,
+                  "previousBalance": 9,
+                  "previousBalanceCentavos": 900,
+                },
+              ],
+              "affectsBalances": true,
+              "deltas": [
+                {
+                  "accountId": "a",
+                  "accountName": "Bank",
+                  "delta": 1,
+                  "deltaCentavos": 100,
+                  "newBalance": 10,
+                  "newBalanceCentavos": 1000,
+                  "previousBalance": 9,
+                  "previousBalanceCentavos": 900,
+                },
+              ],
+            },
+            "beforeUndo": {
               "accountId": "a",
               "amount": 1,
               "amountCentavos": 100,
@@ -361,108 +442,29 @@ describe('public audit replay protocol', () => {
               "currency": "USD",
               "date": "2026-01-10",
               "description": "Meal",
-              "finalizationId": null,
               "id": "fixed-1",
-              "importContentFingerprint": null,
-              "importExternalId": null,
-              "importFingerprint": null,
-              "importSource": null,
-              "isArchived": false,
               "isPlaceholder": false,
-              "ledgerTreatment": "normal",
-              "matchedTransactionId": null,
               "note": "memo",
               "notes": null,
               "placeholderParentTransactionId": null,
               "placeholderReason": null,
               "placeholderStatus": null,
-              "reconciliationId": null,
               "recurringRuleId": null,
-              "reportingTreatment": "normal",
               "resolvedAt": null,
               "resolvedByTransactionId": null,
               "source": "test",
-              "stagingBatchId": null,
               "status": "posted",
-              "tagDetails": [],
+              "subcategoryId": null,
               "tags": [],
-              "transactionKind": "standard",
               "transferToAccountId": null,
               "type": "expense",
             },
+            "entity": "transaction",
+            "entityId": "fixed-1",
+            "inverseAction": "delete",
           },
-          "before": null,
-          "createdAt": "2026-01-15T12:00:00.000Z",
-          "entity": "transaction",
-          "entityId": "fixed-1",
-          "id": "fixed-2",
-          "note": "memo",
-          "source": "test",
-        },
-        "dependentWrites": [],
-        "dryRun": false,
-        "message": "Undid audit entry fixed-2 with inverse action delete.",
-        "success": true,
-        "undone": {
-          "action": "create",
-          "afterUndo": null,
-          "balanceImpact": {
-            "accounts": [
-              {
-                "accountId": "a",
-                "accountName": "Bank",
-                "delta": 1,
-                "deltaCentavos": 100,
-                "newBalance": 10,
-                "newBalanceCentavos": 1000,
-                "previousBalance": 9,
-                "previousBalanceCentavos": 900,
-              },
-            ],
-            "affectsBalances": true,
-            "deltas": [
-              {
-                "accountId": "a",
-                "accountName": "Bank",
-                "delta": 1,
-                "deltaCentavos": 100,
-                "newBalance": 10,
-                "newBalanceCentavos": 1000,
-                "previousBalance": 9,
-                "previousBalanceCentavos": 900,
-              },
-            ],
-          },
-          "beforeUndo": {
-            "accountId": "a",
-            "amount": 1,
-            "amountCentavos": 100,
-            "categoryId": null,
-            "currency": "USD",
-            "date": "2026-01-10",
-            "description": "Meal",
-            "id": "fixed-1",
-            "isPlaceholder": false,
-            "note": "memo",
-            "notes": null,
-            "placeholderParentTransactionId": null,
-            "placeholderReason": null,
-            "placeholderStatus": null,
-            "recurringRuleId": null,
-            "resolvedAt": null,
-            "resolvedByTransactionId": null,
-            "source": "test",
-            "status": "posted",
-            "tags": [],
-            "transferToAccountId": null,
-            "type": "expense",
-          },
-          "entity": "transaction",
-          "entityId": "fixed-1",
-          "inverseAction": "delete",
-        },
-      }
-    `)
+        }
+      `)
     expect(state.trace).toMatchInlineSnapshot(`
       [
         [
@@ -848,7 +850,7 @@ describe('public audit replay protocol', () => {
             "transaction",
             "fixed-1",
             "undo",
-            "{"auditEntryId":"fixed-2","originalAction":"create","beforeUndo":{"id":"fixed-1","accountId":"a","categoryId":null,"transferToAccountId":null,"type":"expense","amountCentavos":100,"currency":"USD","description":"Meal","notes":null,"status":"posted","source":"test","note":"memo","recurringRuleId":null,"tags":[],"isPlaceholder":false,"placeholderStatus":null,"resolvedAt":null,"resolvedByTransactionId":null,"placeholderReason":null,"placeholderParentTransactionId":null,"date":"2026-01-10","amount":1}}",
+            "{"auditEntryId":"fixed-2","originalAction":"create","beforeUndo":{"id":"fixed-1","accountId":"a","categoryId":null,"subcategoryId":null,"transferToAccountId":null,"type":"expense","amountCentavos":100,"currency":"USD","description":"Meal","notes":null,"status":"posted","source":"test","note":"memo","recurringRuleId":null,"tags":[],"isPlaceholder":false,"placeholderStatus":null,"resolvedAt":null,"resolvedByTransactionId":null,"placeholderReason":null,"placeholderParentTransactionId":null,"date":"2026-01-10","amount":1}}",
             "{"auditEntryId":"fixed-2","undoAction":"delete","afterUndo":null,"balanceImpact":{"affectsBalances":true,"accounts":[{"accountId":"a","accountName":"Bank","previousBalance":9,"newBalance":10,"delta":1,"previousBalanceCentavos":900,"newBalanceCentavos":1000,"deltaCentavos":100}],"deltas":[{"accountId":"a","accountName":"Bank","previousBalance":9,"newBalance":10,"delta":1,"previousBalanceCentavos":900,"newBalanceCentavos":1000,"deltaCentavos":100}]}}",
             "undo",
             "revert",
@@ -861,7 +863,7 @@ describe('public audit replay protocol', () => {
       ]
     `)
     expect(JSON.stringify(financialRows())).toMatchInlineSnapshot(
-      `"{"transactions":[],"credit_card_statements":[],"accounts":[{"id":"a","name":"Bank","type":"checking","currency":"USD","balance":1000,"icon":null,"color":null,"is_archived":0,"is_primary":0,"created_at":"2026-01-15T12:00:00.000Z","updated_at":"2026-01-15T12:00:00.000Z","credit_limit":null,"statement_closing_day":null,"payment_due_day":null,"account_mode":"transactional","valuation_mode":"unresolved"},{"id":"b","name":"Card","type":"credit_card","currency":"USD","balance":2000,"icon":null,"color":null,"is_archived":0,"is_primary":0,"created_at":"2026-01-15T12:00:00.000Z","updated_at":"2026-01-15T12:00:00.000Z","credit_limit":null,"statement_closing_day":null,"payment_due_day":null,"account_mode":"transactional","valuation_mode":"unresolved"}],"audit_log":[{"id":"fixed-2","entity":"transaction","entity_id":"fixed-1","action":"create","before_json":"null","after_json":"{\\"transaction\\":{\\"id\\":\\"fixed-1\\",\\"accountId\\":\\"a\\",\\"categoryId\\":null,\\"transferToAccountId\\":null,\\"type\\":\\"expense\\",\\"amount\\":1,\\"amountCentavos\\":100,\\"currency\\":\\"USD\\",\\"description\\":\\"Meal\\",\\"notes\\":null,\\"status\\":\\"posted\\",\\"source\\":\\"test\\",\\"note\\":\\"memo\\",\\"recurringRuleId\\":null,\\"ledgerTreatment\\":\\"normal\\",\\"reportingTreatment\\":\\"normal\\",\\"transactionKind\\":\\"standard\\",\\"stagingBatchId\\":null,\\"finalizationId\\":null,\\"importSource\\":null,\\"importExternalId\\":null,\\"importFingerprint\\":null,\\"importContentFingerprint\\":null,\\"reconciliationId\\":null,\\"matchedTransactionId\\":null,\\"isArchived\\":false,\\"tags\\":[],\\"tagDetails\\":[],\\"isPlaceholder\\":false,\\"placeholderStatus\\":null,\\"resolvedAt\\":null,\\"resolvedByTransactionId\\":null,\\"placeholderReason\\":null,\\"placeholderParentTransactionId\\":null,\\"date\\":\\"2026-01-10\\"},\\"fxEvidence\\":null,\\"balanceChanges\\":[{\\"accountId\\":\\"a\\",\\"deltaCentavos\\":-100,\\"previousBalanceCentavos\\":1000,\\"newBalanceCentavos\\":900,\\"previousBalance\\":10,\\"newBalance\\":9}],\\"balances\\":[{\\"accountId\\":\\"a\\",\\"balanceCentavos\\":900,\\"balance\\":9}]}","source":"test","note":"memo","created_at":"2026-01-15T12:00:00.000Z"},{"id":"fixed-3","entity":"transaction","entity_id":"fixed-1","action":"undo","before_json":"{\\"auditEntryId\\":\\"fixed-2\\",\\"originalAction\\":\\"create\\",\\"beforeUndo\\":{\\"id\\":\\"fixed-1\\",\\"accountId\\":\\"a\\",\\"categoryId\\":null,\\"transferToAccountId\\":null,\\"type\\":\\"expense\\",\\"amountCentavos\\":100,\\"currency\\":\\"USD\\",\\"description\\":\\"Meal\\",\\"notes\\":null,\\"status\\":\\"posted\\",\\"source\\":\\"test\\",\\"note\\":\\"memo\\",\\"recurringRuleId\\":null,\\"tags\\":[],\\"isPlaceholder\\":false,\\"placeholderStatus\\":null,\\"resolvedAt\\":null,\\"resolvedByTransactionId\\":null,\\"placeholderReason\\":null,\\"placeholderParentTransactionId\\":null,\\"date\\":\\"2026-01-10\\",\\"amount\\":1}}","after_json":"{\\"auditEntryId\\":\\"fixed-2\\",\\"undoAction\\":\\"delete\\",\\"afterUndo\\":null,\\"balanceImpact\\":{\\"affectsBalances\\":true,\\"accounts\\":[{\\"accountId\\":\\"a\\",\\"accountName\\":\\"Bank\\",\\"previousBalance\\":9,\\"newBalance\\":10,\\"delta\\":1,\\"previousBalanceCentavos\\":900,\\"newBalanceCentavos\\":1000,\\"deltaCentavos\\":100}],\\"deltas\\":[{\\"accountId\\":\\"a\\",\\"accountName\\":\\"Bank\\",\\"previousBalance\\":9,\\"newBalance\\":10,\\"delta\\":1,\\"previousBalanceCentavos\\":900,\\"newBalanceCentavos\\":1000,\\"deltaCentavos\\":100}]}}","source":"undo","note":"revert","created_at":"2026-01-15T12:00:00.000Z"}],"app_data_state":[{"id":1,"database_id":"00000000000000000000000000000000","data_revision":6,"last_financial_write_at":"2026-01-15T12:00:00.000Z"}]}"`
+      `"{"transactions":[],"credit_card_statements":[],"accounts":[{"id":"a","name":"Bank","type":"checking","currency":"USD","balance":1000,"icon":null,"color":null,"is_archived":0,"is_primary":0,"created_at":"2026-01-15T12:00:00.000Z","updated_at":"2026-01-15T12:00:00.000Z","credit_limit":null,"statement_closing_day":null,"payment_due_day":null,"account_mode":"transactional","valuation_mode":"unresolved"},{"id":"b","name":"Card","type":"credit_card","currency":"USD","balance":2000,"icon":null,"color":null,"is_archived":0,"is_primary":0,"created_at":"2026-01-15T12:00:00.000Z","updated_at":"2026-01-15T12:00:00.000Z","credit_limit":null,"statement_closing_day":null,"payment_due_day":null,"account_mode":"transactional","valuation_mode":"unresolved"}],"audit_log":[{"id":"fixed-2","entity":"transaction","entity_id":"fixed-1","action":"create","before_json":"null","after_json":"{\\"transaction\\":{\\"id\\":\\"fixed-1\\",\\"accountId\\":\\"a\\",\\"categoryId\\":null,\\"subcategoryId\\":null,\\"transferToAccountId\\":null,\\"type\\":\\"expense\\",\\"amount\\":1,\\"amountCentavos\\":100,\\"currency\\":\\"USD\\",\\"description\\":\\"Meal\\",\\"notes\\":null,\\"status\\":\\"posted\\",\\"source\\":\\"test\\",\\"note\\":\\"memo\\",\\"recurringRuleId\\":null,\\"ledgerTreatment\\":\\"normal\\",\\"reportingTreatment\\":\\"normal\\",\\"transactionKind\\":\\"standard\\",\\"stagingBatchId\\":null,\\"finalizationId\\":null,\\"importSource\\":null,\\"importExternalId\\":null,\\"importFingerprint\\":null,\\"importContentFingerprint\\":null,\\"reconciliationId\\":null,\\"matchedTransactionId\\":null,\\"isArchived\\":false,\\"tags\\":[],\\"tagDetails\\":[],\\"isPlaceholder\\":false,\\"placeholderStatus\\":null,\\"resolvedAt\\":null,\\"resolvedByTransactionId\\":null,\\"placeholderReason\\":null,\\"placeholderParentTransactionId\\":null,\\"date\\":\\"2026-01-10\\"},\\"fxEvidence\\":null,\\"balanceChanges\\":[{\\"accountId\\":\\"a\\",\\"deltaCentavos\\":-100,\\"previousBalanceCentavos\\":1000,\\"newBalanceCentavos\\":900,\\"previousBalance\\":10,\\"newBalance\\":9}],\\"balances\\":[{\\"accountId\\":\\"a\\",\\"balanceCentavos\\":900,\\"balance\\":9}]}","source":"test","note":"memo","created_at":"2026-01-15T12:00:00.000Z"},{"id":"fixed-3","entity":"transaction","entity_id":"fixed-1","action":"undo","before_json":"{\\"auditEntryId\\":\\"fixed-2\\",\\"originalAction\\":\\"create\\",\\"beforeUndo\\":{\\"id\\":\\"fixed-1\\",\\"accountId\\":\\"a\\",\\"categoryId\\":null,\\"subcategoryId\\":null,\\"transferToAccountId\\":null,\\"type\\":\\"expense\\",\\"amountCentavos\\":100,\\"currency\\":\\"USD\\",\\"description\\":\\"Meal\\",\\"notes\\":null,\\"status\\":\\"posted\\",\\"source\\":\\"test\\",\\"note\\":\\"memo\\",\\"recurringRuleId\\":null,\\"tags\\":[],\\"isPlaceholder\\":false,\\"placeholderStatus\\":null,\\"resolvedAt\\":null,\\"resolvedByTransactionId\\":null,\\"placeholderReason\\":null,\\"placeholderParentTransactionId\\":null,\\"date\\":\\"2026-01-10\\",\\"amount\\":1}}","after_json":"{\\"auditEntryId\\":\\"fixed-2\\",\\"undoAction\\":\\"delete\\",\\"afterUndo\\":null,\\"balanceImpact\\":{\\"affectsBalances\\":true,\\"accounts\\":[{\\"accountId\\":\\"a\\",\\"accountName\\":\\"Bank\\",\\"previousBalance\\":9,\\"newBalance\\":10,\\"delta\\":1,\\"previousBalanceCentavos\\":900,\\"newBalanceCentavos\\":1000,\\"deltaCentavos\\":100}],\\"deltas\\":[{\\"accountId\\":\\"a\\",\\"accountName\\":\\"Bank\\",\\"previousBalance\\":9,\\"newBalance\\":10,\\"delta\\":1,\\"previousBalanceCentavos\\":900,\\"newBalanceCentavos\\":1000,\\"deltaCentavos\\":100}]}}","source":"undo","note":"revert","created_at":"2026-01-15T12:00:00.000Z"}],"app_data_state":[{"id":1,"database_id":"00000000000000000000000000000000","data_revision":6,"last_financial_write_at":"2026-01-15T12:00:00.000Z"}]}"`
     )
   })
 

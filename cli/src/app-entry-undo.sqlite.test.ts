@@ -148,3 +148,91 @@ describe('CLI undo reverses app entries', () => {
     expect(balance('a')).toBe(900)
   })
 })
+
+// Undo recreates the row itself; its timestamps (created_at, updated_at) are written fresh.
+const dump = (table: string, fresh: string[] = []) =>
+  (state.db!.prepare(`SELECT * FROM ${table} ORDER BY id`).all() as Record<string, unknown>[]).map(
+    (stored) => Object.fromEntries(Object.entries(stored).filter(([key]) => !fresh.includes(key)))
+  )
+const ledgerDump = () => ({
+  transactions: dump('transactions', ['created_at', 'updated_at']),
+  transaction_splits: dump('transaction_splits'),
+  balances: dump('accounts').map(({ id, balance }) => ({ id, balance })),
+})
+const undoAudit = (entityId: string, action: string) =>
+  undo.execute({ auditId: auditId(entityId, action), apply: true })
+
+describe('CLI undo restores subcategories and split parts of app entries', () => {
+  beforeEach(() => {
+    state.db!.exec(`
+      INSERT INTO categories (id,name,type) VALUES ('fun','Undo fun','expense');
+      INSERT INTO subcategories (id,category_id,name) VALUES
+        ('lunch','food','Lunch'),('movies','fun','Movies');
+      INSERT INTO transactions (id,account_id,category_id,subcategory_id,type,amount,currency,description,notes,date,status)
+        VALUES ('t','a','food','lunch','expense',300,'USD','Night out','kept','2026-01-01','posted');
+      INSERT INTO transaction_splits (id,transaction_id,category_id,subcategory_id,amount,notes,created_at) VALUES
+        ('s1','t','food','lunch',100,'dinner','2026-01-01T10:00:00.000Z'),
+        ('s2','t','fun','movies',200,NULL,'2026-01-01T11:00:00.000Z');
+      UPDATE accounts SET balance = 700 WHERE id = 'a';
+    `)
+  })
+
+  it('recreates a deleted split entry, its subcategory and every part exactly', async () => {
+    const before = ledgerDump()
+    await store().remove('t')
+    expect(dump('transaction_splits')).toEqual([])
+    expect(balance('a')).toBe(1000)
+
+    expect(await undoAudit('t', 'delete')).toMatchObject({ success: true })
+    expect(ledgerDump()).toEqual(before)
+  })
+
+  it('refuses, writing nothing, when a split category no longer exists', async () => {
+    await store().remove('t')
+    state.db!.exec(
+      "DELETE FROM subcategories WHERE id = 'movies'; DELETE FROM categories WHERE id = 'fun'"
+    )
+    const bytes = state.db!.serialize()
+
+    expect(await undoAudit('t', 'delete')).toMatchObject({
+      success: false,
+      reason: 'undo_restore_conflict',
+      message: expect.stringContaining('Split category fun no longer exists'),
+    })
+    expect(state.db!.serialize().equals(bytes)).toBe(true)
+  })
+
+  // Metadata-only edits are `correct-metadata` audits, which generic undo does not reverse.
+  it('restores a subcategory that an app amount edit cleared', async () => {
+    state.db!.exec("DELETE FROM transaction_splits WHERE transaction_id = 't'")
+    const before = ledgerDump()
+    await store().update(
+      't',
+      {
+        ...form,
+        amount: 5,
+        description: 'Night out',
+        notes: 'kept',
+        date: '2026-01-01',
+        subcategoryId: null,
+      },
+      { skipRefresh: true }
+    )
+    expect(row('t')).toMatchObject({ amount: 500, category_id: 'food', subcategory_id: null })
+
+    expect(await undoAudit('t', 'update')).toMatchObject({ success: true })
+    expect(ledgerDump()).toEqual(before)
+  })
+
+  it('undoes an old-shape delete audit without subcategory or parts as before', async () => {
+    await store().remove('t')
+    state.db!.exec(
+      "UPDATE audit_log SET before_json = json_remove(before_json, '$.splits', '$.transaction.subcategoryId') WHERE entity_id = 't'"
+    )
+
+    expect(await undoAudit('t', 'delete')).toMatchObject({ success: true })
+    expect(row('t')).toMatchObject({ category_id: 'food', subcategory_id: null, amount: 300 })
+    expect(dump('transaction_splits')).toEqual([])
+    expect(balance('a')).toBe(700)
+  })
+})

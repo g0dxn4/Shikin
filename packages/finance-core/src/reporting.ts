@@ -19,7 +19,9 @@ export const CASH_FLOW_SQL = `t.type IN ('income', 'expense')
 
 /** Fixed alias `t`. SQL twin of projectScopedReport's repayment rule: a row with ANY active
  *  (voided_at IS NULL) statement payment link is neither spending nor income — full, partial or
- *  invalid alike. Never apply to single-account cash views. */
+ *  invalid alike — in every spending/income figure, account-scoped summaries and budgets included.
+ *  Never apply where the payment must stay: account balances, statements, the card's own
+ *  purchases, a single-account forecast, export. */
 export const LINKED_REPAYMENT_SQL = `EXISTS (SELECT 1 FROM card_statement_payment_links l WHERE l.transaction_id = t.id AND l.voided_at IS NULL)`
 
 export type ReportingTreatment = 'normal' | 'exclude_from_cashflow'

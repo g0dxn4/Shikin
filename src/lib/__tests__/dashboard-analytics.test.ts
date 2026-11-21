@@ -468,6 +468,103 @@ describe('buildDashboardAnalytics', () => {
     expect(result.pace.spentMTD).toBe(10000)
     expect(result.trend.months.find((m) => m.isCurrent)?.expenses).toBe(10000)
   })
+
+  it('leaves actively linked card payments out of spending, income, pace and categories', () => {
+    const food = { category_id: 'food', category_name: 'Food' }
+    const transactions: DashboardTransaction[] = [
+      makeTransaction('salary', 'income', 50000, 'USD', '2024-06-01'),
+      makeTransaction('groceries', 'expense', 10000, 'USD', '2024-06-05', food),
+      makeTransaction('card-payment', 'expense', 30000, 'USD', '2024-06-10', food),
+      makeTransaction('card-credit', 'income', 30000, 'USD', '2024-06-10'),
+      makeTransaction('may-groceries', 'expense', 8000, 'USD', '2024-05-05', food),
+      makeTransaction('may-payment', 'expense', 20000, 'USD', '2024-05-06', food),
+    ]
+    const figures = (linkedPaymentIds?: ReadonlySet<string>) => {
+      const result = buildDashboardAnalytics({
+        transactions,
+        splits: [],
+        preferredCurrency: 'USD',
+        rates: USD_RATES,
+        now: FIXED_NOW,
+        linkedPaymentIds,
+      })
+      const june = result.trend.months.find((month) => month.key === '2024-06')!
+      const may = result.trend.months.find((month) => month.key === '2024-05')!
+      return {
+        june: [june.expenses, june.income, june.net],
+        may: may.expenses,
+        pace: [result.pace.spentMTD, result.pace.projectedMonthEnd, result.fullTotals.spentMTD],
+        totals: [result.fullTotals.expenses, result.fullTotals.income],
+        breakdown: result.categories.currentMonthBreakdown.map((item) => [
+          item.categoryId,
+          item.amount,
+        ]),
+        evidence: result.evidence.sourceRows.map((row) => row.id),
+      }
+    }
+
+    expect(figures()).toEqual({
+      june: [40000, 80000, 40000],
+      may: 28000,
+      pace: [40000, 80000, 40000],
+      totals: [68000, 80000],
+      breakdown: [['food', 40000]],
+      evidence: [
+        'salary',
+        'groceries',
+        'card-payment',
+        'card-credit',
+        'may-groceries',
+        'may-payment',
+      ],
+    })
+    expect(figures(new Set(['card-payment', 'card-credit', 'may-payment']))).toEqual({
+      june: [10000, 50000, 40000],
+      may: 8000,
+      pace: [10000, 20000, 10000],
+      totals: [18000, 50000],
+      breakdown: [['food', 10000]],
+      evidence: ['salary', 'groceries', 'may-groceries'],
+    })
+  })
+
+  it('marks a category that no longer exists as deleted instead of naming it by id', () => {
+    const transactions: DashboardTransaction[] = [
+      makeTransaction('dangling', 'expense', 15000, 'USD', '2024-06-05', {
+        category_id: 'gone',
+        category_name: null,
+      }),
+      makeTransaction('split-parent', 'expense', 10000, 'USD', '2024-06-06'),
+    ]
+    const splits: DashboardSplit[] = [
+      {
+        id: 'split-gone',
+        transaction_id: 'split-parent',
+        category_id: 'gone-too',
+        // The split read's LEFT JOIN yields NULL for a deleted category; the row type says string.
+        category_name: null as unknown as string,
+        category_color: null,
+        amount: 10000,
+        date: '2024-06-06',
+      },
+    ]
+    const result = buildDashboardAnalytics({
+      transactions,
+      splits,
+      preferredCurrency: 'USD',
+      rates: USD_RATES,
+      now: FIXED_NOW,
+    })
+
+    expect(
+      result.categories.currentMonthBreakdown.map((item) => [item.categoryId, item.deleted])
+    ).toEqual([
+      ['gone', true],
+      ['gone-too', true],
+    ])
+    expect(result.categories.categoryMeta.gone.deleted).toBe(true)
+    expect(result.categories.categoryMeta['gone-too'].deleted).toBe(true)
+  })
 })
 
 describe('formatDashboardNotice', () => {

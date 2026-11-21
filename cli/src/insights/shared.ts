@@ -24,8 +24,6 @@ dayjs.extend(weekOfYear)
 
 export { dayjs, query, generateId, formatMoney, noteExists, writeNote }
 
-export const UNCATEGORIZED = 'Uncategorized'
-
 export type RecapType = 'weekly' | 'monthly'
 export type HealthTrend = 'improving' | 'declining' | 'stable'
 type HealthGrade = 'A' | 'B' | 'C' | 'D' | 'F'

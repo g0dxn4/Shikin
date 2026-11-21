@@ -560,7 +560,7 @@ describe('transaction-store', () => {
   })
 
   describe('update', () => {
-    it('reverses old balance impact and applies new one', async () => {
+    it('applies the net balance delta after updating the row', async () => {
       // Set up existing transaction in store
       useTransactionStore.setState({
         transactions: [
@@ -584,15 +584,13 @@ describe('transaction-store', () => {
         ],
       })
 
-      // reverse old balance, update tx row, apply new balance
+      // update tx row, apply the net balance delta
       mockExecute
-        .mockResolvedValueOnce({ rowsAffected: 1, lastInsertId: 0 })
         .mockResolvedValueOnce({ rowsAffected: 1, lastInsertId: 0 })
         .mockResolvedValueOnce({ rowsAffected: 1, lastInsertId: 0 })
       mockCurrentTransactionFromStore()
       mockQuery
         .mockResolvedValueOnce([{ id: '01ACC001', currency: 'USD', is_archived: 0 }])
-        .mockResolvedValueOnce([{ type: 'expense' }])
         .mockResolvedValueOnce([])
 
       await useTransactionStore.getState().update('01TX001', {
@@ -606,27 +604,20 @@ describe('transaction-store', () => {
         date: '2024-01-15',
         notes: 'with tip',
       })
-
-      // First execute: reverse old balance (expense was -2500, so reverse is +2500)
+      // First execute: update the transaction row
       expect(mockExecute).toHaveBeenNthCalledWith(
         1,
-        expect.stringContaining('UPDATE accounts SET balance = balance + ?'),
-        expect.arrayContaining([2500])
-      )
-
-      // Second execute: update the transaction row
-      expect(mockExecute).toHaveBeenNthCalledWith(
-        2,
         expect.stringContaining('UPDATE transactions SET'),
         expect.arrayContaining([3500]) // 35 * 100
       )
 
-      // Third execute: apply new balance (expense = -3500)
+      // Second execute: the net delta (expense -2500 became -3500)
       expect(mockExecute).toHaveBeenNthCalledWith(
-        3,
+        2,
         expect.stringContaining('UPDATE accounts SET balance = balance + ?'),
-        expect.arrayContaining([-3500])
+        expect.arrayContaining([-1000])
       )
+      expect(mockExecute).toHaveBeenCalledTimes(2)
     })
 
     it('updates pending transactions without changing account balances', async () => {
@@ -657,7 +648,6 @@ describe('transaction-store', () => {
       mockCurrentTransactionFromStore()
       mockQuery
         .mockResolvedValueOnce([{ id: '01ACC001', currency: 'USD', is_archived: 0 }])
-        .mockResolvedValueOnce([{ type: 'expense' }])
         .mockResolvedValueOnce([])
 
       await useTransactionStore.getState().update('01TX001', {
@@ -713,7 +703,6 @@ describe('transaction-store', () => {
       mockCurrentTransactionFromStore()
       mockQuery
         .mockResolvedValueOnce([{ id: '01ACC001', currency: 'USD', is_archived: 0 }])
-        .mockResolvedValueOnce([{ type: 'expense' }])
         .mockResolvedValueOnce([])
 
       await useTransactionStore.getState().update('01TX001', {
@@ -834,7 +823,9 @@ describe('transaction-store', () => {
     })
 
     it('rejects generic edits for split parents before changing balances or allocations', async () => {
-      mockQuery.mockResolvedValueOnce([reviewTransaction({ has_splits: 1 })])
+      mockQuery
+        .mockResolvedValueOnce([reviewTransaction({ has_splits: 1 })])
+        .mockResolvedValueOnce([{ id: '01ACC001', currency: 'USD', is_archived: 0 }])
 
       await expect(
         useTransactionStore.getState().update('01TX001', {
@@ -1022,7 +1013,10 @@ describe('transaction-store', () => {
           notes: null,
           status: 'pending',
         },
-        [{ categoryId: '01CAT001', amount: 25.5, notes: null }]
+        [
+          { categoryId: '01CAT001', amount: 1250, notes: null },
+          { categoryId: '01CAT002', amount: 1300, notes: null },
+        ]
       )
 
       expect(mockExecute).toHaveBeenCalledTimes(1)
@@ -1057,7 +1051,10 @@ describe('transaction-store', () => {
             date: '2024-01-15',
             notes: null,
           },
-          [{ categoryId: '01CAT001', amount: 25.5, notes: null }]
+          [
+            { categoryId: '01CAT001', amount: 1250, notes: null },
+            { categoryId: '01CAT002', amount: 1300, notes: null },
+          ]
         )
       ).resolves.toBeUndefined()
 

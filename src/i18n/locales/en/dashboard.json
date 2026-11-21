@@ -26,6 +26,7 @@
     "transactions": "Transactions: {{message}}",
     "goals": "Goals: {{message}}",
     "splits": "Transaction splits: {{message}}",
+    "cardPaymentLinks": "Card payment links: {{message}}",
     "rates": "Exchange rates: {{message}}",
     "recentTransactions": "Couldn’t load recent transactions"
   },
@@ -192,6 +193,7 @@
     "topCategories": "Top categories",
     "other": "Other",
     "uncategorized": "Uncategorized",
+    "deletedCategory": "Deleted category",
     "noEligibleData": "No eligible spending data for this period.",
     "loading": "Loading spending analytics",
     "loadingSplits": "Loading transaction splits before calculating category totals.",

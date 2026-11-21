@@ -68,6 +68,11 @@ import {
 import { commitAccountStagedTransactions } from '@/lib/account-reconciliation-service'
 // @ts-expect-error CLI tsconfig has no '@' alias; Vitest resolves it.
 import { useTransactionStore } from '@/stores/transaction-store'
+// @ts-expect-error CLI tsconfig has no '@' alias; Vitest resolves it.
+import { createSplits } from '@/lib/split-service'
+import { currencyAndSplitTools } from './tools/currency-and-splits.js'
+import type { ToolDefinition } from './tools/shared.js'
+import { correctTransactionMetadata } from './transaction-corrections.js'
 
 beforeEach(() => {
   holder.db = new Database(':memory:')
@@ -286,6 +291,300 @@ describe.each(['cli', 'app'] as const)('%s strict ledger parity', (client) => {
       holder.db.prepare("SELECT description,status,amount FROM transactions WHERE id = 't'").get()
     ).toEqual({ description: 'Corrected', status: 'bogus', amount: -100 })
   })
+
+  describe('shared transaction write policy', () => {
+    const store = () => useTransactionStore.getState()
+    const splitTransaction = currencyAndSplitTools.find(
+      (tool) => tool.name === 'split-transaction'
+    )!
+    const run = async (tool: ToolDefinition, input: Record<string, unknown>) =>
+      tool.execute(parseToolInput(tool.schema, input))
+    const storedRow = () =>
+      holder.db.prepare("SELECT date, amount, description FROM transactions WHERE id = 't'").get()
+    const seedCategories = () =>
+      holder.db.exec(
+        "INSERT INTO categories (id,name,type) VALUES ('strict-expense','Strict expense','expense')"
+      )
+    const seedSplitParent = () => {
+      seedCategories()
+      seed({})
+      holder.db.exec(
+        "INSERT INTO transaction_splits (id,transaction_id,category_id,amount) VALUES ('s1','t','strict-expense',60),('s2','t','strict-expense',40)"
+      )
+    }
+    async function expectRefused(
+      cli: () => Promise<unknown>,
+      app: () => Promise<unknown>,
+      message: string,
+      reason?: string
+    ) {
+      const before = holder.db.serialize()
+      if (client === 'cli')
+        expect(await cli()).toMatchObject({ success: false, message, ...(reason && { reason }) })
+      else await expect(app()).rejects.toThrow(message)
+      expect(holder.db.serialize().equals(before)).toBe(true)
+    }
+
+    it('allows a date-only edit of a split transaction', async () => {
+      seedSplitParent()
+      if (client === 'cli')
+        expect(
+          await run(updateTransaction, { transactionId: 't', date: '2026-01-05' })
+        ).toMatchObject({ success: true })
+      else
+        await store().update(
+          't',
+          { ...form, description: 'Old', date: '2026-01-05' },
+          { skipRefresh: true }
+        )
+      expect(storedRow()).toMatchObject({ date: '2026-01-05', amount: 100 })
+      expect(holder.db.prepare("SELECT balance FROM accounts WHERE id = 'a'").get()).toEqual({
+        balance: 1000,
+      })
+      expect(
+        holder.db.prepare('SELECT id, amount FROM transaction_splits ORDER BY id').all()
+      ).toEqual([
+        { id: 's1', amount: 60 },
+        { id: 's2', amount: 40 },
+      ])
+    })
+
+    it.each([
+      ['amount change', { amount: 2 }],
+      ['account move', { accountId: 'b' }],
+    ])('refuses a split %s without writes', async (_name, patch) => {
+      seedSplitParent()
+      await expectRefused(
+        () => run(updateTransaction, { transactionId: 't', ...patch }),
+        () =>
+          store().update(
+            't',
+            { ...form, description: 'Old', date: '2026-01-01', ...patch },
+            { skipRefresh: true }
+          ),
+        'Split transactions require their dedicated split workflow.',
+        'split_financial_edit'
+      )
+    })
+
+    it('refuses an expense to income change that keeps an expense category', async () => {
+      seedCategories()
+      seed({ category_id: 'strict-expense' })
+      await expectRefused(
+        () => run(updateTransaction, { transactionId: 't', type: 'income' }),
+        () =>
+          store().update(
+            't',
+            {
+              ...form,
+              type: 'income',
+              categoryId: 'strict-expense',
+              description: 'Old',
+              date: '2026-01-01',
+            },
+            { skipRefresh: true }
+          ),
+        'Category direction must match the transaction direction.'
+      )
+    })
+
+    it('refuses a one-part split without writes', async () => {
+      seedCategories()
+      seed({})
+      const before = holder.db.serialize()
+      if (client === 'cli')
+        await expect(
+          run(splitTransaction, {
+            transactionId: 't',
+            splits: [{ categoryId: 'strict-expense', amount: 1 }],
+          })
+        ).rejects.toMatchObject({
+          issues: [expect.objectContaining({ code: 'too_small', path: ['splits'] })],
+        })
+      else
+        await expect(
+          createSplits('t', [{ categoryId: 'strict-expense', amount: 100 }], 100)
+        ).rejects.toThrow('A split needs at least two parts.')
+      expect(holder.db.serialize().equals(before)).toBe(true)
+    })
+
+    it('refuses deleting a posted entry in an archived account', async () => {
+      seed({})
+      holder.db.exec("UPDATE accounts SET is_archived = 1 WHERE id = 'a'")
+      await expectRefused(
+        () => run(deleteTransaction, { transactionId: 't', apply: true }),
+        () => store().remove('t'),
+        'Cannot mutate balances for archived account A (a). Unarchive affected accounts before editing or deleting balance-affecting transactions.',
+        'archived_account_balance_mutation'
+      )
+    })
+
+    it('refuses creating 1,000,000,000.01 without writes', async () => {
+      const before = holder.db.serialize()
+      const amount = 1_000_000_000.01
+      await expect(
+        client === 'cli'
+          ? run(addTransaction, {
+              amount,
+              type: 'expense',
+              description: 'Huge',
+              accountId: 'a',
+              date: '2026-01-02',
+            })
+          : store().add({ ...form, amount }, { skipRefresh: true })
+      ).rejects.toThrow(/less than or equal to 1000000000/)
+      expect(holder.db.serialize().equals(before)).toBe(true)
+    })
+
+    const badRow = { date: '2026-02-30', amount: 200_000_000_000 }
+    const badRowForm = { ...form, description: 'Old', date: badRow.date, amount: 2_000_000_000 }
+    it.each([
+      {
+        name: 'date-fixed',
+        cli: () => run(updateTransaction, { transactionId: 't', date: '2026-02-28' }),
+        app: () =>
+          store().update('t', { ...badRowForm, date: '2026-02-28' }, { skipRefresh: true }),
+        row: { ...badRow, date: '2026-02-28', description: 'Old' },
+      },
+      {
+        name: 'amount-fixed',
+        cli: () => run(updateTransaction, { transactionId: 't', amount: 2 }),
+        app: () => store().update('t', { ...badRowForm, amount: 2 }, { skipRefresh: true }),
+        row: { ...badRow, amount: 200, description: 'Old' },
+      },
+      {
+        name: 'described',
+        cli: () => run(updateTransaction, { transactionId: 't', description: 'Fixed' }),
+        app: () =>
+          store().update('t', { ...badRowForm, description: 'Fixed' }, { skipRefresh: true }),
+        row: { ...badRow, description: 'Fixed' },
+      },
+      {
+        name: 'deleted',
+        cli: () => run(deleteTransaction, { transactionId: 't', apply: true }),
+        app: () => store().remove('t'),
+        row: undefined,
+      },
+    ])('keeps a stored impossible date and over-limit amount $name', async (step) => {
+      seed(badRow)
+      expect(storedRow()).toEqual({ ...badRow, description: 'Old' })
+      if (client === 'cli') expect(await step.cli()).toMatchObject({ success: true })
+      else await step.app()
+      expect(storedRow()).toEqual(step.row)
+    })
+
+    const seedSubcategorized = () => {
+      seedCategories()
+      holder.db.exec(
+        "INSERT INTO categories (id,name,type) VALUES ('strict-other','Strict other','expense'); INSERT INTO subcategories (id,category_id,name) VALUES ('strict-sub','strict-expense','Strict sub')"
+      )
+      seed({ category_id: 'strict-expense', subcategory_id: 'strict-sub' })
+    }
+    const categorization = () =>
+      holder.db
+        .prepare(
+          "SELECT type, amount, category_id, subcategory_id, transfer_to_account_id FROM transactions WHERE id = 't'"
+        )
+        .get()
+
+    it.each([
+      { name: 'alone', cliPatch: {}, appPatch: {}, amount: 100 },
+      {
+        name: 'with an amount edit',
+        cliPatch: { amount: 2 },
+        appPatch: { amount: 2 },
+        amount: 200,
+      },
+    ])(
+      're-categorises an entry with a subcategory $name and clears the subcategory',
+      async ({ cliPatch, appPatch, amount }) => {
+        seedSubcategorized()
+        if (client === 'cli')
+          expect(
+            await run(updateTransaction, {
+              transactionId: 't',
+              category: 'Strict other',
+              ...cliPatch,
+            })
+          ).toMatchObject({ success: true })
+        // The form clears the subcategory whenever the category changes.
+        else
+          await store().update(
+            't',
+            {
+              ...form,
+              description: 'Old',
+              date: '2026-01-01',
+              categoryId: 'strict-other',
+              subcategoryId: null,
+              ...appPatch,
+            },
+            { skipRefresh: true }
+          )
+        expect(categorization()).toEqual({
+          type: 'expense',
+          amount,
+          category_id: 'strict-other',
+          subcategory_id: null,
+          transfer_to_account_id: null,
+        })
+      }
+    )
+
+    it('clears category and subcategory when an entry becomes a transfer', async () => {
+      seedSubcategorized()
+      if (client === 'cli')
+        expect(
+          await run(updateTransaction, {
+            transactionId: 't',
+            type: 'transfer',
+            transferToAccountId: 'b',
+          })
+        ).toMatchObject({ success: true })
+      // The form clears the category on a type change but keeps the subcategory it loaded.
+      else
+        await store().update(
+          't',
+          {
+            ...form,
+            description: 'Old',
+            date: '2026-01-01',
+            type: 'transfer',
+            transferToAccountId: 'b',
+            categoryId: null,
+            subcategoryId: 'strict-sub',
+          },
+          { skipRefresh: true }
+        )
+      expect(categorization()).toEqual({
+        type: 'transfer',
+        amount: 100,
+        category_id: null,
+        subcategory_id: null,
+        transfer_to_account_id: 'b',
+      })
+    })
+  })
+})
+
+it('keeps correct-transaction-metadata explicit about a stale subcategory', async () => {
+  holder.db.exec(
+    "INSERT INTO categories (id,name,type) VALUES ('strict-expense','Strict expense','expense'),('strict-other','Strict other','expense'); INSERT INTO subcategories (id,category_id,name) VALUES ('strict-sub','strict-expense','Strict sub')"
+  )
+  seed({ category_id: 'strict-expense', subcategory_id: 'strict-sub' })
+  const correct = async (input: Record<string, unknown>) =>
+    correctTransactionMetadata.execute(parseToolInput(correctTransactionMetadata.schema, input))
+  const before = holder.db.serialize()
+  await expect(correct({ transactionId: 't', categoryId: 'strict-other' })).rejects.toThrow(
+    'Subcategory must belong to the selected category.'
+  )
+  expect(holder.db.serialize().equals(before)).toBe(true)
+  expect(
+    await correct({ transactionId: 't', categoryId: 'strict-other', clearSubcategory: true })
+  ).toMatchObject({ success: true })
+  expect(
+    holder.db.prepare("SELECT category_id, subcategory_id FROM transactions WHERE id = 't'").get()
+  ).toEqual({ category_id: 'strict-other', subcategory_id: null })
 })
 
 it.each(['Cleared', ' POSTED '])(

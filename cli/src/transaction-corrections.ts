@@ -101,7 +101,7 @@ function assertCorrectionReferences(id: string): void {
   )
     throw new Error('Protected financial provenance requires its dedicated workflow.')
 }
-function validateCategory(
+export function validateCategory(
   categoryId: string | null | undefined,
   subcategoryId: string | null | undefined,
   transactionType: string,

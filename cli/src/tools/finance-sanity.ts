@@ -448,16 +448,18 @@ function getTransactionHygieneFindings(input: {
     date: string
     status: string | null
     category_id: string | null
+    category_row_id: string | null
     account_id: string
     account_name: string | null
   }>(
     `SELECT t.id, t.description, t.amount, t.currency, t.type, t.date, t.status,
-            t.category_id, t.account_id, a.name AS account_name
+            t.category_id, c.id AS category_row_id, t.account_id, a.name AS account_name
      FROM transactions t
      LEFT JOIN accounts a ON a.id = t.account_id
+     LEFT JOIN categories c ON c.id = t.category_id
       WHERE (
         (COALESCE(NULLIF(TRIM(t.status), ''), 'posted') = 'pending' AND t.date <= $1)
-        OR (t.type = 'expense' AND t.category_id IS NULL AND t.date >= $2)
+        OR (t.type = 'expense' AND c.id IS NULL AND t.date >= $2)
         OR (ABS(t.amount) >= $3 AND t.date >= $4)
       )
         AND COALESCE(t.is_archived, 0) = 0
@@ -487,14 +489,24 @@ function getTransactionHygieneFindings(input: {
         base
       )
     }
-    if (row.type === 'expense' && row.category_id === null && row.date >= recentDate) {
-      addFinding(
-        findings,
-        'warning',
-        'missing_category',
-        `Expense transaction ${row.id} is missing a category.`,
-        base
-      )
+    if (row.type === 'expense' && row.date >= recentDate) {
+      if (row.category_id === null)
+        addFinding(
+          findings,
+          'warning',
+          'missing_category',
+          `Expense transaction ${row.id} is missing a category.`,
+          base
+        )
+      else if (row.category_row_id === null)
+        // Recategorise it: its own "Deleted category" line in every report until then.
+        addFinding(
+          findings,
+          'warning',
+          'missing_category',
+          `Expense transaction ${row.id} points to a deleted category.`,
+          base
+        )
     }
     if (Math.abs(row.amount) >= input.largeAmountCentavos && row.date >= recentDate) {
       addFinding(

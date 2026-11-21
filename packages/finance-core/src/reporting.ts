@@ -17,6 +17,11 @@ export const CASH_FLOW_SQL = `t.type IN ('income', 'expense')
   AND COALESCE(t.is_archived, 0) = 0
   AND COALESCE(NULLIF(LOWER(TRIM(t.status, ${SQL_WHITESPACE})), ''), 'posted') IN ('posted', 'cleared')`
 
+/** Fixed alias `t`. SQL twin of projectScopedReport's repayment rule: a row with ANY active
+ *  (voided_at IS NULL) statement payment link is neither spending nor income — full, partial or
+ *  invalid alike. Never apply to single-account cash views. */
+export const LINKED_REPAYMENT_SQL = `EXISTS (SELECT 1 FROM card_statement_payment_links l WHERE l.transaction_id = t.id AND l.voided_at IS NULL)`
+
 export type ReportingTreatment = 'normal' | 'exclude_from_cashflow'
 
 export interface CashFlowCandidate {

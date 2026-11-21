@@ -21,7 +21,9 @@ import { invalidateTransactionPage } from '@/lib/transaction-query-events'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { ConsumptionClassificationDialog } from './consumption-classification-dialog'
 import { TransactionInspection } from './transaction-inspection'
+import { transactionErrorMessage } from './transaction-error-message'
 import {
+  isSplitDateEditable,
   isTransactionMetadataOnly,
   transactionProtection,
 } from './transaction-inspection-eligibility'
@@ -202,7 +204,17 @@ export function TransactionDialog() {
         }))
         const splitsChanged =
           splits !== undefined && JSON.stringify(splits) !== JSON.stringify(loadedSplits)
-        if (splitsChanged || (loadedTransaction && isTransactionMetadataOnly(loadedTransaction))) {
+        // A split's date moves through the ordinary edit; the store refuses any money change.
+        const splitDateChanged =
+          !!loadedTransaction &&
+          isSplitDateEditable(loadedTransaction) &&
+          data.date !== loadedTransaction.date
+        if (splitDateChanged && splitsChanged)
+          throw new Error(t('writeRefusal.dateAndSplitsSeparately'))
+        if (
+          !splitDateChanged &&
+          (splitsChanged || (loadedTransaction && isTransactionMetadataOnly(loadedTransaction)))
+        ) {
           if (
             !loadedTransaction ||
             toCentavos(data.amount) !== loadedTransaction.amount ||
@@ -251,7 +263,7 @@ export function TransactionDialog() {
       committedClose.current = true
       closeTransactionDialog()
     } catch (error) {
-      toast.error(getErrorMessage(error, t('toast.error')))
+      toast.error(transactionErrorMessage(error, t))
     } finally {
       if (mountedRef.current) setIsLoading(false)
     }
@@ -280,7 +292,7 @@ export function TransactionDialog() {
       committedClose.current = true
       closeTransactionDialog()
     } catch (error) {
-      toast.error(getErrorMessage(error, t('toast.error')))
+      toast.error(transactionErrorMessage(error, t))
     } finally {
       if (mountedRef.current) setIsLoading(false)
     }
@@ -376,6 +388,9 @@ export function TransactionDialog() {
               initialSplits={isEditing ? loadedSplits : undefined}
               metadataOnly={
                 isEditing && !!loadedTransaction && isTransactionMetadataOnly(loadedTransaction)
+              }
+              dateEditable={
+                isEditing && !!loadedTransaction && isSplitDateEditable(loadedTransaction)
               }
               onSubmit={handleSubmit}
               isLoading={isLoading}

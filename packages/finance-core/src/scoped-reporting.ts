@@ -433,21 +433,13 @@ export function projectScopedReport(input: ScopedReportInput) {
       referencedPurchaseId: row.referencedPurchaseId,
     }))
   }
+  // A deleted category is still a known category line; only a missing source account is unknown.
   for (const row of allocations) {
     if (!dataset.accounts.some((account) => account.id === row.accountId))
       issues.push({
         code: 'missing_account',
         id: row.accountId,
         message: 'Selected transaction source account is missing.',
-      })
-    if (
-      row.categoryId !== null &&
-      !dataset.categories.some((category) => category.id === row.categoryId)
-    )
-      issues.push({
-        code: 'missing_category',
-        id: row.categoryId,
-        message: 'Selected allocation category is missing.',
       })
   }
   const complete = issues.length === 0

@@ -164,4 +164,42 @@ describe('ReportResultHero', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('labels a group whose category no longer exists as Deleted category, not its id', () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    try {
+      const snapshot = scopedFixture()
+      const categories = snapshot.categories.filter((category) => category.id !== 'food')
+      const window = resolveReportWindow(fixtureWindow)
+      const result = projectScopedReport({
+        dataset: { ...snapshot.dataset, categories },
+        scope: {},
+        currency: 'MXN',
+        window,
+        basis: 'gross_cashflow',
+        groupBy: 'category',
+      })
+      expect(result.complete).toBe(true)
+      render(
+        <ReportResultHero
+          result={result}
+          window={window}
+          accounts={snapshot.accounts}
+          categories={categories}
+        />
+      )
+      const table = screen.getByRole('table', { name: 'Complete groups for the active measure' })
+      expect(table).toHaveTextContent('Deleted category')
+      expect(table).not.toHaveTextContent('food')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

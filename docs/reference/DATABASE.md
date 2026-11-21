@@ -631,7 +631,8 @@ ORDER BY t.date DESC;
 
 ```sql
 SELECT
-  COALESCE(c.name, 'Uncategorized') AS category_name,
+  CASE WHEN t.category_id IS NULL THEN 'Uncategorized'
+       ELSE COALESCE(c.name, 'Deleted category') END AS category_name,
   SUM(t.amount) AS total_centavos,
   COUNT(*) AS transaction_count
 FROM transactions t
@@ -639,7 +640,10 @@ LEFT JOIN categories c ON t.category_id = c.id
 WHERE t.type = 'expense'
   AND t.date >= $1
   AND t.date <= $2
-GROUP BY c.name
+  -- Card payments linked to a statement are not spending.
+  AND NOT EXISTS (SELECT 1 FROM card_statement_payment_links l
+                  WHERE l.transaction_id = t.id AND l.voided_at IS NULL)
+GROUP BY t.category_id, c.name
 ORDER BY total_centavos DESC;
 ```
 

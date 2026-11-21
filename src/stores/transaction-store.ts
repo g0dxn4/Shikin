@@ -1,9 +1,14 @@
 import {
   calculateSignedLedgerDeltas,
   assertUnambiguousLedgerHistory,
+  checkTransactionWrite,
   normalizePostingStatus,
+  splitPartsRefusal,
+  TransactionWriteRefusalError,
   type LedgerEntry,
   type SignedLedgerDeltaResult,
+  type TransactionWriteFacts,
+  type TransactionWriteRow,
 } from '@shikin/finance-core'
 import { applyMetadataCorrection, type MetadataCorrection } from '@shikin/finance-core/corrections'
 import { create } from 'zustand'
@@ -84,7 +89,10 @@ type WritableAccountRef = {
   currency: CurrencyCode
   reference: string
   accountMode: Account['account_mode']
-}
+} & AccountWriteFacts
+
+/** What the write policy and the audit row need about one account, read before any write. */
+type AccountWriteFacts = { name: string | null; isArchived: boolean; balance: number | null }
 
 function formatAccountReference(accountId: string, accountName: string | null | undefined) {
   const name = accountName?.trim()
@@ -95,60 +103,110 @@ function normalizeCurrency(value: string | null | undefined) {
   return typeof value === 'string' ? value.trim().toUpperCase() : ''
 }
 
-async function assertRecurringRuleCompatible(
+async function readRecurringRule(
   tx: TransactionClient,
-  recurringRuleId: string | null | undefined,
-  transactionRef: { accountId: string; type: TransactionType; currency: string | null | undefined }
-) {
-  if (!recurringRuleId) return
-
-  const rules = await tx.query<{
-    account_id: string
-    type: TransactionType
-    currency: string | null
-  }>('SELECT account_id, type, currency FROM recurring_rules WHERE id = ? LIMIT 1', [
-    recurringRuleId,
-  ])
-
-  if (rules.length === 0) {
-    throw new Error(`Recurring rule ${recurringRuleId} not found.`)
-  }
-
+  recurringRuleId: string | null | undefined
+): Promise<TransactionWriteFacts['recurringRule']> {
+  if (!recurringRuleId) return null
+  const rules =
+    (await tx.query<{
+      account_id: string
+      type: TransactionType
+      currency: string | null
+    }>('SELECT account_id, type, currency FROM recurring_rules WHERE id = ? LIMIT 1', [
+      recurringRuleId,
+    ])) ?? []
   const rule = rules[0]
-  if (rule.account_id !== transactionRef.accountId) {
-    throw new Error(
-      `Recurring rule ${recurringRuleId} belongs to account ${rule.account_id}, not ${transactionRef.accountId}.`
-    )
-  }
-  if (rule.type !== transactionRef.type) {
-    throw new Error(
-      `Recurring rule ${recurringRuleId} is for ${rule.type} transactions, not ${transactionRef.type}.`
-    )
-  }
+  return rule
+    ? { id: recurringRuleId, account_id: rule.account_id, type: rule.type, currency: rule.currency }
+    : null
+}
 
-  const ruleCurrency = normalizeCurrency(rule.currency)
-  const transactionCurrency = normalizeCurrency(transactionRef.currency)
-  if (!ruleCurrency) {
-    throw new Error(
-      `Recurring rule ${recurringRuleId} has no stored currency. Repair or recreate it before linking transactions.`
-    )
+function storedWriteRow(transaction: Transaction): TransactionWriteRow {
+  return {
+    type: transaction.type,
+    amount: transaction.amount,
+    date: transaction.date,
+    currency: transaction.currency,
+    account_id: transaction.account_id,
+    transfer_to_account_id: transaction.transfer_to_account_id ?? null,
+    status: transaction.status,
+    ledger_treatment: transaction.ledger_treatment,
+    category_id: transaction.category_id ?? null,
+    subcategory_id: transaction.subcategory_id ?? null,
+    recurring_rule_id: transaction.recurring_rule_id ?? null,
   }
-  if (!transactionCurrency) {
-    throw new Error(
-      `Transaction currency is unknown; cannot link recurring rule ${recurringRuleId}.`
-    )
+}
+
+/** The shared write policy; refusals are thrown before the caller's first write. */
+function assertTransactionWrite(facts: TransactionWriteFacts) {
+  const refusal = checkTransactionWrite(facts)
+  if (refusal) throw new TransactionWriteRefusalError(refusal)
+}
+
+function storedAccountFacts(existing: TransactionForMutation) {
+  const facts = new Map<string, AccountWriteFacts>([
+    [
+      existing.account_id,
+      {
+        name: existing.source_account_name ?? null,
+        isArchived: existing.source_account_archived === 1,
+        balance: existing.source_account_balance ?? null,
+      },
+    ],
+  ])
+  if (existing.transfer_to_account_id)
+    facts.set(existing.transfer_to_account_id, {
+      name: existing.transfer_account_name ?? null,
+      isArchived: existing.transfer_account_archived === 1,
+      balance: existing.transfer_account_balance ?? null,
+    })
+  return facts
+}
+
+function withAccountFacts(
+  facts: Map<string, AccountWriteFacts>,
+  ...accounts: Array<WritableAccountRef | null>
+) {
+  for (const account of accounts) {
+    if (account)
+      facts.set(account.id, {
+        name: account.name,
+        isArchived: account.isArchived,
+        balance: account.balance,
+      })
   }
-  if (ruleCurrency !== transactionCurrency) {
-    throw new Error(
-      `Recurring rule ${recurringRuleId} uses ${ruleCurrency}, not ${transactionCurrency}.`
-    )
+  return facts
+}
+
+function balancesFrom(facts: Map<string, AccountWriteFacts>) {
+  const balances = new Map<string, number>()
+  for (const [accountId, { balance }] of facts) {
+    if (balance !== null) balances.set(accountId, balance)
   }
+  return balances
+}
+
+/**
+ * A subcategory the caller left as it was (or omitted) cannot outlive a category change; a
+ * subcategory the caller chose is kept and validated against the new category.
+ */
+function resolveSubcategory(
+  existing: Transaction,
+  categoryId: string | null,
+  requested: string | null | undefined
+): string | null {
+  const stored = existing.subcategory_id ?? null
+  const keptStored = requested === undefined || requested === stored
+  if (keptStored) return categoryId === (existing.category_id ?? null) ? stored : null
+  return requested
 }
 
 async function resolveWritableTransactionAccount(
   tx: TransactionClient,
   accountId: string | null | undefined,
-  label = 'Account'
+  label = 'Account',
+  allowArchived = false
 ): Promise<WritableAccountRef> {
   if (!accountId) throw new Error(`${label} is required.`)
 
@@ -159,16 +217,19 @@ async function resolveWritableTransactionAccount(
       currency: string | null
       is_archived: number | null
       account_mode?: Account['account_mode'] | null
-    }>('SELECT id, name, currency, is_archived, account_mode FROM accounts WHERE id = ? LIMIT 1', [
-      accountId,
-    ])) ?? []
+      balance?: number | null
+    }>(
+      'SELECT id, name, currency, is_archived, account_mode, balance FROM accounts WHERE id = ? LIMIT 1',
+      [accountId]
+    )) ?? []
   if (accounts.length === 0) {
     throw new Error(`${label} ${accountId} not found.`)
   }
   const account = accounts[0]
   const accountReference = formatAccountReference(account.id ?? accountId, account.name)
 
-  if (account.is_archived !== 0) {
+  // A stored account may stay archived; the write policy refuses any balance change on it.
+  if (account.is_archived !== 0 && !allowArchived) {
     throw new Error(
       `${label} ${accountReference} is archived. Unarchive it before using it for new writes.`
     )
@@ -186,6 +247,9 @@ async function resolveWritableTransactionAccount(
     currency,
     reference: accountReference,
     accountMode: account.account_mode ?? 'transactional',
+    name: account.name ?? null,
+    isArchived: account.is_archived === 1,
+    balance: account.balance ?? null,
   }
 }
 
@@ -208,8 +272,18 @@ function assertTransactionCurrencyMatchesAccount(
   }
 }
 
-async function resolveTransactionWriteAccounts(tx: TransactionClient, data: TransactionFormData) {
-  const sourceAccount = await resolveWritableTransactionAccount(tx, data.accountId)
+/** `stored` is the row being edited; its own accounts may stay archived (balance-neutral edits). */
+async function resolveTransactionWriteAccounts(
+  tx: TransactionClient,
+  data: TransactionFormData,
+  stored?: Pick<Transaction, 'account_id' | 'transfer_to_account_id'>
+) {
+  const sourceAccount = await resolveWritableTransactionAccount(
+    tx,
+    data.accountId,
+    'Account',
+    stored?.account_id === data.accountId
+  )
   assertTransactionCurrencyMatchesAccount(data.currency, sourceAccount)
 
   if (data.type !== 'transfer') {
@@ -219,7 +293,9 @@ async function resolveTransactionWriteAccounts(tx: TransactionClient, data: Tran
   const transferDestination = await resolveWritableTransactionAccount(
     tx,
     data.transferToAccountId,
-    'Transfer destination account'
+    'Transfer destination account',
+    Boolean(stored?.transfer_to_account_id) &&
+      stored?.transfer_to_account_id === data.transferToAccountId
   )
   if (transferDestination.id === sourceAccount.id) {
     throw new Error('Transfer destination account must be different from the source account.')
@@ -309,14 +385,37 @@ function diffImpacts(before: Map<string, number>, after: Map<string, number>) {
   return result
 }
 
-async function readBalances(tx: TransactionClient, accountIds: Iterable<string>) {
-  const ids = [...new Set(accountIds)].sort()
-  if (!ids.length) return new Map<string, number>()
-  const rows = await tx.query<{ id: string; balance: number }>(
-    `SELECT id, balance FROM accounts WHERE id IN (${ids.map(() => '?').join(', ')})`,
-    ids
-  )
-  return new Map(rows.map((row) => [row.id, row.balance]))
+/** Applies only non-zero deltas, in account-id order, as the CLI's `applyBalanceDeltas` does. */
+async function applyBalanceDeltas(
+  tx: TransactionClient,
+  deltas: ReadonlyMap<string, number>,
+  now: string
+) {
+  for (const [accountId, delta] of [...deltas].sort(([a], [b]) => a.localeCompare(b))) {
+    if (delta === 0) continue
+    await tx.execute('UPDATE accounts SET balance = balance + ?, updated_at = ? WHERE id = ?', [
+      delta,
+      now,
+      accountId,
+    ])
+  }
+}
+
+/** Tag labels as the CLI's undo compares and restores them. */
+function storedTagLabels(rawTags: unknown): string[] {
+  if (typeof rawTags !== 'string' || !rawTags.trim()) return []
+  try {
+    const parsed: unknown = JSON.parse(rawTags)
+    if (!Array.isArray(parsed)) return []
+    return parsed.flatMap((tag: unknown) => {
+      if (typeof tag === 'string') return [tag]
+      if (tag && typeof tag === 'object' && 'label' in tag && typeof tag.label === 'string')
+        return [tag.label]
+      return []
+    })
+  } catch {
+    return []
+  }
 }
 
 function frontendAuditSnapshot(transaction: Transaction | TransactionForMutation) {
@@ -343,7 +442,7 @@ function frontendAuditSnapshot(transaction: Transaction | TransactionForMutation
     reconciliationId: transaction.reconciliation_id ?? null,
     matchedTransactionId: transaction.matched_transaction_id ?? null,
     isArchived: transaction.is_archived === 1,
-    tags: [],
+    tags: storedTagLabels(transaction.tags),
     isPlaceholder: Boolean(transaction.is_placeholder),
     placeholderStatus: transaction.placeholder_status ?? null,
     resolvedAt: transaction.resolved_at ?? null,
@@ -354,15 +453,18 @@ function frontendAuditSnapshot(transaction: Transaction | TransactionForMutation
   }
 }
 
-async function writeFrontendFxAudit(
+/**
+ * Writes the create/update/delete audit row in the snapshot shape the CLI's `undo` reads
+ * (`{ transaction: { id, accountId, amountCentavos, … } }`). FX rows keep their evidence and source.
+ */
+async function writeFrontendTransactionAudit(
   tx: TransactionClient,
   action: 'create' | 'update' | 'delete',
   before: Transaction | TransactionForMutation | null,
   after: Transaction | TransactionForMutation | null,
-  balanceDeltas: Map<string, number>,
-  balancesBefore: Map<string, number>,
-  beforeEvidence: unknown,
-  afterEvidence: unknown
+  balanceDeltas: ReadonlyMap<string, number>,
+  balancesBefore: ReadonlyMap<string, number>,
+  fxEvidence: { before: unknown; after: unknown } | null = null
 ) {
   const balanceChanges = [...balanceDeltas.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
@@ -378,7 +480,7 @@ async function writeFrontendFxAudit(
     })
   const snapshot = (transaction: Transaction | TransactionForMutation, evidence: unknown) => ({
     transaction: frontendAuditSnapshot(transaction),
-    fxEvidence: evidence,
+    ...(fxEvidence ? { fxEvidence: evidence } : {}),
     balances: balanceChanges.map((change) => ({
       accountId: change.accountId,
       balanceCentavos:
@@ -390,9 +492,9 @@ async function writeFrontendFxAudit(
     tx,
     after?.id ?? before!.id,
     action,
-    before ? snapshot(before, beforeEvidence) : null,
-    after ? snapshot(after, afterEvidence) : null,
-    'frontend-transaction-fx'
+    before ? snapshot(before, fxEvidence?.before) : null,
+    after ? snapshot(after, fxEvidence?.after) : null,
+    fxEvidence ? 'frontend-transaction-fx' : 'frontend-transaction'
   )
 }
 
@@ -432,6 +534,12 @@ type TransactionForMutation = Transaction & {
   transfer_account_mode?: Account['account_mode'] | null
   source_currency?: string | null
   transfer_currency?: string | null
+  source_account_name?: string | null
+  source_account_archived?: number | null
+  source_account_balance?: number | null
+  transfer_account_name?: string | null
+  transfer_account_archived?: number | null
+  transfer_account_balance?: number | null
   is_receivable_payment?: number
   is_reconciliation_adjustment?: number
   is_finalized_statement?: number
@@ -447,6 +555,10 @@ async function getTransactionForMutation(
       `SELECT t.*, a.account_mode AS source_account_mode,
               ta.account_mode AS transfer_account_mode,
               a.currency AS source_currency, ta.currency AS transfer_currency,
+              a.name AS source_account_name, a.is_archived AS source_account_archived,
+              a.balance AS source_account_balance,
+              ta.name AS transfer_account_name, ta.is_archived AS transfer_account_archived,
+              ta.balance AS transfer_account_balance,
               EXISTS(SELECT 1 FROM receivables r WHERE r.matched_transaction_id = t.id) AS is_receivable_payment,
               EXISTS(SELECT 1 FROM account_reconciliations ar WHERE ar.adjustment_transaction_id = t.id) AS is_reconciliation_adjustment,
               (t.finalization_id IS NOT NULL OR EXISTS(
@@ -528,11 +640,15 @@ async function updateTransactionWithData(
     : toCentavos(data.amount) === existing.amount
   const metadataOnly =
     financialIdentityUnchanged && enteredOriginalUnchanged && data.fxFinancialEdit !== true
+  const newIsTransfer = data.type === 'transfer'
+  const newCategoryId = newIsTransfer ? null : data.categoryId
+  const newSubcategoryId = resolveSubcategory(existing, newCategoryId, data.subcategoryId)
   if (metadataOnly && existing.type !== 'transfer') {
     await correctMetadata(tx, existing, {
       description: data.description,
       category_id: data.categoryId,
-      subcategory_id: data.subcategoryId,
+      subcategory_id:
+        newSubcategoryId === (existing.subcategory_id ?? null) ? undefined : newSubcategoryId,
       notes: data.notes,
       reporting_treatment: data.reportingTreatment,
     })
@@ -544,9 +660,6 @@ async function updateTransactionWithData(
     )
   }
   assertMutableTransaction(existing)
-  if (existing.has_splits) {
-    throw new Error('Split transactions require their dedicated split workflow.')
-  }
   const oldImpact = balanceImpactMap({
     type: existing.type,
     amount: existing.amount,
@@ -566,8 +679,6 @@ async function updateTransactionWithData(
 
   const now = new Date().toISOString()
   let newAmountCentavos = toCentavos(data.amount)
-  const oldIsTransfer = existing.type === 'transfer' && !!existing.transfer_to_account_id
-  const newIsTransfer = data.type === 'transfer'
   const newStatus = options?.preserveLegacyStatus
     ? (existing.status ?? null)
     : data.status === undefined || data.status === null || data.status === existing.status
@@ -575,7 +686,8 @@ async function updateTransactionWithData(
       : newPostingStatus(data.status)
   const { sourceAccount, transferDestination, currency } = await resolveTransactionWriteAccounts(
     tx,
-    data
+    data,
+    existing
   )
   assertTransactionLedgerAccount(sourceAccount)
   assertTransactionLedgerAccount(transferDestination)
@@ -597,25 +709,14 @@ async function updateTransactionWithData(
       `Account ${existing.transfer_to_account_id} is snapshot-only and cannot accept transaction ledger rows.`
     )
   }
-  const identityChanged =
-    sourceAccount.id !== existing.account_id ||
-    data.type !== existing.type ||
-    normalizeCurrency(currency) !== normalizeCurrency(existing.currency)
-
-  if (identityChanged) {
-    await assertRecurringRuleCompatible(tx, existing.recurring_rule_id, {
-      accountId: sourceAccount.id,
-      type: data.type,
-      currency,
-    })
+  const recurringRule = await readRecurringRule(tx, existing.recurring_rule_id)
+  if (
+    newCategoryId !== (existing.category_id ?? null) ||
+    newSubcategoryId !== (existing.subcategory_id ?? null) ||
+    data.type !== existing.type
+  ) {
+    await assertCategoryAssignment(tx, newCategoryId, newSubcategoryId, data.type)
   }
-
-  await assertCategoryAssignment(
-    tx,
-    newIsTransfer ? null : data.categoryId,
-    data.subcategoryId === undefined ? existing.subcategory_id : data.subcategoryId,
-    data.type
-  )
   await guardFrontendEvidence(tx, existing, {
     ...existing,
     amount: newAmountCentavos,
@@ -643,38 +744,42 @@ async function updateTransactionWithData(
     transferAccountMode: transferDestination?.accountMode,
   })
   const balanceDeltas = diffImpacts(oldImpact, newImpact)
-  const balancesBefore = acceptedFx
-    ? await readBalances(tx, balanceDeltas.keys())
-    : new Map<string, number>()
-
-  await applyBalanceImpact(
-    tx,
-    frontendLedgerLegs({
-      type: existing.type,
-      amount: existing.amount,
-      currency: existing.currency,
-      sourceCurrency: existing.source_currency,
-      transferCurrency: existing.transfer_currency,
-      transactionKind: existing.transaction_kind,
-      historical: true,
-      accountId: existing.account_id,
-      transferToAccountId: oldIsTransfer ? existing.transfer_to_account_id : null,
-      status: existing.status,
-      ledgerTreatment: existing.ledger_treatment,
-      isArchived: existing.is_archived,
-      sourceAccountMode: existing.source_account_mode,
-      transferAccountMode: existing.transfer_account_mode,
-    }),
-    now,
-    -1
+  const accountFacts = withAccountFacts(
+    storedAccountFacts(existing),
+    sourceAccount,
+    transferDestination
   )
+  const updated: TransactionForMutation = {
+    ...existing,
+    account_id: sourceAccount.id,
+    category_id: newCategoryId,
+    transfer_to_account_id: transferDestination?.id ?? null,
+    type: data.type,
+    amount: newAmountCentavos,
+    currency,
+    description: data.description,
+    notes: data.notes,
+    status: newStatus ?? undefined,
+    date: data.date,
+    subcategory_id: newSubcategoryId,
+    reporting_treatment: data.reportingTreatment ?? existing.reporting_treatment ?? 'normal',
+  }
+  assertTransactionWrite({
+    before: storedWriteRow(existing),
+    after: storedWriteRow(updated),
+    enteredAmount: enteredOriginalUnchanged ? undefined : data.amount,
+    hasSplits: Boolean(existing.has_splits),
+    recurringRule,
+    balanceDeltas,
+    accounts: accountFacts,
+  })
 
   const updateResult = await tx.execute(
     `UPDATE transactions SET account_id = ?, category_id = ?, transfer_to_account_id = ?, type = ?, amount = ?, currency = ?, description = ?, notes = ?, status = ?, date = ?, updated_at = ?, subcategory_id = ?, reporting_treatment = ?
       WHERE id = ?`,
     [
       sourceAccount.id,
-      newIsTransfer ? null : data.categoryId,
+      newCategoryId,
       transferDestination?.id ?? null,
       data.type,
       newAmountCentavos,
@@ -684,67 +789,28 @@ async function updateTransactionWithData(
       newStatus,
       data.date,
       now,
-      data.subcategoryId === undefined ? existing.subcategory_id : data.subcategoryId,
-      data.reportingTreatment ?? existing.reporting_treatment ?? 'normal',
+      newSubcategoryId,
+      updated.reporting_treatment,
       id,
     ]
   )
   assertSingleRowAffected(updateResult, `Transaction ${id} could not be updated safely.`)
 
-  await applyBalanceImpact(
+  await applyBalanceDeltas(tx, balanceDeltas, now)
+  const nextEvidence = acceptedFx
+    ? await appendTransactionFxEvidence(tx, id, acceptedFx, now)
+    : null
+  await writeFrontendTransactionAudit(
     tx,
-    frontendLedgerLegs({
-      type: data.type,
-      amount: newAmountCentavos,
-      currency,
-      sourceCurrency: sourceAccount.currency,
-      transferCurrency: transferDestination?.currency,
-      transactionKind: existing.transaction_kind,
-      accountId: sourceAccount.id,
-      transferToAccountId: transferDestination?.id ?? null,
-      status: newStatus,
-      ledgerTreatment: existing.ledger_treatment,
-      isArchived: existing.is_archived,
-      sourceAccountMode: sourceAccount.accountMode,
-      transferAccountMode: transferDestination?.accountMode,
-    }),
-    now,
-    1
+    'update',
+    existing,
+    updated,
+    balanceDeltas,
+    balancesFrom(accountFacts),
+    acceptedFx
+      ? { before: publicTransactionFxEvidence(latestFxEvidence), after: nextEvidence }
+      : null
   )
-  if (acceptedFx) {
-    const nextEvidence = await appendTransactionFxEvidence(tx, id, acceptedFx, now)
-    const updated = {
-      ...existing,
-      account_id: sourceAccount.id,
-      category_id: newIsTransfer ? null : data.categoryId,
-      transfer_to_account_id: transferDestination?.id ?? null,
-      type: data.type,
-      amount: newAmountCentavos,
-      currency,
-      description: data.description,
-      notes: data.notes,
-      status: newStatus ?? undefined,
-      date: data.date,
-      subcategory_id:
-        data.subcategoryId === undefined ? existing.subcategory_id : data.subcategoryId,
-      reporting_treatment: data.reportingTreatment ?? existing.reporting_treatment ?? 'normal',
-    }
-    await writeFrontendFxAudit(
-      tx,
-      'update',
-      existing,
-      updated,
-      balanceDeltas,
-      balancesBefore,
-      publicTransactionFxEvidence(latestFxEvidence),
-      nextEvidence
-    )
-  } else {
-    await auditFrontendCorrection(tx, id, 'update', transactionCorrectionSnapshot(existing), {
-      ...data,
-      amount: newAmountCentavos,
-    })
-  }
   return true
 }
 
@@ -780,6 +846,12 @@ async function assertCategoryAssignment(
 function transactionCorrectionSnapshot({
   source_currency: _sourceCurrency,
   transfer_currency: _transferCurrency,
+  source_account_name: _sourceAccountName,
+  source_account_archived: _sourceAccountArchived,
+  source_account_balance: _sourceAccountBalance,
+  transfer_account_name: _transferAccountName,
+  transfer_account_archived: _transferAccountArchived,
+  transfer_account_balance: _transferAccountBalance,
   ...transaction
 }: TransactionForMutation) {
   return transaction
@@ -963,9 +1035,16 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
           sourceAccountMode: sourceAccount.accountMode,
           transferAccountMode: transferDestination?.accountMode,
         })
-        const balancesBefore = acceptedFx
-          ? await readBalances(tx, createdImpact.keys())
-          : new Map<string, number>()
+        const accountFacts = withAccountFacts(new Map(), sourceAccount, transferDestination)
+        assertTransactionWrite({
+          before: null,
+          after: storedWriteRow(createdTransaction),
+          enteredAmount: data.amount,
+          hasSplits: false,
+          recurringRule: null,
+          balanceDeltas: createdImpact,
+          accounts: accountFacts,
+        })
 
         await tx.execute(
           `INSERT INTO transactions (id, account_id, category_id, transfer_to_account_id, type, amount, currency, description, notes, status, date, created_at, updated_at)
@@ -1004,19 +1083,18 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
           now,
           1
         )
-        if (acceptedFx) {
-          const evidence = await appendTransactionFxEvidence(tx, id, acceptedFx, now)
-          await writeFrontendFxAudit(
-            tx,
-            'create',
-            null,
-            createdTransaction,
-            createdImpact,
-            balancesBefore,
-            null,
-            evidence
-          )
-        }
+        const evidence = acceptedFx
+          ? await appendTransactionFxEvidence(tx, id, acceptedFx, now)
+          : null
+        await writeFrontendTransactionAudit(
+          tx,
+          'create',
+          null,
+          createdTransaction,
+          createdImpact,
+          balancesFrom(accountFacts),
+          acceptedFx ? { before: null, after: evidence } : null
+        )
       })
     } catch (error) {
       set({ error: getErrorMessage(error) })
@@ -1085,8 +1163,13 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
         }
         if (fields.categoryId === undefined && fields.accountId === undefined) return false
         if (fields.accountId === undefined || fields.accountId === existing.account_id) {
+          const categoryId =
+            fields.categoryId === undefined ? existing.category_id : fields.categoryId
+          const subcategoryId = resolveSubcategory(existing, categoryId, undefined)
           await correctMetadata(tx, existing, {
-            category_id: fields.categoryId === undefined ? existing.category_id : fields.categoryId,
+            category_id: categoryId,
+            subcategory_id:
+              subcategoryId === (existing.subcategory_id ?? null) ? undefined : subcategoryId,
           })
           return true
         }
@@ -1161,9 +1244,15 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
         const deletionDeltas = new Map(
           [...existingImpact.entries()].map(([accountId, amount]) => [accountId, -amount])
         )
-        const balancesBefore = latestFxEvidence
-          ? await readBalances(tx, deletionDeltas.keys())
-          : new Map<string, number>()
+        const accountFacts = storedAccountFacts(existing)
+        assertTransactionWrite({
+          before: storedWriteRow(existing),
+          after: null,
+          hasSplits: Boolean(existing.has_splits),
+          recurringRule: null,
+          balanceDeltas: deletionDeltas,
+          accounts: accountFacts,
+        })
 
         await applyBalanceImpact(
           tx,
@@ -1189,18 +1278,17 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
 
         const deleteResult = await tx.execute('DELETE FROM transactions WHERE id = ?', [id])
         assertSingleRowAffected(deleteResult, `Transaction ${id} could not be deleted safely.`)
-        if (latestFxEvidence) {
-          await writeFrontendFxAudit(
-            tx,
-            'delete',
-            existing,
-            null,
-            deletionDeltas,
-            balancesBefore,
-            publicTransactionFxEvidence(latestFxEvidence),
-            null
-          )
-        }
+        await writeFrontendTransactionAudit(
+          tx,
+          'delete',
+          existing,
+          null,
+          deletionDeltas,
+          balancesFrom(accountFacts),
+          latestFxEvidence
+            ? { before: publicTransactionFxEvidence(latestFxEvidence), after: null }
+            : null
+        )
         return true
       })
       if (!changed) return
@@ -1232,7 +1320,7 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
             'Foreign-input split transactions are not supported. Save in account units before allocating splits.'
           )
         }
-        const legs = frontendLedgerLegs({
+        const createdImpact = balanceImpactMap({
           type: data.type,
           amount: amountCentavos,
           currency,
@@ -1241,6 +1329,36 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
           status: data.status,
           sourceAccountMode: sourceAccount.accountMode,
         })
+        const createdTransaction = {
+          id,
+          account_id: sourceAccount.id,
+          category_id: data.categoryId,
+          subcategory_id: null,
+          transfer_to_account_id: null,
+          type: data.type,
+          amount: amountCentavos,
+          currency,
+          description: data.description,
+          notes: data.notes,
+          status: data.status ?? 'posted',
+          date: data.date,
+          tags: '[]',
+          is_recurring: 0,
+          created_at: now,
+          updated_at: now,
+        } as Transaction
+        const accountFacts = withAccountFacts(new Map(), sourceAccount)
+        assertTransactionWrite({
+          before: null,
+          after: storedWriteRow(createdTransaction),
+          enteredAmount: data.amount,
+          hasSplits: false,
+          recurringRule: null,
+          balanceDeltas: createdImpact,
+          accounts: accountFacts,
+        })
+        const partsRefusal = splitPartsRefusal(splits.length)
+        if (partsRefusal) throw new TransactionWriteRefusalError(partsRefusal)
 
         await tx.execute(
           `INSERT INTO transactions (id, account_id, category_id, type, amount, currency, description, notes, status, date, created_at, updated_at)
@@ -1260,10 +1378,17 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
             now,
           ]
         )
+        await applyBalanceDeltas(tx, createdImpact, now)
+        await writeFrontendTransactionAudit(
+          tx,
+          'create',
+          null,
+          createdTransaction,
+          createdImpact,
+          balancesFrom(accountFacts)
+        )
 
         await createSplits(id, splits, amountCentavos, tx)
-
-        await applyBalanceImpact(tx, legs, now, 1)
       })
     } catch (error) {
       set({ error: getErrorMessage(error) })

@@ -2,13 +2,13 @@ import type { SubscriptionEstimateCycle } from '@shikin/finance-core'
 import {
   query,
   readSubscriptionEstimate,
-  UNCATEGORIZED,
   toDisplayAmount,
   summarizeCurrencyTotals,
   subscriptionEquivalentAmounts,
   subscriptionTotalAmounts,
   type SubscriptionRow,
 } from './shared.js'
+import { UNCATEGORIZED } from '../tools/shared.js'
 
 const INCOMPLETE_TOTALS_MESSAGE =
   'Some totals are unavailable because a subscription has an invalid stored amount or billing cycle; see totalsByCurrency.'

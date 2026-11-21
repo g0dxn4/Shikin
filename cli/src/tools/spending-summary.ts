@@ -13,12 +13,14 @@ import {
   fromCentavos,
   isoDate,
   getCategoryIdentity,
+  DELETED_CATEGORY,
   type ToolDefinition,
 } from './shared.js'
 
 export const getSpendingSummary: ToolDefinition = {
   name: 'get-spending-summary',
-  description: 'Scoped gross, net consumption, or separate recurring planning equivalents.',
+  description:
+    'Scoped gross, net consumption, or separate recurring planning equivalents. Card payments linked to a card statement are not counted as spending or income.',
   schema: z.object({
     basis: z
       .enum(['gross_cashflow', 'net_consumption', 'recurring_estimate'])
@@ -198,7 +200,7 @@ export const getSpendingSummary: ToolDefinition = {
                         dataset.categories.find((row) => row.id === categoryId) as
                           | { id: string; name?: string }
                           | undefined
-                      )?.name ?? categoryId)
+                      )?.name ?? DELETED_CATEGORY)
                 return {
                   currency: nativeCurrency,
                   categoryId,

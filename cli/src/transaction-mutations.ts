@@ -4,6 +4,7 @@ import {
   assertTransactionFxAcceptanceGuard,
   buildTransactionFxEvidenceSnapshot,
   calculateSignedLedgerDeltas,
+  checkTransactionWrite,
   assertUnambiguousLedgerHistory,
   normalizePostingStatus,
   type LedgerEntry,
@@ -13,6 +14,7 @@ import {
   type TransactionFxAcceptanceGuard,
   type TransactionFxEvidenceSnapshot,
   type TransactionFxPreview,
+  type TransactionWriteFacts,
 } from '@shikin/finance-core'
 import {
   z,
@@ -441,9 +443,11 @@ export function writeTransactionBalanceAudit(
   })
 }
 
+/** Resolves a transfer destination; `storedDestinationId` is the row's current one, which may stay archived. */
 export function resolveTransferDestination(
   transferToAccountId: string | undefined,
-  source: AccountRef
+  source: AccountRef,
+  storedDestinationId: string | null = null
 ) {
   if (!transferToAccountId) {
     return {
@@ -476,7 +480,7 @@ export function resolveTransferDestination(
   }
 
   const destination = accounts[0]
-  if (!isAccountWriteEligible(destination)) {
+  if (transferToAccountId !== storedDestinationId && !isAccountWriteEligible(destination)) {
     return {
       success: false as const,
       message: `Transfer destination account ${transferToAccountId} is archived. Unarchive it before using it for new writes.`,
@@ -506,64 +510,28 @@ export function resolveTransferDestination(
   }
 }
 
-export function resolveRecurringRuleId(
-  recurringRuleId: string | null | undefined,
-  transactionRef?: { accountId: string; type: TransactionRow['type']; currency: string | null }
-) {
-  if (!recurringRuleId) {
-    return { success: true as const, id: null }
-  }
-
-  const rules =
-    query<RecurringRuleRef>(
+/** Rule row the write policy checks a recurring link against; null when it does not exist. */
+export function readRecurringRule(
+  recurringRuleId: string | null | undefined
+): RecurringRuleRef | null {
+  if (!recurringRuleId) return null
+  return (
+    (query<RecurringRuleRef>(
       'SELECT id, account_id, type, currency FROM recurring_rules WHERE id = $1 LIMIT 1',
       [recurringRuleId]
-    ) ?? []
+    ) ?? [])[0] ?? null
+  )
+}
 
-  if (rules.length === 0) {
-    return {
-      success: false as const,
-      message: `Recurring rule ${recurringRuleId} not found.`,
-    }
-  }
-
-  const rule = rules[0]
-  if (transactionRef) {
-    if (rule.account_id !== transactionRef.accountId) {
-      return {
-        success: false as const,
-        message: `Recurring rule ${recurringRuleId} belongs to account ${rule.account_id}, not ${transactionRef.accountId}.`,
-      }
-    }
-    if (rule.type !== transactionRef.type) {
-      return {
-        success: false as const,
-        message: `Recurring rule ${recurringRuleId} is for ${rule.type} transactions, not ${transactionRef.type}.`,
-      }
-    }
-    const ruleCurrency = normalizeCurrencyCode(rule.currency)
-    const transactionCurrency = normalizeCurrencyCode(transactionRef.currency)
-    if (!ruleCurrency) {
-      return {
-        success: false as const,
-        message: `Recurring rule ${recurringRuleId} has no stored currency. Repair or recreate it before linking transactions.`,
-      }
-    }
-    if (!transactionCurrency) {
-      return {
-        success: false as const,
-        message: `Transaction currency is unknown; cannot link recurring rule ${recurringRuleId}.`,
-      }
-    }
-    if (ruleCurrency !== transactionCurrency) {
-      return {
-        success: false as const,
-        message: `Recurring rule ${recurringRuleId} uses ${ruleCurrency}, not ${transactionCurrency}.`,
-      }
-    }
-  }
-
-  return { success: true as const, id: rule.id }
+/**
+ * Runs the shared write policy. Recurring link refusals keep the CLI's published
+ * `{ success: false, message }` shape; every other refusal carries its reason code.
+ */
+export function checkCliTransactionWrite(facts: TransactionWriteFacts) {
+  const refusal = checkTransactionWrite(facts)
+  if (refusal?.reason === 'recurring_rule_mismatch')
+    return { success: false as const, message: refusal.message }
+  return refusal
 }
 
 export type ImportedTransactionCreateInput = {
@@ -944,14 +912,7 @@ function prepareAddTransactionInTransaction(
   }
   if (acceptedFx) amountCentavos = acceptedFx.accountAmountCentavos
 
-  const resolvedRecurringRule = resolveRecurringRuleId(linkedRecurringRuleId, {
-    accountId: resolvedAccount.id,
-    type,
-    currency: resolvedAccount.currency,
-  })
-  if (!resolvedRecurringRule.success) {
-    return { success: false as const, message: resolvedRecurringRule.message }
-  }
+  const recurringRule = readRecurringRule(linkedRecurringRuleId)
 
   const duplicateCheck = findTransactionDuplicate({
     accountId: resolvedAccount.id,
@@ -977,13 +938,13 @@ function prepareAddTransactionInTransaction(
     transfer_to_account_id: resolvedTransferDestination.id,
     type,
     amount: amountCentavos,
-    currency: resolvedAccount.currency,
+    currency: normalizeCurrencyCode(resolvedAccount.currency),
     description,
     notes: transactionNotes,
     status: transactionStatus,
     source: transactionSource,
     note: transactionNote,
-    recurring_rule_id: resolvedRecurringRule.id,
+    recurring_rule_id: linkedRecurringRuleId,
     ledger_treatment: transactionLedgerTreatment,
     reporting_treatment: transactionReportingTreatment,
     transaction_kind: 'standard',
@@ -996,6 +957,19 @@ function prepareAddTransactionInTransaction(
     return { success: false as const, message: balanceImpact.message }
   }
   const balanceDeltas = balanceImpact.impacts
+  const refusal = checkCliTransactionWrite({
+    before: null,
+    after: newTransaction,
+    enteredAmount: input.amount,
+    hasSplits: false,
+    recurringRule,
+    balanceDeltas,
+    // resolveAccountId and resolveTransferDestination already refused archived accounts.
+    accounts: new Map(
+      [...balanceDeltas.keys()].map((accountId) => [accountId, { name: null, isArchived: false }])
+    ),
+  })
+  if (refusal) return refusal
   const balancesBefore = readAccountBalances([...balanceDeltas.keys()])
   const accountNames = dryRun ? readAccountNames([...balanceDeltas.keys()]) : new Map()
   const auditPreview = buildTransactionBalanceAuditPreview({
@@ -1023,7 +997,6 @@ function prepareAddTransactionInTransaction(
     resolvedAccount,
     resolvedTransferDestination,
     acceptedFx,
-    resolvedRecurringRule,
     duplicateCheck,
     duplicateWarnings,
     newTransaction,
@@ -1047,7 +1020,6 @@ type PreparedAddTransaction = AddTransactionStart & {
   resolvedAccount: AccountRef
   resolvedTransferDestination: { id: string | null }
   acceptedFx: TransactionFxPreview | null
-  resolvedRecurringRule: { id: string | null }
   duplicateCheck: TransactionDuplicateCheck
   duplicateWarnings: Array<Record<string, unknown>>
   newTransaction: TransactionRow
@@ -1074,7 +1046,7 @@ function addTransactionPreview(input: AddTransactionInput, prepared: PreparedAdd
     resolvedCategory,
     resolvedAccount,
     resolvedTransferDestination,
-    resolvedRecurringRule,
+    newTransaction,
     auditPreview,
     balanceImpactPreview,
   } = prepared
@@ -1087,7 +1059,7 @@ function addTransactionPreview(input: AddTransactionInput, prepared: PreparedAdd
     inputAmount: amount,
     inputAmountCentavos,
     inputCurrency: inputCurrency ?? resolvedAccount.currency,
-    currency: resolvedAccount.currency,
+    currency: newTransaction.currency,
     type,
     description,
     category: resolvedCategory.name,
@@ -1096,7 +1068,7 @@ function addTransactionPreview(input: AddTransactionInput, prepared: PreparedAdd
     status: transactionStatus,
     source: transactionSource,
     note: transactionNote,
-    recurringRuleId: resolvedRecurringRule.id,
+    recurringRuleId: newTransaction.recurring_rule_id,
     ledgerTreatment: transactionLedgerTreatment,
     reportingTreatment: transactionReportingTreatment,
     stagingBatchId: transactionStagingBatchId,
@@ -1111,7 +1083,7 @@ function formatAddTransactionPreview(input: AddTransactionInput, prepared: Prepa
   const {
     inputAmountCentavos,
     amountCentavos,
-    resolvedAccount,
+    newTransaction,
     acceptedFx,
     duplicateCheck,
     duplicateWarnings,
@@ -1152,7 +1124,7 @@ function formatAddTransactionPreview(input: AddTransactionInput, prepared: Prepa
     message:
       duplicateFailure && !allowDuplicate
         ? `${duplicateFailure.message} No changes were written.`
-        : `Dry run: ${type} transaction for ${resolvedAccount.currency} ${fromCentavos(amountCentavos).toFixed(2)} would be created.`,
+        : `Dry run: ${type} transaction for ${newTransaction.currency} ${fromCentavos(amountCentavos).toFixed(2)} would be created.`,
   }
 }
 
@@ -1195,7 +1167,6 @@ export function executeAddTransaction(input: AddTransactionInput) {
       resolvedAccount,
       resolvedTransferDestination,
       acceptedFx,
-      resolvedRecurringRule,
       duplicateCheck,
       newTransaction,
       balanceDeltas,
@@ -1211,13 +1182,13 @@ export function executeAddTransaction(input: AddTransactionInput) {
         resolvedTransferDestination.id,
         type,
         amountCentavos,
-        resolvedAccount.currency,
+        newTransaction.currency,
         description,
         transactionNotes,
         transactionStatus,
         transactionSource,
         transactionNote,
-        resolvedRecurringRule.id,
+        newTransaction.recurring_rule_id,
         transactionLedgerTreatment,
         transactionReportingTreatment,
         transactionStagingBatchId,
@@ -1253,11 +1224,11 @@ export function executeAddTransaction(input: AddTransactionInput) {
         category: resolvedCategory.name,
         date: txDate,
         notes: transactionNotes,
-        currency: resolvedAccount.currency,
+        currency: newTransaction.currency,
         status: transactionStatus,
         source: transactionSource,
         note: transactionNote,
-        recurringRuleId: resolvedRecurringRule.id,
+        recurringRuleId: newTransaction.recurring_rule_id,
         ledgerTreatment: transactionLedgerTreatment,
         reportingTreatment: transactionReportingTreatment,
         stagingBatchId: transactionStagingBatchId,
@@ -1273,7 +1244,7 @@ export function executeAddTransaction(input: AddTransactionInput) {
             },
           }
         : {}),
-      message: `Added ${type}: ${resolvedAccount.currency} ${fromCentavos(amountCentavos).toFixed(2)} for "${description}" on ${txDate}`,
+      message: `Added ${type}: ${newTransaction.currency} ${fromCentavos(amountCentavos).toFixed(2)} for "${description}" on ${txDate}`,
     }
   })
 }

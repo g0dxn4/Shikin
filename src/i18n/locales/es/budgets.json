@@ -155,6 +155,7 @@
     "excludeTags": "Excluir etiquetas",
     "tagsHelp": "Separa las etiquetas con comas.",
     "uncategorized": "Sin categoría",
+    "deletedCategory": "Categoría eliminada",
     "missingReference": "Referencia inexistente",
     "window": "Fechas e intervalo",
     "asOf": "A fecha de",

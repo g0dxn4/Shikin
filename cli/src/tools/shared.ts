@@ -6,6 +6,7 @@ import { toCentavos, fromCentavos } from '../money.js'
 import { readNote, writeNote, appendNote, noteExists, listNotes } from '../notebook.js'
 import { isSafeNotebookPathInput } from '../notebook-path.js'
 import dayjs from 'dayjs'
+import { MAX_TRANSACTION_AMOUNT, isRealCalendarDate } from '@shikin/finance-core'
 // Installs the Zod 3 default validation messages every tool schema publishes.
 import '../tool-input.js'
 
@@ -188,7 +189,7 @@ export function advanceDate(current: string, frequency: string): string {
   }
 }
 
-const MAX_ABSOLUTE_AMOUNT = 1_000_000_000
+const MAX_ABSOLUTE_AMOUNT = MAX_TRANSACTION_AMOUNT
 const ISO_DATE_PATTERN = /^\d{4}-(0[1-9]|1[0-2])-([0-2]\d|3[01])$/
 const CURRENCY_CODE_PATTERN = /^[A-Z]{3}$/
 const ASSET_CODE_PATTERN = /^[A-Z0-9]{2,10}$/
@@ -213,7 +214,7 @@ export function isoDate(description: string) {
     .string()
     .trim()
     .regex(ISO_DATE_PATTERN, 'Date must be in YYYY-MM-DD format')
-    .refine(isStrictIsoDate, 'Date must be a real calendar date')
+    .refine(isRealCalendarDate, 'Date must be a real calendar date')
     .describe(description)
 }
 
@@ -624,11 +625,17 @@ export function getDistinctCurrencies(rows: Array<{ currency: string }>): string
   )
 }
 
+export const UNCATEGORIZED = 'Uncategorized'
+export const DELETED_CATEGORY = 'Deleted category'
+/** Fixed aliases `t` (transaction or allocation) and `c` (LEFT JOIN categories). A category id with
+ *  no category row is its own "Deleted category" line, never folded into Uncategorized. */
+export const CATEGORY_LABEL_SQL = `CASE WHEN t.category_id IS NULL THEN '${UNCATEGORIZED}' ELSE COALESCE(c.name, '${DELETED_CATEGORY}') END`
+
 export function getCategoryIdentity(categoryId: string | null, categoryName: string) {
   return {
     category:
       categoryId === null
-        ? 'Uncategorized'
+        ? UNCATEGORIZED
         : categoryName === 'Uncategorized'
           ? 'Uncategorized (category)'
           : categoryName,
@@ -701,11 +708,4 @@ export function resolveCategoryId(category?: string) {
     success: false as const,
     message: `Category "${category}" not found. Use list-categories to pick an existing category name.`,
   }
-}
-
-function isStrictIsoDate(value: string): boolean {
-  if (!ISO_DATE_PATTERN.test(value)) return false
-
-  const parsed = new Date(`${value}T00:00:00.000Z`)
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
 }

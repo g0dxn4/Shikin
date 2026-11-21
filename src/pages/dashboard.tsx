@@ -117,10 +117,17 @@ export function Dashboard() {
   )
   const {
     splits: dashboardSplits,
+    linkedPaymentIds,
     isLoading: splitsLoading,
     error: splitsFetchError,
+    linkedPaymentsError,
     retry: retrySplits,
   } = useDashboardSplits(splitDateRange)
+  // Card payments linked to a statement are own-account transfers: until they are known, no
+  // income, spending, pace or category figure can be trusted. The first read is part of the
+  // page skeleton; a failed read is a source error.
+  const cashFlowSourceError = transactionsFetchError ?? linkedPaymentsError
+  const linkedPaymentsPending = linkedPaymentIds === null && !linkedPaymentsError
 
   useEffect(() => {
     void fetchAccounts().catch(() => {})
@@ -167,8 +174,9 @@ export function Dashboard() {
         preferredCurrency: mainCurrency,
         rates: manualRates,
         now,
+        linkedPaymentIds: linkedPaymentIds ?? undefined,
       }),
-    [transactions, dashboardSplits, mainCurrency, manualRates, now]
+    [transactions, dashboardSplits, mainCurrency, manualRates, now, linkedPaymentIds]
   )
 
   const currentMonth = analytics.trend.months.find((m) => m.isCurrent)
@@ -179,11 +187,11 @@ export function Dashboard() {
   const previousIncome = previousMonth?.income ?? 0
   const previousExpenses = previousMonth?.expenses ?? 0
   const cashFlowDisplayable =
-    !transactionsFetchError && analytics.cashFlowConversion.kind === 'complete'
+    !cashFlowSourceError && analytics.cashFlowConversion.kind === 'complete'
   const cashFlowDisplayCurrency = analytics.cashFlowConversion.currency
   const cashFlowUnavailableLabel = cashFlowDisplayable
     ? undefined
-    : transactionsFetchError
+    : cashFlowSourceError
       ? t('currency.sourceUnavailable')
       : describeIncompleteConversion(analytics.cashFlowConversion, {
           mainRequired: t('currency.mainRequired'),
@@ -209,7 +217,7 @@ export function Dashboard() {
   const categorySourceUnavailable =
     splitsLoading ||
     Boolean(splitsFetchError) ||
-    Boolean(transactionsFetchError) ||
+    Boolean(cashFlowSourceError) ||
     analytics.categories.conversion.kind !== 'complete'
   const recentTransactions = useMemo(() => transactions.slice(0, 8), [transactions])
   const dashboardErrors = [
@@ -219,11 +227,12 @@ export function Dashboard() {
       : null,
     goalsFetchError ? t('errors.goals', { message: goalsFetchError }) : null,
     splitsFetchError ? t('errors.splits', { message: splitsFetchError }) : null,
+    linkedPaymentsError ? t('errors.cardPaymentLinks', { message: linkedPaymentsError }) : null,
     currencyError ? t('errors.rates', { message: currencyError }) : null,
   ]
 
   const hasTransactionsLoadError = !!transactionsFetchError && recentTransactions.length === 0
-  const isLoading = accountsLoading || txLoading
+  const isLoading = accountsLoading || txLoading || linkedPaymentsPending
   const netWorthCalculationCurrent =
     netWorthCalculation.authorityKey === authorityKey &&
     netWorthCalculation.accounts === accounts &&
@@ -365,7 +374,7 @@ export function Dashboard() {
             ? t('analytics.loadingSplits')
             : splitsFetchError
               ? t('analytics.categoriesUnavailable')
-              : transactionsFetchError
+              : cashFlowSourceError
                 ? t('currency.sourceUnavailable')
                 : describeIncompleteConversion(analytics.categories.conversion, {
                     mainRequired: t('currency.mainRequired'),
@@ -381,7 +390,7 @@ export function Dashboard() {
           <SpendingAnalytics
             analytics={analytics}
             isLoading={txLoading || splitsLoading}
-            dataError={transactionsFetchError}
+            dataError={cashFlowSourceError}
             categoriesError={splitsFetchError}
           />
         </NativePanel>

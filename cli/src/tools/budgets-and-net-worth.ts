@@ -318,7 +318,8 @@ const upsertBudget: ToolDefinition = {
 }
 const getBudgetStatus: ToolDefinition = {
   name: 'get-budget-status',
-  description: 'Inspect current-definition budget usage in inclusive resolved windows.',
+  description:
+    'Inspect current-definition budget usage in inclusive resolved windows. Card payments linked to a card statement are not counted as spending or income.',
   schema: z.object({
     categoryId: z.string().optional(),
     budgetId: z.string().optional(),

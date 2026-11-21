@@ -4,6 +4,7 @@ import {
   type ConsumptionEvidence,
   type CorrectionTransaction,
 } from '@shikin/finance-core/corrections'
+import { splitPartsRefusal, TransactionWriteRefusalError } from '@shikin/finance-core'
 import { query, withTransaction } from '@/lib/database'
 import type { TransactionClient } from '@/lib/database'
 import { generateId } from '@/lib/ulid'
@@ -32,6 +33,8 @@ export async function createSplits(
   transactionAmountCentavos: number,
   tx?: TransactionClient
 ): Promise<void> {
+  const partsRefusal = splitPartsRefusal(splits.length)
+  if (partsRefusal) throw new TransactionWriteRefusalError(partsRefusal)
   const splitsTotal = splits.reduce((sum, split) => sum + split.amount, 0)
   if (
     !splits.length ||

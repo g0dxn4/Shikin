@@ -316,7 +316,11 @@ describe.each(['cli', 'app'] as const)('%s plain transfers', (client) => {
         message
       )
       const id = await postOriginal(client)
-      await expectRefusedWithoutWrites(client, () => editTransfer(client, id, original, patch), message)
+      await expectRefusedWithoutWrites(
+        client,
+        () => editTransfer(client, id, original, patch),
+        message
+      )
     }
   )
 
@@ -334,15 +338,14 @@ describe.each(['cli', 'app'] as const)('%s plain transfers', (client) => {
     expectTransfer(original, postedBalances)
   })
 
-  it('differs today: CLI preserves a lowercase source currency and the app stores USD', async () => {
+  it('stores a lowercase source currency as USD on create and on edit', async () => {
     db.exec("UPDATE accounts SET currency = 'usd' WHERE id = 'source'")
     const id = await postOriginal(client)
-    const currency = client === 'cli' ? 'usd' : 'USD'
-    expectTransfer(original, postedBalances, currency)
+    expectTransfer(original, postedBalances, 'USD')
 
     db.prepare("UPDATE transactions SET currency = 'usd' WHERE id = ?").run(id)
     await expectApplied(client, editTransfer(client, id, original, dateEdit))
-    expectTransfer({ ...original, ...dateEdit }, postedBalances, currency)
+    expectTransfer({ ...original, ...dateEdit }, postedBalances, 'USD')
   })
 
   it('differs today: CLI refuses exact duplicates and the app records both transfers', async () => {
@@ -362,111 +365,66 @@ describe.each(['cli', 'app'] as const)('%s plain transfers', (client) => {
     }
   })
 
-  it('differs today: only CLI allows a date edit after the original source is archived', async () => {
+  it('allows a balance-neutral date edit after the original source is archived', async () => {
     const id = await postOriginal(client)
     db.exec("UPDATE accounts SET is_archived = 1 WHERE id = 'source'")
-    if (client === 'cli') {
-      await expectApplied(client, editTransfer(client, id, original, dateEdit))
-      expectTransfer({ ...original, ...dateEdit }, postedBalances)
-    } else {
-      await expectRefusedWithoutWrites(
-        client,
-        () => editTransfer(client, id, original, dateEdit),
-        /is archived/
-      )
-    }
+    await expectApplied(client, editTransfer(client, id, original, dateEdit))
+    expectTransfer({ ...original, ...dateEdit }, postedBalances)
   })
 
-  it('differs today: only the app reverses an archived original leg on a source move', async () => {
+  it('refuses a source move that reverses an archived original leg', async () => {
     const id = await postOriginal(client)
     db.exec("UPDATE accounts SET is_archived = 1 WHERE id = 'source'")
-    const patch = { accountId: 'other-source' }
-    if (client === 'cli') {
-      await expectRefusedWithoutWrites(
-        client,
-        () => editTransfer(client, id, original, patch),
-        /cannot mutate balances for archived account/i
-      )
-    } else {
-      await editTransfer(client, id, original, patch)
-      expectTransfer(
-        { ...original, ...patch },
-        { ...openingBalances, 'other-source': 2625, destination: 3875 }
-      )
-    }
+    await expectRefusedWithoutWrites(
+      client,
+      () => editTransfer(client, id, original, { accountId: 'other-source' }),
+      /cannot mutate balances for archived account/i
+    )
   })
 
-  it('differs today: only the app deletes a posted transfer with an archived leg', async () => {
+  it('refuses deleting a posted transfer with an archived leg', async () => {
     const id = await postOriginal(client)
     db.exec("UPDATE accounts SET is_archived = 1 WHERE id = 'destination'")
-    if (client === 'cli') {
-      await expectRefusedWithoutWrites(
-        client,
-        () => removeTransfer(client, id),
-        /cannot mutate balances for archived account/i
-      )
-    } else {
-      await removeTransfer(client, id)
-      expect(state()).toEqual({ balances: openingBalances, rows: [] })
-    }
+    await expectRefusedWithoutWrites(
+      client,
+      () => removeTransfer(client, id),
+      /cannot mutate balances for archived account/i
+    )
   })
 
-  it('differs today: only CLI revalidates a legacy recurring link on an amount edit', async () => {
+  it('revalidates a legacy recurring link on an amount edit', async () => {
     const id = await postOriginal(client)
     db.exec(`
       INSERT INTO recurring_rules (id, description, amount, type, frequency, next_date, account_id, currency)
       VALUES ('legacy-rule', 'Old rule', 1375, 'expense', 'monthly', '2026-03-01', 'other-source', 'USD')
     `)
     db.prepare("UPDATE transactions SET recurring_rule_id = 'legacy-rule' WHERE id = ?").run(id)
-    const patch = { amountCentavos: 2099 }
-    if (client === 'cli') {
-      await expectRefusedWithoutWrites(
-        client,
-        () => editTransfer(client, id, original, patch),
-        /belongs to account other-source, not source/
-      )
-    } else {
-      await editTransfer(client, id, original, patch)
-      expectTransfer(
-        { ...original, ...patch },
-        { ...openingBalances, source: 7901, destination: 4599 }
-      )
-      expect(
-        db.prepare('SELECT recurring_rule_id FROM transactions WHERE id = ?').pluck().get(id)
-      ).toBe('legacy-rule')
-    }
+    await expectRefusedWithoutWrites(
+      client,
+      () => editTransfer(client, id, original, { amountCentavos: 2099 }),
+      /belongs to account other-source, not source/
+    )
   })
 
-  it('differs today: CLI validates calendar dates and the app store accepts an impossible date', async () => {
+  it('refuses an impossible calendar date without writes', async () => {
     const id = await postOriginal(client)
-    const patch = { date: '2026-02-30' }
-    if (client === 'cli') {
-      const before = db.serialize()
-      await expect(editTransfer(client, id, original, patch)).rejects.toThrow(/real calendar date/)
-      expect(db.serialize().equals(before)).toBe(true)
-    } else {
-      await editTransfer(client, id, original, patch)
-      expectTransfer({ ...original, ...patch }, postedBalances)
-    }
+    const before = db.serialize()
+    await expect(editTransfer(client, id, original, { date: '2026-02-30' })).rejects.toThrow(
+      /real calendar date/
+    )
+    expect(db.serialize().equals(before)).toBe(true)
   })
 
-  it('differs today: CLI caps amounts at one billion major units and the app store does not', async () => {
+  it('caps amounts at one billion major units without writes', async () => {
     const id = await postOriginal(client)
-    const patch = { amountCentavos: 100_000_000_001 }
-    if (client === 'cli') {
-      const before = db.serialize()
-      await expect(editTransfer(client, id, original, patch)).rejects.toThrow(/less than or equal to 1000000000/)
-      expect(db.serialize().equals(before)).toBe(true)
-    } else {
-      await editTransfer(client, id, original, patch)
-      expectTransfer(
-        { ...original, ...patch },
-        { ...openingBalances, source: -99_999_990_001, destination: 100_000_002_501 }
-      )
-    }
+    const before = db.serialize()
+    await expect(
+      editTransfer(client, id, original, { amountCentavos: 100_000_000_001 })
+    ).rejects.toThrow(/less than or equal to 1000000000/)
+    expect(db.serialize().equals(before)).toBe(true)
   })
 
-  it('differs today: date-only edits touch account timestamps in the app but not the CLI', async () => {
+  it('leaves account timestamps alone on a date-only edit', async () => {
     const id = await postOriginal(client)
     const old = '2000-01-01T00:00:00.000Z'
     db.prepare('UPDATE accounts SET updated_at = ?').run(old)
@@ -476,10 +434,10 @@ describe.each(['cli', 'app'] as const)('%s plain transfers', (client) => {
       .prepare('SELECT id FROM accounts WHERE updated_at <> ? ORDER BY id')
       .pluck()
       .all(old)
-    expect(touched).toEqual(client === 'cli' ? [] : ['destination', 'source'])
+    expect(touched).toEqual([])
   })
 
-  it('differs today: only CLI audits creates and deletes of plain transfers', async () => {
+  it('audits creates, updates and deletes of plain transfers', async () => {
     const id = await postOriginal(client)
     await expectApplied(client, editTransfer(client, id, original, dateEdit))
     await expectApplied(client, removeTransfer(client, id))
@@ -489,7 +447,7 @@ describe.each(['cli', 'app'] as const)('%s plain transfers', (client) => {
       )
       .pluck()
       .all(id)
-    expect(actions).toEqual(client === 'cli' ? ['create', 'delete', 'update'] : ['update'])
+    expect(actions).toEqual(['create', 'delete', 'update'])
   })
 })
 

@@ -1,5 +1,4 @@
 import {
-  CASH_FLOW_SQL,
   FORECAST_SUBSCRIPTIONS_SQL,
   subscriptionDailyRateCentavos,
   type SubscriptionEstimateCycle,
@@ -13,7 +12,11 @@ import {
   INVALID_SUBSCRIPTION_ESTIMATE,
 } from './shared.js'
 import { readCurrentAmounts } from '../dated-read.js'
-import { reportingReadFailure, readConvertedCashFlow } from '../reporting-read.js'
+import {
+  REPORTED_CASH_FLOW_SQL,
+  reportingReadFailure,
+  readConvertedCashFlow,
+} from '../reporting-read.js'
 
 export async function generateCashFlowForecastSummary(days: number) {
   const boundedDays = Math.max(1, Math.min(90, Math.round(days)))
@@ -33,7 +36,7 @@ export async function generateCashFlowForecastSummary(days: number) {
     `SELECT UPPER(TRIM(t.currency)) AS currency, t.type,
             CAST(SUM(t.amount) AS REAL) / 90.0 AS avg_daily
      FROM transactions t
-     WHERE t.date >= $1 AND t.date <= $2 AND ${CASH_FLOW_SQL}
+     WHERE t.date >= $1 AND t.date <= $2 AND ${REPORTED_CASH_FLOW_SQL}
      GROUP BY UPPER(TRIM(t.currency)), t.type`,
     [ninetyDaysAgo, today]
   )

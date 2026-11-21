@@ -47,6 +47,7 @@
       { "name": "cli-web", "patterns": ["cli/src/web-host.ts"] },
       { "name": "cli-bridge-tests", "patterns": ["cli/src/data-server-db.test.ts", "cli/src/data-server-security.test.ts"] },
       { "name": "cli-parity-tests", "patterns": [
+        "cli/src/app-entry-undo.sqlite.test.ts",
         "cli/src/budget-definition-parity.sqlite.test.ts",
         "cli/src/import-review-parity.sqlite.test.ts",
         "cli/src/migration-copy-parity.sqlite.test.ts",

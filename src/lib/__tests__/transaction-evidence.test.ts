@@ -213,6 +213,10 @@ describe('frontend evidence and correction contract', () => {
       return 'split-id'
     })
     vi.mocked(generateId).mockImplementationOnce(() => {
+      trace.push('split-id-2')
+      return 'split-id-2'
+    })
+    vi.mocked(generateId).mockImplementationOnce(() => {
       trace.push('audit-id')
       return 'audit-id'
     })
@@ -220,10 +224,20 @@ describe('frontend evidence and correction contract', () => {
       trace.push(sql.split(' ').slice(0, 3).join(' '))
       return { rowsAffected: 1, lastInsertId: 0 }
     })
-    await createSplits('tx', [{ categoryId: 'food', amount: 1000, notes: ' café ' }], 1000, tx)
+    await createSplits(
+      'tx',
+      [
+        { categoryId: 'food', amount: 600, notes: ' café ' },
+        { categoryId: 'food', amount: 400 },
+      ],
+      1000,
+      tx
+    )
     expect(trace).toEqual([
       'DELETE FROM transaction_splits',
       'split-id',
+      'INSERT INTO transaction_splits',
+      'split-id-2',
       'INSERT INTO transaction_splits',
       'audit-id',
       'INSERT INTO audit_log',
@@ -233,7 +247,12 @@ describe('frontend evidence and correction contract', () => {
       [
         `INSERT INTO transaction_splits (id, transaction_id, category_id, subcategory_id, amount, notes)
        VALUES (?, ?, ?, ?, ?, ?)`,
-        ['split-id', 'tx', 'food', null, 1000, ' café '],
+        ['split-id', 'tx', 'food', null, 600, ' café '],
+      ],
+      [
+        `INSERT INTO transaction_splits (id, transaction_id, category_id, subcategory_id, amount, notes)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+        ['split-id-2', 'tx', 'food', null, 400, null],
       ],
       [
         'INSERT INTO audit_log (id, entity, entity_id, action, before_json, after_json, source, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -243,7 +262,7 @@ describe('frontend evidence and correction contract', () => {
           'tx',
           'replace-splits',
           '[]',
-          '[{"categoryId":"food","amount":1000,"notes":" café "}]',
+          '[{"categoryId":"food","amount":600,"notes":" café "},{"categoryId":"food","amount":400}]',
           'frontend-transaction-correction',
           null,
           '2026-01-02T03:04:05.006Z',

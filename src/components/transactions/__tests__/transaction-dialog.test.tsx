@@ -452,7 +452,7 @@ describe('TransactionDialog', () => {
     },
   ])(
     'preserves financial locks and deletion for $name',
-    async ({ patch, metadataOnly, remove, classify }) => {
+    async ({ name, patch, metadataOnly, remove, classify }) => {
       mockEditingTransactionId = 'tx-edit'
       mockGetTransactionById.mockResolvedValueOnce({ ...mockTransaction, ...patch })
       const user = userEvent.setup()
@@ -461,7 +461,11 @@ describe('TransactionDialog', () => {
       expect(await screen.findByRole('button', { name: 'actions.save' })).toBeEnabled()
       expect(screen.getByRole('heading', { name: 'editTransaction' })).toBeVisible()
       expect(screen.getByLabelText('form.amount')).toHaveProperty('readOnly', metadataOnly)
-      expect(screen.getByLabelText('form.date')).toHaveProperty('readOnly', metadataOnly)
+      // Owner decision (sprint 11): an unfinalized split keeps its date editable.
+      expect(screen.getByLabelText('form.date')).toHaveProperty(
+        'readOnly',
+        metadataOnly && name !== 'split'
+      )
       expect(screen.getByRole('combobox', { name: 'form.type' })).toHaveProperty(
         'disabled',
         metadataOnly

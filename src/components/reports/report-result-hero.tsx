@@ -59,11 +59,11 @@ function groupName(
   key: string | null,
   accounts: ScopedReferences['accounts'],
   categories: ScopedReferences['categories'],
-  labels: { uncategorized: string; allGroups: string }
+  labels: { uncategorized: string; deletedCategory: string; allGroups: string }
 ) {
   if (groupBy === 'category') {
     if (key === null) return labels.uncategorized
-    return categories.find((category) => category.id === key)?.name ?? key
+    return categories.find((category) => category.id === key)?.name ?? labels.deletedCategory
   }
   if (groupBy === 'account') {
     if (key === null) return '—'
@@ -261,6 +261,7 @@ function ActualHero({
   const measure = result.budgetUsage.measure
   const labels = {
     uncategorized: t('reportHero.uncategorized'),
+    deletedCategory: t('reportHero.deletedCategory'),
     allGroups: t('reportHero.allGroups'),
   }
   const labelFor = (field: ActualField) => t(`reportHero.${fieldLabelKey[field]}`)
@@ -400,6 +401,7 @@ function EstimateSourcePanel({
   const { t } = useTranslation('analytics')
   const labels = {
     uncategorized: t('reportHero.uncategorized'),
+    deletedCategory: t('reportHero.deletedCategory'),
     allGroups: t('reportHero.allGroups'),
   }
   let chartRows: ChartRow[] | null = null

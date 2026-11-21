@@ -213,6 +213,34 @@ describe('pure scoped actual reports', () => {
       totals: { expenseCentavos: null },
     })
   })
+  it('keeps an allocation whose category was deleted as its own complete group', () => {
+    const result = report(dataset([tx('gone', { category_id: 'deleted' }), tx('meal')]))
+    expect(result).toMatchObject({ complete: true, issues: [], totals: { expenseCentavos: 50000 } })
+    expect(
+      result.groups.map((group) => [group.key, group.complete, group.totals.expenseCentavos])
+    ).toEqual([
+      ['deleted', true, 25000],
+      ['food', true, 25000],
+    ])
+    // A missing source account and a scope that names a missing category stay incomplete.
+    expect(report(dataset([tx('orphan', { account_id: 'closed' })])).issues).toEqual([
+      {
+        code: 'missing_account',
+        id: 'closed',
+        message: 'Selected transaction source account is missing.',
+      },
+    ])
+    expect(
+      report(dataset([tx('gone', { category_id: 'deleted' })]), { categoryIds: ['deleted'] })
+    ).toMatchObject({
+      complete: false,
+      totals: { expenseCentavos: null },
+      issues: [{ code: 'missing_category', id: 'deleted' }],
+    })
+    expect(
+      report(dataset([tx('gone', { category_id: 'deleted' })]), { categoryIds: ['deleted'] }).issues
+    ).toHaveLength(1)
+  })
   it('recognizes NET refunds by purchase category on refund date, but uses refund source account and tags', () => {
     const data = dataset(
       [

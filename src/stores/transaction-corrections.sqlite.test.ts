@@ -137,9 +137,16 @@ describe('frontend shared correction policy on real SQLite', () => {
       revision: state.db!.prepare('SELECT * FROM app_data_state').all(),
     })
     const before = snapshot()
-    await expect(createSplits('tx', [{ categoryId: 'other', amount: 1000 }], 1000)).rejects.toThrow(
-      'split-audit-failed'
-    )
+    await expect(
+      createSplits(
+        'tx',
+        [
+          { categoryId: 'other', amount: 600 },
+          { categoryId: 'food', amount: 400 },
+        ],
+        1000
+      )
+    ).rejects.toThrow('split-audit-failed')
     expect(snapshot()).toEqual(before)
     await expect(deleteSplits('tx')).rejects.toThrow('split-audit-failed')
     expect(snapshot()).toEqual(before)

@@ -155,6 +155,7 @@
     "excludeTags": "Exclude tags",
     "tagsHelp": "Separate tags with commas.",
     "uncategorized": "Uncategorized",
+    "deletedCategory": "Deleted category",
     "missingReference": "Missing reference",
     "window": "Dates & window",
     "asOf": "As of",

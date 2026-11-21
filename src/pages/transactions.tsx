@@ -44,7 +44,7 @@ import type { ReviewFieldUpdate } from '@/stores/transaction-store'
 import { useAccountStore } from '@/stores/account-store'
 import { useCategoryStore } from '@/stores/category-store'
 import { formatMoney } from '@/lib/money'
-import { getErrorMessage } from '@/lib/errors'
+import { transactionErrorMessage } from '@/components/transactions/transaction-error-message'
 import { cn } from '@/lib/utils'
 import type { TransactionSplitWithCategory } from '@/types/database'
 import { StatementImportDialog } from '@/components/transactions/statement-import-dialog'
@@ -448,7 +448,7 @@ export function Transactions() {
       if (useTransactionStore.getState().fetchError) toast.warning(t('toast.savedRefreshFailed'))
       setDeleteId(null)
     } catch (error) {
-      toast.error(getErrorMessage(error, t('toast.error')))
+      toast.error(transactionErrorMessage(error, t))
     } finally {
       setIsDeleting(false)
     }
@@ -464,7 +464,7 @@ export function Transactions() {
       toast.success(message)
       if (useTransactionStore.getState().fetchError) toast.warning(t('toast.savedRefreshFailed'))
     } catch (error) {
-      const message = getErrorMessage(error, t('toast.error'))
+      const message = transactionErrorMessage(error, t)
       setReviewAnnouncement(message)
       toast.error(message)
     } finally {

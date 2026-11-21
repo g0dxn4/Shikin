@@ -71,6 +71,16 @@
     "savedRefreshFailed": "El cambio se guardó, pero algunas vistas no se pudieron actualizar. Vuelve a cargar la vista; no guardes el cambio de nuevo.",
     "error": "Algo salio mal"
   },
+  "writeRefusal": {
+    "invalid_date": "Esa fecha no existe. Elige una fecha real.",
+    "amount_out_of_range": "El monto debe ser mayor que 0 y como máximo 1,000,000,000.00.",
+    "split_financial_edit": "En un movimiento dividido aquí solo puedes cambiar la fecha.",
+    "split_parts_minimum": "Una división necesita al menos dos partes.",
+    "recurring_rule_mismatch": "Este movimiento está vinculado a una regla recurrente que no coincide. Pide al asistente que lo desvincule e inténtalo de nuevo.",
+    "archived_account_balance_mutation": "Esto cambiaría el saldo de una cuenta archivada ({{accounts}}). Desarchívala primero.",
+    "dateAndSplitsSeparately": "Guarda primero la nueva fecha y luego cambia la división.",
+    "storedInvalidDate": "La fecha guardada {{date}} no existe. Elige una fecha real para corregirla."
+  },
   "empty": {
     "title": "Sin transacciones aun",
     "description": "Agrega tu primera transaccion para comenzar a rastrear tus gastos."

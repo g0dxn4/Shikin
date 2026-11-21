@@ -35,6 +35,7 @@ export function SpendingCategoriesPanel({
   const categoryLabel = (categoryId: string) => {
     if (categoryId === categories.otherCategoryId) return t('analytics.other')
     if (categoryId === 'uncategorized') return t('analytics.uncategorized')
+    if (categories.categoryMeta[categoryId]?.deleted) return t('analytics.deletedCategory')
     return categories.categoryMeta[categoryId]?.name ?? categoryId
   }
 
@@ -107,7 +108,9 @@ export function SpendingCategoriesPanel({
                   <span className="[overflow-wrap:anywhere]">
                     {item.categoryId === categories.otherCategoryId
                       ? t('analytics.other')
-                      : item.name}
+                      : item.deleted
+                        ? t('analytics.deletedCategory')
+                        : item.name}
                   </span>
                 </dt>
                 <dd className="min-w-0 text-right">

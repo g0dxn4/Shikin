@@ -1,17 +1,17 @@
-import { CASH_FLOW_SQL } from '@shikin/finance-core'
 import {
   dayjs,
   query,
   generateId,
   formatMoney,
-  UNCATEGORIZED,
   toDisplayAmount,
   calculateStdDev,
   type AnomalyType,
   type AnomalyTransactionRow,
   type AnomalySeverity,
 } from './shared.js'
+import { CATEGORY_LABEL_SQL } from '../tools/shared.js'
 import {
+  REPORTED_CASH_FLOW_SQL,
   reportingReadFailure,
   readConvertedCashFlow,
   readNativeCategorySpend,
@@ -34,7 +34,7 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
     `SELECT DISTINCT UPPER(TRIM(t.currency)) AS currency
      FROM transactions t
      WHERE t.type = 'expense' AND t.currency IS NOT NULL AND TRIM(t.currency) != ''
-       AND ${CASH_FLOW_SQL}`
+       AND ${REPORTED_CASH_FLOW_SQL}`
   )
   const hasMixedCurrencies = ledgerCurrencies.length > 1
   const anomalies: Array<{
@@ -50,11 +50,11 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
 
   const recentExpenseRows = query<AnomalyTransactionRow>(
     `SELECT t.id, t.description, t.amount, UPPER(TRIM(t.currency)) AS currency, t.date, t.category_id,
-            COALESCE(c.name, '${UNCATEGORIZED}') AS category_name, t.type
+            ${CATEGORY_LABEL_SQL} AS category_name, t.type
      FROM transactions t
      LEFT JOIN categories c ON t.category_id = c.id
      WHERE t.type = 'expense' AND t.date >= $1
-       AND ${CASH_FLOW_SQL}
+       AND ${REPORTED_CASH_FLOW_SQL}
      ORDER BY t.date DESC`,
     [dayjs().subtract(30, 'day').format('YYYY-MM-DD')]
   )
@@ -70,7 +70,7 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
     const history = query<{ amount: number }>(
       `SELECT t.amount FROM transactions t
        WHERE t.description = $1 AND UPPER(TRIM(t.currency)) = $2 AND t.type = 'expense' AND t.date >= $3 AND t.date < $4
-         AND ${CASH_FLOW_SQL}`,
+         AND ${REPORTED_CASH_FLOW_SQL}`,
       [row.description, row.currency, historyStart, recentWindowStart]
     )
 
@@ -99,11 +99,11 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
 
   const duplicateWindowRows = query<AnomalyTransactionRow>(
     `SELECT t.id, t.description, t.amount, UPPER(TRIM(t.currency)) AS currency, t.date, t.category_id,
-            COALESCE(c.name, '${UNCATEGORIZED}') AS category_name, t.type
+            ${CATEGORY_LABEL_SQL} AS category_name, t.type
      FROM transactions t
      LEFT JOIN categories c ON t.category_id = c.id
      WHERE t.type = 'expense' AND t.date >= $1
-       AND ${CASH_FLOW_SQL}
+       AND ${REPORTED_CASH_FLOW_SQL}
      ORDER BY t.date DESC`,
     [dayjs().subtract(7, 'day').format('YYYY-MM-DD')]
   )
@@ -178,7 +178,7 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
        SELECT t.id, t.description, UPPER(TRIM(t.currency)) AS currency, t.amount, t.date
         FROM transactions t
         WHERE t.type = 'expense' AND t.is_recurring = 1 AND t.date >= $1
-          AND ${CASH_FLOW_SQL}
+          AND ${REPORTED_CASH_FLOW_SQL}
         ORDER BY date ASC
       )
      GROUP BY description, currency
@@ -206,11 +206,11 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
 
   const largeTransactions = query<AnomalyTransactionRow>(
     `SELECT t.id, t.description, t.amount, UPPER(TRIM(t.currency)) AS currency, t.date, t.category_id,
-            COALESCE(c.name, '${UNCATEGORIZED}') AS category_name, t.type
+            ${CATEGORY_LABEL_SQL} AS category_name, t.type
      FROM transactions t
      LEFT JOIN categories c ON t.category_id = c.id
      WHERE t.type = 'expense' AND t.amount >= $1 AND t.date >= $2
-       AND ${CASH_FLOW_SQL}
+       AND ${REPORTED_CASH_FLOW_SQL}
      ORDER BY t.currency ASC, t.amount DESC`,
     [thresholdCentavos, dayjs().subtract(7, 'day').format('YYYY-MM-DD')]
   )
@@ -307,7 +307,7 @@ function readMainAnomalies(
     amount: number
   }>(
     `SELECT t.id, t.description, t.date, UPPER(TRIM(t.currency)) AS currency, t.amount
-     FROM transactions t WHERE t.type = 'expense' AND t.date >= $1 AND t.date <= $2 AND ${CASH_FLOW_SQL}`,
+     FROM transactions t WHERE t.type = 'expense' AND t.date >= $1 AND t.date <= $2 AND ${REPORTED_CASH_FLOW_SQL}`,
     [historyStart, today]
   )
   const converted = new Map(

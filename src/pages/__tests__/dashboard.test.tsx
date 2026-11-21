@@ -156,6 +156,8 @@ let mockTransactionError: string | null = null
 let mockGoalError: string | null = null
 let mockCurrencyError: string | null = null
 let mockSplitsError: string | null = null
+let mockLinkedPaymentIds: ReadonlySet<string> | null = new Set()
+let mockLinkedPaymentsError: string | null = null
 
 vi.mock('@/stores/account-store', () => ({
   useAccountStore: () => ({
@@ -244,8 +246,10 @@ vi.mock('@/stores/net-worth-store', () => ({
 vi.mock('@/components/dashboard/use-dashboard-splits', () => ({
   useDashboardSplits: () => ({
     splits: [],
+    linkedPaymentIds: mockLinkedPaymentIds,
     isLoading: false,
     error: mockSplitsError,
+    linkedPaymentsError: mockLinkedPaymentsError,
     retry: mockRetrySplits,
   }),
 }))
@@ -286,6 +290,8 @@ describe('Dashboard', () => {
     mockGoalError = null
     mockCurrencyError = null
     mockSplitsError = null
+    mockLinkedPaymentIds = new Set()
+    mockLinkedPaymentsError = null
     mockNetWorthHistory = []
     mockNetWorth = 0
     mockNetWorthComplete = true
@@ -860,6 +866,86 @@ describe('Dashboard', () => {
       expect(screen.getAllByText('$2,000.00').length).toBeGreaterThanOrEqual(1)
       // Savings rate: (5000-2000)/5000*100 = 60%
       expect(screen.getByText('60%')).toBeInTheDocument()
+    })
+
+    it('leaves a card payment linked to a statement out of monthly spending', () => {
+      const today = dayjs().format('YYYY-MM-DD')
+      const row = (id: string, type: string, amount: number) => ({
+        id,
+        description: id,
+        type,
+        amount,
+        currency: 'USD',
+        date: today,
+        category_color: null,
+        category_name: null,
+        account_name: 'Checking',
+      })
+      mockTransactions = [
+        row('salary', 'income', 500000),
+        row('rent', 'expense', 200000),
+        row('card-payment', 'expense', 150000),
+      ]
+      mockLinkedPaymentIds = new Set(['card-payment'])
+
+      render(<Dashboard />)
+
+      expect(screen.getAllByText('$2,000.00').length).toBeGreaterThanOrEqual(1)
+      expect(screen.queryByText('$3,500.00')).not.toBeInTheDocument()
+      expect(screen.getByText('60%')).toBeInTheDocument()
+    })
+
+    it('withholds cash-flow figures while card payment links cannot be loaded', () => {
+      mockTransactions = [
+        {
+          id: 'rent',
+          description: 'Rent',
+          type: 'expense',
+          amount: 200000,
+          currency: 'USD',
+          date: dayjs().format('YYYY-MM-DD'),
+          category_color: null,
+          category_name: null,
+          account_name: 'Checking',
+        },
+      ]
+      mockLinkedPaymentIds = null
+      mockLinkedPaymentsError = 'Link query failed'
+
+      render(<Dashboard />)
+
+      expect(screen.getAllByText(/errors.cardPaymentLinks: Link query failed/).length).toBe(1)
+      expect(screen.queryByText('$2,000.00')).not.toBeInTheDocument()
+      expect(screen.getAllByText('currency.sourceUnavailable').length).toBeGreaterThan(0)
+    })
+
+    it('keeps the page skeleton until card payment links are known', () => {
+      mockTransactions = [
+        {
+          id: 'rent',
+          description: 'Rent',
+          type: 'expense',
+          amount: 200000,
+          currency: 'USD',
+          date: dayjs().format('YYYY-MM-DD'),
+          category_color: null,
+          category_name: null,
+          account_name: 'Checking',
+        },
+      ]
+      mockLinkedPaymentIds = null
+
+      const { rerender } = render(<Dashboard />)
+
+      expect(screen.queryByText('overview.spendingByCategory')).not.toBeInTheDocument()
+      expect(screen.queryByText('$2,000.00')).not.toBeInTheDocument()
+      expect(screen.queryByText('currency.sourceUnavailable')).not.toBeInTheDocument()
+
+      mockLinkedPaymentIds = new Set()
+      rerender(<Dashboard />)
+
+      expect(screen.getByText('overview.spendingByCategory')).toBeInTheDocument()
+      expect(screen.getAllByText('$2,000.00').length).toBeGreaterThanOrEqual(1)
     })
 
     it('recomputes dashboard cash flow after deferred rates and a preferred-currency switch', () => {
@@ -1465,7 +1551,7 @@ describe('Dashboard', () => {
         )
       )
 
-      const uncategorizedLink = screen.getByRole('link', { name: /Uncategorized/ })
+      const uncategorizedLink = screen.getByRole('link', { name: /analytics\.uncategorized/ })
       expect(uncategorizedLink.getAttribute('href')).toMatch(
         /^\/transactions\?type=expense&dateFrom=\d{4}-\d{2}-\d{2}&dateTo=\d{4}-\d{2}-\d{2}$/
       )

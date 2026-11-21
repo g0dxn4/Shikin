@@ -26,6 +26,7 @@
     "transactions": "Transacciones: {{message}}",
     "goals": "Metas: {{message}}",
     "splits": "Divisiones de transacciones: {{message}}",
+    "cardPaymentLinks": "Pagos de tarjeta vinculados: {{message}}",
     "rates": "Tipos de cambio: {{message}}",
     "recentTransactions": "No se pudieron cargar las transacciones recientes"
   },
@@ -192,6 +193,7 @@
     "topCategories": "Categorías principales",
     "other": "Otros",
     "uncategorized": "Sin categoría",
+    "deletedCategory": "Categoría eliminada",
     "noEligibleData": "No hay datos de gastos elegibles para este período.",
     "loading": "Cargando análisis de gastos",
     "loadingSplits": "Cargando las divisiones antes de calcular los totales por categoría.",

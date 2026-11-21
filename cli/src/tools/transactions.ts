@@ -1,5 +1,12 @@
-import { correctMetadataMutation, guardTransactionEvidence } from '../transaction-corrections.js'
-import { buildTransactionFxEvidenceSnapshot } from '@shikin/finance-core'
+import {
+  correctMetadataMutation,
+  guardTransactionEvidence,
+  validateCategory,
+} from '../transaction-corrections.js'
+import {
+  archivedBalanceMutationRefusal,
+  buildTransactionFxEvidenceSnapshot,
+} from '@shikin/finance-core'
 import {
   z,
   query,
@@ -50,7 +57,8 @@ import {
   buildTransactionBalanceAuditPreview,
   writeTransactionBalanceAudit,
   resolveTransferDestination,
-  resolveRecurringRuleId,
+  readRecurringRule,
+  checkCliTransactionWrite,
 } from '../transaction-mutations.js'
 import {
   normalizeTransactionStatus,
@@ -84,11 +92,12 @@ function latestTransactionFxEvidence(transactionId: string): TransactionFxEviden
   )
 }
 
-function archivedBalanceMutationFailure(accountIds: string[]) {
-  const uniqueAccountIds = [...new Set(accountIds)].sort((a, b) => a.localeCompare(b))
-  if (uniqueAccountIds.length === 0) return null
+/** Accounts whose balance would change, for the write policy; snapshot-only accounts refuse first. */
+function balanceMutationAccounts(balanceDeltas: ReadonlyMap<string, number>) {
+  const accountIds = [...balanceDeltas.keys()].sort((a, b) => a.localeCompare(b))
+  if (accountIds.length === 0) return { success: true as const, accounts: new Map() }
 
-  const placeholders = uniqueAccountIds.map((_, index) => `$${index + 1}`).join(', ')
+  const placeholders = accountIds.map((_, index) => `$${index + 1}`).join(', ')
   const protectedAccounts =
     query<{
       id: string
@@ -101,9 +110,8 @@ function archivedBalanceMutationFailure(accountIds: string[]) {
        WHERE id IN (${placeholders})
          AND (is_archived = 1 OR account_mode = 'snapshot_only')
        ORDER BY id`,
-      uniqueAccountIds
+      accountIds
     ) ?? []
-  if (protectedAccounts.length === 0) return null
 
   const snapshotAccounts = protectedAccounts.filter(
     (account) => account.account_mode === 'snapshot_only'
@@ -117,13 +125,23 @@ function archivedBalanceMutationFailure(accountIds: string[]) {
     }
   }
 
-  const archivedLabels = protectedAccounts.map((account) => `${account.name} (${account.id})`)
+  // Past the snapshot branch, every row the query returned is an archived account.
+  const archivedNames = new Map(protectedAccounts.map((account) => [account.id, account.name]))
   return {
-    success: false as const,
-    reason: 'archived_account_balance_mutation' as const,
-    accountIds: protectedAccounts.map((account) => account.id),
-    message: `Cannot mutate balances for archived account${protectedAccounts.length === 1 ? '' : 's'} ${archivedLabels.join(', ')}. Unarchive affected accounts before editing or deleting balance-affecting transactions.`,
+    success: true as const,
+    accounts: new Map(
+      accountIds.map((id) => [
+        id,
+        { name: archivedNames.get(id) ?? null, isArchived: archivedNames.has(id) },
+      ])
+    ),
   }
+}
+
+function archivedBalanceMutationFailure(balanceDeltas: ReadonlyMap<string, number>) {
+  const loaded = balanceMutationAccounts(balanceDeltas)
+  if (!loaded.success) return loaded
+  return archivedBalanceMutationRefusal(balanceDeltas, loaded.accounts)
 }
 
 function publicTransactionSnapshot(tx: TransactionRow) {
@@ -637,9 +655,10 @@ export const updateTransaction: ToolDefinition = {
     dryRun,
   }) => {
     return transaction(() => {
-      const existing = query<TransactionRow>('SELECT * FROM transactions WHERE id = $1', [
-        transactionId,
-      ])
+      const existing = query<TransactionRow & { subcategory_id?: string | null }>(
+        'SELECT * FROM transactions WHERE id = $1',
+        [transactionId]
+      )
 
       if (existing.length === 0) {
         return { success: false, message: `Transaction ${transactionId} not found.` }
@@ -670,10 +689,14 @@ export const updateTransaction: ToolDefinition = {
       ) {
         const resolved = category === undefined ? undefined : resolveCategoryId(category)
         if (resolved && !resolved.success) return resolved
+        const categoryId = resolved?.success ? resolved.id : undefined
         return correctMetadataMutation({
           transactionId,
           description,
-          categoryId: resolved?.success ? resolved.id : undefined,
+          categoryId,
+          // A new category drops the old subcategory, as the app's form does.
+          subcategoryId:
+            categoryId !== undefined && categoryId !== tx.category_id ? null : undefined,
           notes: notes === '' ? null : notes,
           reportingTreatment,
           dryRun,
@@ -768,7 +791,7 @@ export const updateTransaction: ToolDefinition = {
       }
 
       const newAccountId = resolvedAccount?.success ? resolvedAccount.id : accountId || oldAccountId
-      const newCurrency = sourceCurrency
+      const newCurrency = normalizeCurrencyCode(sourceCurrency)
       const normalizedInputCurrency = normalizeCurrencyCode(inputCurrency)
       const requestsForeignInput = Boolean(
         normalizedInputCurrency && normalizedInputCurrency !== normalizeCurrencyCode(newCurrency)
@@ -839,7 +862,8 @@ export const updateTransaction: ToolDefinition = {
             id: newAccountId,
             currency: newCurrency,
             accountMode: 'transactional',
-          }
+          },
+          tx.transfer_to_account_id
         )
         if (!resolvedDestination.success) {
           return { success: false, message: resolvedDestination.message }
@@ -852,12 +876,14 @@ export const updateTransaction: ToolDefinition = {
         newRecurringRuleId = recurringRuleId === '' ? null : recurringRuleId
       }
 
-      const updatedTx: TransactionRow = {
+      const updatedTx: typeof tx = {
         ...tx,
         amount: newAmount,
         type: newType,
         description: description !== undefined ? description : tx.description,
         category_id: newCategoryId,
+        // A new category (or none, for a transfer) drops the old subcategory.
+        subcategory_id: newCategoryId !== tx.category_id ? null : tx.subcategory_id,
         date: date || tx.date,
         notes: notes !== undefined ? (notes === '' ? null : notes) : tx.notes,
         account_id: newAccountId,
@@ -872,27 +898,19 @@ export const updateTransaction: ToolDefinition = {
         staging_batch_id: newStagingBatchId,
       }
 
-      if (updatedTx.recurring_rule_id) {
-        const resolvedRecurringRule = resolveRecurringRuleId(updatedTx.recurring_rule_id, {
-          accountId: updatedTx.account_id,
-          type: updatedTx.type,
-          currency: updatedTx.currency,
-        })
-        if (!resolvedRecurringRule.success) {
-          return { success: false, message: resolvedRecurringRule.message }
+      if (newType !== oldType || updatedTx.category_id !== tx.category_id) {
+        try {
+          validateCategory(updatedTx.category_id, updatedTx.subcategory_id, newType)
+        } catch (error) {
+          return { success: false, message: error instanceof Error ? error.message : String(error) }
         }
-        updatedTx.recurring_rule_id = resolvedRecurringRule.id
       }
+      const recurringRule = readRecurringRule(updatedTx.recurring_rule_id)
 
       guardTransactionEvidence(tx, updatedTx)
-      if (
+      const hasSplits =
         query('SELECT id FROM transaction_splits WHERE transaction_id = $1 LIMIT 1', [tx.id])
-          .length &&
-        (updatedTx.category_id !== tx.category_id ||
-          updatedTx.type !== tx.type ||
-          updatedTx.amount !== tx.amount)
-      )
-        throw new Error('Split transactions require explicit split correction.')
+          .length > 0
       const oldImpact = getBalanceImpact(tx, true)
       if (!oldImpact.success) {
         return { success: false, message: oldImpact.message }
@@ -902,8 +920,18 @@ export const updateTransaction: ToolDefinition = {
         return { success: false, message: newImpact.message }
       }
       const balanceDeltas = diffBalanceImpacts(oldImpact.impacts, newImpact.impacts)
-      const archivedMutationFailure = archivedBalanceMutationFailure([...balanceDeltas.keys()])
-      if (archivedMutationFailure) return archivedMutationFailure
+      const loadedAccounts = balanceMutationAccounts(balanceDeltas)
+      if (!loadedAccounts.success) return loadedAccounts
+      const policyRefusal = checkCliTransactionWrite({
+        before: tx,
+        after: updatedTx,
+        enteredAmount: amount,
+        hasSplits,
+        recurringRule,
+        balanceDeltas,
+        accounts: loadedAccounts.accounts,
+      })
+      if (policyRefusal) return policyRefusal
       const referencedFinancialFailure = protectedFinancialTransactionFailure(tx, 'update')
       if (referencedFinancialFailure) return referencedFinancialFailure
       const balancesBefore = readAccountBalances([...balanceDeltas.keys()])
@@ -963,9 +991,11 @@ export const updateTransaction: ToolDefinition = {
       }
       applyBalanceDeltas(balanceDeltas)
 
+      const clearsSubcategory =
+        updatedTx.subcategory_id === null && (tx.subcategory_id ?? null) !== null
       const updateResult = execute(
         `UPDATE transactions
-         SET amount = $1, type = $2, description = $3, category_id = $4, date = $5, notes = $6, account_id = $7, currency = $8, transfer_to_account_id = $9, status = $10, source = $11, note = $12, recurring_rule_id = $13, ledger_treatment = $14, reporting_treatment = $15, staging_batch_id = $16,
+         SET amount = $1, type = $2, description = $3, category_id = $4, date = $5, notes = $6, account_id = $7, currency = $8, transfer_to_account_id = $9, status = $10, source = $11, note = $12, recurring_rule_id = $13, ledger_treatment = $14, reporting_treatment = $15, staging_batch_id = $16,${clearsSubcategory ? ' subcategory_id = NULL,' : ''}
                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = $17`,
         [
@@ -1079,8 +1109,17 @@ export const deleteTransaction: ToolDefinition = {
         return { success: false, message: balanceImpact.message }
       }
       const balanceDeltas = invertBalanceImpacts(balanceImpact.impacts)
-      const archivedMutationFailure = archivedBalanceMutationFailure([...balanceDeltas.keys()])
-      if (archivedMutationFailure) return archivedMutationFailure
+      const loadedAccounts = balanceMutationAccounts(balanceDeltas)
+      if (!loadedAccounts.success) return loadedAccounts
+      const policyRefusal = checkCliTransactionWrite({
+        before: tx,
+        after: null,
+        hasSplits: false,
+        recurringRule: null,
+        balanceDeltas,
+        accounts: loadedAccounts.accounts,
+      })
+      if (policyRefusal) return policyRefusal
       const referencedFinancialFailure = protectedFinancialTransactionFailure(tx, 'delete')
       if (referencedFinancialFailure) return referencedFinancialFailure
       const balancesBefore = readAccountBalances([...balanceDeltas.keys()])
@@ -1926,7 +1965,7 @@ export const createPlaceholderTransaction: ToolDefinition = {
     const balanceImpact = getBalanceImpact(tx)
     if (!balanceImpact.success) return { success: false, message: balanceImpact.message }
     const balanceDeltas = balanceImpact.impacts
-    const archivedMutationFailure = archivedBalanceMutationFailure([...balanceDeltas.keys()])
+    const archivedMutationFailure = archivedBalanceMutationFailure(balanceDeltas)
     if (archivedMutationFailure) return archivedMutationFailure
     const balancesBefore = readAccountBalances([...balanceDeltas.keys()])
     const auditPreview = buildTransactionBalanceAuditPreview({
@@ -2061,7 +2100,7 @@ export const resolvePlaceholderTransaction: ToolDefinition = {
       const newImpact = getBalanceImpact(after)
       if (!newImpact.success) return { success: false, message: newImpact.message }
       const balanceDeltas = diffBalanceImpacts(oldImpact.impacts, newImpact.impacts)
-      const archivedMutationFailure = archivedBalanceMutationFailure([...balanceDeltas.keys()])
+      const archivedMutationFailure = archivedBalanceMutationFailure(balanceDeltas)
       if (archivedMutationFailure) return archivedMutationFailure
       const balancesBefore = readAccountBalances([...balanceDeltas.keys()])
       const auditPreview = buildTransactionBalanceAuditPreview({
@@ -2223,7 +2262,7 @@ export const splitPlaceholderTransaction: ToolDefinition = {
         }
       }
       const balanceDeltas = diffBalanceImpacts(oldImpact.impacts, combinedNewImpacts)
-      const archivedMutationFailure = archivedBalanceMutationFailure([...balanceDeltas.keys()])
+      const archivedMutationFailure = archivedBalanceMutationFailure(balanceDeltas)
       if (archivedMutationFailure) return archivedMutationFailure
       const balancesBefore = readAccountBalances([...balanceDeltas.keys()])
       const auditPreview = buildTransactionBalanceAuditPreview({

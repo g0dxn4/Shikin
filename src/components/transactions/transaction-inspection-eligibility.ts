@@ -65,6 +65,15 @@ export function isTransactionMetadataOnly(transaction: TransactionPageRow): bool
   )
 }
 
+/** A split parent keeps its date editable; the store refuses every other financial change. */
+export function isSplitDateEditable(transaction: TransactionPageRow): boolean {
+  return !!(
+    transaction.has_splits &&
+    !transaction.is_finalized_statement &&
+    !transaction.finalization_id
+  )
+}
+
 export function canDeleteTransaction(transaction: TransactionPageRow): boolean {
   return (
     !transactionProtection(transaction) &&

@@ -26,8 +26,8 @@ export function loadScopedDataset(): ScopedReportDataset {
     coverage: query<ScopedReportDataset['coverage'][number]>('SELECT * FROM source_coverage'),
     rates: listExchangeRates(),
     activePaymentLinks: query<ScopedReportDataset['activePaymentLinks'][number]>(
-      `SELECT l.*, s.account_id AS cardAccountId FROM card_statement_payment_links l
-       JOIN credit_card_statements s ON s.id = l.statement_id WHERE l.voided_at IS NULL`
+      `SELECT l.*, COALESCE(s.account_id, '') AS cardAccountId FROM card_statement_payment_links l
+       LEFT JOIN credit_card_statements s ON s.id = l.statement_id WHERE l.voided_at IS NULL`
     ),
   }
 }

@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { FX_CURRENCIES, type TransactionFxAcceptanceGuard } from '@shikin/finance-core'
+import {
+  FX_CURRENCIES,
+  MAX_TRANSACTION_AMOUNT,
+  isRealCalendarDate,
+  type TransactionFxAcceptanceGuard,
+} from '@shikin/finance-core'
 import { useTranslation } from 'react-i18next'
 import dayjs from 'dayjs'
 import { Check, X, Split, Plus } from 'lucide-react'
@@ -33,24 +38,29 @@ import type { TransactionWithDetails } from '@/stores/transaction-store'
 
 const TRANSACTION_TYPES = ['expense', 'income', 'transfer'] as const
 
-const transactionSchema = z
-  .object({
-    amount: z.number().positive(),
-    inputCurrency: z.string().min(1),
-    fxAcceptanceGuard: z.custom<TransactionFxAcceptanceGuard>().nullable().optional(),
-    fxFinancialEdit: z.boolean().optional(),
-    type: z.enum(TRANSACTION_TYPES),
-    description: z.string().min(1),
-    categoryId: z.string().nullable(),
-    subcategoryId: z.string().nullable().optional(),
-    reportingTreatment: z.enum(['normal', 'exclude_from_cashflow']).optional(),
-    accountId: z.string().min(1),
-    transferToAccountId: z.string().nullable(),
-    currency: z.string().min(1),
-    date: z.string().min(1),
-    notes: z.string().nullable(),
-  })
-  .superRefine((data, ctx) => {
+const transactionFields = z.object({
+  amount: z.number().positive(),
+  inputCurrency: z.string().min(1),
+  fxAcceptanceGuard: z.custom<TransactionFxAcceptanceGuard>().nullable().optional(),
+  fxFinancialEdit: z.boolean().optional(),
+  type: z.enum(TRANSACTION_TYPES),
+  description: z.string().min(1),
+  categoryId: z.string().nullable(),
+  subcategoryId: z.string().nullable().optional(),
+  reportingTreatment: z.enum(['normal', 'exclude_from_cashflow']).optional(),
+  accountId: z.string().min(1),
+  transferToAccountId: z.string().nullable(),
+  currency: z.string().min(1),
+  date: z.string().min(1),
+  notes: z.string().nullable(),
+})
+
+/** Stored over-limit amounts stay editable in other fields; only a newly entered amount is capped. */
+const transactionSchema = (isStoredAmount: (amount: number) => boolean, amountTooLarge: string) =>
+  transactionFields.superRefine((data, ctx) => {
+    if (data.amount > MAX_TRANSACTION_AMOUNT && !isStoredAmount(data.amount)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['amount'], message: amountTooLarge })
+    }
     if (data.type === 'transfer') {
       if (!data.transferToAccountId) {
         ctx.addIssue({
@@ -69,7 +79,7 @@ const transactionSchema = z
     }
   })
 
-export type TransactionFormValues = z.infer<typeof transactionSchema>
+export type TransactionFormValues = z.infer<typeof transactionFields>
 
 export interface SplitRowData {
   categoryId: string
@@ -82,6 +92,8 @@ interface TransactionFormProps {
   transaction?: TransactionWithDetails
   initialSplits?: SplitRowData[]
   metadataOnly?: boolean
+  /** Split parents may move to another date while their money fields stay locked. */
+  dateEditable?: boolean
   onSubmit: (data: TransactionFormValues, splits?: SplitRowData[]) => void
   isLoading?: boolean
   onDirtyChange?: (isDirty: boolean) => void
@@ -91,6 +103,7 @@ export function TransactionForm({
   transaction,
   initialSplits,
   metadataOnly = false,
+  dateEditable = false,
   onSubmit,
   isLoading,
   onDirtyChange,
@@ -119,6 +132,16 @@ export function TransactionForm({
   const [fxPreview, setFxPreview] = useState<TransactionFxPreview | null>(null)
   const [fxPreviewError, setFxPreviewError] = useState<string | null>(null)
   const [isFxPreviewLoading, setIsFxPreviewLoading] = useState(false)
+  // Amounts already stored above the ceiling may be kept; the store re-checks only a changed amount.
+  const storedInputAmountCentavos = useRef<number | null>(null)
+  const [schema] = useState(() =>
+    transactionSchema(
+      (amount) =>
+        !!transaction &&
+        [transaction.amount, storedInputAmountCentavos.current].includes(toCentavos(amount)),
+      t('writeRefusal.amount_out_of_range')
+    )
+  )
 
   const [isSplitMode, setIsSplitMode] = useState(!!initialSplits?.length)
   const [splitRows, setSplitRows] = useState<SplitRowData[]>(
@@ -142,7 +165,7 @@ export function TransactionForm({
     watch,
     formState: { errors, isDirty },
   } = useForm<TransactionFormValues>({
-    resolver: zodResolver(transactionSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       amount: transaction ? fromCentavos(transaction.amount) : undefined,
       inputCurrency: transaction?.currency ?? 'USD',
@@ -175,6 +198,9 @@ export function TransactionForm({
   const amountValue = watch('amount')
   const inputCurrencyValue = watch('inputCurrency')
   const dateValue = watch('date')
+  // A stored impossible date stays as-is until the user picks a real one.
+  const storedDateInvalid =
+    !!transaction && dateValue === transaction.date && !isRealCalendarDate(transaction.date)
 
   const filteredCategories = categories.filter((c) => c.type === typeValue)
   const needsCategoriesForSubmission = isSplitMode
@@ -206,6 +232,7 @@ export function TransactionForm({
       .then((evidence) => {
         if (cancelled) return
         setAcceptedFxEvidence(evidence)
+        storedInputAmountCentavos.current = evidence?.input_amount_centavos ?? null
         if (evidence) {
           setValue('amount', fromCentavos(evidence.input_amount_centavos), {
             shouldDirty: false,
@@ -425,6 +452,7 @@ export function TransactionForm({
           onValueChange={(val) => {
             setValue('type', val as TransactionFormValues['type'])
             setValue('categoryId', null)
+            setValue('subcategoryId', null)
             if (val !== 'transfer') {
               setValue('transferToAccountId', null)
             }
@@ -451,6 +479,7 @@ export function TransactionForm({
           type="number"
           step="0.01"
           min="0.01"
+          max={MAX_TRANSACTION_AMOUNT}
           placeholder={t('form.amountPlaceholder')}
           className="font-heading text-2xl font-semibold"
           autoFocus
@@ -885,15 +914,24 @@ export function TransactionForm({
           <Label htmlFor="tx-date">{t('form.date')}</Label>
           <Input
             id="tx-date"
-            readOnly={metadataOnly}
+            readOnly={metadataOnly && !dateEditable}
             type="date"
-            aria-invalid={!!errors.date}
-            aria-describedby={errors.date ? 'tx-date-error' : undefined}
+            aria-invalid={!!errors.date || storedDateInvalid}
+            aria-describedby={
+              [errors.date && 'tx-date-error', storedDateInvalid && 'tx-date-stored-invalid']
+                .filter(Boolean)
+                .join(' ') || undefined
+            }
             {...register('date')}
           />
           {errors.date && (
             <p id="tx-date-error" className="text-destructive text-xs" role="alert">
               {errors.date.message}
+            </p>
+          )}
+          {storedDateInvalid && (
+            <p id="tx-date-stored-invalid" className="text-destructive text-xs">
+              {t('writeRefusal.storedInvalidDate', { date: transaction?.date })}
             </p>
           )}
         </div>

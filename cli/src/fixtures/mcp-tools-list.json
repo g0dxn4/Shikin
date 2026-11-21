@@ -1494,7 +1494,7 @@
     },
     {
       "name": "get-spending-summary",
-      "description": "Scoped gross, net consumption, or separate recurring planning equivalents.",
+      "description": "Scoped gross, net consumption, or separate recurring planning equivalents. Card payments linked to a card statement are not counted as spending or income.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2803,7 +2803,7 @@
     },
     {
       "name": "get-balance-overview",
-      "description": "Get a complete balance overview including total balance, per-account breakdown, and month-over-month change.",
+      "description": "Get a complete balance overview including total balance, per-account breakdown, and month-over-month change. Card payments linked to a card statement are not counted as spending or income.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -2818,7 +2818,7 @@
     },
     {
       "name": "analyze-spending-trends",
-      "description": "Analyze spending trends over multiple months with category breakdowns and trend detection.",
+      "description": "Analyze spending trends over multiple months with category breakdowns and trend detection. Card payments linked to a card statement are not counted as spending or income.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3756,7 +3756,7 @@
     },
     {
       "name": "get-budget-status",
-      "description": "Inspect current-definition budget usage in inclusive resolved windows.",
+      "description": "Inspect current-definition budget usage in inclusive resolved windows. Card payments linked to a card statement are not counted as spending or income.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5141,7 +5141,7 @@
     },
     {
       "name": "get-spending-anomalies",
-      "description": "Detect and return spending anomalies such as unusual charges, duplicate transactions, spending spikes, and large transactions. Native detections are retained; mainConversion supplies dated main-currency statistics and provenance, with incomplete results withheld.",
+      "description": "Detect and return spending anomalies such as unusual charges, duplicate transactions, spending spikes, and large transactions. Native detections are retained; mainConversion supplies dated main-currency statistics and provenance, with incomplete results withheld. Card payments linked to a card statement are not counted as spending or income.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5163,7 +5163,7 @@
     },
     {
       "name": "get-forecasted-cash-flow",
-      "description": "Get native and main-currency cash flow forecasts showing projected balances, burn rate, and danger dates. Main planning estimates use today’s manual rates; historical realized inputs are converted per transaction date before averaging.",
+      "description": "Get native and main-currency cash flow forecasts showing projected balances, burn rate, and danger dates. Main planning estimates use today’s manual rates; historical realized inputs are converted per transaction date before averaging. Card payments linked to a card statement are not counted as spending or income.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6286,7 +6286,7 @@
     },
     {
       "name": "get-financial-health-score",
-      "description": "Calculate the user's financial health score (0-100) with a breakdown across savings rate, budget adherence, debt-to-income, emergency fund, and spending consistency. Native scores are retained; mainConversion uses dated cash flow, current balances at today’s manual rates, and budgets in their durable currencies.",
+      "description": "Calculate the user's financial health score (0-100) with a breakdown across savings rate, budget adherence, debt-to-income, emergency fund, and spending consistency. Native scores are retained; mainConversion uses dated cash flow, current balances at today’s manual rates, and budgets in their durable currencies. Card payments linked to a card statement are not counted as spending or income.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -6301,7 +6301,7 @@
     },
     {
       "name": "get-spending-recap",
-      "description": "Read a spending recap without saving. Gross cash flow by default; explicit net consumption is available with coverage status. Additive mainConversion retains transaction-date manual-rate provenance and incomplete/known amounts; saved recap text remains native.",
+      "description": "Read a spending recap without saving. Gross cash flow by default; explicit net consumption is available with coverage status. Additive mainConversion retains transaction-date manual-rate provenance and incomplete/known amounts; saved recap text remains native. Card payments linked to a card statement are not counted as spending or income.",
       "inputSchema": {
         "type": "object",
         "properties": {

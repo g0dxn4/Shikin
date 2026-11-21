@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { tools, type ToolDefinition } from './tools.js'
 import { query, close } from './database.js'
 import { fromCentavos } from './money.js'
-import { getAccountAliases } from './tools/shared.js'
+import { CATEGORY_LABEL_SQL, getAccountAliases } from './tools/shared.js'
 import { parseToolInput } from './tool-input.js'
 import { toolInputJsonSchema } from './tool-input-json-schema.js'
 
@@ -375,7 +375,7 @@ export function registerMcpResources(server: Pick<McpServer, 'resource'>): void 
                 t.staging_batch_id AS stagingBatchId,
                 t.reconciliation_id AS reconciliationId,
                 t.matched_transaction_id AS matchedTransactionId,
-                COALESCE(c.name, 'Uncategorized') as category, a.name as account,
+                ${CATEGORY_LABEL_SQL} as category, a.name as account,
                 a.account_mode AS accountMode, ta.name as transferToAccount,
                 ar.reconciliation_date AS reconciliationDate,
                 ar.statement_start_date AS statementStartDate,

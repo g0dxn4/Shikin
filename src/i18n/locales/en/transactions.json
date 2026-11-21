@@ -71,6 +71,16 @@
     "savedRefreshFailed": "The change was saved, but some views could not be refreshed. Reload the view; do not save the change again.",
     "error": "Something went wrong"
   },
+  "writeRefusal": {
+    "invalid_date": "That date doesn't exist. Pick a real date.",
+    "amount_out_of_range": "Amounts must be above 0 and at most 1,000,000,000.00.",
+    "split_financial_edit": "In a split entry you can only change the date here.",
+    "split_parts_minimum": "A split needs at least two parts.",
+    "recurring_rule_mismatch": "This entry is linked to a repeating rule that doesn't match it. Ask the assistant to unlink it, then try again.",
+    "archived_account_balance_mutation": "This would change the balance of an archived account ({{accounts}}). Unarchive it first.",
+    "dateAndSplitsSeparately": "Save the new date first, then change the split.",
+    "storedInvalidDate": "The saved date {{date}} doesn't exist. Pick a real date to fix it."
+  },
   "empty": {
     "title": "No transactions yet",
     "description": "Add your first transaction to start tracking your spending."

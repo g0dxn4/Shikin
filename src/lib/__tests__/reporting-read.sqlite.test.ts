@@ -503,7 +503,8 @@ it('returns nullable full totals for unsafe converted aggregates and malformed d
   })
 })
 
-import { getDashboardSplitRows } from '../dashboard-splits'
+import { getDashboardLinkedPaymentIds, getDashboardSplitRows } from '../dashboard-splits'
+import { readGrossLedgerRows } from '../dated-reporting-read'
 it('retains stable split identities in the dashboard data helper', async () => {
   expect(await getDashboardSplitRows('2026-06-01', '2026-06-30')).toEqual(
     expect.arrayContaining([
@@ -511,4 +512,38 @@ it('retains stable split identities in the dashboard data helper', async () => {
       expect.objectContaining({ id: 'other-split', transaction_id: 'split', amount: 600 }),
     ])
   )
+})
+
+it('leaves an actively linked card payment out of every all-accounts read but keeps it for one account', async () => {
+  state.db!.exec(`
+    INSERT INTO transactions VALUES
+      ('card-payment', 'expense', 30000, 'USD', '2026-06-16', 'food', 'posted', NULL, NULL, NULL, 0, 'bank', 'Card payment'),
+      ('voided-payment', 'expense', 500, 'USD', '2026-06-16', 'food', 'posted', NULL, NULL, NULL, 0, 'bank', 'Old payment');
+    INSERT INTO credit_card_statements VALUES ('statement', 'card');
+    INSERT INTO card_statement_payment_links VALUES
+      ('link', 'statement', 'card-payment', 30000, NULL),
+      ('voided', 'statement', 'voided-payment', 500, '2026-06-17T00:00:00.000Z');
+  `)
+  const ids = async (options: { accountId?: string } = {}) =>
+    (await readGrossLedgerRows('2026-06-01', '2026-06-30', options)).map((row) => row.id)
+  expect(await ids()).toEqual(['split', 'staged', 'unsplit', 'voided-payment'])
+  expect(await ids({ accountId: 'bank' })).toEqual([
+    'split',
+    'staged',
+    'unsplit',
+    'card-payment',
+    'voided-payment',
+  ])
+  expect((await fetchHeatmapLedgerRows('2026-06-01', '2026-06-30')).map((row) => row.id)).toEqual([
+    'split',
+    'staged',
+    'unsplit',
+    'voided-payment',
+  ])
+  await useSpendingInsightsStore.getState().loadComparisons()
+  expect(useSpendingInsightsStore.getState()).toMatchObject({
+    complete: true,
+    momCurrentTotal: 1700,
+  })
+  expect(await getDashboardLinkedPaymentIds()).toEqual(new Set(['card-payment']))
 })

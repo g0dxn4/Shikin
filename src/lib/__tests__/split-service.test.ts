@@ -115,7 +115,14 @@ describe('split-service', () => {
     it('deletes existing splits before creating new ones', async () => {
       mockExecute.mockResolvedValue({ rowsAffected: 1, lastInsertId: 0 })
 
-      await createSplits('tx1', [{ categoryId: 'cat1', amount: 10000 }], 10000)
+      await createSplits(
+        'tx1',
+        [
+          { categoryId: 'cat1', amount: 6000 },
+          { categoryId: 'cat2', amount: 4000 },
+        ],
+        10000
+      )
 
       // Delete should be called first
       expect(mockExecute.mock.calls[0][0]).toContain('DELETE FROM transaction_splits')

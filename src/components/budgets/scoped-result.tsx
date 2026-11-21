@@ -41,12 +41,26 @@ function Amounts({
     </dl>
   )
 }
+/** A category id with no category row is its own "Deleted category" line, never its raw id. */
+function categoryName(
+  id: string | null,
+  categories: ScopedReferences['categories'],
+  labels: { uncategorized: string; deletedCategory: string }
+) {
+  if (id === null) return labels.uncategorized
+  return categories.find((c) => c.id === id)?.name ?? labels.deletedCategory
+}
+function useCategoryLabels() {
+  const { t } = useTranslation('budgets')
+  return { uncategorized: t('scoped.uncategorized'), deletedCategory: t('scoped.deletedCategory') }
+}
 export function ScopeSummary({
   result,
   accounts,
   categories,
 }: ScopedReferences & { result: Pick<ScopedReportResult, 'scope'> }) {
   const { t } = useTranslation('budgets')
+  const categoryLabels = useCategoryLabels()
   if (!result.scope) return <p className="text-warning text-xs">{t('scoped.invalidScope')}</p>
   const parts = Object.entries(result.scope)
     .filter(([, ids]) => ids.length)
@@ -57,7 +71,7 @@ export function ScopeSummary({
           : key.toLowerCase().includes('account')
             ? (accounts.find((a) => a.id === id)?.name ?? id)
             : key.toLowerCase().includes('categor')
-              ? (categories.find((c) => c.id === id)?.name ?? id)
+              ? categoryName(id, categories, categoryLabels)
               : id
       )
       return `${t(`scoped.${key}`, { defaultValue: key as string })}: ${values.join(', ')}`
@@ -75,11 +89,12 @@ export function ScopedActualResult({
   compact = false,
 }: ScopedReferences & { result: ScopedReportResult; compact?: boolean }) {
   const { t } = useTranslation('budgets')
+  const categoryLabels = useCategoryLabels()
   const openTransactionDialog = useUIStore((state) => state.openTransactionDialog)
   const [visible, setVisible] = useState(20)
   const name = (key: string | null) =>
     result.groupBy === 'category'
-      ? (categories.find((c) => c.id === key)?.name ?? key ?? t('scoped.uncategorized'))
+      ? categoryName(key, categories, categoryLabels)
       : result.groupBy === 'account'
         ? (accounts.find((a) => a.id === key)?.name ?? key ?? '—')
         : (key ?? t('scoped.allScope'))
@@ -231,9 +246,7 @@ export function ScopedActualResult({
                     >
                       <p>
                         {t('scoped.selectedAllocation')}: {a.allocationId} ·{' '}
-                        {categories.find((c) => c.id === a.categoryId)?.name ??
-                          a.categoryId ??
-                          t('scoped.uncategorized')}
+                        {categoryName(a.categoryId, categories, categoryLabels)}
                       </p>
                       <Amounts values={a.amounts} currency={result.currency} basis={result.basis} />
                       <p>
@@ -267,6 +280,7 @@ export function ScopedEstimateResult({
   categories,
 }: ScopedReferences & { result: ScopedRecurringEstimateResult }) {
   const { t } = useTranslation('budgets')
+  const categoryLabels = useCategoryLabels()
   const money = (amount: number | null) =>
     amount === null ? '—' : formatMoney(amount, result.currency)
   return (
@@ -319,9 +333,7 @@ export function ScopedEstimateResult({
                     <tr key={group.key ?? '__none'} className="border-border border-t">
                       <th className="p-2 font-normal">
                         {result.groupBy === 'category'
-                          ? (categories.find((c) => c.id === group.key)?.name ??
-                            group.key ??
-                            t('scoped.uncategorized'))
+                          ? categoryName(group.key, categories, categoryLabels)
                           : result.groupBy === 'account'
                             ? (accounts.find((a) => a.id === group.key)?.name ?? group.key ?? '—')
                             : (group.key ?? t('scoped.allScope'))}

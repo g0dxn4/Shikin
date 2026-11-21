@@ -8632,7 +8632,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
   `)
   // Full ordered SQL/transaction traces and every SQLite row, captured on the pre-cut parent.
   expect(createHash('sha256').update(JSON.stringify(actual.trace)).digest('hex')).toBe(
-    '7305c8c38d8b3817f3503ecb8bf140a36fe4ca9c60679bef69c33c4990c2dbb4'
+    'b6ae1a8e4ea0ff9d475a321e6f3e62f72e52f47380d5d9dd7ad7ce1df574aa93'
   )
   expect(createHash('sha256').update(JSON.stringify(actual.dump)).digest('hex')).toBe(
     'f336b6842f29095eee7606b48e639e1fdf38818f852f635e6fa077e7362fb19d'

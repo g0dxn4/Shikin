@@ -1,4 +1,3 @@
-import { CASH_FLOW_SQL } from '@shikin/finance-core'
 import {
   dayjs,
   query,
@@ -14,7 +13,11 @@ import {
   type HealthTrend,
 } from './shared.js'
 import { readCurrentAmounts } from '../dated-read.js'
-import { reportingReadFailure, readConvertedCashFlow } from '../reporting-read.js'
+import {
+  REPORTED_CASH_FLOW_SQL,
+  reportingReadFailure,
+  readConvertedCashFlow,
+} from '../reporting-read.js'
 
 export async function calculateFinancialHealthScoreSummary() {
   const startOfMonth = dayjs().startOf('month').format('YYYY-MM-DD')
@@ -40,7 +43,7 @@ export async function calculateFinancialHealthScoreSummary() {
   const currentMonthTotals = query<{ currency: string; type: string; total: number }>(
     `SELECT UPPER(TRIM(t.currency)) AS currency, t.type, COALESCE(SUM(t.amount), 0) AS total
      FROM transactions t
-     WHERE t.date >= $1 AND t.date <= $2 AND ${CASH_FLOW_SQL}
+     WHERE t.date >= $1 AND t.date <= $2 AND ${REPORTED_CASH_FLOW_SQL}
      GROUP BY UPPER(TRIM(t.currency)), t.type`,
     [startOfMonth, today]
   )
@@ -60,7 +63,7 @@ export async function calculateFinancialHealthScoreSummary() {
   const trailingExpenseTotals = query<{ currency: string; total: number }>(
     `SELECT UPPER(TRIM(t.currency)) AS currency, COALESCE(SUM(t.amount), 0) AS total
      FROM transactions t
-     WHERE t.date >= $1 AND t.date <= $2 AND t.type = 'expense' AND ${CASH_FLOW_SQL}
+     WHERE t.date >= $1 AND t.date <= $2 AND t.type = 'expense' AND ${REPORTED_CASH_FLOW_SQL}
      GROUP BY UPPER(TRIM(t.currency))`,
     [dayjs().subtract(3, 'month').startOf('month').format('YYYY-MM-DD'), today]
   )
@@ -68,7 +71,7 @@ export async function calculateFinancialHealthScoreSummary() {
     `SELECT substr(t.date, 1, 7) AS month, UPPER(TRIM(t.currency)) AS currency,
             COALESCE(SUM(t.amount), 0) AS total
      FROM transactions t
-     WHERE t.date >= $1 AND t.date <= $2 AND t.type = 'expense' AND ${CASH_FLOW_SQL}
+     WHERE t.date >= $1 AND t.date <= $2 AND t.type = 'expense' AND ${REPORTED_CASH_FLOW_SQL}
      GROUP BY substr(t.date, 1, 7), UPPER(TRIM(t.currency))`,
     [sixMonthsAgo, today]
   )

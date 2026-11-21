@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { isCashFlowEligible } from '@shikin/finance-core'
+import { LINKED_REPAYMENT_SQL, isCashFlowEligible } from '@shikin/finance-core'
 import {
   apportionConvertedAmount,
   convertCentavosAsOf,
@@ -213,7 +213,8 @@ export function projectGrossRows(
   }
 }
 
-/** One SQL statement provides a consistent parent+split source snapshot. Optional query is an existing transaction client; never starts a nested transaction. */
+/** One SQL statement provides a consistent parent+split source snapshot. Optional query is an existing transaction client; never starts a nested transaction.
+ *  All accounts leave payments linked to a card statement out (own-account transfers); a single-account read keeps them. */
 export async function readGrossLedgerRows(
   start: string,
   end: string,
@@ -227,6 +228,7 @@ export async function readGrossLedgerRows(
      WHERE t.date >= ? AND t.date <= ?
        ${options.accountId ? 'AND t.account_id = ?' : ''}
        ${options.activeAccountsOnly ? 'AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = t.account_id AND a.is_archived = 0)' : ''}
+       ${options.accountId ? '' : `AND NOT ${LINKED_REPAYMENT_SQL}`}
      ORDER BY t.date, t.id`,
     [start, end, ...(options.accountId ? [options.accountId] : [])]
   )

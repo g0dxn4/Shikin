@@ -9,6 +9,7 @@ import {
   boundedText,
   isoDate,
   resolveAccountId,
+  CATEGORY_LABEL_SQL,
   type ToolDefinition,
 } from './shared.js'
 import { sha256Fingerprint } from '@shikin/finance-core/imports'
@@ -456,7 +457,7 @@ export const queryTransactions: ToolDefinition = {
                   t.reconciliation_id, t.matched_transaction_id, t.is_archived, t.is_placeholder,
                   t.placeholder_status, t.resolved_at, t.resolved_by_transaction_id,
                   t.placeholder_reason, t.placeholder_parent_transaction_id,
-                  COALESCE(c.name, 'Uncategorized') AS category_name, a.name AS account_name,
+                  ${CATEGORY_LABEL_SQL} AS category_name, a.name AS account_name,
                   ta.name AS transfer_to_account_name, ar.reconciliation_date,
                   ar.account_id AS reconciliation_account_id,
                   ar.adjustment_amount AS reconciliation_adjustment_amount,
@@ -711,7 +712,7 @@ export const listPlaceholderTransactions: ToolDefinition = {
     const placeholders = query<QueriedTransactionRow>(
       `SELECT t.id, t.description, t.amount, t.currency, t.type, t.date, t.notes, t.status, t.source, t.note, t.recurring_rule_id, t.tags, t.transfer_to_account_id,
               t.is_placeholder, t.placeholder_status, t.resolved_at, t.resolved_by_transaction_id, t.placeholder_reason, t.placeholder_parent_transaction_id,
-              COALESCE(c.name, 'Uncategorized') as category_name,
+              ${CATEGORY_LABEL_SQL} as category_name,
               a.name as account_name,
               ta.name as transfer_to_account_name
        FROM transactions t

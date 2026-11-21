@@ -1,3 +1,4 @@
+import { LINKED_REPAYMENT_SQL } from '@shikin/finance-core'
 import { query } from '@/lib/database'
 import type { DashboardSplit } from './dashboard-analytics'
 
@@ -19,4 +20,13 @@ export async function getDashboardSplitRows(
      ORDER BY t.date, ts.amount DESC`,
     [startDate, endDate]
   )
+}
+
+/** Every transaction with an active card-statement payment link, unwindowed: the Overview's
+ *  pace looks back up to 24 months. These rows are not spending or income across all accounts. */
+export async function getDashboardLinkedPaymentIds(): Promise<ReadonlySet<string>> {
+  const rows = await query<{ id: string }>(
+    `SELECT t.id FROM transactions t WHERE ${LINKED_REPAYMENT_SQL}`
+  )
+  return new Set(rows.map((row) => row.id))
 }

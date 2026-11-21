@@ -1,6 +1,7 @@
 import { apportionConvertedAmount } from '@shikin/finance-core/fx'
 import {
   CASH_FLOW_SQL,
+  LINKED_REPAYMENT_SQL,
   SQL_WHITESPACE,
   getCashFlowIntegrityFailure,
   type CashFlowIntegrityRow,
@@ -8,6 +9,11 @@ import {
 import { getCurrencySettings } from './fx-service.js'
 import { readDatedAmounts, sumCentavos } from './dated-read.js'
 import { query } from './database.js'
+import { CATEGORY_LABEL_SQL } from './tools/shared.js'
+
+/** Fixed alias `t`. Rows every all-accounts report adds up: cash-flow eligible and not a payment
+ * linked to a card statement (that money is a transfer between the owner's own accounts). */
+export const REPORTED_CASH_FLOW_SQL = `${CASH_FLOW_SQL} AND NOT ${LINKED_REPAYMENT_SQL}`
 
 /** Use only after reportingReadFailure has validated the same date window.
  * Splits inherit their parent's currency; parent category is used only without splits.
@@ -15,7 +21,7 @@ import { query } from './database.js'
 export const REPORTING_CTE = `WITH cash_flow AS (
   SELECT t.id, t.type, t.amount, UPPER(TRIM(t.currency, ${SQL_WHITESPACE})) AS currency, t.date,
          t.category_id, t.description, t.account_id
-  FROM transactions t WHERE ${CASH_FLOW_SQL}
+  FROM transactions t WHERE ${REPORTED_CASH_FLOW_SQL}
 ), category_allocations AS (
   SELECT t.id, COALESCE(s.id, t.id) AS allocation_id, t.type, COALESCE(s.amount, t.amount) AS amount, t.currency, t.date,
          CASE WHEN s.id IS NULL THEN t.category_id ELSE s.category_id END AS category_id,
@@ -23,12 +29,16 @@ export const REPORTING_CTE = `WITH cash_flow AS (
   FROM cash_flow t LEFT JOIN transaction_splits s ON s.transaction_id = t.id
 )`
 
+/** Validates exactly the rows a report adds up: all accounts leave linked card payments out;
+ * a single-account read (the card's own purchases) keeps them. */
 export function reportingReadFailure(
   start: string,
   end: string,
   scope: { accountId?: string } = {}
 ) {
-  const accountFilter = scope.accountId ? ' AND t.account_id = $3' : ''
+  const scopeFilter = scope.accountId
+    ? ' AND t.account_id = $3'
+    : ` AND NOT ${LINKED_REPAYMENT_SQL}`
   const params = scope.accountId ? [start, end, scope.accountId] : [start, end]
   const rows = query<CashFlowIntegrityRow>(
     `SELECT t.id, t.type, t.amount, t.currency,
@@ -36,7 +46,7 @@ export function reportingReadFailure(
        (SELECT SUM(s.amount) FROM transaction_splits s WHERE s.transaction_id = t.id) AS split_total,
        (SELECT COUNT(*) FROM transaction_splits s WHERE s.transaction_id = t.id
          AND (typeof(s.amount) != 'integer' OR s.amount <= 0)) AS invalid_splits
-     FROM transactions t WHERE ${CASH_FLOW_SQL} AND t.date >= $1 AND t.date <= $2${accountFilter}`,
+     FROM transactions t WHERE ${CASH_FLOW_SQL} AND t.date >= $1 AND t.date <= $2${scopeFilter}`,
     params
   )
   const failure = getCashFlowIntegrityFailure(rows)
@@ -81,7 +91,7 @@ export function readNativeCategorySpend(
   const totalOrder = by === 'group_order' ? '' : 'total DESC, '
   return query<CategorySpendRow>(
     `${REPORTING_CTE} SELECT ${monthColumn}t.currency, t.category_id,
-            COALESCE(c.name, 'Uncategorized') AS category_name,
+            ${CATEGORY_LABEL_SQL} AS category_name,
             SUM(t.amount) AS total, COUNT(DISTINCT t.id) AS count
      FROM category_allocations t
      LEFT JOIN categories c ON t.category_id = c.id

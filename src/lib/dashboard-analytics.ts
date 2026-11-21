@@ -45,6 +45,8 @@ export interface DashboardAnalyticsInput {
   preferredCurrency: string | null
   rates: readonly DatedExchangeRate[]
   now: Dayjs
+  /** Card payments linked to a statement: own-account transfers, never spending or income here. */
+  linkedPaymentIds?: ReadonlySet<string>
 }
 
 export type ConversionState =
@@ -101,6 +103,8 @@ export interface TrendResult {
 export interface CategoryMeta {
   name: string
   color: string | null
+  /** The category row no longer exists; show "Deleted category", never the raw id. */
+  deleted?: boolean
 }
 
 export interface CategoryMonth {
@@ -116,6 +120,7 @@ export interface CategoryBreakdownItem {
   color: string | null
   amount: number
   percent: number
+  deleted?: boolean
 }
 
 export interface SplitIntegrityNotice {
@@ -286,7 +291,7 @@ function averageConvertedCumulative(
 }
 
 export function buildDashboardAnalytics(input: DashboardAnalyticsInput): DashboardAnalyticsResult {
-  const { transactions, splits, rates, now } = input
+  const { transactions, splits, rates, now, linkedPaymentIds } = input
   const preferredCurrency = input.preferredCurrency ?? ''
 
   // Split index by transaction id.
@@ -297,7 +302,9 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
     splitsByTransaction.set(split.transaction_id, list)
   }
 
-  const eligibleTransactions = transactions.filter(isEligibleForCashFlow)
+  const eligibleTransactions = transactions.filter(
+    (tx) => isEligibleForCashFlow(tx) && !linkedPaymentIds?.has(tx.id)
+  )
   const eligibleExpenses = eligibleTransactions.filter((tx) => tx.type === 'expense')
 
   // ── Pace ───────────────────────────────────────────────────────────────
@@ -550,9 +557,15 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
       }
       for (const split of txSplits) {
         const categoryId = split.category_id ?? UNCATEGORIZED_ID
+        const deleted =
+          (split.category_id ?? null) !== null && (split.category_name ?? null) === null
         const displayName =
           split.category_name ?? (categoryId === UNCATEGORIZED_ID ? 'Uncategorized' : categoryId)
-        categoryMeta.set(categoryId, { name: displayName, color: split.category_color })
+        categoryMeta.set(categoryId, {
+          name: displayName,
+          color: split.category_color,
+          ...(deleted && { deleted }),
+        })
         const list = monthMap.get(categoryId) ?? []
         list.push({
           currency: preferredCurrency,
@@ -563,9 +576,14 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
       }
     } else {
       const categoryId = tx.category_id ?? UNCATEGORIZED_ID
+      const deleted = (tx.category_id ?? null) !== null && (tx.category_name ?? null) === null
       const displayName =
         tx.category_name ?? (categoryId === UNCATEGORIZED_ID ? 'Uncategorized' : categoryId)
-      categoryMeta.set(categoryId, { name: displayName, color: tx.category_color ?? null })
+      categoryMeta.set(categoryId, {
+        name: displayName,
+        color: tx.category_color ?? null,
+        ...(deleted && { deleted }),
+      })
       const list = monthMap.get(categoryId) ?? []
       list.push({ currency: tx.currency, amountCentavos: tx.amount, date: tx.date })
       monthMap.set(categoryId, list)
@@ -614,7 +632,7 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
     const meta = categoryMeta.get(categoryId) ?? { name: categoryId, color: null }
     const color = meta.color ?? CATEGORY_PALETTE[paletteIndex % CATEGORY_PALETTE.length]
     paletteIndex++
-    finalCategoryMeta[categoryId] = { name: meta.name, color }
+    finalCategoryMeta[categoryId] = { ...meta, color }
   }
   if (hasOther) {
     finalCategoryMeta[OTHER_CATEGORY_ID] = { name: 'Other', color: '#6B7280' }
@@ -635,6 +653,7 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
       categoryId,
       name: finalCategoryMeta[categoryId]?.name ?? categoryId,
       color: finalCategoryMeta[categoryId]?.color ?? null,
+      ...(finalCategoryMeta[categoryId]?.deleted && { deleted: true }),
       amount,
       percent: currentMonthTotal > 0 ? Math.round((amount / currentMonthTotal) * 1000) / 10 : 0,
     })

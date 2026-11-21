@@ -29,7 +29,7 @@ const getBalanceOverview: ToolDefinition = {
   name: 'get-balance-overview',
   effects: { readOnly: true, writesTo: [] },
   description:
-    'Get a complete balance overview including total balance, per-account breakdown, and month-over-month change.',
+    'Get a complete balance overview including total balance, per-account breakdown, and month-over-month change. Card payments linked to a card statement are not counted as spending or income.',
   schema: z.object({}),
   execute: async () => {
     const accounts = await query<AccountBalanceRow>(
@@ -194,7 +194,7 @@ const analyzeSpendingTrends: ToolDefinition = {
   name: 'analyze-spending-trends',
   effects: { readOnly: true, writesTo: [] },
   description:
-    'Analyze spending trends over multiple months with category breakdowns and trend detection.',
+    'Analyze spending trends over multiple months with category breakdowns and trend detection. Card payments linked to a card statement are not counted as spending or income.',
   schema: z.object({
     months: z
       .number()

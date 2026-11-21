@@ -11,7 +11,6 @@ import {
   readInsightBudgetComparison,
   type BudgetScoreRow,
   formatMoney,
-  UNCATEGORIZED,
   toDisplayAmount,
   uniqueCurrencies,
   buildRecapRecord,
@@ -19,6 +18,7 @@ import {
   type RecapHighlight,
   type RecapType,
 } from './shared.js'
+import { CATEGORY_LABEL_SQL } from '../tools/shared.js'
 
 export async function generateSpendingRecapSummary(
   type: RecapType,
@@ -148,7 +148,7 @@ export async function generateSpendingRecapSummary(
     amount: number
     category_name: string
   }>(
-    `${REPORTING_CTE} SELECT t.currency, t.description, t.amount, COALESCE(c.name, '${UNCATEGORIZED}') AS category_name
+    `${REPORTING_CTE} SELECT t.currency, t.description, t.amount, ${CATEGORY_LABEL_SQL} AS category_name
      FROM cash_flow t
      LEFT JOIN categories c ON t.category_id = c.id
      WHERE t.type = 'expense' AND t.date >= $1 AND t.date <= $2

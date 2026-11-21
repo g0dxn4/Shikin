@@ -1,10 +1,10 @@
 // @vitest-environment node
 import Database from 'better-sqlite3'
-import { projectScopedReport, resolveReportWindow } from '@shikin/finance-core'
+import { CASH_FLOW_SQL, LINKED_REPAYMENT_SQL, projectScopedReport, resolveReportWindow } from '@shikin/finance-core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 import { setExchangeRate, setMainCurrency } from './fx-service.js'
-import { readConvertedCashFlow, readNativeCategorySpend } from './reporting-read.js'
+import { REPORTED_CASH_FLOW_SQL, readConvertedCashFlow, readNativeCategorySpend } from './reporting-read.js'
 import { loadScopedDataset } from './scoped-report-read.js'
 import { builtInTools as tools } from './tools/index.js'
 
@@ -1634,7 +1634,7 @@ function otherFindings(result: { findings: Array<{ type: string; categoryId: str
 }
 
 describe('C: current behavior, not desired behavior (open questions and known bugs)', () => {
-  it('F1: excludes full card repayments only from scoped actuals and budget status', async () => {
+  it('F1: excludes a fully linked card payment from every all-accounts spending figure', async () => {
     budget('a-other')
     tx('may-other', 500, '2026-05-20', 'a-other')
     tx('other', 1000, today, 'a-other')
@@ -1660,16 +1660,16 @@ describe('C: current behavior, not desired behavior (open questions and known bu
       repayments: scoped.repayments,
       budget: status.budgets[0].spentAmount,
     }).toStrictEqual({
-      trends: [ { category: 'Other', categoryKey: 'a-other', amount: 310 } ],
-      recap: [ { category: 'Other', total: 310, count: 2 } ], recapBudget: 31000,
-      spikes: [ { title: 'Other spending spike', amount: 310, description: 'Current pace projects MX$516.67 this month, about 30900% above the recent average.' } ],
-      sanity: [ [ 'a-other', 31000 ] ],
+      trends: [ { category: 'Other', categoryKey: 'a-other', amount: 10 } ],
+      recap: [ { category: 'Other', total: 10, count: 1 } ], recapBudget: 1000,
+      spikes: [ { title: 'Other spending spike', amount: 10, description: 'Current pace projects MX$16.67 this month, about 900% above the recent average.' } ],
+      sanity: [],
       summary: [ { currency: 'MXN', categoryId: 'a-other', category: 'Other', categoryKey: 'a-other', amount: 10, transactionCount: 1, percentage: 100 } ],
       repayments: [ { transactionId: 'card-payment', linkIds: [ 'link' ], status: 'excluded_full_parent' } ], budget: 10,
     })
   })
 
-  it('F2 and bug 6: preserves divergent dangling-category labels and null ordering', async () => {
+  it('F2: labels a dangling category as its own complete Deleted category line everywhere', async () => {
     budget(null)
     tx('may-missing', 100, '2026-05-20', null)
     tx('may-null', 200, '2026-05-20', null)
@@ -1696,20 +1696,20 @@ describe('C: current behavior, not desired behavior (open questions and known bu
       groupOrder: scoped.groups.map((row: { key: string | null }) => row.key),
       budget: [status.spentAmount, status.knownSpentAmount, status.complete],
     }).toStrictEqual({
-      trends: [ { category: 'Uncategorized (category)', categoryKey: 'legacy-id', amount: 75 }, { category: 'Uncategorized', categoryKey: '__uncategorized__', amount: 50 } ],
-      recap: [ { category: 'Uncategorized', total: 75, count: 1 }, { category: 'Uncategorized', total: 50, count: 1 } ],
+      trends: [ { category: 'Deleted category', categoryKey: 'legacy-id', amount: 75 }, { category: 'Uncategorized', categoryKey: '__uncategorized__', amount: 50 } ],
+      recap: [ { category: 'Deleted category', total: 75, count: 1 }, { category: 'Uncategorized', total: 50, count: 1 } ],
       spikes: [
         { title: 'Uncategorized spending spike', amount: 50, description: 'Current pace projects MX$83.33 this month, about 12400% above the recent average.' },
-        { title: 'Uncategorized spending spike', amount: 75, description: 'Current pace projects MX$125.00 this month, about 37400% above the recent average.' },
+        { title: 'Deleted category spending spike', amount: 75, description: 'Current pace projects MX$125.00 this month, about 37400% above the recent average.' },
       ],
-      sanity: [ 'june-null', 'may-null' ], sanityOther: [],
+      sanity: [ 'june-null', 'june-missing', 'may-null', 'may-missing' ], sanityOther: [],
       summary: [
-        { currency: 'MXN', categoryId: 'legacy-id', category: 'legacy-id', categoryKey: 'legacy-id', amount: 75, transactionCount: 1, percentage: 60 },
+        { currency: 'MXN', categoryId: 'legacy-id', category: 'Deleted category', categoryKey: 'legacy-id', amount: 75, transactionCount: 1, percentage: 60 },
         { currency: 'MXN', categoryId: null, category: 'Uncategorized', categoryKey: '__uncategorized__', amount: 50, transactionCount: 1, percentage: 40 },
       ],
-      summaryComplete: false,
-      issues: [ { code: 'missing_category', id: 'legacy-id', message: 'Selected allocation category is missing.' } ],
-      groupOrder: [ null, 'legacy-id' ], budget: [ null, 125, false ],
+      summaryComplete: true,
+      issues: [],
+      groupOrder: [ null, 'legacy-id' ], budget: [ 125, 125, true ],
     })
   })
 
@@ -2041,5 +2041,295 @@ describe('B: category spending read parity', () => {
     expect(recap.budgetComparisons[0].spending.total).toBe(
       core().groups.find((row) => row.key === 'food')!.known.expenseCentavos
     )
+  })
+})
+
+// Block D: a payment linked to a card statement is neither spending nor income in any
+// all-accounts figure, and a dangling category is its own complete "Deleted category" line.
+function cards() {
+  state.db.exec(`
+    INSERT INTO accounts (id, name, type, currency) VALUES
+      ('card', 'Card', 'credit_card', 'MXN'), ('usd-card', 'Dollar card', 'credit_card', 'USD');
+    INSERT INTO credit_card_statements (id, account_id, statement_end_date, due_date, statement_balance, currency) VALUES
+      ('statement', 'card', '2026-06-10', '2026-06-25', 30000, 'MXN'),
+      ('usd-statement', 'usd-card', '2026-06-10', '2026-06-25', 30000, 'USD');
+  `)
+}
+
+function link(id: string, statement: string, transaction: string, amount: number, voided = false) {
+  state.db.prepare(`
+    INSERT INTO card_statement_payment_links
+      (id, statement_id, transaction_id, original_statement_id, original_transaction_id, amount, mode, voided_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'apply_to_unpaid', ?)
+  `).run(id, statement, transaction, statement, transaction, amount, voided ? '2026-06-17T00:00:00.000Z' : null)
+}
+
+// The F1 ledger without its link: MX$5 of Other in May, MX$10 plus a MX$300 card payment in June.
+function cardPaymentLedger() {
+  budget('a-other')
+  tx('may-other', 500, '2026-05-20', 'a-other')
+  tx('other', 1000, today, 'a-other')
+  tx('card-payment', 30000, today, 'a-other')
+  cards()
+}
+
+async function spendingFigures() {
+  const recap = await monthly()
+  const status = (await budgetStatus()).budgets[0]
+  const scoped = await summary()
+  return {
+    trends: (await trends()).months.at(-1).topCategories,
+    recap: recap.totalsByCurrency[0].topCategories,
+    recapBudget: recap.budgetComparisons[0].spending.total,
+    spikes: anomalySpikes(await anomalies()),
+    sanity: otherFindings(await sanity()),
+    summary: scoped.byCategory,
+    summaryComplete: scoped.complete,
+    issues: scoped.issues.map((issue: { code: string; id: string }) => [issue.code, issue.id]),
+    repayments: scoped.repayments,
+    budget: [status.spentAmount, status.knownSpentAmount, status.complete],
+  }
+}
+
+const excludedPaymentFigures = {
+  trends: [ { category: 'Other', categoryKey: 'a-other', amount: 10 } ],
+  recap: [ { category: 'Other', total: 10, count: 1 } ], recapBudget: 1000,
+  spikes: [ { title: 'Other spending spike', amount: 10, description: 'Current pace projects MX$16.67 this month, about 900% above the recent average.' } ],
+  sanity: [],
+  summary: [ { currency: 'MXN', categoryId: 'a-other', category: 'Other', categoryKey: 'a-other', amount: 10, transactionCount: 1, percentage: 100 } ],
+}
+
+// Every row of the linked-payment truth table, on top of the shared category ledger.
+function seedLinkShapes() {
+  seedCategoryLedger()
+  cards()
+  state.db.exec(`
+    INSERT INTO credit_card_statements (id, account_id, statement_end_date, due_date, statement_balance, currency)
+      VALUES ('big-statement', 'card', '2026-05-10', '2026-05-25', 1000000, 'MXN');
+  `)
+  tx('card-credit', 5000, '2026-06-05', null, 'card', 'income')
+  link('full', 'big-statement', 'other', 26000)
+  link('sum-a', 'big-statement', 'Coffee', 6000)
+  link('sum-b', 'big-statement', 'Coffee', 6001)
+  link('partial', 'big-statement', 'june-first', 1000)
+  link('over', 'big-statement', 'other-expenses', 40000)
+  link('voided', 'big-statement', 'food-today', 7001, true)
+  link('usd-card', 'usd-statement', 'june-last', 2500)
+  link('card-income', 'big-statement', 'card-credit', 5000)
+  for (const id of ['pending', 'staged', 'excluded', 'archived', 'transfer']) link(`inactive-${id}`, 'big-statement', id, 1000)
+  state.db.pragma('foreign_keys = OFF')
+  try {
+    link('ghost', 'missing-statement', 'coffee', 12001)
+  } finally {
+    state.db.pragma('foreign_keys = ON')
+  }
+}
+
+describe('D: linked card payments and deleted categories', () => {
+  it('F8: excludes a partly linked payment natively but leaves the summary and budget incomplete', async () => {
+    cardPaymentLedger()
+    link('link', 'statement', 'card-payment', 10000)
+    expect(await spendingFigures()).toStrictEqual({
+      ...excludedPaymentFigures,
+      summaryComplete: false,
+      issues: [ [ 'ambiguous_repayment', 'card-payment' ] ],
+      repayments: [ { transactionId: 'card-payment', linkIds: [ 'link' ], status: 'ambiguous' } ],
+      budget: [ null, 10, false ],
+    })
+  })
+
+  it('counts a payment whose only link is voided everywhere', async () => {
+    cardPaymentLedger()
+    link('link', 'statement', 'card-payment', 30000, true)
+    expect(await spendingFigures()).toStrictEqual({
+      trends: [ { category: 'Other', categoryKey: 'a-other', amount: 310 } ],
+      recap: [ { category: 'Other', total: 310, count: 2 } ], recapBudget: 31000,
+      spikes: [ { title: 'Other spending spike', amount: 310, description: 'Current pace projects MX$516.67 this month, about 30900% above the recent average.' } ],
+      sanity: [ [ 'a-other', 31000 ] ],
+      summary: [ { currency: 'MXN', categoryId: 'a-other', category: 'Other', categoryKey: 'a-other', amount: 310, transactionCount: 2, percentage: 100 } ],
+      summaryComplete: true, issues: [], repayments: [], budget: [ 310, 310, true ],
+    })
+  })
+
+  it('excludes a payment whose two links add up to its full amount', async () => {
+    cardPaymentLedger()
+    link('link-a', 'statement', 'card-payment', 20000)
+    link('link-b', 'statement', 'card-payment', 10000)
+    expect(await spendingFigures()).toStrictEqual({
+      ...excludedPaymentFigures,
+      summaryComplete: true, issues: [],
+      repayments: [ { transactionId: 'card-payment', linkIds: [ 'link-a', 'link-b' ], status: 'excluded_full_parent' } ],
+      budget: [ 10, 10, true ],
+    })
+  })
+
+  it('excludes a payment linked to another-currency card statement and flags it ambiguous', async () => {
+    cardPaymentLedger()
+    link('link', 'usd-statement', 'card-payment', 30000)
+    expect(await spendingFigures()).toStrictEqual({
+      ...excludedPaymentFigures,
+      summaryComplete: false,
+      issues: [ [ 'ambiguous_repayment', 'card-payment' ] ],
+      repayments: [ { transactionId: 'card-payment', linkIds: [ 'link' ], status: 'ambiguous' } ],
+      budget: [ null, 10, false ],
+    })
+  })
+
+  it('leaves linked income on the card out of trends and summary income', async () => {
+    cards()
+    tx('salary', 5000, today, null, 'mxn', 'income')
+    tx('card-credit', 20000, today, null, 'card', 'income')
+    link('link', 'statement', 'card-credit', 20000)
+    const june = (await trends()).months.at(-1)
+    const scoped = await summary()
+    expect({
+      trends: [june.totalIncome, june.net],
+      summary: scoped.totalIncome,
+      repayments: scoped.repayments,
+    }).toStrictEqual({
+      trends: [ 50, 50 ],
+      summary: 50,
+      repayments: [ { transactionId: 'card-credit', linkIds: [ 'link' ], status: 'excluded_full_parent' } ],
+    })
+  })
+
+  it('pins every changed all-accounts figure and leaves account balances untouched', async () => {
+    cardPaymentLedger()
+    link('link', 'statement', 'card-payment', 30000)
+    state.db.exec(`
+      DELETE FROM accounts WHERE id IN ('usd', 'archive', 'usd-card');
+      UPDATE accounts SET balance = 100000 WHERE id = 'mxn';
+      UPDATE accounts SET balance = -30000 WHERE id = 'card';
+    `)
+    const june = (await trends()).months.at(-1)
+    const recap = await monthly()
+    const balance = await run('get-balance-overview')
+    const health = await run('get-financial-health-score')
+    const forecast = await run('get-forecasted-cash-flow')
+    expect({
+      trends: [june.totalExpenses, june.totalIncome, june.net],
+      recapTotals: recap.totalsByCurrency.map(({ totalExpenses, totalIncome, savings }: Record<string, number>) => [totalExpenses, totalIncome, savings]),
+      recapSummary: recap.recap.summary,
+      recapMain: recap.mainConversion.current.expenseCentavos,
+      balanceTotals: balance.totalsByCurrency,
+      balanceMonthly: balance.monthlyChangeByCurrency,
+      balanceMain: [balance.mainConversion.currentMonth.expenseCentavos, balance.mainConversion.previousMonth.expenseCentavos],
+      healthMain: [health.mainConversion.current.expenseCentavos, health.mainConversion.history.expenseCentavos],
+      forecastBalance: forecast.forecast.currentBalance,
+      forecastBurn: forecast.forecast.dailyBurnRate,
+      forecastRealized: forecast.mainConversion.realized.expenseCentavos,
+    }).toStrictEqual({
+      trends: [ 10, 0, -10 ],
+      recapTotals: [ [ 10, 0, -10 ] ],
+      recapSummary: 'Gross cash flow (gross_cashflow); not net consumption. In June 2026, you earned MX$0.00 and spent MX$10.00, deficit -MX$10.00 (0% savings rate). Top spending categories: Other (MX$10.00). Largest single expense was other at MX$10.00.',
+      recapMain: 1000,
+      balanceTotals: [ { currency: 'MXN', totalBalance: 700 } ],
+      balanceMonthly: [ { currency: 'MXN', current: -10, previous: -5, trend: 'down' } ],
+      balanceMain: [ 1000, 500 ],
+      healthMain: [ 1000, 1500 ],
+      forecastBalance: 1000,
+      forecastBurn: 0.17,
+      forecastRealized: 1500,
+    })
+  })
+
+  it.each([
+    [juneStart, juneEnd],
+    ['2025-07-01', '2026-07-31'],
+  ])('applies the same linked-payment rule in SQL and in the core from %s through %s', (start, end) => {
+    seedLinkShapes()
+    const ids = (sql: string) => (state.db.prepare(
+      `SELECT t.id FROM transactions t WHERE ${sql} AND t.date >= ? AND t.date <= ? ORDER BY t.id`
+    ).all(start, end) as { id: string }[]).map((row) => row.id)
+    const scoped = core(start, end)
+    expect(ids(REPORTED_CASH_FLOW_SQL)).toStrictEqual(
+      [...new Set(scoped.allocations.map((row) => row.transactionId))].sort()
+    )
+    expect(ids(`${CASH_FLOW_SQL} AND ${LINKED_REPAYMENT_SQL}`)).toStrictEqual(
+      scoped.repayments.map((row) => row.transactionId).sort()
+    )
+    expect(Object.fromEntries(scoped.repayments.map((row) => [row.transactionId, row.status]))).toStrictEqual({
+      Coffee: 'excluded_full_parent',
+      'card-credit': 'excluded_full_parent',
+      coffee: 'ambiguous',
+      'june-first': 'ambiguous',
+      'june-last': 'ambiguous',
+      other: 'excluded_full_parent',
+      'other-expenses': 'ambiguous',
+    })
+  })
+
+  it.each([
+    ['2025-07-01', juneEnd],
+    ['2026-03-01', '2026-05-31'],
+    ['2026-05-01', '2026-05-31'],
+    [juneStart, juneEnd],
+    [juneStart, today],
+    ['2026-06-12', today],
+  ])('keeps native, core and converted allocations in parity with every link shape from %s through %s', (start, end) => {
+    seedLinkShapes()
+    const native = readNativeCategorySpend(start, end)
+    const scoped = core(start, end)
+    const converted = readConvertedCashFlow(start, end)
+    if (!converted.success) throw new Error(converted.message)
+    const totals = Object.fromEntries(
+      native.map(({ currency, category_id, total, count }) => [JSON.stringify([currency, category_id]), [total, count]])
+    )
+    expect(totals).toStrictEqual(allocationTotals(scoped.allocations.flatMap((row) => {
+      const centavos = row.nativeAmounts.expenseCentavos
+      return centavos ? [{ currency: row.currency, categoryId: row.categoryId, transactionId: row.transactionId, centavos }] : []
+    })))
+    expect(totals).toStrictEqual(allocationTotals(converted.allocations
+      .filter((row) => row.type === 'expense')
+      .map((row) => ({ ...row, centavos: row.nativeAmountCentavos }))))
+    expect(new Map(converted.categories.map((row) => [row.categoryId, row.knownExpenseCentavos])))
+      .toStrictEqual(new Map(scoped.groups.map((row) => [row.key, row.known.expenseCentavos])))
+  })
+
+  it('keeps a real category named Deleted category apart from each deleted id', async () => {
+    state.db.exec("INSERT INTO categories (id, name, type) VALUES ('named-deleted', 'Deleted category', 'expense')")
+    tx('real', 4000, today, 'named-deleted')
+    tx('dangling', 6000, today, null)
+    tx('dangling-2', 2000, today, null)
+    state.db.pragma('foreign_keys = OFF')
+    try {
+      state.db.exec(`
+        UPDATE transactions SET category_id = 'legacy-id' WHERE id = 'dangling';
+        UPDATE transactions SET category_id = 'legacy-2' WHERE id = 'dangling-2';
+      `)
+    } finally {
+      state.db.pragma('foreign_keys = ON')
+    }
+    const scoped = await summary()
+    const check = await sanity()
+    const queried = await run('query-transactions')
+    expect({
+      trends: (await trends()).months.at(-1).topCategories,
+      recap: (await monthly()).totalsByCurrency[0].topCategories,
+      summary: scoped.byCategory.map((row: { categoryId: string; category: string; amount: number }) => [row.categoryId, row.category, row.amount]),
+      complete: scoped.complete,
+      missing: check.findings
+        .filter((row: { type: string }) => row.type === 'missing_category')
+        .map((row: { transactionId: string; message: string }) => [row.transactionId, row.message]),
+      queried: queried.transactions.map((row: { id: string; category: string }) => [row.id, row.category]).sort(),
+    }).toStrictEqual({
+      trends: [
+        { category: 'Deleted category', categoryKey: 'legacy-id', amount: 60 },
+        { category: 'Deleted category', categoryKey: 'named-deleted', amount: 40 },
+        { category: 'Deleted category', categoryKey: 'legacy-2', amount: 20 },
+      ],
+      recap: [
+        { category: 'Deleted category', total: 60, count: 1 },
+        { category: 'Deleted category', total: 40, count: 1 },
+        { category: 'Deleted category', total: 20, count: 1 },
+      ],
+      summary: [ [ 'legacy-2', 'Deleted category', 20 ], [ 'legacy-id', 'Deleted category', 60 ], [ 'named-deleted', 'Deleted category', 40 ] ],
+      complete: true,
+      missing: [
+        [ 'dangling-2', 'Expense transaction dangling-2 points to a deleted category.' ],
+        [ 'dangling', 'Expense transaction dangling points to a deleted category.' ],
+      ],
+      queried: [ [ 'dangling', 'Deleted category' ], [ 'dangling-2', 'Deleted category' ], [ 'real', 'Deleted category' ] ],
+    })
   })
 })

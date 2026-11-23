@@ -167,10 +167,10 @@ saw when the connector was set up until you press **Refresh** in the connector's
 settings in ChatGPT. Until then it keeps working with the old list. After
 Refresh it shows the everyday set and uses the two call tools for the rest. The
 call tools take their own approval in ChatGPT: `call-tool` is labelled as
-possibly destructive because it can run any tool, though each tool's previews
-and `apply: true` gate still apply, and `call-read-only-tool` is labelled
-read-only and refuses anything that writes. `enable-plugin` is never offered;
-turning on a plugin is done in a terminal. The helper does not pass
+possibly destructive because it can run writes, some of which act immediately.
+The target tool's own previews still apply when available. `call-read-only-tool`
+runs only built-in tools with declared read-only effects. `enable-plugin` is
+never offered; turning on a plugin is done in a terminal. The helper does not pass
 `SHIKIN_MCP_TOOLSETS` into the container, so the everyday set is what ChatGPT
 gets; no setting is needed. This applies after the installed container bundle is
 updated to a version with tool groups.

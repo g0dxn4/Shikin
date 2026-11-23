@@ -1673,7 +1673,7 @@
     },
     {
       "name": "open-tool-group",
-      "description": "Open a group and return its tool definitions. Groups:\ntransactions: Split an entry, tags, placeholders, link a transfer pair, audited corrections (dividir, etiquetas, transferencias)\naccounts: Create, edit, alias or delete accounts; record an observed balance (cuentas, saldo)\nreconciliation: Reconcile against a statement, statement history and coverage, staged rows, import identity (conciliar, estado de cuenta)\ncards: Card statements, cycle and due dates, link payments to statements (tarjeta, corte)\nbudgets: Create or delete budgets; envelope buckets, allocate income (presupuestos, sobres)\ngoals: Savings goals and debt payoff (metas de ahorro, deudas)\nbills: Create, edit or delete subscriptions and recurring rules; expected vs paid (suscripciones, pagos recurrentes)\ncategories: Auto-categorisation rules and the suggestion queue (reglas, categorías)\nnet-spending: Refunds, reimbursements and loan principal for net spending; custom types (reembolsos, gasto neto)\nreports: Trends, unusual charges, forecast, health score, net worth, saved recaps, tips (tendencias, patrimonio)\ninvestments: Holdings, prices, portfolio reviews (inversiones, CETES)\nnotebook: Markdown notes (notas)\nreceivables: Money owed to you (cuentas por cobrar)\ncurrency: Main currency, manual exchange rates, convert (moneda, tipo de cambio)\nadmin: Backup, restore, export, change history, finance profile, setup, diagnostics (respaldo, historial)\nplugins: List or turn off plugins; tools from enabled plugins. Turning a plugin on is done by a person in a terminal",
+      "description": "Open a group and return its tool definitions. Groups:\ntransactions: Split an entry, tags, placeholders, link a transfer pair, audited corrections (dividir, etiquetas, transferencias)\naccounts: Create, edit, alias or delete accounts; record an observed balance (cuentas, saldo)\nreconciliation: Reconcile against a statement, statement history and coverage, staged rows, import identity (conciliar, estado de cuenta)\ncards: Card statements, cycle and due dates, link payments to statements (tarjeta, corte)\nbudgets: Create or delete budgets; envelope buckets, allocate income (presupuestos, sobres)\ngoals: Savings goals and debt payoff (metas de ahorro, deudas)\nbills: Create, edit or delete subscriptions and recurring rules; expected vs paid (suscripciones, pagos recurrentes)\ncategories: Auto-categorisation rules and the suggestion queue (reglas, categorías)\nnet-spending: Classify received refunds and reimbursements as offsets to spending, not new income; loan principal and custom types (reembolsos, gasto neto)\nreports: Trends, unusual charges, forecast, health score, net worth, saved recaps, tips (tendencias, patrimonio)\ninvestments: Holdings, prices, portfolio reviews (inversiones, CETES)\nnotebook: Markdown notes (notas)\nreceivables: Track money people owe you and match their payments (cuentas por cobrar, cobros)\ncurrency: Main currency, manual exchange rates, convert (moneda, tipo de cambio)\nadmin: Backup, restore, export, change history, finance profile, setup, diagnostics (respaldo, historial)\nplugins: List or turn off plugins; tools from enabled plugins. Turning a plugin on is done by a person in a terminal",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1725,12 +1725,12 @@
           "arguments": {
             "type": "object",
             "properties": {},
-            "additionalProperties": true
+            "additionalProperties": true,
+            "default": {}
           }
         },
         "required": [
-          "name",
-          "arguments"
+          "name"
         ],
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -1757,12 +1757,12 @@
           "arguments": {
             "type": "object",
             "properties": {},
-            "additionalProperties": true
+            "additionalProperties": true,
+            "default": {}
           }
         },
         "required": [
-          "name",
-          "arguments"
+          "name"
         ],
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"

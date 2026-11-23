@@ -124,7 +124,7 @@ export const MCP_TOOL_GROUPS = {
   },
   'net-spending': {
     description:
-      'Refunds, reimbursements and loan principal for net spending; custom types (reembolsos, gasto neto)',
+      'Classify received refunds and reimbursements as offsets to spending, not new income; loan principal and custom types (reembolsos, gasto neto)',
     tools: [
       'set-transaction-consumption',
       'clear-transaction-consumption',
@@ -158,7 +158,7 @@ export const MCP_TOOL_GROUPS = {
     tools: ['write-notebook', 'read-notebook', 'list-notebook'],
   },
   receivables: {
-    description: 'Money owed to you (cuentas por cobrar)',
+    description: 'Track money people owe you and match their payments (cuentas por cobrar, cobros)',
     tools: ['manage-receivable', 'list-receivables', 'match-receivable', 'unmatch-receivable'],
   },
   currency: {
@@ -193,7 +193,6 @@ export const MCP_TOOL_GROUPS = {
 }
 
 type ToolGroup = keyof typeof MCP_TOOL_GROUPS
-type OpenableGroup = Exclude<ToolGroup, 'core'>
 export type McpToolsets = 'all' | Set<ToolGroup>
 
 const groups = Object.keys(MCP_TOOL_GROUPS) as ToolGroup[]
@@ -209,17 +208,20 @@ export function getMcpToolGroup(name: string): ToolGroup {
 
 export function parseMcpToolsets(preset?: string): McpToolsets {
   if (!preset?.trim()) return new Set(['core'])
-  const names = preset.split(',').map((name) => name.trim())
+  const names = preset
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean)
   if (names.length === 1 && names[0] === 'all') return 'all'
-  const valid = `Valid names: ${OPENABLE_MCP_GROUPS.join(', ')}, all.`
+  const valid = `Valid names: ${groups.join(', ')}, all.`
   if (names.includes('all')) throw new Error(`SHIKIN_MCP_TOOLSETS: all must stand alone. ${valid}`)
 
   const opened = new Set<ToolGroup>(['core'])
   for (const name of names) {
-    if (!OPENABLE_MCP_GROUPS.includes(name as OpenableGroup)) {
+    if (!Object.hasOwn(MCP_TOOL_GROUPS, name)) {
       throw new Error(`SHIKIN_MCP_TOOLSETS: unknown tool group ${JSON.stringify(name)}. ${valid}`)
     }
-    opened.add(name as OpenableGroup)
+    opened.add(name as ToolGroup)
   }
   return opened
 }

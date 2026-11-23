@@ -25,11 +25,11 @@ Use Shikin's desktop-owned `shikin` command and MCP server safely and consistent
 When you are connected through MCP you cannot run `shikin` commands, `pnpm`, or `node`; use the tools. Work like this:
 
 1. Call `automation-context` first, before any other tool.
-2. Your tool list shows only the everyday tools (accounts, categories, adding/updating/deleting/querying/undoing transactions, spending summary and recap, balance overview, budget status and upsert, card status and card payments, upcoming bills, subscriptions, import, sanity check) plus `open-tool-group`, `call-tool`, and `call-read-only-tool`. Every other tool is in a group. Pick the group from the user's sentence using the table below.
+2. By default, your list starts with everyday tools (`automation-context`, accounts, categories, `suggest-category`, adding/updating/deleting/querying/undoing transactions, spending summary and recap, balance overview, budget status and upsert, card status and payments, upcoming bills, subscriptions, import, and sanity check) plus `open-tool-group`, `call-tool`, and `call-read-only-tool`. If a tool is already listed, call it directly; otherwise pick a group from the table below. Under `all`, tools are listed for direct calls and there are no helpers.
 3. Call `open-tool-group` with that group name. It returns the group's tools with their descriptions and input schemas.
-4. If the group's tools do not appear in your own tool list afterwards (many clients never refresh it), run them through `call-read-only-tool` for reads or `call-tool` for anything else, passing `name` and `arguments`. Do not wait for the list to change.
-5. Never tell the user that a tool or feature does not exist before you have checked `open-tool-group` for the group it would be in.
-6. Previews still apply. `call-tool` is labelled destructive only because it can run any tool; the target tool's own gate is unchanged, so a delete changes nothing until you call it again with `apply: true` after the user says yes. `call-read-only-tool` runs only built-in tools that declare read-only effects, and refuses everything else with a message to use `call-tool`.
+4. If the group's tools do not appear in your own tool list afterwards (many clients never refresh it), run them through `call-read-only-tool` for reads or `call-tool` for anything else. Pass `name` and any `arguments`; omit `arguments` if none are needed. Do not wait for the list to change.
+5. If a feature seems missing and the helpers are available, check its group with `open-tool-group` before telling the user.
+6. The target tool's own preview behavior is unchanged. Gated deletes and `restore-database` preview by default; show the preview and use `apply: true` only after the user says yes. Other tools can write immediately, so confirm first if a tool is marked destructive. `call-tool` is labelled destructive because it can run writes; `call-read-only-tool` enforces declared read-only effects for built-in tools only.
 7. `enable-plugin` is never listed and cannot be run over MCP, including through `call-tool`; follow the plugin rule above.
 8. Opened groups last only for that server process and are not saved. Tool arguments use the camelCase schema key (`accountId`); the terminal flags below are the same names in kebab-case.
 
@@ -43,11 +43,11 @@ When you are connected through MCP you cannot run `shikin` commands, `pnpm`, or 
 | `goals`          | Savings goals and debt payoff (metas de ahorro, deudas)                                                                   |
 | `bills`          | Create, edit or delete subscriptions and recurring rules; expected vs paid (suscripciones, pagos recurrentes)             |
 | `categories`     | Auto-categorisation rules and the suggestion queue (reglas, categorías)                                                   |
-| `net-spending`   | Refunds, reimbursements and loan principal for net spending; custom types (reembolsos, gasto neto)                        |
+| `net-spending`   | Classify received refunds and reimbursements as offsets to spending, not new income; loan principal and custom types (reembolsos, gasto neto) |
 | `reports`        | Trends, unusual charges, forecast, health score, net worth, saved recaps, tips (tendencias, patrimonio)                   |
 | `investments`    | Holdings, prices, portfolio reviews (inversiones, CETES)                                                                  |
 | `notebook`       | Markdown notes (notas)                                                                                                    |
-| `receivables`    | Money owed to you (cuentas por cobrar)                                                                                    |
+| `receivables`    | Track money people owe you and match their payments (cuentas por cobrar, cobros) |
 | `currency`       | Main currency, manual exchange rates, convert (moneda, tipo de cambio)                                                    |
 | `admin`          | Backup, restore, export, change history, finance profile, setup, diagnostics (respaldo, historial)                        |
 | `plugins`        | List or turn off plugins; tools from enabled plugins. Turning a plugin on is done by a person in a terminal               |
@@ -191,7 +191,7 @@ Investment, subscription, and automation tools:
 - `get-currency-settings`, `set-main-currency`, `list-exchange-rates`, `set-exchange-rate`
 - `convert-currency` (effective-dated manual direct rates only; optional `asOfDate`)
 - `backup-database` (CLI also has alias `backup`)
-- `restore-database` (CLI alias: `restore`; previews by default, requires `apply:true` to replace data, and keeps a rollback backup)
+- `restore-database` (CLI alias: `restore`; previews by default, use `apply: true` after reviewing the preview, and applying keeps a rollback backup)
 - `audit-list`
 - `audit-show`
 - `undo`
@@ -210,7 +210,7 @@ Notebook tools:
 
 ## Safe Workflow Patterns
 
-- For money movement, run dry-run previews first. Examples: `record-card-payment` with `dryRun: true` (CLI `--dry-run`), placeholder create/resolve/split dry-runs, and `undo` without `apply` (CLI: without `--apply`).
+- For money movement, use dry-run previews when available. Examples: `record-card-payment` with `dryRun: true` (CLI `--dry-run`), placeholder create/resolve/split dry-runs, and `undo` without `apply` (CLI: without `--apply`).
 - Spending and recaps use gross cash flow by default. Request net consumption explicitly, and treat incomplete classification or independently verified source coverage as known subtotals—not a complete net result. Transaction date extrema do not prove coverage.
 - Use `correct-transaction-metadata` for audited metadata changes; it never rewrites immutable original source/import evidence, money, or balances. Set consumption ownership explicitly at transaction/split level and preserve reference caps.
 - For imports, pass a regular UTF-8 CSV file up to 20 MB; other file types are refused. Keep case-sensitive source namespaces/external IDs separate from content fingerprints. Unreviewed apply is atomic only when no decisions are required; otherwise submit exact candidate decisions with a fresh preview token. Use `bind-transaction-import-identity` only for explicitly verified legacy identity; it does not invent an original content fingerprint. Traverse imports with `query-transactions` keyset cursors and restart if a write makes a cursor stale.

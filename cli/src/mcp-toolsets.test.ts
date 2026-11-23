@@ -35,6 +35,14 @@ describe('MCP tool groups', () => {
     expect(parseMcpToolsets('all')).toBe('all')
   })
 
+  it('ignores whitespace and empty preset items and treats core as a no-op', () => {
+    expect(parseMcpToolsets(' cards, ')).toEqual(new Set(['core', 'cards']))
+    expect(parseMcpToolsets(' , , ')).toEqual(new Set(['core']))
+    expect(parseMcpToolsets(' core, , bills,, ')).toEqual(new Set(['core', 'bills']))
+    expect(parseMcpToolsets('all, ')).toBe('all')
+    expect(() => parseMcpToolsets('all,core')).toThrow(/all.*alone/)
+  })
+
   it('rejects all mixed with groups and unknown names, listing valid names', () => {
     expect(() => parseMcpToolsets('all,cards')).toThrow(/all.*alone/)
     expect(() => parseMcpToolsets('unknown-group')).toThrow(/unknown-group/)
@@ -42,7 +50,7 @@ describe('MCP tool groups', () => {
       parseMcpToolsets('unknown-group')
     } catch (error) {
       const message = String(error)
-      for (const name of ['all', ...Object.keys(mcpGroups).slice(1)]) {
+      for (const name of ['all', ...Object.keys(mcpGroups)]) {
         expect(message).toContain(name)
       }
     }

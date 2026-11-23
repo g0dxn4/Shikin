@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { CallToolResultSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
@@ -10,6 +10,7 @@ import { createStorageContext } from './app-data-dir.js'
 import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 import { close, execute, getDatabasePath, query } from './database.js'
 import { createMcpServer } from './mcp-server.js'
+import { builtInTools } from './tools.js'
 import * as ulid from './ulid.js'
 
 const server = createMcpServer()
@@ -17,9 +18,11 @@ const client = new Client({ name: 'call-through-sqlite-test', version: '1.0.0' }
 
 beforeAll(async () => {
   // The Vitest hermetic setup assigns a separate temporary HOME to each test file.
-  const { databasePath } = createStorageContext()
+  const { databasePath, notebookDir } = createStorageContext()
   expect(getDatabasePath()).toBe(databasePath)
   mkdirSync(dirname(databasePath), { recursive: true })
+  mkdirSync(notebookDir, { recursive: true })
+  writeFileSync(join(notebookDir, 'fixture.md'), '# Fixture note\n')
   const db = new Database(databasePath)
   try {
     db.pragma('foreign_keys = ON')
@@ -33,6 +36,12 @@ beforeAll(async () => {
       INSERT INTO categories (id, name, type) VALUES ('fixture-food', 'Fixture Food', 'expense');
       INSERT INTO transactions (id, account_id, category_id, type, amount, currency, description, date, status)
         VALUES ('purchase', 'bank', 'fixture-food', 'expense', 1250, 'USD', 'Groceries', '2026-05-14', 'posted');
+      INSERT INTO audit_log (id, entity, entity_id, action, before_json, after_json)
+        VALUES ('audit', 'transaction', 'purchase', 'update', '{}', '{"amount":1250}');
+      INSERT INTO budgets (id, name, amount, currency, period)
+        VALUES ('budget', 'Fixture Budget', 6000, 'USD', 'monthly');
+      INSERT INTO goals (id, name, target_amount, current_amount, currency)
+        VALUES ('goal', 'Emergency Fund', 20000, 5000, 'USD');
       INSERT INTO credit_card_statements
         (id, account_id, statement_start_date, statement_end_date, due_date, statement_balance, minimum_payment, currency)
         VALUES ('statement', 'card', '2026-04-11', '2026-05-10', '2026-05-25', 4000, 2500, 'USD');
@@ -114,6 +123,62 @@ it('reads hidden card statements through the read-only helper without opening ca
   expect(statements.isError).toBeUndefined()
   expect(JSON.parse(text(statements)).statements).toMatchObject([{ id: 'statement' }])
   expect(await delegated(name, args, true)).toEqual(statements)
+})
+
+it('drops extra top-level arguments like the SDK, even for strict target schemas', async () => {
+  const name = 'preview-consumption-classifications'
+  const args = { allocations: [{ transactionId: 'purchase', builtinRole: 'purchase' }] }
+  const withExtra = { ...args, clientExtra: 'ignored' }
+  const expected = await direct(name, args)
+  expect(expected.isError).toBeUndefined()
+  expect(await direct(name, withExtra)).toEqual(expected)
+  expect(await delegated(name, withExtra)).toEqual(expected)
+  expect(await delegated(name, withExtra, true)).toEqual(expected)
+})
+
+it('accepts an omitted arguments object through both helpers', async () => {
+  const expected = await direct('list-accounts', {})
+  for (const helper of ['call-tool', 'call-read-only-tool']) {
+    expect(await direct(helper, { name: 'list-accounts' })).toEqual(expected)
+  }
+})
+
+it('executes every declared built-in read through MCP without changing the SQLite dump', async () => {
+  // List every read that needs inputs for a successful execution rather than skipping it.
+  const witnesses: Partial<Record<string, Record<string, unknown>>> = {
+    'audit-show': { id: 'audit' },
+    'convert-currency': { amount: 12.5, from: 'USD', to: 'USD' },
+    'credit-card-cycle-explain': { accountId: 'card', purchaseDate: '2026-05-14' },
+    'export-data': { format: 'csv' },
+    'get-budget-status': { budgetId: 'budget' },
+    'get-credit-card-status': { accountId: 'card' },
+    'get-goal-status': { goalId: 'goal' },
+    'get-recurring-expected-vs-paid': { startDate: '2026-05-01', endDate: '2026-05-31' },
+    'get-spending-recap': { type: 'monthly' },
+    'list-card-statement-payment-links': { statementId: 'statement' },
+    'list-source-coverage': { accountId: 'bank' },
+    'preview-consumption-classifications': {
+      allocations: [{ transactionId: 'purchase', builtinRole: 'purchase' }],
+    },
+    'read-notebook': { path: 'fixture.md' },
+  }
+  const reads = builtInTools.filter(({ effects }) => effects?.readOnly === true)
+  expect(reads.length).toBeGreaterThan(0)
+  const changes = query('SELECT total_changes() AS changes')
+  const db = new Database(getDatabasePath(), { readonly: true })
+  try {
+    const before = db.serialize()
+    for (const { name } of reads) {
+      const result = await delegated(name, witnesses[name] ?? {}, true)
+      expect(result.isError, `${name}: ${text(result)}`).toBeUndefined()
+      expect(JSON.parse(text(result)), name).toMatchObject({ success: true })
+      expect(db.serialize().equals(before), `${name} changed the SQLite dump`).toBe(true)
+      expect(query('SELECT total_changes() AS changes'), name).toEqual(changes)
+    }
+  } finally {
+    db.close()
+  }
+  process.stdout.write(`MCP SQLite read-only sweep: ${reads.length} built-in tools\n`)
 })
 
 it('previews the same delete without changing rows, and deletes only on explicit apply', async () => {

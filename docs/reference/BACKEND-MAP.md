@@ -49,12 +49,9 @@ This is a practical backend map for the current repo layout. It is a documentati
 
 ## 3) MCP flow
 
-- `cli/src/mcp-server.ts` creates `McpServer({ name: 'shikin', version: '<release>' })`.
-- Registers every shared tool definition from `tools` with the SDK, and lists only a subset by default: the everyday tools plus the MCP-only `open-tool-group`, `call-tool` and `call-read-only-tool`. Groups are defined in `cli/src/mcp-toolsets.ts`; `SHIKIN_MCP_TOOLSETS` changes the starting list. Hidden tools stay callable by name, and `enable-plugin` is never listed. Each registered tool has:
-  - tool name
-  - description
-  - `tool.schema.shape`
-  - `tool.execute` wrapped in MCP response.
+- `cli/src/mcp-server.ts` creates an SDK `McpServer` with the release version and client instructions.
+- Registers the shared tools with the SDK by name and description. Available tools use `tool.schema.shape` and the shared handler, which validates and wraps the result of `tool.execute`. `enable-plugin` is registered with an empty schema so every call gets the refusal before execution; tools with an MCP-unavailable message are never listed.
+- Groups from `cli/src/mcp-toolsets.ts` filter `tools/list`, not direct calls. `SHIKIN_MCP_TOOLSETS` sets the starting list. The MCP-only `open-tool-group`, `call-tool` and `call-read-only-tool` are registered only when the preset is not `all`.
 - Registers MCP resources for quick reads:
   - `accounts` → `shikin://accounts` (`query('SELECT ... FROM accounts')`)
   - `categories` → `shikin://categories`

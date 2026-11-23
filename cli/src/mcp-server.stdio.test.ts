@@ -39,7 +39,7 @@ it('initializes a default session and opens a tool group over real stdio', async
     await client.connect(transport)
     expect(client.getInstructions()).toContain('Call automation-context first.')
     expect(client.getInstructions()).toContain(
-      'run them with call-tool (call-read-only-tool for reads).'
+      'call-tool (call-read-only-tool for reads) runs unlisted tools.'
     )
     expect((await client.listTools()).tools.map(({ name }) => name)).toEqual(
       inventory.mcpDefaultTools

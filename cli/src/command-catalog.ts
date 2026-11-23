@@ -8,6 +8,7 @@ import {
   type CommandOptionDescriptor,
 } from './cli-output.js'
 import { COMMAND_CATALOG_VERSION } from './contracts.js'
+import { getMcpToolGroup } from './mcp-toolsets.js'
 import type { ToolDefinition } from './tools.js'
 import { WEB_DEFAULT_PORT } from './web-host.js'
 
@@ -305,6 +306,7 @@ export function getCommandCatalog(toolDefinitions: ToolDefinition[]) {
       aliases: getToolAliases(tool),
       availableInCli: !tool.cliUnavailableMessage,
       availableInMcp: !tool.mcpUnavailableMessage,
+      mcpGroup: getMcpToolGroup(tool.name),
       cliUnavailableMessage: tool.cliUnavailableMessage,
       mcpUnavailableMessage: tool.mcpUnavailableMessage,
       options: describeToolOptions(tool.schema),

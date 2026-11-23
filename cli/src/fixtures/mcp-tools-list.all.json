@@ -7384,61 +7384,6 @@
       }
     },
     {
-      "name": "enable-plugin",
-      "description": "Enable a trusted-local plugin after explicitly approving its declared permissions.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "pluginId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
-            "description": "Plugin directory/manifest id to manage. Plugin IDs use kebab-case."
-          },
-          "trustedLocal": {
-            "type": "boolean",
-            "default": false,
-            "description": "Required confirmation that this local plugin code is trusted."
-          },
-          "approvePermissions": {
-            "type": "boolean",
-            "default": false,
-            "description": "Required confirmation that declared plugin permissions are approved."
-          },
-          "source": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 120,
-            "description": "Automation source or origin label for plugin audit provenance"
-          },
-          "note": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 500,
-            "description": "Workflow changelog note for plugin audit provenance"
-          },
-          "dryRun": {
-            "type": "boolean",
-            "default": false,
-            "description": "Preview enablement without writing plugin state."
-          }
-        },
-        "required": [
-          "pluginId"
-        ],
-        "additionalProperties": false,
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      },
-      "annotations": {
-        "readOnlyHint": false,
-        "idempotentHint": false
-      },
-      "execution": {
-        "taskSupport": "forbidden"
-      }
-    },
-    {
       "name": "disable-plugin",
       "description": "Disable a local plugin so its tools no longer appear in new CLI/MCP catalogs.",
       "inputSchema": {

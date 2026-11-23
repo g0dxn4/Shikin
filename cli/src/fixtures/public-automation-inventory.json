@@ -1,4 +1,5 @@
 {
+  "catalogVersion": "2026-11-22.tool-groups",
   "tools": [
     "add-transaction",
     "allocate-income",
@@ -364,6 +365,168 @@
     "enable-plugin",
     "disable-plugin"
   ],
+  "mcpDefaultTools": [
+    "add-transaction",
+    "update-transaction",
+    "delete-transaction",
+    "query-transactions",
+    "get-spending-summary",
+    "list-accounts",
+    "list-categories",
+    "get-balance-overview",
+    "get-credit-card-status",
+    "record-card-payment",
+    "upsert-budget",
+    "get-budget-status",
+    "get-upcoming-bills",
+    "list-subscriptions",
+    "suggest-category",
+    "import-transactions",
+    "undo",
+    "finance-sanity-check",
+    "automation-context",
+    "get-spending-recap",
+    "open-tool-group",
+    "call-tool",
+    "call-read-only-tool"
+  ],
+  "mcpGroups": {
+    "core": [
+      "add-transaction",
+      "update-transaction",
+      "delete-transaction",
+      "query-transactions",
+      "get-spending-summary",
+      "list-accounts",
+      "list-categories",
+      "get-balance-overview",
+      "get-credit-card-status",
+      "record-card-payment",
+      "upsert-budget",
+      "get-budget-status",
+      "get-upcoming-bills",
+      "list-subscriptions",
+      "suggest-category",
+      "import-transactions",
+      "undo",
+      "finance-sanity-check",
+      "automation-context",
+      "get-spending-recap"
+    ],
+    "transactions": [
+      "correct-transaction-metadata",
+      "match-transfer-transactions",
+      "unmatch-transfer-transactions",
+      "tag-transaction",
+      "untag-transaction",
+      "list-tags",
+      "create-placeholder-transaction",
+      "list-placeholder-transactions",
+      "resolve-placeholder-transaction",
+      "split-placeholder-transaction",
+      "split-transaction"
+    ],
+    "accounts": [
+      "create-account",
+      "upsert-account",
+      "update-account",
+      "set-account-alias",
+      "balance-snapshot",
+      "delete-account"
+    ],
+    "reconciliation": [
+      "bind-transaction-import-identity",
+      "reconcile",
+      "finalize-staged-statement-history",
+      "settle-staged-transactions",
+      "set-source-coverage",
+      "list-source-coverage",
+      "supersede-reconciliation-bridge"
+    ],
+    "cards": [
+      "link-card-statement-payment",
+      "unlink-card-statement-payment",
+      "list-card-statement-payment-links",
+      "credit-card-cycle-explain",
+      "create-credit-card-statement",
+      "update-credit-card-statement",
+      "list-credit-card-statements",
+      "delete-credit-card-statement"
+    ],
+    "budgets": [
+      "create-budget",
+      "delete-budget",
+      "create-bucket",
+      "list-buckets",
+      "allocate-income",
+      "update-bucket",
+      "delete-bucket",
+      "reverse-bucket-allocation",
+      "correct-bucket-allocation"
+    ],
+    "goals": ["create-goal", "update-goal", "get-goal-status", "get-debt-payoff-plan"],
+    "bills": [
+      "create-subscription",
+      "create-subscription-from-transaction",
+      "update-subscription",
+      "delete-subscription",
+      "get-subscription-spending",
+      "manage-recurring-transaction",
+      "materialize-recurring",
+      "get-recurring-expected-vs-paid"
+    ],
+    "categories": [
+      "manage-category-rules",
+      "review-suggestions",
+      "approve-suggestion",
+      "reject-suggestion"
+    ],
+    "net-spending": [
+      "set-transaction-consumption",
+      "clear-transaction-consumption",
+      "list-classification-types",
+      "create-classification-type",
+      "revise-classification-type",
+      "archive-classification-type",
+      "preview-consumption-classifications",
+      "apply-consumption-classifications"
+    ],
+    "reports": [
+      "analyze-spending-trends",
+      "get-net-worth",
+      "get-spending-anomalies",
+      "get-forecasted-cash-flow",
+      "get-financial-health-score",
+      "save-spending-recap",
+      "get-education-tip"
+    ],
+    "investments": ["manage-investment", "list-investments", "generate-portfolio-review"],
+    "notebook": ["write-notebook", "read-notebook", "list-notebook"],
+    "receivables": [
+      "manage-receivable",
+      "list-receivables",
+      "match-receivable",
+      "unmatch-receivable"
+    ],
+    "currency": [
+      "convert-currency",
+      "get-currency-settings",
+      "set-main-currency",
+      "list-exchange-rates",
+      "set-exchange-rate"
+    ],
+    "admin": [
+      "backup-database",
+      "restore-database",
+      "finance-profile",
+      "export-data",
+      "audit-list",
+      "audit-show",
+      "setup-status",
+      "get-runtime-diagnostics"
+    ],
+    "plugins": ["list-plugins", "enable-plugin", "disable-plugin"]
+  },
   "commandOrder": [
     "diagnose",
     "tools",

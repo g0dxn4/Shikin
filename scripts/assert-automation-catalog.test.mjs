@@ -136,6 +136,35 @@ describe('assertAutomationCatalog', () => {
     expect(() => assertAutomationCatalog(cliCatalog, mcpTools, inventory)).not.toThrow()
   })
 
+  it('accepts a CLI-only tool without requiring an MCP entry or annotations', () => {
+    const { cliCatalog, mcpTools } = createMatchingSurfaces()
+    cliCatalog.commands[commandIndex(cliCatalog, 'enable-plugin')].availableInMcp = false
+    const listedTools = mcpTools.filter((tool) => tool.name !== 'enable-plugin')
+
+    expect(() => assertAutomationCatalog(cliCatalog, listedTools, inventory)).not.toThrow()
+  })
+
+  it('rejects a CLI-only tool listed by MCP', () => {
+    const { cliCatalog, mcpTools } = createMatchingSurfaces()
+    cliCatalog.commands[commandIndex(cliCatalog, 'enable-plugin')].availableInMcp = false
+
+    expect(() => assertAutomationCatalog(cliCatalog, mcpTools, inventory)).toThrow(
+      `MCP tool count was ${inventory.tools.length}; expected ${inventory.tools.length - 1} from versioned inventory`
+    )
+  })
+
+  it('still requires declared CLI effects for a CLI-only tool', () => {
+    const { cliCatalog, mcpTools } = createMatchingSurfaces()
+    const enablePlugin = cliCatalog.commands[commandIndex(cliCatalog, 'enable-plugin')]
+    enablePlugin.availableInMcp = false
+    delete enablePlugin.effects
+    const listedTools = mcpTools.filter((tool) => tool.name !== 'enable-plugin')
+
+    expect(() => assertAutomationCatalog(cliCatalog, listedTools, inventory)).toThrow(
+      'CLI enable-plugin did not declare its effects.'
+    )
+  })
+
   it('rejects a missing CLI command or MCP tool name', () => {
     const missingCommand = createMatchingSurfaces()
     missingCommand.cliCatalog.commands = missingCommand.cliCatalog.commands.filter(

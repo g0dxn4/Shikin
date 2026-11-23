@@ -95,9 +95,12 @@ export function assertAutomationCatalog(cliCatalog, mcpTools, inventory) {
     inventory.tools,
     'CLI tool'
   )
+  const cliOnlyNames = new Set(
+    cliTools.filter((tool) => tool.availableInMcp === false).map((tool) => tool.name)
+  )
   assertExactUniqueNames(
     (mcpTools ?? []).map((tool) => tool.name),
-    inventory.tools,
+    inventory.tools.filter((name) => !cliOnlyNames.has(name)),
     'MCP tool'
   )
 
@@ -247,7 +250,7 @@ export function assertAutomationCatalog(cliCatalog, mcpTools, inventory) {
   }
 
   for (const cliTool of cliByName.values()) {
-    if (cliTool.kind !== 'tool') continue
+    if (cliTool.kind !== 'tool' || cliOnlyNames.has(cliTool.name)) continue
     const expected = annotationsFromEffects(cliTool.effects)
     const actual = mcpByName.get(cliTool.name)?.annotations ?? {}
     if (JSON.stringify(sortedEntries(actual)) !== JSON.stringify(sortedEntries(expected))) {

@@ -40,7 +40,7 @@ _Screenshots show synthetic demo data._
 
 ### Automation (optional)
 
-- 112 shared CLI/MCP tools and 117 CLI commands on the same local database
+- Every tool is also a CLI command on the same local database; over MCP, the assistant starts with about 20 everyday tools and opens the others by group (cards, goals, investments, backups, and more) when it needs them
 - Imports, reconciliation, payments, buckets, backup, audit, and diagnostics
 - `shikin tools --json` is the catalog; every built-in tool declares its effects (plugin tools may not; missing `effects` means unaudited, not read-only)
 - Connect Claude Desktop, Cursor, or any MCP client — Shikin does not ship a chat UI

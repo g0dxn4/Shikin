@@ -107,7 +107,7 @@ cli/
 ├── src/
 │   ├── cli.ts            # Commander CLI entry point
 │   ├── mcp-server.ts     # MCP server entry point
-│   ├── tools/            # Shared 112-tool CLI/MCP catalog
+│   ├── tools/            # Shared CLI/MCP tool catalog
 │   └── database.ts       # better-sqlite3 data access
 ```
 
@@ -564,7 +564,7 @@ test(cli): add unit tests for addTransaction tool
 
 ## Adding a New CLI or MCP Tool
 
-Add new tools under `cli/src/tools/` and export them from `cli/src/tools/index.ts`, then wire any CLI- or MCP-specific behavior through `cli/src/cli.ts` and `cli/src/mcp-server.ts` as needed. See `../reference/BACKEND-MAP.md` for the current backend entry points.
+Add new tools under `cli/src/tools/` and export them from `cli/src/tools/index.ts`, then wire any CLI- or MCP-specific behavior through `cli/src/cli.ts` and `cli/src/mcp-server.ts` as needed. Every new built-in tool also needs a group in `cli/src/mcp-toolsets.ts`; the MCP server lists only the everyday tools by default, and a structure test fails when a built-in tool has no group. See `../reference/BACKEND-MAP.md` for the current backend entry points.
 
 ---
 

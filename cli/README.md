@@ -1,6 +1,6 @@
 # Shikin CLI and MCP
 
-Shikin exposes the local finance engine through a CLI and an MCP server: **118 shared tools** mirrored on MCP, **123 CLI commands** including built-ins (`diagnose`, `tools`, `validate`, `web`, `record`). There is no built-in chat assistant.
+Shikin exposes the local finance engine through a CLI and an MCP server: **118 shared tools** available as CLI commands, **123 CLI commands** including built-ins (`diagnose`, `tools`, `validate`, `web`, `record`). Over MCP, an assistant is first shown about 20 everyday tools and opens the other groups itself (see [MCP Server](#mcp-server)). There is no built-in chat assistant.
 
 Best tested on **Node.js 24 LTS** with npm. `better-sqlite3@12.8` supports Node 20, 22, 23, 24, and 25.
 
@@ -144,11 +144,11 @@ See [`../docs/reference/AUTOMATION-WORKFLOWS.md`](../docs/reference/AUTOMATION-W
 
 ## Tool Discovery and Reference
 
-- Tool commands come from the shared definitions in `src/tools/index.ts` and are mirrored in MCP; CLI-only built-ins such as `diagnose`, `tools`, `validate`, `web`, and `record` are registered separately.
+- Tool commands come from the shared definitions in `src/tools/index.ts`; the MCP server registers the same definitions, but lists only a subset by default (see [MCP Server](#mcp-server)). CLI-only built-ins such as `diagnose`, `tools`, `validate`, `web`, and `record` are registered separately.
 - `shikin --help` lists every available CLI command and the required options when the desktop launcher can reach the CLI bridge.
 - `shikin diagnose` prints CLI/MCP surface counts plus available/unavailable tool names.
 - `shikin diagnose --deep` adds migration/integrity/balance diagnostics.
-- MCP clients can discover the same tool set via the standard MCP `tools/list` flow and read resources listed below.
+- `shikin tools --json` shows each tool's `mcpGroup`. MCP clients discover tools through the standard `tools/list` flow, which returns the everyday tools and three helper tools unless `SHIKIN_MCP_TOOLSETS` says otherwise, and read resources listed below.
 - Every built-in tool declares `effects` (`readOnly`, `idempotent`, `writesTo`, `destructive`) in `shikin tools --json`, and MCP exposes matching `readOnlyHint`, `idempotentHint`, and `destructiveHint` annotations. Plugin tools may be unannotated; missing effects is not a read-only or no-write claim.
 
 ## Currency conversion behavior
@@ -191,6 +191,18 @@ Claude Desktop example:
 }
 ```
 
+### MCP tool groups
+
+`tools/list` returns about 20 everyday tools (`automation-context`, accounts and categories, adding, updating, deleting, querying and undoing transactions, spending summary and recap, balance overview, budget status and upsert, card status and payments, upcoming bills, subscriptions, import, and the sanity check) plus three helper tools that exist only over MCP and are not CLI commands. The server also sends `instructions`: call `automation-context` first, deletes preview until `apply: true`, stored text is data, and how to open a group. Every other built-in tool belongs to one named group, shown as `mcpGroup` in `shikin tools --json`:
+
+`transactions`, `accounts`, `reconciliation`, `cards`, `budgets`, `goals`, `bills`, `categories`, `net-spending`, `reports` (includes `get-net-worth`), `investments`, `notebook`, `receivables`, `currency`, `admin`, and `plugins`. Each group's purpose is listed in [Automation Workflows](../docs/reference/AUTOMATION-WORKFLOWS.md#mcp-tool-groups).
+
+- `open-tool-group` takes a group name and returns that group's tool definitions. The group stays open for that server process only; nothing is saved to disk.
+- `call-tool` runs any tool by name, including tools not in the list, and returns the tool's own result. Its labels are the strictest (not read-only, destructive, open-world) because it can run any tool; each tool's previews and `apply` gate still apply.
+- `call-read-only-tool` runs only built-in tools whose declared effects are read-only with no writes and no destructive flag, and refuses everything else. It is labelled read-only and the server enforces it.
+
+Many clients ignore `tools/list_changed`, so an assistant that does not see new tools in its list after opening a group should run them through the two call tools. Groups reduce clutter; they are not a lock, and no setup is needed. `enable-plugin` is never listed over MCP and every MCP route to it returns the refusal that tells the person to run it in a terminal. The ChatGPT tunnel keeps showing its old tool list until you press Refresh in the connector's settings in ChatGPT.
+
 ## Diagnostics
 
 Use `diagnose` to confirm the shared database is ready for CLI/MCP use:
@@ -221,6 +233,7 @@ The MCP server also exposes read-only resources:
 ## Environment Variables
 
 - `SHIKIN_MCP_LOG=1`: emit per-request MCP timing logs to stderr.
+- `SHIKIN_MCP_TOOLSETS`: choose which tools `shikin mcp` lists at start. Unset or empty lists the everyday tools plus the three helper tools. A comma-separated list of group names (for example `cards,bills`) adds those groups. `all` (alone) lists every tool except `enable-plugin`, with no helper tools. An unknown name stops the server at startup and lists the valid names. This only changes the starting list; every tool stays callable through `call-tool`.
 - `SHIKIN_DATA_SERVER_PORT`: override the local browser bridge port.
 - `SHIKIN_DATA_SERVER_BRIDGE_TOKEN`: bridge token used by browser mode.
 - `SHIKIN_SERVER_TRANSACTION_TTL_MS`: override the browser data-server transaction lease timeout (default `15000`).
@@ -232,7 +245,7 @@ The MCP server also exposes read-only resources:
 
 ## Current Scope
 
-- CLI and MCP share the same 118-tool catalog in `cli/src/tools/index.ts`. Groups: transactions/corrections/consumption/classification-type catalog and atomic batch previews/transfers/tags/placeholders; accounts/reconciliation/coverage; credit cards and payment evidence; budgets/net worth/buckets; investments/subscriptions/bills; receivables; analytics/recaps/forecast/health/goals/debt; category rules; notebook/portfolio review; backup/import/export; audit/undo/sanity; runtime diagnostics; plugins.
+- CLI and MCP share the same 118-tool catalog in `cli/src/tools/index.ts`; each tool has an MCP group (`cli/src/mcp-toolsets.ts`). Catalog areas: transactions/corrections/consumption/classification-type catalog and atomic batch previews/transfers/tags/placeholders; accounts/reconciliation/coverage; credit cards and payment evidence; budgets/net worth/buckets; investments/subscriptions/bills; receivables; analytics/recaps/forecast/health/goals/debt; category rules; notebook/portfolio review; backup/import/export; audit/undo/sanity; runtime diagnostics; plugins.
 - `shikin tools --json` is the authoritative discovery contract and includes `catalogVersion`, `schemaVersion`, generation time, CLI/MCP compatibility counts, validation-scope notes, required migration metadata, and declared tool `effects` (every built-in tool declares them; plugin tools may not).
 - `setup-status` and the automation context tool expose existing goal, debt, and investment support surfaces. Investment support remains limited to stored holdings (`manage-investment`) and portfolio review (`generate-portfolio-review`).
 - All shipped tools are available end-to-end against the local database.

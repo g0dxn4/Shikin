@@ -1,0 +1,1778 @@
+{
+  "tools": [
+    {
+      "name": "add-transaction",
+      "description": "Add a new financial transaction (expense, income, or transfer). Use this when the user wants to record spending, earnings, or money movement between accounts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000000,
+            "description": "Original entered amount in inputCurrency units (e.g. 12.50, not cents; max 1,000,000,000)"
+          },
+          "inputCurrency": {
+            "type": "string",
+            "description": "Original entered currency. Omit to use the selected account currency."
+          },
+          "fxAcceptanceGuard": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "number",
+                "const": 1
+              },
+              "inputAmountCentavos": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              },
+              "inputCurrency": {
+                "type": "string"
+              },
+              "accountId": {
+                "type": "string"
+              },
+              "accountCurrency": {
+                "type": "string"
+              },
+              "mainCurrency": {
+                "type": "string"
+              },
+              "transactionDate": {
+                "type": "string"
+              },
+              "transactionType": {
+                "type": "string",
+                "enum": [
+                  "income",
+                  "expense"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "posted",
+                  "cleared"
+                ]
+              },
+              "ledgerTreatment": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "staged_no_balance_impact"
+                ]
+              },
+              "accountAmountCentavos": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              },
+              "rateId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "effectiveFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rateDecimal": {
+                "type": "string"
+              },
+              "direction": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "inputAmountCentavos",
+              "inputCurrency",
+              "accountId",
+              "accountCurrency",
+              "mainCurrency",
+              "transactionDate",
+              "transactionType",
+              "status",
+              "ledgerTreatment",
+              "accountAmountCentavos",
+              "rateId",
+              "effectiveFrom",
+              "rateDecimal",
+              "direction"
+            ],
+            "additionalProperties": false,
+            "description": "Exact guard returned by a foreign-input dry run; required to apply foreign input."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "expense",
+              "income",
+              "transfer"
+            ],
+            "description": "The type of transaction"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "A short description of the transaction"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Category name (e.g. \"Food & Dining\", \"Salary\"). Must resolve to one existing category."
+          },
+          "date": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "Transaction date in YYYY-MM-DD format. Defaults to today."
+          },
+          "notes": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "Additional notes about the transaction"
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "Workflow changelog note to store with the transaction"
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Automation source or origin label to store with the transaction"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "posted",
+              "cleared"
+            ],
+            "default": "posted",
+            "description": "Transaction status. Pending transactions do not affect account balances."
+          },
+          "ledgerTreatment": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "staged_no_balance_impact"
+            ],
+            "default": "normal",
+            "description": "Ledger treatment. Staged history is retained but has no balance impact until finalized."
+          },
+          "reportingTreatment": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "exclude_from_cashflow"
+            ],
+            "default": "normal",
+            "description": "Whether reports should include this transaction in income, spending, and cashflow."
+          },
+          "stagingBatchId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Required when ledgerTreatment is staged_no_balance_impact"
+          },
+          "recurringRuleId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Optional recurring rule ID linked to this transaction"
+          },
+          "accountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Optional account ID to apply the transaction to. Required when multiple accounts exist."
+          },
+          "account": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Optional account alias, exact account ID, or exact account name. Required when multiple accounts exist."
+          },
+          "transferToAccountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Destination account ID for transfer transactions. Required when type is transfer."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": false,
+            "description": "Validate and preview the transaction without writing it"
+          },
+          "allowDuplicate": {
+            "type": "boolean",
+            "default": false,
+            "description": "Record the transaction even when an exact or likely duplicate is detected"
+          }
+        },
+        "required": [
+          "amount",
+          "type",
+          "description"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "update-transaction",
+      "description": "Update an existing transaction. Use this when the user wants to change the amount, description, category, date, or other details of a transaction.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transactionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "The ID of the transaction to update"
+          },
+          "amount": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000000,
+            "description": "Re-entered original amount in inputCurrency units"
+          },
+          "inputCurrency": {
+            "type": "string",
+            "description": "Re-entered original currency for an FX financial replacement."
+          },
+          "fxAcceptanceGuard": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "number",
+                "const": 1
+              },
+              "inputAmountCentavos": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              },
+              "inputCurrency": {
+                "type": "string"
+              },
+              "accountId": {
+                "type": "string"
+              },
+              "accountCurrency": {
+                "type": "string"
+              },
+              "mainCurrency": {
+                "type": "string"
+              },
+              "transactionDate": {
+                "type": "string"
+              },
+              "transactionType": {
+                "type": "string",
+                "enum": [
+                  "income",
+                  "expense"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "posted",
+                  "cleared"
+                ]
+              },
+              "ledgerTreatment": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "staged_no_balance_impact"
+                ]
+              },
+              "accountAmountCentavos": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              },
+              "rateId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "effectiveFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rateDecimal": {
+                "type": "string"
+              },
+              "direction": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "inputAmountCentavos",
+              "inputCurrency",
+              "accountId",
+              "accountCurrency",
+              "mainCurrency",
+              "transactionDate",
+              "transactionType",
+              "status",
+              "ledgerTreatment",
+              "accountAmountCentavos",
+              "rateId",
+              "effectiveFrom",
+              "rateDecimal",
+              "direction"
+            ],
+            "additionalProperties": false,
+            "description": "Exact guard returned by the current FX update dry run."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "expense",
+              "income",
+              "transfer"
+            ],
+            "description": "New transaction type"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "New description"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "New category name — will match the closest existing category"
+          },
+          "date": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "New date in YYYY-MM-DD format"
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "New notes. Pass an empty string to clear."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "New workflow changelog note. Pass an empty string to clear."
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "New automation source or origin label. Pass an empty string to clear."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "posted",
+              "cleared"
+            ],
+            "description": "New transaction status. Pending transactions do not affect account balances."
+          },
+          "ledgerTreatment": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "staged_no_balance_impact"
+            ],
+            "description": "New ledger treatment. Use finalize-staged-statement-history to make staged rows effective."
+          },
+          "reportingTreatment": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "exclude_from_cashflow"
+            ],
+            "description": "New reporting treatment"
+          },
+          "stagingBatchId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "New staging batch ID. Pass an empty string to clear when the row is not staged."
+          },
+          "recurringRuleId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "New linked recurring rule ID. Pass an empty string to clear."
+          },
+          "accountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "New account ID to move the transaction to"
+          },
+          "transferToAccountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Destination account ID for transfer transactions"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": false,
+            "description": "Validate and preview the update without writing it"
+          }
+        },
+        "required": [
+          "transactionId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "delete-transaction",
+      "description": "Delete a transaction. Use this when the user wants to remove a transaction. The account balance will be adjusted accordingly. Previews by default; pass apply:true to delete.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transactionId": {
+            "type": "string",
+            "description": "The ID of the transaction to delete"
+          },
+          "apply": {
+            "type": "boolean",
+            "description": "Apply the deletion. Omit to preview it without writing changes."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Legacy preview flag. Explicit false still applies when apply is omitted, for one compatibility cycle."
+          }
+        },
+        "required": [
+          "transactionId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "readOnlyHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "query-transactions",
+      "description": "Search and exhaustively traverse transactions with a bounded, snapshot-consistent keyset cursor.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Filter by account ID"
+          },
+          "categoryId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Filter by category ID"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "expense",
+              "income",
+              "transfer"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "posted",
+              "cleared"
+            ]
+          },
+          "ledgerTreatment": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "staged_no_balance_impact"
+            ]
+          },
+          "reportingTreatment": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "exclude_from_cashflow"
+            ]
+          },
+          "stagingBatchId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Filter by staging batch"
+          },
+          "includeArchived": {
+            "type": "boolean",
+            "default": false
+          },
+          "startDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "Start date (YYYY-MM-DD) inclusive"
+          },
+          "endDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "End date (YYYY-MM-DD) inclusive"
+          },
+          "search": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Search transaction descriptions"
+          },
+          "tag": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Filter by transaction tag label or key"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Opaque continuation cursor returned by an earlier page"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          },
+          "budgetId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Select contributors to this stored budget"
+          },
+          "scope": {
+            "type": "object",
+            "properties": {
+              "accountIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "excludeAccountIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "categoryIds": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "excludeCategoryIds": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "excludeTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "gross_cashflow",
+              "net_consumption"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "asOf": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "Reference date"
+          },
+          "start": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "Window start"
+          },
+          "end": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "Window end"
+          },
+          "through": {
+            "type": "string",
+            "enum": [
+              "as_of",
+              "period_end"
+            ]
+          },
+          "weekStartsOn": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 6
+          },
+          "timeZone": {
+            "type": "string"
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "week",
+              "month",
+              "year",
+              "custom"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get-spending-summary",
+      "description": "Scoped gross, net consumption, or separate recurring planning equivalents. Card payments linked to a card statement are not counted as spending or income.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "basis": {
+            "type": "string",
+            "enum": [
+              "gross_cashflow",
+              "net_consumption",
+              "recurring_estimate"
+            ],
+            "default": "gross_cashflow"
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "week",
+              "month",
+              "year",
+              "custom"
+            ]
+          },
+          "startDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "Inclusive start date"
+          },
+          "endDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "Inclusive end date"
+          },
+          "start": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "Inclusive start date"
+          },
+          "end": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "Inclusive end date"
+          },
+          "asOf": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "Reference date"
+          },
+          "through": {
+            "type": "string",
+            "enum": [
+              "as_of",
+              "period_end"
+            ]
+          },
+          "weekStartsOn": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 6
+          },
+          "timeZone": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "scope": {
+            "type": "object",
+            "properties": {
+              "accountIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "excludeAccountIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "categoryIds": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "excludeCategoryIds": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "excludeTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "groupBy": {
+            "type": "string",
+            "enum": [
+              "category",
+              "account",
+              "month",
+              "none"
+            ],
+            "default": "category"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list-accounts",
+      "description": "List all active accounts. Use this when the user asks about their accounts, balances, or needs to pick an account.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "checking",
+              "savings",
+              "credit_card",
+              "cash",
+              "investment",
+              "crypto",
+              "other"
+            ],
+            "description": "Filter by account type"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list-categories",
+      "description": "List available transaction categories. Use this when the user asks about categories or needs to pick one.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "expense",
+              "income",
+              "transfer"
+            ],
+            "description": "Filter by category type"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get-balance-overview",
+      "description": "Get a complete balance overview including total balance, per-account breakdown, and month-over-month change. Card payments linked to a card statement are not counted in the monthly change; balances include them.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get-credit-card-status",
+      "description": "Get credit card status including credit utilization, persisted statement balances, minimum payments, payment status, due dates, and current-period spending.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Specific credit card account ID. Omit to get all credit cards."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "record-card-payment",
+      "description": "Record or preview a credit-card payment as an accounting transfer, cleanup expense, or statement-only payment update.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fromAccount": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Paying account alias, ID, or exact name. Required unless mode is statement-payment-only"
+          },
+          "cardAccount": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Credit card alias, ID, or exact name"
+          },
+          "amount": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000000,
+            "description": "Payment amount in the card currency unit"
+          },
+          "date": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "Payment date"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "transfer",
+              "cleanup-expense",
+              "statement-payment-only"
+            ],
+            "default": "transfer"
+          },
+          "statementId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Statement to mark as paid"
+          },
+          "applyToLatestStatement": {
+            "type": "boolean",
+            "default": false,
+            "description": "Apply the payment amount to the latest statement for the card account"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240,
+            "description": "Transaction description"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Category ID or exact category name for cleanup-expense mode"
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "Transaction notes"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "Automation source or origin label"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Workflow changelog note"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": false,
+            "description": "Validate and preview without writing"
+          },
+          "allowDuplicate": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allow recording even when a similar transaction already exists"
+          }
+        },
+        "required": [
+          "cardAccount",
+          "amount"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "upsert-budget",
+      "description": "Idempotently create or update a scoped budget.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "budgetId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Stable budget ID"
+          },
+          "categoryId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Exact category ID"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Exact category ID"
+          },
+          "categoryName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Category name"
+          },
+          "scope": {
+            "type": "object",
+            "properties": {
+              "accountIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "excludeAccountIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "categoryIds": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "excludeCategoryIds": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "excludeTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false,
+            "description": "Exact source-account, allocation-category and recognition-tag scope"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "description": "Stored plan currency; changing it requires amount"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "gross_cashflow",
+              "net_consumption"
+            ]
+          },
+          "amount": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000000,
+            "description": "Amount in the plan currency"
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "weekly",
+              "monthly",
+              "yearly"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Budget name"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get-budget-status",
+      "description": "Inspect current-definition budget usage in inclusive resolved windows. Card payments linked to a card statement are not counted as spending or income.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "categoryId": {
+            "type": "string"
+          },
+          "budgetId": {
+            "type": "string"
+          },
+          "includeInactive": {
+            "type": "boolean",
+            "default": false
+          },
+          "asOf": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          },
+          "through": {
+            "type": "string",
+            "enum": [
+              "as_of",
+              "period_end"
+            ]
+          },
+          "weekStartsOn": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 6
+          },
+          "timeZone": {
+            "type": "string"
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "week",
+              "month",
+              "year",
+              "custom"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get-upcoming-bills",
+      "description": "Get upcoming bills from credit card due dates and recurring transactions. Returns a sorted list of bills due within the specified number of days.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "daysAhead": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90,
+            "default": 30,
+            "description": "Number of days to look ahead (default: 30)"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "list-subscriptions",
+      "description": "List subscriptions stored in Shikin. Shows amounts, billing cycles, next payment dates, and monthly/yearly cost equivalents.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activeOnly": {
+            "type": "boolean",
+            "default": true,
+            "description": "Only show active subscriptions (default: true)"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "suggest-category",
+      "description": "Suggest a category for a transaction description using saved rules or transaction history, optionally enqueueing the suggestion for review.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Transaction description or merchant text to categorize"
+          },
+          "enqueue": {
+            "type": "boolean",
+            "default": false,
+            "description": "Store the suggestion in the review queue"
+          },
+          "transactionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Optional transaction ID for queued review"
+          },
+          "categoryId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Optional category ID to enqueue instead of the automatic suggestion"
+          },
+          "subcategoryId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Optional subcategory ID to enqueue"
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Confidence score for queued review"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "Optional source identifier"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Optional note"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": false,
+            "description": "Validate and preview queue writes"
+          }
+        },
+        "required": [
+          "description"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "import-transactions",
+      "description": "Preview or apply an import from a regular UTF-8 CSV file up to 20 MB. Required columns: date, description, amount. Optional: type, category, notes, status, currency, source, note, externalId.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Path to a regular UTF-8 CSV file up to 20 MB with a header row"
+          },
+          "accountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Account ID to import transactions into"
+          },
+          "account": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Account alias, exact account ID, or exact account name to import transactions into"
+          },
+          "apply": {
+            "type": "boolean",
+            "default": false,
+            "description": "Apply the import. Omit for preview."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": false,
+            "description": "Force preview mode without writes"
+          },
+          "allowDuplicate": {
+            "type": "boolean",
+            "default": false,
+            "description": "Legacy compatibility flag. It never bypasses identity conflicts or candidate review."
+          },
+          "previewToken": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Token returned by a preview of this exact file, options, decisions, and database revision"
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "candidateIdentityKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "description": "Preview candidate identity"
+                },
+                "candidateContentFingerprint": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "description": "Preview candidate financial content"
+                },
+                "existingTransactionId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "description": "Candidate existing transaction"
+                },
+                "existingEvidenceFingerprint": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "description": "Bound existing evidence"
+                },
+                "decision": {
+                  "type": "string",
+                  "enum": [
+                    "distinct",
+                    "keep_existing"
+                  ]
+                }
+              },
+              "required": [
+                "candidateIdentityKey",
+                "candidateContentFingerprint",
+                "existingTransactionId",
+                "existingEvidenceFingerprint",
+                "decision"
+              ],
+              "additionalProperties": false
+            },
+            "default": []
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Default source label for imported rows",
+            "default": "csv-import"
+          },
+          "ledgerTreatment": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "staged_no_balance_impact"
+            ],
+            "default": "normal",
+            "description": "Import incomplete history as staged rows without changing balances"
+          },
+          "reportingTreatment": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "exclude_from_cashflow"
+            ],
+            "default": "normal",
+            "description": "Default reporting treatment for imported rows"
+          },
+          "stagingBatchId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Required when importing staged_no_balance_impact history"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "undo",
+      "description": "Preview or apply a safe rollback for the latest matching transaction or credit-card-statement audit entry. Dry-run is the default; pass apply=true to write.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "last": {
+            "type": "boolean",
+            "default": false,
+            "description": "Select the latest matching undoable audit entry"
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Optional provenance source filter"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Only consider audit entries at or after this ISO timestamp"
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Optional audit action filter. Currently maps to audit_log.action."
+          },
+          "account": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Filter transaction/statement audit snapshots by account"
+          },
+          "transactionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Undo the latest audit entry for this transaction"
+          },
+          "statementId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Undo the latest audit entry for this credit-card statement"
+          },
+          "auditId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "Undo this exact audit entry"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": false,
+            "description": "Force preview mode. Preview mode is also used whenever apply is false."
+          },
+          "apply": {
+            "type": "boolean",
+            "default": false,
+            "description": "Actually apply the undo. Without apply, the tool only previews."
+          },
+          "allowDependentWrites": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allow undo even when later audit writes exist for the same entity"
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "Optional audit note for the undo operation"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "finance-sanity-check",
+      "description": "Run generic automation-safe finance checks for card statements, placeholders, duplicate-looking transactions, subscriptions, recurring rules, balances, uncategorized spending, and recent provenance writes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "Date used for due/overdue checks"
+          },
+          "daysAhead": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365,
+            "default": 30,
+            "description": "Days ahead to include due-soon statements, subscriptions, and recurring rules"
+          },
+          "largeTransactionAmount": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "default": 1000,
+            "description": "Amount threshold for unusually large transactions, compared with each amount in its own currency without conversion"
+          },
+          "otherExpensesThreshold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "default": 250,
+            "description": "Monthly Other Expenses threshold, compared with each currency total separately without conversion"
+          },
+          "redacted": {
+            "type": "boolean",
+            "default": false,
+            "description": "Redact names, descriptions, notes, and source labels"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 25,
+            "description": "Maximum rows per check"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "automation-context",
+      "description": "Return one consolidated automation context payload for setup readiness, accounts, aliases, budgets, subscriptions, cards, recurring bills, support surfaces, and recent audits.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "redacted": {
+            "type": "boolean",
+            "default": false,
+            "description": "Redact free-text and sensitive fields while preserving IDs, dates, amounts, and statuses"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "get-spending-recap",
+      "description": "Read a spending recap without saving. Gross cash flow by default; explicit net consumption is available with coverage status. Additive mainConversion retains transaction-date manual-rate provenance and incomplete/known amounts; saved recap text remains native. Card payments linked to a card statement are not counted as spending or income.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "basis": {
+            "type": "string",
+            "enum": [
+              "gross_cashflow",
+              "net_consumption"
+            ],
+            "default": "gross_cashflow"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "weekly",
+              "monthly"
+            ],
+            "description": "Type of recap: weekly (past 7 days) or monthly (full month)"
+          },
+          "period": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
+            "description": "Optional ISO date (YYYY-MM-DD) to target a specific month."
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "open-tool-group",
+      "description": "Open a group and return its tool definitions. Groups:\ntransactions: Split an entry, tags, placeholders, link a transfer pair, audited corrections (dividir, etiquetas, transferencias)\naccounts: Create, edit, alias or delete accounts; record an observed balance (cuentas, saldo)\nreconciliation: Reconcile against a statement, statement history and coverage, staged rows, import identity (conciliar, estado de cuenta)\ncards: Card statements, cycle and due dates, link payments to statements (tarjeta, corte)\nbudgets: Create or delete budgets; envelope buckets, allocate income (presupuestos, sobres)\ngoals: Savings goals and debt payoff (metas de ahorro, deudas)\nbills: Create, edit or delete subscriptions and recurring rules; expected vs paid (suscripciones, pagos recurrentes)\ncategories: Auto-categorisation rules and the suggestion queue (reglas, categorías)\nnet-spending: Refunds, reimbursements and loan principal for net spending; custom types (reembolsos, gasto neto)\nreports: Trends, unusual charges, forecast, health score, net worth, saved recaps, tips (tendencias, patrimonio)\ninvestments: Holdings, prices, portfolio reviews (inversiones, CETES)\nnotebook: Markdown notes (notas)\nreceivables: Money owed to you (cuentas por cobrar)\ncurrency: Main currency, manual exchange rates, convert (moneda, tipo de cambio)\nadmin: Backup, restore, export, change history, finance profile, setup, diagnostics (respaldo, historial)\nplugins: List or turn off plugins; tools from enabled plugins. Turning a plugin on is done by a person in a terminal",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string",
+            "enum": [
+              "transactions",
+              "accounts",
+              "reconciliation",
+              "cards",
+              "budgets",
+              "goals",
+              "bills",
+              "categories",
+              "net-spending",
+              "reports",
+              "investments",
+              "notebook",
+              "receivables",
+              "currency",
+              "admin",
+              "plugins"
+            ]
+          }
+        },
+        "required": [
+          "group"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "call-tool",
+      "description": "Runs any Shikin tool by name, including tools not in your list. Marked as possibly destructive because it can run any tool; that tool's own previews still apply (deletes change nothing without apply:true). Cannot enable plugins.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "arguments": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "name",
+          "arguments"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "call-read-only-tool",
+      "description": "Runs a built-in Shikin tool with declared read-only effects by name, including tools not in your list. For other tools, use call-tool.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "arguments": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "name",
+          "arguments"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    }
+  ]
+}

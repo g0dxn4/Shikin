@@ -27,20 +27,21 @@ const { createMcpServer, createMcpToolHandler, registerMcpResources, registerMcp
 const inventory = JSON.parse(
   readFileSync(resolve(process.cwd(), 'cli/src/fixtures/public-automation-inventory.json'), 'utf8')
 ) as {
+  catalogVersion: string
   tools: string[]
   commands: string[]
   toolOrder: string[]
   commandOrder: string[]
   builtinCatalog: unknown[]
+  mcpGroups: Record<string, string[]>
   commandHelp: Record<string, string>
 }
 const { version: cliPackageVersion } = JSON.parse(
   readFileSync(resolve(process.cwd(), 'cli/package.json'), 'utf8')
 ) as { version: string }
-const mcpToolsList = readFileSync(
-  resolve(process.cwd(), 'cli/src/fixtures/mcp-tools-list.json'),
-  'utf8'
-)
+function mcpToolsList(preset: string): string {
+  return readFileSync(new URL(`./fixtures/mcp-tools-list.${preset}.json`, import.meta.url), 'utf8')
+}
 
 afterEach(() => {
   vi.useRealTimers()
@@ -68,7 +69,8 @@ describe('public automation contract', () => {
     expect(mcpTool.mock.calls.map(([name]) => name)).toEqual(inventory.toolOrder)
     expect(program.version()).toBe(cliPackageVersion)
     expect(APPLICATION_VERSION).toBe(cliPackageVersion)
-    expect(COMMAND_CATALOG_VERSION).toBe('2026-11-20.honest-entries')
+    expect(COMMAND_CATALOG_VERSION).toBe('2026-11-22.tool-groups')
+    expect(COMMAND_CATALOG_VERSION).toBe(inventory.catalogVersion)
     expect(EXPOSED_CATALOG_VERSION).toBe(COMMAND_CATALOG_VERSION)
     expect(COMMAND_CATALOG_VERSION).not.toBe(APPLICATION_VERSION)
     expect(catalog).toMatchObject({
@@ -85,9 +87,19 @@ describe('public automation contract', () => {
       },
     })
 
-    const commands = catalog.commands as Array<{ name: string; effects?: unknown }>
+    const commands = catalog.commands as Array<{
+      name: string
+      effects?: unknown
+      mcpGroup?: string
+    }>
     expect(commands.map((command) => command.name)).toEqual(inventory.commandOrder)
     expect(commands.slice(0, 5)).toEqual(inventory.builtinCatalog)
+    expect(commands.slice(5).map(({ name, mcpGroup }) => [name, mcpGroup])).toEqual(
+      inventory.toolOrder.map((name) => [
+        name,
+        Object.keys(inventory.mcpGroups).find((group) => inventory.mcpGroups[group].includes(name)),
+      ])
+    )
     expect(commands.find((command) => command.name === 'get-spending-recap')?.effects).toEqual({
       readOnly: true,
       writesTo: [],
@@ -199,23 +211,30 @@ describe('public automation contract', () => {
     expect(server.server._serverInfo.version).not.toBe(COMMAND_CATALOG_VERSION)
   })
 
-  it('serves the complete MCP tools/list response byte for byte', async () => {
-    const server = createMcpServer(builtInTools)
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
-    // The CLI targets ES2022, before Promise.withResolvers is available.
-    const response = new Promise<JSONRPCMessage>((resolveResponse) => {
-      clientTransport.onmessage = resolveResponse
-    })
-    await server.connect(serverTransport)
-    await clientTransport.send({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
-    const message = await response
-    await server.close()
-
-    expect(message).toMatchObject({ jsonrpc: '2.0', id: 1 })
-    expect(`${JSON.stringify('result' in message ? message.result : message, null, 2)}\n`).toBe(
-      mcpToolsList
-    )
-  })
+  it.each(['all', 'default'])(
+    'serves the %s MCP tools/list response byte for byte',
+    async (preset) => {
+      const server = createMcpServer(builtInTools, {
+        toolsets: preset === 'all' ? 'all' : undefined,
+      })
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+      // The CLI targets ES2022, before Promise.withResolvers is available.
+      const response = new Promise<JSONRPCMessage>((resolveResponse) => {
+        clientTransport.onmessage = resolveResponse
+      })
+      await server.connect(serverTransport)
+      try {
+        await clientTransport.send({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+        const message = await response
+        expect(message).toMatchObject({ jsonrpc: '2.0', id: 1 })
+        expect(`${JSON.stringify('result' in message ? message.result : message, null, 2)}\n`).toBe(
+          mcpToolsList(preset)
+        )
+      } finally {
+        await server.close()
+      }
+    }
+  )
 
   it('keeps MCP success and failure response envelopes stable', async () => {
     const successHandler = createMcpToolHandler({

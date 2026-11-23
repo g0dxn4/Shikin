@@ -14,7 +14,7 @@ This is a practical backend map for the current repo layout. It is a documentati
   - Browser database and settings calls use `src/lib/database.ts` and `src/lib/storage.ts`.
 - **CLI mode**
   - `cli/src/cli.ts` wires Commander to the built-ins and the shared tools exported by `cli/src/tools/index.ts`. `cli/src/command-catalog.ts` describes both sets of commands.
-- Current shared tool surface: **118 shared CLI/MCP tools** and **123 CLI commands**, including `diagnose`, `tools`, `validate`, `web` and `record`. See `cli/src/fixtures/public-automation-inventory.json`.
+- Current shared tool surface: see the counts in `cli/README.md` and `cli/src/fixtures/public-automation-inventory.json`. The CLI also has `diagnose`, `tools`, `validate`, `web` and `record`.
 - Catalog groups: transactions/corrections/consumption/transfers/tags/placeholders; accounts/categories/reconciliation/source coverage/staged history; credit cards, statements, and payment evidence; budgets, net worth, and cashflow buckets; investments, subscriptions, and bills; receivables; analytics, recaps, forecast, health, goals, and debt; category rules; notebook and portfolio review; backup/restore/import/export; audit, undo, sanity check, and automation context; read-only runtime diagnostics; trusted-local plugins.
 - MVP limitation decisions: one-off transfer writes are supported in the app and CLI/MCP, but recurring transfer rules remain deferred; debt payoff uses inferred credit-card balances with APR fixed at 0% because account APR is not stored; browser subscription management is deferred while local subscription rows still feed forecasts and CLI/MCP analytics.
 - **MCP mode**
@@ -50,7 +50,7 @@ This is a practical backend map for the current repo layout. It is a documentati
 ## 3) MCP flow
 
 - `cli/src/mcp-server.ts` creates `McpServer({ name: 'shikin', version: '<release>' })`.
-- Registers **all 118** shared tool definitions from `tools` with:
+- Registers every shared tool definition from `tools` with the SDK, and lists only a subset by default: the everyday tools plus the MCP-only `open-tool-group`, `call-tool` and `call-read-only-tool`. Groups are defined in `cli/src/mcp-toolsets.ts`; `SHIKIN_MCP_TOOLSETS` changes the starting list. Hidden tools stay callable by name, and `enable-plugin` is never listed. Each registered tool has:
   - tool name
   - description
   - `tool.schema.shape`
@@ -118,7 +118,7 @@ Notebook files are local to CLI/MCP: `cli/src/notebook.ts` reads and writes note
 
 - Most app store tests mock `@/lib/database`, while statement import also has real SQLite rollback coverage.
 - CLI integration suites execute CRUD, balance, restore, and analytics paths against temporary SQLite databases.
-- MCP tests verify the shared **118-tool** catalog and representative server behavior.
+- MCP tests verify the shared tool catalog, the default and `all` tool lists, and representative server behavior.
 - Data-server HTTP tests cover database, transactions, recurring materialization, settings, snapshots, auth, request sizes and rejection of removed filesystem routes.
 - E2E covers user-facing UI flows (`e2e/*.spec.ts`).
 

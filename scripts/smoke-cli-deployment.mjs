@@ -1,3 +1,4 @@
+import { deepStrictEqual } from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -247,27 +248,122 @@ async function withTimeout(promise, label, timeoutMs = 10_000) {
   }
 }
 
-async function smokeMcp({
-  cliEntrypoint,
-  entrypoint,
-  packageFile,
-  env,
-  port,
-  fixture,
-  runtimeIdentityPath,
-}) {
-  const requireFromDeployedCli = createRequire(packageFile)
-  const clientModulePath = requireFromDeployedCli.resolve(
-    '@modelcontextprotocol/sdk/client/index.js'
-  )
-  const stdioModulePath = requireFromDeployedCli.resolve(
-    '@modelcontextprotocol/sdk/client/stdio.js'
-  )
-  const [{ Client }, { StdioClientTransport }] = await Promise.all([
-    import(pathToFileURL(clientModulePath).href),
-    import(pathToFileURL(stdioModulePath).href),
-  ])
+const MCP_META_TOOLS = new Set(['open-tool-group', 'call-tool', 'call-read-only-tool'])
 
+async function listDefaultMcpTools(client) {
+  const { tools } = await client.listTools(undefined, { timeout: 10_000 })
+  deepStrictEqual(
+    tools.map((tool) => tool.name),
+    publicAutomationInventory.mcpDefaultTools,
+    'Packaged MCP default tool names or order differed from the versioned inventory.'
+  )
+  return tools
+}
+
+async function smokeMcpCatalog(client, notificationSchema, cliCatalog, cliTools) {
+  const instructions = client.getInstructions()
+  if (!instructions?.includes('automation-context') || !instructions.includes('open-tool-group')) {
+    throw new Error(
+      `Packaged MCP instructions were missing or incomplete: ${JSON.stringify(instructions)}`
+    )
+  }
+
+  let notifications = 0
+  client.setNotificationHandler(notificationSchema, () => {
+    notifications += 1
+  })
+
+  const defaultTools = await listDefaultMcpTools(client)
+  const cliOnlyNames = new Set(
+    cliTools.filter((tool) => tool.availableInMcp === false).map((tool) => tool.name)
+  )
+  const groups = Object.entries(publicAutomationInventory.mcpGroups)
+  const openedTools = new Map()
+  for (const [group, names] of groups) {
+    if (group === 'core') continue
+    const before = notifications
+    const result = await client.callTool(
+      { name: 'open-tool-group', arguments: { group } },
+      undefined,
+      { timeout: 10_000 }
+    )
+    const payload = parseMcpTextResult(result, `open-tool-group ${group}`)
+    if (
+      result.isError ||
+      payload.success !== true ||
+      payload.group !== group ||
+      payload.opened !== true ||
+      !Array.isArray(payload.tools)
+    ) {
+      throw new Error(`Opening MCP group ${group} failed: ${JSON.stringify(result)}`)
+    }
+    deepStrictEqual(
+      payload.tools.map((tool) => tool.name),
+      names.filter((name) => !cliOnlyNames.has(name)),
+      `Opening MCP group ${group} returned unexpected tools.`
+    )
+    deepStrictEqual(
+      notifications - before,
+      1,
+      `Opening MCP group ${group} did not send exactly one list_changed notification.`
+    )
+    for (const tool of payload.tools) openedTools.set(tool.name, tool)
+  }
+
+  const { tools } = await client.listTools(undefined, { timeout: 10_000 })
+  deepStrictEqual(
+    notifications,
+    groups.filter(([group]) => group !== 'core').length,
+    'Unexpected total of MCP list_changed notifications.'
+  )
+  const allNames = tools.map((tool) => tool.name)
+  if (new Set(allNames).size !== allNames.length) {
+    throw new Error(
+      `MCP returned duplicate tool names after opening the groups: ${JSON.stringify(allNames)}`
+    )
+  }
+  for (const tool of defaultTools) {
+    if (!allNames.includes(tool.name))
+      throw new Error(`MCP stopped listing default tool ${tool.name}.`)
+  }
+
+  const fullTools = tools.filter((tool) => !MCP_META_TOOLS.has(tool.name))
+  assertAutomationCatalog(cliCatalog, fullTools, publicAutomationInventory)
+  for (const tool of fullTools) {
+    if (openedTools.has(tool.name)) {
+      const { name, description, inputSchema, annotations } = tool
+      deepStrictEqual(
+        openedTools.get(tool.name),
+        { name, description, inputSchema, ...(annotations === undefined ? {} : { annotations }) },
+        `MCP group definition differed from tools/list for ${tool.name}.`
+      )
+    }
+  }
+
+  const defaultBytes = Buffer.byteLength(JSON.stringify({ tools: defaultTools }), 'utf8')
+  const fullBytes = Buffer.byteLength(JSON.stringify({ tools: fullTools }), 'utf8')
+  const sizeSummary = `${defaultTools.length} default MCP tools: ${defaultBytes} B / ${fullBytes} B (${((defaultBytes / fullBytes) * 100).toFixed(1)}%)`
+  if (defaultBytes > 36_000 || defaultBytes > fullBytes * 0.26) {
+    throw new Error(`${sizeSummary}; budget is at most 36,000 B and 26% of the full catalog.`)
+  }
+
+  for (const tool of tools) {
+    if (
+      !tool.inputSchema ||
+      typeof tool.inputSchema !== 'object' ||
+      Array.isArray(tool.inputSchema) ||
+      Object.keys(tool.inputSchema).length === 0
+    ) {
+      throw new Error(`MCP tool ${tool.name} has an empty input schema.`)
+    }
+    if (tool.inputSchema.type !== 'object') {
+      throw new Error(`MCP tool ${tool.name} input schema is not an object schema.`)
+    }
+  }
+  return { toolCount: fullTools.length, sizeSummary }
+}
+
+async function withMcpSession({ Client, StdioClientTransport, entrypoint, env }, run) {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [entrypoint],
@@ -283,11 +379,155 @@ async function smokeMcp({
 
   const client = new Client({ name: 'shikin-deployment-smoke', version: rootPackage.version })
   let operationError
-  let toolCount = 0
+  let result
 
   try {
     await client.connect(transport, { timeout: 10_000 })
 
+    result = await run(client)
+  } catch (error) {
+    operationError = error
+  }
+
+  let closeError
+  try {
+    await withTimeout(client.close(), 'MCP client close', 5_000)
+  } catch (error) {
+    closeError = error
+  }
+  try {
+    await withTimeout(transport.close(), 'MCP stdio transport close', 5_000)
+  } catch (error) {
+    closeError ??= error
+  }
+
+  if (operationError || closeError) {
+    throw new Error(
+      [
+        operationError ? formatError(operationError) : null,
+        closeError ? `MCP close failed: ${formatError(closeError)}` : null,
+        stderr ? `MCP stderr:\n${stderr}` : null,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    )
+  }
+
+  return result
+}
+
+async function smokeMcpCallThroughs(client, port, { accountId, statementId, pluginRefusal }) {
+  await listDefaultMcpTools(client)
+  const readResult = await client.callTool(
+    {
+      name: 'call-read-only-tool',
+      arguments: { name: 'list-credit-card-statements', arguments: { accountId } },
+    },
+    undefined,
+    { timeout: 10_000 }
+  )
+  const read = parseMcpTextResult(readResult, 'call-read-only-tool list-credit-card-statements')
+  if (
+    readResult.isError ||
+    read.success !== true ||
+    !read.statements?.some((statement) => statement.id === statementId)
+  ) {
+    throw new Error(
+      `MCP call-through did not read the seeded statement: ${JSON.stringify(readResult)}`
+    )
+  }
+
+  const before = await snapshotHostedTables(port)
+  const previewResult = await client.callTool(
+    {
+      name: 'call-tool',
+      arguments: { name: 'delete-credit-card-statement', arguments: { statementId } },
+    },
+    undefined,
+    { timeout: 10_000 }
+  )
+  const preview = parseMcpTextResult(previewResult, 'call-tool delete-credit-card-statement')
+  if (
+    previewResult.isError ||
+    preview.success !== true ||
+    preview.dryRun !== true ||
+    preview.requiresApply !== true ||
+    preview.action !== 'would_delete' ||
+    preview.wouldDelete?.id !== statementId
+  ) {
+    throw new Error(
+      `MCP call-through did not return a gated delete preview: ${JSON.stringify(previewResult)}`
+    )
+  }
+  assertSameSnapshot(before, await snapshotHostedTables(port), 'MCP delete call-through preview')
+
+  const pluginResult = await client.callTool(
+    {
+      name: 'call-tool',
+      arguments: {
+        name: 'enable-plugin',
+        arguments: { pluginId: 'deployment-smoke', trustedLocal: true, approvePermissions: true },
+      },
+    },
+    undefined,
+    { timeout: 10_000 }
+  )
+  const plugin = parseMcpTextResult(pluginResult, 'call-tool enable-plugin')
+  if (
+    pluginResult.isError !== true ||
+    plugin.success !== false ||
+    plugin.errorType !== 'unavailable_error' ||
+    plugin.message !== pluginRefusal
+  ) {
+    throw new Error(
+      `MCP call-tool did not return the plugin enablement refusal: ${JSON.stringify(pluginResult)}`
+    )
+  }
+
+  const writeResult = await client.callTool(
+    {
+      name: 'call-read-only-tool',
+      arguments: { name: 'delete-credit-card-statement', arguments: { statementId, apply: true } },
+    },
+    undefined,
+    { timeout: 10_000 }
+  )
+  const write = parseMcpTextResult(writeResult, 'call-read-only-tool delete-credit-card-statement')
+  if (
+    writeResult.isError !== true ||
+    write.success !== false ||
+    !write.message?.includes('call-tool')
+  ) {
+    throw new Error(
+      `MCP call-read-only-tool did not refuse a destructive write: ${JSON.stringify(writeResult)}`
+    )
+  }
+  assertSameSnapshot(before, await snapshotHostedTables(port), 'MCP call-through refusals')
+}
+
+async function smokeMcp({
+  cliEntrypoint,
+  entrypoint,
+  packageFile,
+  env,
+  port,
+  fixture,
+  runtimeIdentityPath,
+}) {
+  const requireFromDeployedCli = createRequire(packageFile)
+  const loadMcpModule = (module) =>
+    import(
+      pathToFileURL(requireFromDeployedCli.resolve(`@modelcontextprotocol/sdk/${module}`)).href
+    )
+  const [{ Client }, { StdioClientTransport }, { ToolListChangedNotificationSchema }] =
+    await Promise.all([
+      loadMcpModule('client/index.js'),
+      loadMcpModule('client/stdio.js'),
+      loadMcpModule('types.js'),
+    ])
+  const session = { Client, StdioClientTransport, entrypoint, env }
+
+  const first = await withMcpSession(session, async (client) => {
     const before = await snapshotHostedTables(port)
     const cliCatalog = JSON.parse(runNode([cliEntrypoint, 'tools', '--json'], env))
     const cliTools = cliCatalog.commands?.filter((command) => command.kind === 'tool') ?? []
@@ -296,35 +536,19 @@ async function smokeMcp({
         `Deployed CLI returned an invalid tool catalog: ${JSON.stringify(cliCatalog)}`
       )
     }
-
-    const listed = await client.listTools(undefined, { timeout: 10_000 })
-    const mcpTools = listed.tools ?? []
-    toolCount = mcpTools.length
-    const cliNames = cliTools.map((tool) => tool.name).sort()
-    const mcpNames = mcpTools.map((tool) => tool.name).sort()
-    if (new Set(mcpNames).size !== mcpNames.length) {
-      throw new Error(`MCP returned duplicate tool names: ${JSON.stringify(mcpNames)}`)
+    const enablePlugin = cliTools.find((tool) => tool.name === 'enable-plugin')
+    if (
+      enablePlugin?.availableInMcp !== false ||
+      !enablePlugin.mcpUnavailableMessage?.includes('shikin enable-plugin')
+    ) {
+      throw new Error(`Deployed CLI catalog did not mark enable-plugin as terminal-only.`)
     }
-    if (JSON.stringify(mcpNames) !== JSON.stringify(cliNames)) {
-      throw new Error(
-        `CLI/MCP tool catalog mismatch. CLI=${JSON.stringify(cliNames)} MCP=${JSON.stringify(mcpNames)}`
-      )
-    }
-    assertAutomationCatalog(cliCatalog, mcpTools, publicAutomationInventory)
-
-    for (const tool of mcpTools) {
-      if (
-        !tool.inputSchema ||
-        typeof tool.inputSchema !== 'object' ||
-        Array.isArray(tool.inputSchema) ||
-        Object.keys(tool.inputSchema).length === 0
-      ) {
-        throw new Error(`MCP tool ${tool.name} has an empty input schema.`)
-      }
-      if (tool.inputSchema.type !== 'object') {
-        throw new Error(`MCP tool ${tool.name} input schema is not an object schema.`)
-      }
-    }
+    const catalog = await smokeMcpCatalog(
+      client,
+      ToolListChangedNotificationSchema,
+      cliCatalog,
+      cliTools
+    )
 
     rmSync(runtimeIdentityPath, { force: true })
     const cliRuntime = JSON.parse(
@@ -931,35 +1155,19 @@ async function smokeMcp({
     ) {
       throw new Error('Payment unlinking changed accounts or transactions.')
     }
-  } catch (error) {
-    operationError = error
-  }
-
-  let closeError
-  try {
-    await withTimeout(client.close(), 'MCP client close', 5_000)
-  } catch (error) {
-    closeError = error
-  }
-  try {
-    await withTimeout(transport.close(), 'MCP stdio transport close', 5_000)
-  } catch (error) {
-    closeError ??= error
-  }
-
-  if (operationError || closeError) {
-    throw new Error(
-      [
-        operationError ? formatError(operationError) : null,
-        closeError ? `MCP close failed: ${formatError(closeError)}` : null,
-        stderr ? `MCP stderr:\n${stderr}` : null,
-      ]
-        .filter(Boolean)
-        .join('\n')
-    )
-  }
-
-  return toolCount
+    return {
+      callThroughFixture: {
+        accountId: card.account.id,
+        statementId: statement.statement.id,
+        pluginRefusal: enablePlugin.mcpUnavailableMessage,
+      },
+      catalog,
+    }
+  })
+  await withMcpSession(session, (client) =>
+    smokeMcpCallThroughs(client, port, first.callThroughFixture)
+  )
+  return first.catalog
 }
 
 async function smokeHostedWeb(
@@ -1258,7 +1466,7 @@ try {
       : process.platform === 'darwin'
         ? join(syntheticRoots.home, 'Library', 'Application Support', 'com.asf.shikin')
         : join(syntheticRoots.xdgData, 'com.asf.shikin')
-  const mcpToolCount = await smokeHostedWeb(
+  const { toolCount, sizeSummary } = await smokeHostedWeb(
     cliEntrypoint,
     mcpEntrypoint,
     packageFile,
@@ -1267,8 +1475,9 @@ try {
     join(runtimeAppDataDir, 'runtime-identity.json')
   )
 
+  console.log(sizeSummary)
   console.log(
-    `Packaged CLI/MCP ${mcpToolCount}-tool catalog parity and representative import, correction, coverage, payment-link, runtime-read, recap, and hosted-web workflows passed with pnpm ${actualPnpmVersion}.`
+    `Packaged CLI/MCP ${toolCount}-tool catalog parity, tool-group discovery and call-throughs, and representative import, correction, coverage, payment-link, runtime-read, recap, and hosted-web workflows passed with pnpm ${actualPnpmVersion}.`
   )
 } finally {
   rmSync(tempRoot, { recursive: true, force: true })

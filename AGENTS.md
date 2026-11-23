@@ -83,6 +83,7 @@ again.
 - `cli/src/` — `cli.ts` (Commander wiring), `command-catalog.ts`, `cli-options.ts`, `cli-output.ts`;
   `validate-command.ts`, `record-parser.ts`, `record-command.ts`, `diagnose-command.ts` implement
   the built-ins alongside `web-host.ts`. MCP and shared tools: `mcp-server.ts`, `tools/index.ts`;
+  MCP tool groups: `cli/src/mcp-toolsets.ts`; every new built-in tool needs a group;
   ledger access: `database.ts`, `scoped-report-read.ts`
 - `scripts/` — `dev.mjs`, `data-server.mjs`, `data-server-security.mjs`: orchestration and loopback
   bridge

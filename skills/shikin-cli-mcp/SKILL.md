@@ -14,22 +14,56 @@ Use Shikin's desktop-owned `shikin` command and MCP server safely and consistent
 - Do not run write commands against the user's real finance database unless they explicitly ask for it.
 - For tests and smoke checks, set `SHIKIN_RESPECT_XDG_DATA_HOME=1` with an absolute `XDG_DATA_HOME` under `/tmp/opencode` so Shikin uses an isolated database and does not auto-move legacy HOME/AppConfig data into the temp dir.
 - Initialize a temp database with `scripts/data-server.mjs`; it runs migrations and seeds default categories.
-- Prefer dry-run or preview modes before writes (`--dry-run`, `--apply` only after review, or tool-specific preview defaults).
+- Prefer dry-run or preview modes before writes (`dryRun: true`, `apply: true` only after review, or tool-specific preview defaults; on the command line `--dry-run` and `--apply`).
 - Deletes preview by default: `delete-transaction`, `delete-account`, `delete-subscription`, `delete-budget`, `delete-bucket`, `delete-credit-card-statement`, `unlink-card-statement-payment`, and the `delete` action of `manage-investment`, `manage-recurring-transaction`, and `manage-category-rules` write nothing without flags (or with `apply: false`) and return `requiresApply: true`. Show the preview to the user, then pass `apply: true` (CLI `--apply`) only after they confirm. `dryRun: false` without `apply` still deletes for one compatibility cycle with a `warning`; do not use it. Only deleted transactions and credit-card statements can be restored with `undo`; the other deletes cannot be undone.
 - Treat `source` as an opaque provenance label and `note` as audit/changelog metadata. Transaction `notes` are user-facing transaction details.
 - Use redacted output (`--redacted` or tool `redacted: true`) when returning finance details into shared logs, transcripts, or automation systems.
 - Never enable plugins for the user. Plugin code runs with the user's full access, so the MCP `enable-plugin` tool always refuses; tell the user to review the plugin and run `shikin enable-plugin --plugin-id <plugin-id> --trusted-local --approve-permissions` themselves in a terminal, and do not run that command on their behalf. Approval is tied to the plugin's files: after any file in the plugin folder changes, the plugin shows `reapproval-required` in `list-plugins` and stays off until the user approves it again. If the plugin folder contains a symbolic link, a file that is not a regular file or cannot be read, or an entry file that resolves outside the folder, the plugin shows `files-rejected` and cannot be enabled or run; the user must fix the folder, then run the enable command themselves. `list-plugins` and `disable-plugin` work over MCP.
 
-## User-Facing UX
+## Working Method For An MCP Assistant
+
+When you are connected through MCP you cannot run `shikin` commands, `pnpm`, or `node`; use the tools. Work like this:
+
+1. Call `automation-context` first, before any other tool.
+2. Your tool list shows only the everyday tools (accounts, categories, adding/updating/deleting/querying/undoing transactions, spending summary and recap, balance overview, budget status and upsert, card status and card payments, upcoming bills, subscriptions, import, sanity check) plus `open-tool-group`, `call-tool`, and `call-read-only-tool`. Every other tool is in a group. Pick the group from the user's sentence using the table below.
+3. Call `open-tool-group` with that group name. It returns the group's tools with their descriptions and input schemas.
+4. If the group's tools do not appear in your own tool list afterwards (many clients never refresh it), run them through `call-read-only-tool` for reads or `call-tool` for anything else, passing `name` and `arguments`. Do not wait for the list to change.
+5. Never tell the user that a tool or feature does not exist before you have checked `open-tool-group` for the group it would be in.
+6. Previews still apply. `call-tool` is labelled destructive only because it can run any tool; the target tool's own gate is unchanged, so a delete changes nothing until you call it again with `apply: true` after the user says yes. `call-read-only-tool` runs only built-in tools that declare read-only effects, and refuses everything else with a message to use `call-tool`.
+7. `enable-plugin` is never listed and cannot be run over MCP, including through `call-tool`; follow the plugin rule above.
+8. Opened groups last only for that server process and are not saved. Tool arguments use the camelCase schema key (`accountId`); the terminal flags below are the same names in kebab-case.
+
+| Group            | Open it for                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `transactions`   | Split an entry, tags, placeholders, link a transfer pair, audited corrections (dividir, etiquetas, transferencias)        |
+| `accounts`       | Create, edit, alias or delete accounts; record an observed balance (cuentas, saldo)                                       |
+| `reconciliation` | Reconcile against a statement, statement history and coverage, staged rows, import identity (conciliar, estado de cuenta) |
+| `cards`          | Card statements, cycle and due dates, link payments to statements (tarjeta, corte)                                        |
+| `budgets`        | Create or delete budgets; envelope buckets, allocate income (presupuestos, sobres)                                        |
+| `goals`          | Savings goals and debt payoff (metas de ahorro, deudas)                                                                   |
+| `bills`          | Create, edit or delete subscriptions and recurring rules; expected vs paid (suscripciones, pagos recurrentes)             |
+| `categories`     | Auto-categorisation rules and the suggestion queue (reglas, categorías)                                                   |
+| `net-spending`   | Refunds, reimbursements and loan principal for net spending; custom types (reembolsos, gasto neto)                        |
+| `reports`        | Trends, unusual charges, forecast, health score, net worth, saved recaps, tips (tendencias, patrimonio)                   |
+| `investments`    | Holdings, prices, portfolio reviews (inversiones, CETES)                                                                  |
+| `notebook`       | Markdown notes (notas)                                                                                                    |
+| `receivables`    | Money owed to you (cuentas por cobrar)                                                                                    |
+| `currency`       | Main currency, manual exchange rates, convert (moneda, tipo de cambio)                                                    |
+| `admin`          | Backup, restore, export, change history, finance profile, setup, diagnostics (respaldo, historial)                        |
+| `plugins`        | List or turn off plugins; tools from enabled plugins. Turning a plugin on is done by a person in a terminal               |
+
+Without MCP, in a terminal, every tool is a command and `shikin tools --json` lists each tool with its `mcpGroup`. The sections headed "terminal" below are for people and developers working in a terminal.
+
+## User-Facing UX (terminal)
 
 - `shikin` launches the desktop app.
 - `shikin <command>` runs finance CLI commands.
 - `shikin web --port 8480` serves the packaged app on loopback for private Tailscale Serve access.
 - `shikin mcp` starts the MCP stdio server.
 - The npm package must not own a public `shikin` binary. It installs support bridges used by the desktop-owned command.
-- Use `shikin --help` and `shikin diagnose --deep` for installed-user diagnostics.
+- Use `shikin --help` and `shikin diagnose --deep` in a terminal for installed-user diagnostics. Over MCP, use `setup-status` and `get-runtime-diagnostics`.
 
-## Source/Development UX
+## Source/Development UX (terminal)
 
 Use these commands from the repository root when testing locally:
 
@@ -49,7 +83,7 @@ SHIKIN_RESPECT_XDG_DATA_HOME=1 XDG_DATA_HOME=/tmp/opencode/shikin-smoke node cli
 
 `scripts/data-server.mjs` keeps serving after migrations, so automated tests should spawn it, wait for `[data-server] Listening`, then terminate it before running CLI/MCP checks.
 
-## CLI Conventions
+## CLI Conventions (terminal)
 
 - Commands print JSON.
 - Failed domain operations return JSON with `success: false` and should exit non-zero.
@@ -82,7 +116,7 @@ For JSON configs that group servers by name:
 }
 ```
 
-The MCP server exposes the same shared tool catalog as the CLI and these resources:
+The MCP server registers the same shared tool catalog as the CLI and lists a subset by default (see Working Method above), plus these resources:
 
 - `shikin://accounts`
 - `shikin://categories`
@@ -90,8 +124,8 @@ The MCP server exposes the same shared tool catalog as the CLI and these resourc
 
 ## Representative Tool Surface
 
-Current catalog size is 112 shared CLI/MCP tools and 117 total CLI commands including CLI-only built-ins. All shipped tools are available end-to-end against the local database, except `enable-plugin`, which works only from the command line.
-The lists below are representative groups for orientation; use `shikin tools --json` for the authoritative command, argument, enum, catalog/schema version, declared-effects, compatibility, and required-migration metadata. Every built-in tool declares its effects; MCP annotations follow them (`readOnlyHint: true` only for tools that only read, `destructiveHint: true` for tools that delete, overwrite, or remove records).
+All shipped tools are available end-to-end against the local database, except `enable-plugin`, which works only from a terminal.
+The lists below are representative groups for orientation, not the MCP tool groups; the group table above says where each tool opens. In a terminal, `shikin tools --json` is the authoritative source for command, argument, enum, catalog/schema version, declared-effects, compatibility, and required-migration metadata, and each tool's `mcpGroup`. Over MCP, read the tool definitions that `open-tool-group` returns. Every built-in tool declares its effects; MCP annotations follow them (`readOnlyHint: true` only for tools that only read, `destructiveHint: true` for tools that delete, overwrite, or remove records).
 
 Transaction tools:
 
@@ -176,7 +210,7 @@ Notebook tools:
 
 ## Safe Workflow Patterns
 
-- For money movement, run dry-run previews first. Examples: `record-card-payment --dry-run`, placeholder create/resolve/split dry-runs, and `undo` without `--apply`.
+- For money movement, run dry-run previews first. Examples: `record-card-payment` with `dryRun: true` (CLI `--dry-run`), placeholder create/resolve/split dry-runs, and `undo` without `apply` (CLI: without `--apply`).
 - Spending and recaps use gross cash flow by default. Request net consumption explicitly, and treat incomplete classification or independently verified source coverage as known subtotals—not a complete net result. Transaction date extrema do not prove coverage.
 - Use `correct-transaction-metadata` for audited metadata changes; it never rewrites immutable original source/import evidence, money, or balances. Set consumption ownership explicitly at transaction/split level and preserve reference caps.
 - For imports, pass a regular UTF-8 CSV file up to 20 MB; other file types are refused. Keep case-sensitive source namespaces/external IDs separate from content fingerprints. Unreviewed apply is atomic only when no decisions are required; otherwise submit exact candidate decisions with a fresh preview token. Use `bind-transaction-import-identity` only for explicitly verified legacy identity; it does not invent an original content fingerprint. Traverse imports with `query-transactions` keyset cursors and restart if a write makes a cursor stale.
@@ -191,12 +225,12 @@ Notebook tools:
 - For expected client income, use receivables rather than pending transactions. Preview `match-receivable` and use `unmatch-receivable` for corrections.
 - For subscription automation, use `create-subscription-from-transaction` against an existing expense or income transaction. Review derived defaults and overrides before applying; transfers are not valid subscription sources.
 - For project-style organization, use transaction tags: `tag-transaction`, `untag-transaction`, `list-tags`, and `query-transactions --tag <tag>`.
-- For rollback, start with `undo --last --dry-run` or filter by `--audit-id`, `--transaction-id`, `--statement-id`, `--source`, `--command`, or `--account`. Apply only after checking dependent-write warnings and balance impact.
-- For a neutral daily review, use `finance-sanity-check --redacted --limit <n>` to inspect due card statements, unresolved placeholders, duplicate-looking transactions, upcoming bills, balance mismatches, transaction hygiene, high Other Expenses, and recent provenance-tagged writes.
+- For rollback, start with `undo` as a dry run (CLI `undo --last --dry-run`) or filter by `auditId`, `transactionId`, `statementId`, `source`, `command`, or `account` (CLI `--audit-id`, `--transaction-id`, `--statement-id`, `--source`, `--command`, `--account`). Apply only after checking dependent-write warnings and balance impact.
+- For a neutral daily review, use `finance-sanity-check` with `redacted: true` and a `limit` (CLI `--redacted --limit <n>`) to inspect due card statements, unresolved placeholders, duplicate-looking transactions, upcoming bills, balance mismatches, transaction hygiene, high Other Expenses, and recent provenance-tagged writes.
 - `get-runtime-diagnostics` is a read-only installed-instance check. Its result is intentionally opaque and contains no filesystem paths; reading it must not initialize an identity sidecar.
 - Before an automation contract upgrade, create a backup and upgrade the desktop app, CLI bridge, and MCP server together. Rollback means restoring that backup and the matching prior binaries. Do not assume an old binary can enforce guards introduced by a future schema.
 
-## Verification Checklist
+## Verification Checklist (terminal, for developers)
 
 Run focused checks after CLI/MCP changes:
 

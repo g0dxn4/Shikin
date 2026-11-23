@@ -1,0 +1,90 @@
+// @vitest-environment node
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import {
+  CallToolResultSchema,
+  ToolListChangedNotificationSchema,
+} from '@modelcontextprotocol/sdk/types.js'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+const inventory = JSON.parse(
+  readFileSync(new URL('./fixtures/public-automation-inventory.json', import.meta.url), 'utf8')
+) as { mcpDefaultTools: string[]; mcpGroups: Record<string, string[]> }
+const args = ['--import', 'tsx', 'cli/src/mcp-server.ts']
+let home: string
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'shikin-mcp-stdio-'))
+})
+
+afterEach(() => {
+  rmSync(home, { recursive: true, force: true })
+})
+
+it('initializes a default session and opens a tool group over real stdio', async () => {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args,
+    env: { HOME: home, SHIKIN_EXTENSIONS_DIR: join(home, 'extensions') },
+  })
+  const client = new Client({ name: 'tool-groups-stdio-test', version: '1.0.0' })
+  const listChanged = vi.fn()
+  client.setNotificationHandler(ToolListChangedNotificationSchema, listChanged)
+
+  try {
+    await client.connect(transport)
+    expect(client.getInstructions()).toContain('Call automation-context first.')
+    expect(client.getInstructions()).toContain(
+      'run them with call-tool (call-read-only-tool for reads).'
+    )
+    expect((await client.listTools()).tools.map(({ name }) => name)).toEqual(
+      inventory.mcpDefaultTools
+    )
+
+    const open = await client.callTool({ name: 'open-tool-group', arguments: { group: 'plugins' } })
+    expect(open.isError).toBeUndefined()
+    expect(listChanged).toHaveBeenCalledTimes(1)
+    const expected = [...inventory.mcpDefaultTools]
+    expected.splice(-3, 0, 'list-plugins', 'disable-plugin')
+    expect((await client.listTools()).tools.map(({ name }) => name)).toEqual(expected)
+
+    const direct = await client.callTool({ name: 'list-plugins' })
+    expect(direct.isError).toBeUndefined()
+    expect(
+      await client.callTool({
+        name: 'call-tool',
+        arguments: { name: 'list-plugins', arguments: {} },
+      })
+    ).toEqual(direct)
+    const refuse = await client.callTool({
+      name: 'call-tool',
+      arguments: { name: 'enable-plugin', arguments: { pluginId: 'demo', trustedLocal: true } },
+    })
+    expect(refuse.isError).toBe(true)
+    expect(CallToolResultSchema.parse(refuse).content[0]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('shikin enable-plugin --plugin-id <plugin-id>'),
+    })
+  } finally {
+    await client.close()
+  }
+})
+
+it('exits with code 1 and lists valid names when the startup preset is invalid', () => {
+  const result = spawnSync(process.execPath, args, {
+    env: { HOME: home, SHIKIN_MCP_TOOLSETS: 'bad-fixture-group' },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  expect(result.error).toBeUndefined()
+  expect(result.status).toBe(1)
+  expect(result.stdout).toBe('')
+  expect(result.stderr).toContain('bad-fixture-group')
+  for (const name of ['all', ...Object.keys(inventory.mcpGroups).slice(1)]) {
+    expect(result.stderr).toContain(name)
+  }
+})

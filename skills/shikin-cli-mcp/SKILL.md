@@ -43,11 +43,11 @@ When you are connected through MCP you cannot run `shikin` commands, `pnpm`, or 
 | `goals`          | Savings goals and debt payoff (metas de ahorro, deudas)                                                                   |
 | `bills`          | Create, edit or delete subscriptions and recurring rules; expected vs paid (suscripciones, pagos recurrentes)             |
 | `categories`     | Auto-categorisation rules and the suggestion queue (reglas, categorías)                                                   |
-| `net-spending`   | Classify received refunds and reimbursements as offsets to spending, not new income; loan principal and custom types (reembolsos, gasto neto) |
+| `net-spending`   | Offset spending with received refunds or reimbursements; loan principal and custom types (reembolsos, gasto neto)         |
 | `reports`        | Trends, unusual charges, forecast, health score, net worth, saved recaps, tips (tendencias, patrimonio)                   |
 | `investments`    | Holdings, prices, portfolio reviews (inversiones, CETES)                                                                  |
 | `notebook`       | Markdown notes (notas)                                                                                                    |
-| `receivables`    | Track money people owe you and match their payments (cuentas por cobrar, cobros) |
+| `receivables`    | Track money people owe you and match their payments (cuentas por cobrar, cobros)                                          |
 | `currency`       | Main currency, manual exchange rates, convert (moneda, tipo de cambio)                                                    |
 | `admin`          | Backup, restore, export, change history, finance profile, setup, diagnostics (respaldo, historial)                        |
 | `plugins`        | List or turn off plugins; tools from enabled plugins. Turning a plugin on is done by a person in a terminal               |

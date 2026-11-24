@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ACCOUNT_RAIL_WIDTH_PX,
   accountAccentColor,
   accountCardSurfaceStyle,
   accountIconAccentStyle,
-  accountRailColor,
   toColorPickerValue,
 } from '../account-visuals'
 
@@ -17,11 +15,9 @@ describe('account visuals', () => {
     expect(accountCardSurfaceStyle('#3d6ea8', true).backgroundColor).toContain('8%')
   })
 
-  it('uses a 3px rail only from a persisted color and does not invent a type color', () => {
-    expect(ACCOUNT_RAIL_WIDTH_PX).toBe(3)
-    expect(accountRailColor('  #3d6ea8  ')).toBe('#3d6ea8')
-    expect(accountRailColor(null)).toBeNull()
-    expect(accountRailColor('   ')).toBeNull()
+  it('derives the account icon tint only from a persisted color', () => {
+    expect(accountIconAccentStyle('  #3d6ea8  ')?.color).toBe('#3d6ea8')
+    expect(accountIconAccentStyle('   ')).toBeUndefined()
     expect(accountIconAccentStyle(null)).toBeUndefined()
     expect(accountIconAccentStyle('#a15c3a')?.color).toBe('#a15c3a')
     expect(accountIconAccentStyle('#a15c3a')?.backgroundColor).toContain('#a15c3a')

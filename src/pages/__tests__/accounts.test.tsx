@@ -20,12 +20,21 @@ function renderAccounts(path = '/accounts') {
   )
 }
 
+async function openAccount(user: ReturnType<typeof userEvent.setup>, name: string) {
+  const detail = screen.queryByRole('article', { name })
+  if (detail) return detail
+  const back = screen.queryByRole('button', { name: 'detail.back' })
+  if (back) await user.click(back)
+  await user.click(screen.getByRole('link', { name }))
+  return screen.findByRole('article', { name })
+}
+
 async function chooseAccountAction(
   user: ReturnType<typeof userEvent.setup>,
   accountName: string,
   actionName: string
 ) {
-  const card = screen.getByRole('article', { name: accountName })
+  const card = await openAccount(user, accountName)
   await user.click(within(card).getByRole('button', { name: `actions.more — ${accountName}` }))
   await user.click(within(card).getByRole('button', { name: actionName }))
 }
@@ -282,7 +291,7 @@ describe('Accounts', () => {
     expect(container.querySelector('.metric-strip')).toBeInTheDocument()
   })
 
-  it('keeps existing account cards mounted during background refresh', async () => {
+  it('keeps the account rows visible during background refresh', async () => {
     const user = userEvent.setup()
     mockAccounts = [
       {
@@ -298,7 +307,7 @@ describe('Accounts', () => {
 
     const { container } = renderAccounts()
 
-    expect(screen.getByRole('article', { name: 'Checking' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Checking' })).toBeInTheDocument()
     expect(container.querySelector('.skeleton')).not.toBeInTheDocument()
     await chooseAccountAction(user, 'Checking', 'action')
     expect(screen.getByRole('status')).toHaveTextContent('errors.savedRefreshFailed')
@@ -316,12 +325,12 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    expect(screen.getByText('Couldn’t load your accounts')).toBeInTheDocument()
+    expect(screen.getByText('load.error')).toBeInTheDocument()
     expect(screen.getByText('Accounts unavailable')).toBeInTheDocument()
     expect(screen.queryByText('empty.title')).not.toBeInTheDocument()
   })
 
-  it('renders account cards with name, type badge, balance, and currency', () => {
+  it('renders grouped account rows with native balances and currency codes', () => {
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 250000 },
       { id: 'acc-2', name: 'Savings', type: 'savings', currency: 'EUR', balance: 100000 },
@@ -329,44 +338,19 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    expect(screen.getAllByText('Checking').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('Savings').length).toBeGreaterThan(0)
-    const checking = screen.getByRole('article', { name: 'Checking' })
-    const savings = screen.getByRole('article', { name: 'Savings' })
-    expect(checking.parentElement).toBe(savings.parentElement)
-    expect(checking.parentElement).toHaveClass(
-      'grid-cols-1',
-      'items-stretch',
-      'min-w-0',
-      'xl:grid-cols-2'
-    )
-    expect(checking).toHaveClass('h-full', 'min-w-0')
-    expect(checking.closest('.native-panel')).toBeNull()
-    expect(screen.getAllByText('$2,500.00').length).toBeGreaterThan(0)
-    const checkingBalance = within(checking).getByText('$2,500.00')
-    const checkingCurrency = within(checking).getByText('USD')
-    expect(checkingBalance.parentElement).toBe(checkingCurrency.parentElement)
-    expect(checkingBalance.parentElement).toHaveClass(
-      'flex',
-      'min-w-0',
-      'flex-wrap',
-      'items-baseline'
-    )
-    expect(checkingBalance.parentElement).not.toHaveClass('truncate', 'overflow-hidden')
-    expect(checkingBalance).toHaveClass(
-      'min-w-0',
-      'max-w-full',
-      'break-words',
-      'text-2xl',
-      'min-[380px]:text-[1.75rem]'
-    )
-    expect(checkingBalance).not.toHaveClass('truncate')
-    expect(within(savings).getByText('EUR').parentElement).toBe(
-      within(savings).getByText('€1,000.00').parentElement
-    )
+    const bankGroup = screen.getByRole('region', { name: 'groups.bank' })
+    const checking = within(bankGroup).getByRole('link', { name: 'Checking' })
+    const savings = within(bankGroup).getByRole('link', { name: 'Savings' })
+    expect(checking).toHaveAccessibleDescription(/types.checking.*\$2,500\.00.*USD/)
+    expect(savings).toHaveAccessibleDescription(/types.savings.*€1,000\.00.*EUR/)
+    expect(within(checking).getByText('$2,500.00')).not.toHaveClass('truncate')
+    expect(within(savings).getByText('€1,000.00')).not.toHaveClass('truncate')
+    expect(bankGroup).toHaveTextContent('groups.count')
+    expect(bankGroup).toHaveTextContent('currency.unavailable')
+    expect(mockQuery).not.toHaveBeenCalled()
   })
 
-  it('tints cards from persisted color and identifies types without fabricated numbers', () => {
+  it('tints type marks from persisted color without inventing account metadata', () => {
     mockAccounts = [
       {
         id: 'acc-1',
@@ -388,28 +372,22 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    const checking = screen.getByRole('article', { name: 'Everyday Checking' })
-    const rail = checking.querySelector('[data-account-rail]')
-    expect(rail).toHaveClass('w-[3px]')
-    expect(rail).toHaveStyle({ width: '3px', backgroundColor: '#3d6ea8' })
+    const checking = screen.getByRole('link', { name: 'Everyday Checking' })
     expect(checking.getAttribute('style') ?? '').not.toContain('color-mix')
     expect(checking.getAttribute('style') ?? '').not.toContain('background')
     expect(checking.querySelector('.account-type-mark')?.getAttribute('style')).toContain('#3d6ea8')
-    expect(within(checking).getByRole('heading', { level: 3 })).toHaveClass('break-words')
-    expect(within(checking).getByText('$2,500.00')).toHaveClass('break-words')
     expect(checking).not.toHaveTextContent(/\*\*\*\*|••••|1234/)
     expect(checking.querySelector('.account-visual-slot')).toBeNull()
     expect(checking.querySelector('[data-account-history-plot]')).toBeNull()
 
-    const savings = screen.getByRole('article', { name: 'Emergency Savings' })
+    const savings = screen.getByRole('link', { name: 'Emergency Savings' })
     expect(savings.querySelector('.account-type-mark')).toHaveClass('text-accent')
-    expect(savings.querySelector('[data-account-rail]')).toBeNull()
     expect(savings.querySelector('.account-type-mark')?.getAttribute('style') ?? '').not.toContain(
       'color-mix'
     )
   })
 
-  it('renders accounts on native panels without a promotional page header', () => {
+  it('uses native panels and leaves the route heading to the frame', () => {
     mockAccounts = [{ id: 'acc-1', name: 'Test', type: 'checking', currency: 'USD', balance: 0 }]
 
     const { container } = renderAccounts()
@@ -419,32 +397,67 @@ describe('Accounts', () => {
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
   })
 
-  it('stacks the account collection above the asset mix while gridding cards at xl', () => {
+  it('aligns the two account groups before the supporting composition', () => {
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 250000 },
       { id: 'acc-2', name: 'Travel Card', type: 'credit_card', currency: 'USD', balance: -10000 },
     ]
 
     renderAccounts()
-    const listHeading = screen.getByRole('heading', { name: 'list.title' })
+    const list = screen.getByRole('region', { name: 'list.active' })
+    const bank = within(list).getByRole('region', { name: 'groups.bank' })
+    const cards = within(list).getByRole('region', { name: 'groups.cards' })
     const mixHeading = screen.getByRole('heading', { name: 'mix.title' })
-    const checking = screen.getByRole('article', { name: 'Checking' })
+    const checking = within(bank).getByRole('link', { name: 'Checking' })
 
-    expect(listHeading).toHaveClass('sr-only')
-    expect(listHeading.closest('.native-panel')).toBeNull()
-    expect(checking.closest('.native-panel')).toBeNull()
-    expect(checking.parentElement).toHaveClass('grid-cols-1', 'items-stretch', 'xl:grid-cols-2')
+    expect(bank.parentElement).toBe(cards.parentElement)
+    expect(bank.parentElement).toHaveClass('xl:grid-cols-2')
+    expect(bank).toHaveTextContent('$2,500.00')
+    expect(within(cards).getByText('$100.00')).toBeInTheDocument()
+    expect(within(cards).getByRole('link', { name: 'Travel Card' })).toHaveTextContent('-$100.00')
     expect(mixHeading.closest('.native-panel')).toBeTruthy()
     expect(
       checking.compareDocumentPosition(mixHeading) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy()
-    expect(screen.getByText('mix.scopeLabel')).toBeInTheDocument()
-    expect(screen.getByText('mix.scope')).toBeInTheDocument()
-    expect(screen.getByText('mix.spendable')).toBeInTheDocument()
-    expect(screen.getByText('mix.cardDebt')).toBeInTheDocument()
-    // The mobile-safe action trigger remains a full-size labelled target.
-    expect(screen.getByRole('button', { name: 'actions.more — Checking' })).toHaveClass('min-h-11')
+    const mix = mixHeading.closest('section')!
+    expect(within(mix).getByText('mix.scopeLabel')).toBeInTheDocument()
+    expect(within(mix).getByText('mix.scope')).toBeInTheDocument()
+    expect(within(mix).getByText('mix.spendable')).toBeInTheDocument()
+    expect(within(mix).getByText('mix.cardDebt')).toBeInTheDocument()
     expect(screen.getByText('metrics.net')).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'metrics.scope' })).toHaveTextContent('$2,400.00')
+  })
+
+  it('filters account groups and returns keyboard focus to the selected account row', async () => {
+    const user = userEvent.setup()
+    mockAccounts = [
+      { id: 'checking', name: 'Daily Checking', type: 'checking', currency: 'USD', balance: 12500 },
+      { id: 'card&travel', name: 'Travel Card', type: 'credit_card', currency: 'USD', balance: -2500 },
+    ]
+    renderAccounts()
+
+    await user.click(screen.getByRole('button', { name: 'filters.debts' }))
+    expect(screen.getByRole('button', { name: 'filters.debts' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(screen.queryByRole('link', { name: 'Daily Checking' })).not.toBeInTheDocument()
+    const row = screen.getByRole('link', { name: 'Travel Card' })
+    expect(row).toHaveTextContent('-$25.00')
+    expect(mockQuery).not.toHaveBeenCalled()
+    row.focus()
+    await user.keyboard('{Enter}')
+
+    const detail = await screen.findByRole('article', { name: 'Travel Card' })
+    expect(detail).toHaveFocus()
+    expect(screen.getByTestId('location')).toHaveTextContent('/accounts?account=card%26travel')
+    await user.click(screen.getByRole('button', { name: 'detail.back' }))
+
+    expect(screen.getByRole('link', { name: 'Travel Card' })).toHaveFocus()
+    expect(screen.queryByRole('link', { name: 'Daily Checking' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'filters.assets' }))
+    expect(screen.getByRole('link', { name: 'Daily Checking' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Travel Card' })).not.toBeInTheDocument()
   })
 
   it('edit button calls openAccountDialog with id', async () => {
@@ -490,6 +503,7 @@ describe('Accounts', () => {
     ]
 
     renderAccounts()
+    await openAccount(user, 'Focus Account')
 
     const more = screen.getByRole('button', { name: 'actions.more — Focus Account' })
     await user.click(more)
@@ -600,7 +614,7 @@ describe('Accounts', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it('uses an explicitly primary account for the hero card', () => {
+  it('marks the explicitly primary account in the group', () => {
     mockAccounts = [
       { id: 'acc-1', name: 'High Balance', type: 'checking', currency: 'USD', balance: 500000 },
       {
@@ -615,8 +629,12 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    expect(screen.getAllByText('Daily Checking').length).toBeGreaterThan(0)
-    expect(screen.getByText('actions.primaryBadge')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Daily Checking' })).toHaveTextContent(
+      'actions.primaryBadge'
+    )
+    expect(screen.getByRole('link', { name: 'High Balance' })).not.toHaveTextContent(
+      'actions.primaryBadge'
+    )
   })
 
   it('sets a non-credit account as primary from its card action', async () => {
@@ -670,14 +688,14 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    const card = screen.getByRole('article', { name: 'Credit Card' })
+    const card = await openAccount(user, 'Credit Card')
     await user.click(within(card).getByRole('button', { name: 'actions.more — Credit Card' }))
     expect(
       within(card).queryByRole('button', { name: 'actions.setPrimary' })
     ).not.toBeInTheDocument()
   })
 
-  it('shows credit limit and available by default, with dates and utilization on request', async () => {
+  it('shows credit limit, available credit and utilization before expanding billing dates', async () => {
     const user = userEvent.setup()
     mockAccounts = [
       {
@@ -694,37 +712,32 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    const card = screen.getByRole('article', { name: 'Travel Card' })
-    expect(within(card).getAllByRole('button')).toHaveLength(1)
+    const card = await openAccount(user, 'Travel Card')
     expect(within(card).getByText('credit.limit')).toBeInTheDocument()
     expect(within(card).getByText('credit.available')).toBeInTheDocument()
     expect(within(card).getByText('$27,000.00')).toBeInTheDocument()
     expect(within(card).getByText('$26,000.00')).toBeInTheDocument()
-    expect(within(card).getByText('credit.limit').parentElement?.parentElement).toHaveClass(
-      'grid-cols-2'
-    )
-    expect(within(card).getByText('credit.limit').parentElement?.parentElement).not.toHaveClass(
-      'grid-cols-3'
-    )
-    expect(within(card).queryByText('utilization.label')).not.toBeInTheDocument()
-    expect(within(card).queryByText(/C 15/)).not.toBeInTheDocument()
-    expect(within(card).queryByText(/D 5/)).not.toBeInTheDocument()
+    expect(within(card).getByText('4%')).toBeInTheDocument()
+    expect(within(card).getByRole('progressbar', { name: 'utilization.label' })).toBeInTheDocument()
+    expect(within(card).queryByText('form.statementClosingDay')).not.toBeInTheDocument()
+    expect(within(card).queryByText('form.paymentDueDay')).not.toBeInTheDocument()
     await chooseAccountAction(user, 'Travel Card', 'credit.showDetails')
     expect(within(card).getByText('credit.limit')).toBeInTheDocument()
     expect(within(card).getByText('credit.available')).toBeInTheDocument()
     expect(within(card).getByText('$27,000.00')).toBeInTheDocument()
     expect(within(card).getByText('$26,000.00')).toBeInTheDocument()
-    expect(screen.getByText(/C 15/)).toBeInTheDocument()
-    expect(screen.getByText(/D 5/)).toBeInTheDocument()
-    expect(within(card).getByText('utilization.label')).toBeInTheDocument()
+    expect(within(card).getByText('form.statementClosingDay').parentElement).toHaveTextContent('15')
+    expect(within(card).getByText('form.paymentDueDay').parentElement).toHaveTextContent('5')
+    expect(within(card).getByText(/utilization.low.*4%/)).toBeInTheDocument()
     await chooseAccountAction(user, 'Travel Card', 'credit.hideDetails')
     expect(within(card).getByText('credit.limit')).toBeInTheDocument()
     expect(within(card).getByText('credit.available')).toBeInTheDocument()
-    expect(within(card).queryByText('utilization.label')).not.toBeInTheDocument()
-    expect(within(card).queryByText(/C 15/)).not.toBeInTheDocument()
+    expect(within(card).getByText('4%')).toBeInTheDocument()
+    expect(within(card).queryByText('form.statementClosingDay')).not.toBeInTheDocument()
   })
 
   it('omits the details toggle when a card has no credit details to display', async () => {
+    const user = userEvent.setup()
     mockAccounts = [
       {
         id: 'no-limit',
@@ -735,12 +748,10 @@ describe('Accounts', () => {
       },
     ]
     renderAccounts()
-    const card = screen.getByRole('article', { name: 'No limit card' })
+    const card = await openAccount(user, 'No limit card')
     expect(within(card).queryByText('credit.limit')).not.toBeInTheDocument()
     expect(within(card).queryByText('credit.available')).not.toBeInTheDocument()
-    await userEvent
-      .setup()
-      .click(screen.getByRole('button', { name: 'actions.more — No limit card' }))
+    await user.click(screen.getByRole('button', { name: 'actions.more — No limit card' }))
     expect(screen.queryByRole('button', { name: 'credit.showDetails' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'statements.action' })).toBeInTheDocument()
   })
@@ -768,7 +779,7 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    const card = screen.getByRole('article', { name: 'Travel Card' })
+    const card = await openAccount(user, 'Travel Card')
     await user.click(within(card).getByRole('button', { name: 'actions.more — Travel Card' }))
     expect(within(card).getByRole('button', { name: 'statements.action' })).toBeInTheDocument()
     expect(within(card).queryByRole('button', { name: /pay/i })).not.toBeInTheDocument()
@@ -804,6 +815,7 @@ describe('Accounts', () => {
       },
     ]
     renderAccounts()
+    await openAccount(user, 'Keyboard Checking')
     const more = screen.getByRole('button', { name: 'actions.more — Keyboard Checking' })
     more.focus()
     await user.keyboard('{Enter}')
@@ -844,7 +856,7 @@ describe('Accounts', () => {
         },
       ]
       renderAccounts()
-      const card = screen.getByRole('article', { name: 'Visibility Account' })
+      const card = await openAccount(user, 'Visibility Account')
       await user.click(
         within(card).getByRole('button', { name: 'actions.more — Visibility Account' })
       )
@@ -871,8 +883,8 @@ describe('Accounts', () => {
 
     await user.click(screen.getByRole('button', { name: /archived.show/i }))
 
-    expect(screen.getByText('Old Account')).toBeInTheDocument()
-    const archivedCard = screen.getByRole('article', { name: 'Old Account' })
+    expect(screen.getByRole('link', { name: 'Old Account' })).toHaveTextContent('archived.badge')
+    const archivedCard = await openAccount(user, 'Old Account')
     expect(within(archivedCard).getByText('archived.badge')).toBeInTheDocument()
     expect(within(archivedCard).getAllByRole('button')).toHaveLength(1)
     await user.click(
@@ -884,7 +896,6 @@ describe('Accounts', () => {
     expect(
       within(archivedCard).queryByRole('button', { name: 'actions.setPrimary' })
     ).not.toBeInTheDocument()
-    expect(archivedCard.parentElement).toHaveClass('grid-cols-1', 'items-stretch', 'xl:grid-cols-2')
   })
 
   it('shows archived accounts when there are no active accounts', () => {
@@ -905,7 +916,7 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    const card = screen.getByRole('article', { name: 'Test' })
+    const card = await openAccount(user, 'Test')
     const more = within(card).getByRole('button', { name: 'actions.more — Test' })
     expect(more).toHaveClass('min-h-11')
     expect(within(card).queryByRole('button', { name: 'actions.edit' })).not.toBeInTheDocument()
@@ -984,13 +995,13 @@ describe('Accounts', () => {
       { id: 'acc&ledger', name: 'Daily Checking', type: 'checking', currency: 'USD', balance: 0 },
     ]
     renderAccounts()
-    const card = screen.getByRole('article', { name: 'Daily Checking' })
+    const card = await openAccount(user, 'Daily Checking')
     expect(within(card).getAllByRole('button')).toHaveLength(1)
     await chooseAccountAction(user, 'Daily Checking', 'viewTransactions')
     expect(screen.getByTestId('location')).toHaveTextContent('/transactions?account=acc%26ledger')
   })
 
-  it('toggles balance history from the menu with focus returned to the ellipsis', async () => {
+  it('toggles exact data from the menu without requerying recorded history', async () => {
     const user = userEvent.setup()
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 0 },
@@ -1004,9 +1015,10 @@ describe('Accounts', () => {
       },
     ]
     renderAccounts()
-    const checking = screen.getByRole('article', { name: 'Checking' })
+    expect(mockQuery).not.toHaveBeenCalled()
+    const checking = await openAccount(user, 'Checking')
     const more = within(checking).getByRole('button', { name: 'actions.more — Checking' })
-    expect(within(checking).getAllByRole('button')).toHaveLength(1)
+    expect(await within(checking).findByText('history.slotEmpty')).toBeInTheDocument()
     expect(within(checking).queryByText('history.none')).not.toBeInTheDocument()
     await user.click(more)
     expect(within(checking).getByRole('button', { name: 'history.show' })).toHaveAttribute(
@@ -1024,16 +1036,13 @@ describe('Accounts', () => {
     await user.click(within(checking).getByRole('button', { name: 'history.hide' }))
     expect(within(checking).queryByText('history.none')).not.toBeInTheDocument()
     expect(mockLoadBalanceHistory).not.toHaveBeenCalled()
-    await waitFor(() => expect(mockQuery).toHaveBeenCalled())
+    expect(mockQuery).toHaveBeenCalledTimes(1)
     const sql = String(mockQuery.mock.calls[0][0])
     expect(sql).toContain('account_balance_history')
-    expect(sql).toContain('account_id IN ($1, $2)')
-    expect(sql).toContain('date >= $3')
+    expect(sql).toContain('account_id IN ($1)')
+    expect(sql).toContain('date >= $2')
     expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i)
-    expect(mockQuery.mock.calls[0][1]).toEqual(expect.arrayContaining(['acc-1', 'acc-card']))
-    expect(mockQuery.mock.calls.every((call) => String(call[0]).includes('account_id IN'))).toBe(
-      true
-    )
+    expect(mockQuery.mock.calls[0][1]).toEqual(['acc-1', expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)])
   })
 
   it('announces balance-history points in original minor units', async () => {
@@ -1064,7 +1073,7 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    const checking = screen.getByRole('article', { name: 'Everyday Checking' })
+    const checking = await openAccount(user, 'Everyday Checking')
     const checkingChart = await within(checking).findByRole('img', {
       name: 'history.title Everyday Checking',
     })
@@ -1103,8 +1112,8 @@ describe('Accounts', () => {
     expect(table.querySelector('button')).toBeNull()
     expect(within(checking).getAllByTestId('line-chart')).toHaveLength(1)
 
-    const card = screen.getByRole('article', { name: 'Travel Card' })
-    const cardChart = within(card).getByRole('img', { name: 'history.title Travel Card' })
+    const card = await openAccount(user, 'Travel Card')
+    const cardChart = await within(card).findByRole('img', { name: 'history.title Travel Card' })
     expect(cardChart).toHaveTextContent('2026-09-18: -$1,582.77')
     expect(cardChart).toHaveTextContent('2026-09-20: -$1,572.77')
     expect(cardChart.textContent ?? '').not.toMatch(/(^|\s)\$1,582\.77/)
@@ -1135,14 +1144,14 @@ describe('Accounts', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'actions.more — Travel Card' })).toHaveFocus()
     )
-    const checking = screen.getByRole('article', { name: 'Checking' })
+    const checking = await openAccount(user, 'Checking')
     await user.click(within(checking).getByRole('button', { name: 'actions.more — Checking' }))
     expect(
       within(checking).queryByRole('button', { name: 'statements.action' })
     ).not.toBeInTheDocument()
   })
 
-  it('keeps investment accounts out of liquidity figures until the separate list is opened', async () => {
+  it('keeps investment accounts out of liquidity figures and provides access to their records', async () => {
     const user = userEvent.setup()
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 10000 },
@@ -1159,17 +1168,27 @@ describe('Accounts', () => {
     renderAccounts()
 
     expect(screen.getByText('list.investmentsSeparate')).toBeInTheDocument()
-    expect(screen.queryByRole('article', { name: 'Brokerage' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Brokerage' })).not.toBeInTheDocument()
     expect(screen.getAllByText('$100.00').length).toBeGreaterThan(0)
     expect(screen.queryByText('$99,900.00')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /list.investmentsShow/i }))
-    const brokerage = screen.getByRole('article', { name: 'Brokerage' })
-    expect(brokerage).toBeInTheDocument()
-    expect(brokerage.parentElement).toHaveClass('grid-cols-1', 'items-stretch', 'xl:grid-cols-2')
-    expect(screen.getByText('$99,900.00')).toBeInTheDocument()
-    await user.click(within(brokerage).getByRole('button', { name: 'actions.more — Brokerage' }))
-    expect(within(brokerage).getByRole('button', { name: 'action' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Brokerage' })).toHaveTextContent('$99,900.00')
+    const summary = screen.getByRole('group', { name: 'metrics.scope' })
+    expect(summary).not.toHaveTextContent('$99,900.00')
+    expect(summary).toHaveTextContent('$100.00')
+    const related = screen.getByRole('navigation', { name: 'related.label' })
+    expect(within(related).getByRole('link', { name: 'nav.investments' })).toHaveAttribute(
+      'href',
+      '/investments'
+    )
+    expect(within(related).getByRole('link', { name: 'nav.receivables' })).toHaveAttribute(
+      'href',
+      '/receivables'
+    )
+    const detail = await openAccount(user, 'Brokerage')
+    await user.click(within(detail).getByRole('button', { name: 'actions.more — Brokerage' }))
+    expect(within(detail).getByRole('button', { name: 'action' })).toBeInTheDocument()
   })
 
   it('hides history maintenance on snapshot-only investment accounts', async () => {
@@ -1187,7 +1206,7 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    expect(await screen.findByRole('article', { name: 'Hardware Wallet' })).toBeInTheDocument()
+    await openAccount(user, 'Hardware Wallet')
     await user.click(screen.getByRole('button', { name: 'actions.more — Hardware Wallet' }))
     expect(screen.queryByRole('button', { name: 'action' })).not.toBeInTheDocument()
   })
@@ -1207,8 +1226,10 @@ describe('Accounts', () => {
 
     expect(screen.getByText('noActive.title')).toBeInTheDocument()
     expect(screen.queryByText('archived.title')).not.toBeInTheDocument()
-    const oldBrokerage = await screen.findByRole('article', { name: 'Old Brokerage' })
-    expect(oldBrokerage.parentElement).toHaveClass('grid-cols-1', 'items-stretch', 'xl:grid-cols-2')
+    const investments = screen.getByRole('region', { name: 'list.investmentsSeparate' })
+    expect(within(investments).getByRole('link', { name: 'Old Brokerage' })).toHaveTextContent(
+      'archived.badge'
+    )
   })
 
   it('focuses an active cash account from the account query after load', async () => {
@@ -1243,6 +1264,7 @@ describe('Accounts', () => {
   })
 
   it('reveals and focuses a portfolio account from the account query', async () => {
+    const user = userEvent.setup()
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 0 },
       {
@@ -1259,6 +1281,8 @@ describe('Accounts', () => {
     const card = await screen.findByRole('article', { name: 'Brokerage' })
     await waitFor(() => expect(card).toHaveFocus())
     expect(card).toHaveAttribute('aria-current', 'true')
+    await user.click(screen.getByRole('button', { name: 'detail.back' }))
+    expect(screen.getByRole('link', { name: 'Brokerage' })).toHaveFocus()
     expect(screen.getByRole('button', { name: /list.investmentsHide/i })).toHaveAttribute(
       'aria-expanded',
       'true'
@@ -1266,6 +1290,7 @@ describe('Accounts', () => {
   })
 
   it('reveals and focuses an archived cash account from the account query', async () => {
+    const user = userEvent.setup()
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 0 },
     ]
@@ -1278,6 +1303,9 @@ describe('Accounts', () => {
     const card = await screen.findByRole('article', { name: 'Old Account' })
     await waitFor(() => expect(card).toHaveFocus())
     expect(card).toHaveAttribute('aria-current', 'true')
+    expect(card).toHaveTextContent('archived.badge')
+    await user.click(screen.getByRole('button', { name: 'detail.back' }))
+    expect(screen.getByRole('link', { name: 'Old Account' })).toHaveFocus()
   })
 
   it('does not guess a different account when the linked id is unknown', async () => {
@@ -1288,13 +1316,14 @@ describe('Accounts', () => {
     renderAccounts('/accounts?account=Daily%20Checking')
 
     expect(await screen.findByRole('alert')).toHaveTextContent('link.unknown')
-    const card = screen.getByRole('article', { name: 'Daily Checking' })
+    const card = screen.getByRole('link', { name: 'Daily Checking' })
     expect(card).not.toHaveAttribute('aria-current')
     expect(card).not.toHaveFocus()
     expect(screen.queryByText('link.located')).not.toBeInTheDocument()
   })
 
-  it('batches history for visible accounts and keeps native centavos on the chart', async () => {
+  it('loads only the selected history with native centavos and its real query window', async () => {
+    const user = userEvent.setup()
     mockAccounts = [
       {
         id: 'acc-usd',
@@ -1321,17 +1350,16 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    await waitFor(() => expect(mockQuery).toHaveBeenCalled())
-    expect(mockQuery.mock.calls.length).toBeLessThan(3)
-    for (const call of mockQuery.mock.calls) {
-      expect(String(call[0])).toContain('IN ($1, $2)')
-      expect(call[1]).toEqual(expect.arrayContaining(['acc-eur', 'acc-usd']))
-      expect(call[1]).not.toContain('acc-hidden')
-      expect(String(call[0])).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i)
-    }
-
-    const euro = screen.getByRole('article', { name: 'Euro Cash' })
+    expect(mockQuery).not.toHaveBeenCalled()
+    expect(screen.queryByRole('link', { name: 'Brokerage' })).not.toBeInTheDocument()
+    expect(screen.queryByText('$99,900.00')).not.toBeInTheDocument()
+    const euro = await openAccount(user, 'Euro Cash')
     const history = await within(euro).findByRole('img', { name: 'history.title Euro Cash' })
+    expect(mockQuery).toHaveBeenCalledTimes(1)
+    const [sql, params] = mockQuery.mock.calls[0]
+    expect(String(sql)).toContain('account_id IN ($1)')
+    expect(String(sql)).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i)
+    expect(params).toEqual(['acc-eur', expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)])
     expect(history).toHaveTextContent('€1.00')
     expect(history).toHaveTextContent('€2.50')
     expect(history).not.toHaveTextContent('$1.00')
@@ -1345,11 +1373,11 @@ describe('Accounts', () => {
     expect(euro).toHaveTextContent('history.coverageLead')
     expect(String(mockQuery.mock.calls[0][0])).not.toMatch(/\b(LIMIT|MAX)\b/i)
     expect(String(mockQuery.mock.calls[0][0])).not.toMatch(/date\s*(<=|<)/)
-    expect(screen.queryByRole('article', { name: 'Brokerage' })).not.toBeInTheDocument()
-    expect(screen.queryByText('$99,900.00')).not.toBeInTheDocument()
+    expect(screen.queryByRole('article', { name: 'Everyday Checking' })).not.toBeInTheDocument()
   })
 
   it('does not draw a history line from fewer than two recorded points', async () => {
+    const user = userEvent.setup()
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 100 },
       {
@@ -1365,7 +1393,7 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    const checking = screen.getByRole('article', { name: 'Checking' })
+    const checking = await openAccount(user, 'Checking')
     expect(await within(checking).findByText('history.single')).toBeInTheDocument()
     expect(within(checking).queryByText('history.slotEmpty')).not.toBeInTheDocument()
     expect(within(checking).queryByRole('img')).not.toBeInTheDocument()
@@ -1373,16 +1401,16 @@ describe('Accounts', () => {
     expect(within(checking).queryByTestId('zero-line')).not.toBeInTheDocument()
     expect(checking.querySelector('[data-account-balance]')).toHaveTextContent('$1.00')
 
-    const card = screen.getByRole('article', { name: 'Travel Card' })
-    expect(within(card).getByText('history.slotEmpty')).toBeInTheDocument()
+    const card = await openAccount(user, 'Travel Card')
+    expect(await within(card).findByText('history.slotEmpty')).toBeInTheDocument()
     expect(within(card).queryByRole('img')).not.toBeInTheDocument()
     expect(within(card).queryByTestId('line-chart')).not.toBeInTheDocument()
     expect(card.querySelector('polyline')).not.toBeInTheDocument()
     expect(within(card).getByRole('progressbar', { name: 'utilization.label' })).toBeInTheDocument()
-    expect(within(card).queryByText('utilization.label')).not.toBeInTheDocument()
   })
 
-  it('keeps the account list mounted when the history batch fails', async () => {
+  it('keeps the selected native balance readable when the history read fails', async () => {
+    const user = userEvent.setup()
     mockQuery.mockRejectedValue(new Error('history read failed'))
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 250000 },
@@ -1390,10 +1418,9 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    expect(screen.getByRole('article', { name: 'Checking' })).toBeInTheDocument()
-    expect(screen.getAllByText('$2,500.00').length).toBeGreaterThan(0)
-    expect(await screen.findByText('history.slotUnavailable')).toBeInTheDocument()
-    const checking = screen.getByRole('article', { name: 'Checking' })
+    expect(screen.getByRole('link', { name: 'Checking' })).toHaveTextContent('$2,500.00')
+    const checking = await openAccount(user, 'Checking')
+    expect(await within(checking).findByText('history.slotUnavailable')).toBeInTheDocument()
     expect(within(checking).queryByRole('img', { name: /history.title/ })).not.toBeInTheDocument()
     expect(within(checking).queryByTestId('line-chart')).not.toBeInTheDocument()
     expect(within(checking).queryByTestId('zero-line')).not.toBeInTheDocument()
@@ -1401,7 +1428,8 @@ describe('Accounts', () => {
     expect(checking.querySelector('[data-account-balance]')).toHaveTextContent('$2,500.00')
   })
 
-  it('does not turn a hidden investment query error into a zero history line', async () => {
+  it('does not query hidden investments or turn a failed history read into a zero line', async () => {
+    const user = userEvent.setup()
     mockQuery.mockRejectedValue(new Error('history read failed'))
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 250000 },
@@ -1416,14 +1444,12 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    await waitFor(() => expect(mockQuery).toHaveBeenCalled())
-    for (const call of mockQuery.mock.calls) {
-      expect(call[1]).not.toContain('acc-hidden')
-      expect(String(call[0])).toContain('account_id IN ($1)')
-    }
-    expect(screen.queryByRole('article', { name: 'Brokerage' })).not.toBeInTheDocument()
-    expect(await screen.findByText('history.slotUnavailable')).toBeInTheDocument()
-    const checking = screen.getByRole('article', { name: 'Checking' })
+    expect(mockQuery).not.toHaveBeenCalled()
+    expect(screen.queryByRole('link', { name: 'Brokerage' })).not.toBeInTheDocument()
+    const checking = await openAccount(user, 'Checking')
+    expect(await within(checking).findByText('history.slotUnavailable')).toBeInTheDocument()
+    expect(mockQuery).toHaveBeenCalledTimes(1)
+    expect(mockQuery.mock.calls[0][1][0]).toBe('acc-1')
     expect(within(checking).queryByTestId('line-chart')).not.toBeInTheDocument()
     expect(within(checking).queryByTestId('zero-line')).not.toBeInTheDocument()
     expect(checking.querySelector('[data-account-history]')).toHaveAttribute('data-balances', '')
@@ -1443,7 +1469,7 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    const checking = screen.getByRole('article', { name: 'Checking' })
+    const checking = await openAccount(user, 'Checking')
     expect(await within(checking).findByText('history.flat')).toBeInTheDocument()
     expect(within(checking).queryByTestId('line-chart')).not.toBeInTheDocument()
     expect(within(checking).queryByTestId('zero-line')).not.toBeInTheDocument()

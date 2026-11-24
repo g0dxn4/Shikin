@@ -7,6 +7,33 @@
   "unarchiveAccount": "Restaurar Cuenta",
   "deleteConfirm": "¿Estás seguro de que deseas eliminar esta cuenta? Todas las transacciones asociadas también serán eliminadas. Esta acción no se puede deshacer.",
   "archiveConfirm": "¿Archivar esta cuenta? Se eliminará de los totales activos, pero conservará su historial.",
+  "load": {
+    "loading": "Cargando cuentas",
+    "error": "No se pudieron cargar tus cuentas",
+    "refreshError": "No se pudieron actualizar los datos de las cuentas"
+  },
+  "detail": {
+    "back": "Volver a cuentas"
+  },
+  "filters": {
+    "label": "Filtrar cuentas activas",
+    "all": "Todas",
+    "assets": "Activos",
+    "debts": "Deudas",
+    "noAssets": "No hay cuentas de activos",
+    "noDebts": "No hay tarjetas de crédito activas",
+    "tryAnother": "Elige otro filtro o agrega una cuenta."
+  },
+  "groups": {
+    "bank": "Efectivo y bancos",
+    "cards": "Tarjetas de crédito",
+    "count_one": "{{count}} cuenta",
+    "count_other": "{{count}} cuentas",
+    "balance": "Saldo"
+  },
+  "related": {
+    "label": "Herramientas de cuentas"
+  },
   "actions": {
     "more": "Más acciones",
     "setPrimary": "Establecer como principal",
@@ -116,17 +143,17 @@
   "credit": {
     "limit": "Límite",
     "available": "Disponible",
-    "dates": "Fechas",
     "showDetails": "Mostrar detalles de tarjeta",
     "hideDetails": "Ocultar detalles de tarjeta"
   },
   "viewTransactions": "Ver transacciones",
   "metrics": {
-    "net": "Bancos y tarjetas",
+    "net": "Saldo neto de bancos y tarjetas",
     "assets": "Activos",
-    "liabilities": "Pasivos",
+    "liabilities": "Deuda de tarjetas",
     "count": "Cuentas",
-    "active": "{{count}} activas",
+    "active": "Cuentas activas de banco, efectivo y tarjetas",
+    "scope": "Resumen de bancos y tarjetas",
     "netDetail": "{{currency}} · excluye inversiones",
     "assetsDetail": "Efectivo y bancos · {{currency}}"
   },
@@ -156,25 +183,22 @@
     }
   },
   "list": {
-    "title": "Cuentas",
-    "subtitle": "Cuentas bancarias, efectivo y tarjetas de crédito.",
-    "empty": "Sin cuentas de efectivo o tarjetas",
-    "emptyDescription": "Agrega una cuenta corriente, de ahorros, efectivo o tarjeta para el seguimiento diario.",
-    "investmentsSeparate": "Las inversiones se mantienen aparte",
-    "investmentsSeparateDescription": "{{count}} cuenta(s) de inversión o cripto no entran en los totales de bancos y tarjetas. Gestiona el registro de la cuenta aquí; las posiciones siguen en Inversiones.",
+    "active": "Cuentas activas",
+    "investmentsSeparate": "Cuentas de inversión",
+    "investmentsSeparateDescription_one": "{{count}} cuenta de inversión o cripto, excluida de los totales de bancos y tarjetas.",
+    "investmentsSeparateDescription_other": "{{count}} cuentas de inversión o cripto, excluidas de los totales de bancos y tarjetas.",
     "investmentsShow": "Mostrar cuentas de inversión",
     "investmentsHide": "Ocultar cuentas de inversión",
     "investmentsArchived": "Cuentas de inversión archivadas"
   },
   "link": {
     "unknown": "Ninguna cuenta coincide con este enlace.",
-    "located": "Mostrando la cuenta vinculada."
+    "located": "Se muestran los detalles de la cuenta."
   },
   "currency": {
     "unavailable": "Total no disponible",
     "missingRates": "Faltan tipos de cambio para {{currencies}}",
     "invalidData": "Algunas cuentas tienen datos de moneda inválidos",
-    "grouped": "Se muestra por moneda porque el total convertido no está disponible",
     "setupRequired": "Configura una moneda principal en Ajustes antes de mostrar totales convertidos."
   },
   "empty": {

@@ -198,7 +198,7 @@ test.describe('Transactions', () => {
     await accountDialog.getByRole('button', { name: 'Save' }).click()
 
     await expect(accountDialog).not.toBeVisible()
-    await expect(page.getByRole('article', { name: qaName('Checking'), exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: qaName('Checking'), exact: true })).toBeVisible()
 
     await page.goto('/transactions')
     await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()

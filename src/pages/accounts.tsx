@@ -1,38 +1,38 @@
-import { useEffect, useState, useMemo, useRef, lazy, Suspense, useCallback } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { Landmark, Plus, EllipsisVertical } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Landmark, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { ActionDisclosure, type ActionDisclosureItem } from '@/components/ui/action-disclosure'
-import { Badge } from '@/components/ui/badge'
+import { FilterPills } from '@/components/ui/filter-pills'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { ErrorState } from '@/components/ui/error-state'
-import { ProgressBar } from '@/components/ui/progress-bar'
+import { AccountDetail } from '@/components/accounts/account-detail'
 import { MetricItem, MetricStrip, NativePanel, PageToolbar } from '@/components/ui/native-layout'
-import { AccountMaintenanceDialog } from '@/components/accounts/account-maintenance-dialog'
-import { AccountRecordedHistory } from '@/components/accounts/account-recorded-history'
-import { buildLiquidComposition } from '@/components/accounts/account-composition'
-import type { AccountHistoryPoint } from '@/components/accounts/account-history-batch'
-import { CardStatementsDialog } from '@/components/accounts/card-statements-dialog'
-import { LiquidCompositionPanel } from '@/components/accounts/liquid-composition-panel'
-import { useAccountHistoryBatch } from '@/components/accounts/use-account-history-batch'
 import {
-  ACCOUNT_RAIL_WIDTH_PX,
-  ACCOUNT_TYPE_ICONS,
-  accountIconAccentStyle,
-  accountRailColor,
-} from '@/components/accounts/account-visuals'
+  AccountGroup,
+  AccountRows,
+  accountRowId,
+  formatConverted,
+} from '@/components/accounts/account-list'
+import { buildLiquidComposition } from '@/components/accounts/account-composition'
+import { LiquidCompositionPanel } from '@/components/accounts/liquid-composition-panel'
 import { useUIStore } from '@/stores/ui-store'
 import { useAccountStore } from '@/stores/account-store'
 import { useCurrencyStore } from '@/stores/currency-store'
 import { getErrorMessage } from '@/lib/errors'
-import { formatMoney } from '@/lib/money'
-import {
-  buildAccountsLiquidTotals,
-  type ConvertedTotal,
-} from '@/lib/accounts-group-converted-totals'
+import { buildAccountsLiquidTotals } from '@/lib/accounts-group-converted-totals'
+import { cn } from '@/lib/utils'
 import type { Account } from '@/types/database'
 
 const ConfirmDialog = lazy(() =>
@@ -41,41 +41,18 @@ const ConfirmDialog = lazy(() =>
   }))
 )
 
-function formatConverted(total: ConvertedTotal): string {
-  if (!total.complete) return '—'
-  return formatMoney(total.amountCentavos, total.preferredCurrency)
-}
+const ACCOUNT_FILTERS = ['all', 'assets', 'debts'] as const
+type AccountFilter = (typeof ACCOUNT_FILTERS)[number]
 
 function isInvestmentLike(account: Pick<Account, 'type'>): boolean {
   return account.type === 'investment' || account.type === 'crypto'
 }
 
-function findExactAccount(
-  accountId: string,
-  groups: {
-    liquid: Account[]
-    archivedLiquid: Account[]
-    investments: Account[]
-    archivedInvestments: Account[]
-  }
-): {
-  account: Account
-  group: 'liquid' | 'archivedLiquid' | 'investment' | 'archivedInvestment'
-} | null {
-  const liquid = groups.liquid.find((account) => account.id === accountId)
-  if (liquid) return { account: liquid, group: 'liquid' }
-  const archivedLiquid = groups.archivedLiquid.find((account) => account.id === accountId)
-  if (archivedLiquid) return { account: archivedLiquid, group: 'archivedLiquid' }
-  const investment = groups.investments.find((account) => account.id === accountId)
-  if (investment) return { account: investment, group: 'investment' }
-  const archivedInvestment = groups.archivedInvestments.find((account) => account.id === accountId)
-  if (archivedInvestment) return { account: archivedInvestment, group: 'archivedInvestment' }
-  return null
-}
-
 export function Accounts() {
   const { t } = useTranslation('accounts')
   const { t: tCommon } = useTranslation('common')
+  const navigate = useNavigate()
+  const location = useLocation()
   const [searchParams] = useSearchParams()
   const { openAccountDialog } = useUIStore()
   const {
@@ -100,202 +77,145 @@ export function Accounts() {
   const [isDeleting, setIsDeleting] = useState(false)
   const [isArchiving, setIsArchiving] = useState(false)
   const [settingPrimaryId, setSettingPrimaryId] = useState<string | null>(null)
-  const [expandedId, setExpandedId] = useState<string | null>(null)
-  const [showArchived, setShowArchived] = useState(false)
-  const [showInvestments, setShowInvestments] = useState(false)
-  const [accountsReady, setAccountsReady] = useState(false)
-  const [accountLinkStatus, setAccountLinkStatus] = useState<'idle' | 'found' | 'missing'>('idle')
-  const focusedLinkId = useRef<string | null>(null)
+  const [filter, setFilter] = useState<AccountFilter>('all')
+  const [showArchived, setShowArchived] = useState<boolean | null>(null)
+  const [showInvestments, setShowInvestments] = useState<boolean | null>(null)
+  const [pendingInitialLink, setPendingInitialLink] = useState(() =>
+    Boolean(searchParams.get('account')?.trim())
+  )
+  const detailRef = useRef<HTMLElement>(null)
+  const landingRef = useRef<HTMLHeadingElement>(null)
+  const focusedAccountId = useRef<string | null>(null)
   const requestedAccountId = searchParams.get('account')?.trim() || null
-  const requestedAccountIdRef = useRef(requestedAccountId)
-  requestedAccountIdRef.current = requestedAccountId
 
   useEffect(() => {
     let cancelled = false
     void fetch()
       .catch(() => {})
       .finally(() => {
-        if (!cancelled && requestedAccountIdRef.current) setAccountsReady(true)
+        if (!cancelled) setPendingInitialLink(false)
       })
     return () => {
       cancelled = true
     }
   }, [fetch])
 
-  const liquidAccounts = useMemo(
-    () => accounts.filter((account) => !isInvestmentLike(account)),
-    [accounts]
-  )
-  const archivedLiquidAccounts = useMemo(
-    () => archivedAccounts.filter((account) => !isInvestmentLike(account)),
-    [archivedAccounts]
-  )
-  const investmentLikeAccounts = useMemo(
-    () => accounts.filter((account) => isInvestmentLike(account)),
-    [accounts]
-  )
-  const archivedInvestmentLikeAccounts = useMemo(
-    () => archivedAccounts.filter((account) => isInvestmentLike(account)),
-    [archivedAccounts]
-  )
+  const activeAccount = requestedAccountId
+    ? accounts.find((account) => account.id === requestedAccountId)
+    : undefined
+  const archivedAccount =
+    requestedAccountId && !activeAccount
+      ? archivedAccounts.find((account) => account.id === requestedAccountId)
+      : undefined
+  const selectedAccount = activeAccount ?? archivedAccount
+  const selectedId = selectedAccount?.id ?? null
 
-  useEffect(() => {
-    if (archivedLiquidAccounts.length > 0 && liquidAccounts.length === 0) {
-      setShowArchived(true)
+  useLayoutEffect(() => {
+    const previous = focusedAccountId.current
+    if (selectedId === previous) return
+    if (selectedId) {
+      const detail = detailRef.current
+      const main = detail?.closest('main')
+      if (main) main.scrollTop = 0
+      detail?.focus({ preventScroll: true })
+      focusedAccountId.current = selectedId
+      if (!main) return
+      // The frame also focuses main when reaching this route from another page.
+      const frame = window.requestAnimationFrame(() => {
+        if (document.activeElement === main) detail?.focus({ preventScroll: true })
+      })
+      return () => window.cancelAnimationFrame(frame)
     }
-  }, [archivedLiquidAccounts.length, liquidAccounts.length])
-
-  useEffect(() => {
-    if (
-      investmentLikeAccounts.length + archivedInvestmentLikeAccounts.length > 0 &&
-      liquidAccounts.length === 0 &&
-      archivedLiquidAccounts.length === 0
-    ) {
-      setShowInvestments(true)
+    if (previous) {
+      const target = document.getElementById(accountRowId(previous)) ?? landingRef.current
+      target?.focus()
+      focusedAccountId.current = null
     }
-  }, [
-    archivedInvestmentLikeAccounts.length,
-    archivedLiquidAccounts.length,
-    investmentLikeAccounts.length,
-    liquidAccounts.length,
-  ])
+  }, [selectedId])
 
-  useEffect(() => {
-    if (!requestedAccountId) {
-      focusedLinkId.current = null
-      setAccountLinkStatus('idle')
+  const retry = () => void fetch().catch(() => {})
+  const hasAccounts = accounts.length + archivedAccounts.length > 0
+  const hasInitialLoadError = Boolean(fetchError) && !hasAccounts
+  const missingLink =
+    requestedAccountId && !pendingInitialLink && !isLoading && !fetchError && !selectedId
+  const waitingForLink = requestedAccountId && pendingInitialLink && !selectedId
+
+  const backToAccounts = () => {
+    if (location.state?.fromAccountList) {
+      void navigate(-1)
       return
     }
-    if (!accountsReady) return
+    if (selectedAccount && isInvestmentLike(selectedAccount)) setShowInvestments(true)
+    else if (archivedAccount) setShowArchived(true)
+    const remaining = new URLSearchParams(searchParams)
+    remaining.delete('account')
+    void navigate({ search: remaining.toString() }, { replace: true })
+  }
 
-    const match = findExactAccount(requestedAccountId, {
-      liquid: liquidAccounts,
-      archivedLiquid: archivedLiquidAccounts,
-      investments: investmentLikeAccounts,
-      archivedInvestments: archivedInvestmentLikeAccounts,
-    })
-    if (!match) {
-      setAccountLinkStatus('missing')
-      return
+  const groups = useMemo(() => {
+    const liquid: Account[] = []
+    const bank: Account[] = []
+    const cards: Account[] = []
+    const investments: Account[] = []
+    const archivedLiquid: Account[] = []
+    const archivedInvestments: Account[] = []
+    for (const account of accounts) {
+      if (isInvestmentLike(account)) investments.push(account)
+      else {
+        liquid.push(account)
+        if (account.type === 'credit_card') cards.push(account)
+        else bank.push(account)
+      }
     }
-    setAccountLinkStatus('found')
-    if (match.group === 'archivedLiquid') setShowArchived(true)
-    if (match.group === 'investment' || match.group === 'archivedInvestment') {
-      setShowInvestments(true)
+    for (const account of archivedAccounts) {
+      if (isInvestmentLike(account)) archivedInvestments.push(account)
+      else archivedLiquid.push(account)
     }
-  }, [
-    accountsReady,
-    archivedInvestmentLikeAccounts,
-    archivedLiquidAccounts,
-    investmentLikeAccounts,
-    liquidAccounts,
-    requestedAccountId,
-  ])
-
-  useEffect(() => {
-    if (accountLinkStatus !== 'found' || !requestedAccountId) return
-    if (focusedLinkId.current === requestedAccountId) return
-    const element = document.getElementById(`account-${requestedAccountId}`)
-    if (!element) return
-    element.scrollIntoView?.({ block: 'nearest' })
-    element.focus()
-    focusedLinkId.current = requestedAccountId
-  }, [accountLinkStatus, requestedAccountId, showArchived, showInvestments])
-
-  const separatedInvestmentAccountCount =
-    investmentLikeAccounts.length + archivedInvestmentLikeAccounts.length
+    return { liquid, bank, cards, investments, archivedLiquid, archivedInvestments }
+  }, [accounts, archivedAccounts])
   const pageTotals = useMemo(() => {
     // Currency actions are stable Zustand methods that read current store authority.
     void manualRates
+    if (selectedId || groups.liquid.length === 0) return null
     return buildAccountsLiquidTotals({
-      liquidAccounts,
+      liquidAccounts: groups.liquid,
       convertToPreferred,
       getTotalBalanceInPreferred: (accounts) => getTotalBalanceInPreferred(accounts as Account[]),
       preferredCurrency,
       mainCurrency,
     })
   }, [
-    liquidAccounts,
+    groups.liquid,
+    selectedId,
     convertToPreferred,
     getTotalBalanceInPreferred,
     preferredCurrency,
     mainCurrency,
     manualRates,
   ])
-
   const composition = useMemo(
     () =>
-      buildLiquidComposition({
-        accounts: liquidAccounts.map((account) => ({
-          id: account.id,
-          type: account.type,
-          currency: account.currency,
-          balance: account.balance,
-        })),
-        convertToPreferred,
-        authorityNet: pageTotals.net,
-        groupedNet: pageTotals.groupedNet,
-      }),
-    [convertToPreferred, liquidAccounts, pageTotals.groupedNet, pageTotals.net]
+      pageTotals
+        ? buildLiquidComposition({
+            accounts: groups.liquid,
+            convertToPreferred,
+            authorityNet: pageTotals.net,
+            groupedNet: pageTotals.groupedNet,
+          })
+        : null,
+    [convertToPreferred, groups.liquid, pageTotals]
   )
-  const historyAccountIds = useMemo(() => {
-    const ids = liquidAccounts.map((account) => account.id)
-    if (showArchived) ids.push(...archivedLiquidAccounts.map((account) => account.id))
-    if (showInvestments) {
-      ids.push(
-        ...investmentLikeAccounts.map((account) => account.id),
-        ...archivedInvestmentLikeAccounts.map((account) => account.id)
-      )
-    }
-    return ids
-  }, [
-    archivedInvestmentLikeAccounts,
-    archivedLiquidAccounts,
-    investmentLikeAccounts,
-    liquidAccounts,
-    showArchived,
-    showInvestments,
-  ])
-  const historyRefreshKey = useMemo(
-    () =>
-      [
-        ...liquidAccounts,
-        ...(showArchived ? archivedLiquidAccounts : []),
-        ...(showInvestments ? investmentLikeAccounts : []),
-        ...(showInvestments ? archivedInvestmentLikeAccounts : []),
-      ]
-        .map((account) => `${account.id}:${account.balance}`)
-        .join('|'),
-    [
-      archivedInvestmentLikeAccounts,
-      archivedLiquidAccounts,
-      investmentLikeAccounts,
-      liquidAccounts,
-      showArchived,
-      showInvestments,
-    ]
-  )
-  const historyScopeKey = useMemo(
-    () =>
-      [
-        ...liquidAccounts,
-        ...(showArchived ? archivedLiquidAccounts : []),
-        ...(showInvestments ? investmentLikeAccounts : []),
-        ...(showInvestments ? archivedInvestmentLikeAccounts : []),
-      ]
-        .map((account) => `${account.id}:${account.currency}`)
-        .sort()
-        .join('|'),
-    [
-      archivedInvestmentLikeAccounts,
-      archivedLiquidAccounts,
-      investmentLikeAccounts,
-      liquidAccounts,
-      showArchived,
-      showInvestments,
-    ]
-  )
-  const historyBatch = useAccountHistoryBatch(historyAccountIds, historyRefreshKey, historyScopeKey)
+
+  const showBank = filter !== 'debts' && groups.bank.length > 0
+  const showCards = filter !== 'assets' && groups.cards.length > 0
+  // Full-width groups keep very different list lengths from leaving a mostly empty column.
+  const balancedGroups =
+    showBank && showCards && Math.abs(groups.bank.length - groups.cards.length) <= 2
+  const investmentCount = groups.investments.length + groups.archivedInvestments.length
+  const showInvestmentGroup = filter !== 'debts' && investmentCount > 0
+  const investmentsOpen =
+    showInvestments ?? (groups.liquid.length === 0 && groups.archivedLiquid.length === 0)
+  const archivedOpen = showArchived ?? groups.liquid.length === 0
 
   const handleDelete = async () => {
     if (!deleteId) return
@@ -304,6 +224,7 @@ export function Accounts() {
       await remove(deleteId)
       toast.success(t('toast.deleted'))
       setDeleteId(null)
+      if (deleteId === requestedAccountId) backToAccounts()
     } catch (error) {
       toast.error(getErrorMessage(error, t('toast.error')))
     } finally {
@@ -346,69 +267,123 @@ export function Accounts() {
     }
   }
 
-  const toggleExpand = useCallback((id: string) => {
-    setExpandedId((prev) => (prev === id ? null : id))
-  }, [])
-
-  const hasInitialLoadError = !!fetchError && accounts.length === 0
+  const addAccount = (
+    <Button className="min-h-11" onClick={() => openAccountDialog()}>
+      <Plus aria-hidden="true" />
+      {t('addAccount')}
+    </Button>
+  )
 
   return (
     <div className="page-content">
-      <PageToolbar
-        actions={
-          <Button onClick={() => openAccountDialog()}>
-            <Plus size={16} />
-            {t('addAccount')}
-          </Button>
-        }
-      />
+      {selectedAccount ? (
+        <PageToolbar
+          leading={
+            <Button variant="ghost" className="min-h-11" onClick={backToAccounts}>
+              <ArrowLeft aria-hidden="true" />
+              {t('detail.back')}
+            </Button>
+          }
+        />
+      ) : (
+        <PageToolbar
+          leading={
+            <h2
+              ref={landingRef}
+              tabIndex={-1}
+              className="focus-visible:ring-ring rounded-sm text-2xl font-semibold tracking-tight outline-none focus-visible:ring-2"
+            >
+              {t('title')}
+            </h2>
+          }
+          actions={addAccount}
+        />
+      )}
 
       <ErrorBanner
-        title="Couldn’t load account data"
+        title={t('load.refreshError')}
         message={!hasInitialLoadError ? fetchError : null}
-        onRetry={() => {
-          void fetch().catch(() => {})
-        }}
+        onRetry={retry}
       />
 
-      {accountLinkStatus === 'missing' ? (
+      {missingLink ? (
         <div className="border-border bg-muted/40 rounded-lg border px-4 py-3 text-sm" role="alert">
           {t('link.unknown')}
         </div>
       ) : null}
 
-      {isLoading && accounts.length === 0 && archivedAccounts.length === 0 ? (
-        <AccountsSkeleton />
-      ) : hasInitialLoadError ? (
-        <ErrorState
-          title="Couldn’t load your accounts"
-          description={fetchError}
-          onRetry={() => {
-            void fetch().catch(() => {})
+      {selectedAccount ? (
+        <AccountDetail
+          key={selectedAccount.id}
+          account={selectedAccount}
+          archived={Boolean(archivedAccount)}
+          panelRef={detailRef}
+          onEdit={() => openAccountDialog(selectedAccount.id)}
+          onSetPrimary={() => void handleSetPrimary(selectedAccount.id)}
+          isSettingPrimary={settingPrimaryId === selectedAccount.id}
+          onArchive={() => {
+            if (archivedAccount) void handleRestore(archivedAccount.id)
+            else setArchiveId(selectedAccount.id)
           }}
+          onDelete={() => setDeleteId(selectedAccount.id)}
         />
-      ) : accounts.length === 0 && archivedAccounts.length === 0 ? (
+      ) : (isLoading && !hasAccounts) || waitingForLink ? (
+        <AccountsSkeleton label={t('load.loading')} />
+      ) : hasInitialLoadError ? (
+        <ErrorState title={t('load.error')} description={fetchError} onRetry={retry} />
+      ) : !hasAccounts ? (
         <NativePanel className="flex flex-col items-center justify-center px-6 py-16 text-center">
           <div className="bg-accent-muted mb-4 flex h-14 w-14 items-center justify-center rounded-xl">
             <Landmark size={28} className="text-accent" />
           </div>
           <h2 className="mb-2 text-lg font-semibold">{t('empty.title')}</h2>
           <p className="text-muted-foreground mb-4 max-w-sm text-sm">{t('empty.description')}</p>
-          <Button onClick={() => openAccountDialog()}>
-            <Plus size={16} />
-            {t('addAccount')}
-          </Button>
+          {addAccount}
         </NativePanel>
       ) : (
         <>
-          {accounts.length > 0 ? (
+          {pageTotals ? (
             <>
+              <MetricStrip role="group" aria-label={t('metrics.scope')}>
+                <MetricItem
+                  label={t('metrics.net')}
+                  value={formatConverted(pageTotals.net)}
+                  detail={
+                    pageTotals.net.complete
+                      ? t('metrics.netDetail', { currency: pageTotals.net.preferredCurrency })
+                      : t('currency.unavailable')
+                  }
+                />
+                <MetricItem
+                  label={t('metrics.assets')}
+                  value={formatConverted(pageTotals.assets)}
+                  detail={
+                    pageTotals.assets.complete
+                      ? t('metrics.assetsDetail', { currency: pageTotals.assets.preferredCurrency })
+                      : t('currency.unavailable')
+                  }
+                />
+                <MetricItem
+                  label={t('metrics.liabilities')}
+                  value={formatConverted(pageTotals.liabilities)}
+                  detail={
+                    pageTotals.liabilities.complete
+                      ? pageTotals.liabilities.preferredCurrency
+                      : t('currency.unavailable')
+                  }
+                />
+                <MetricItem
+                  label={t('metrics.count')}
+                  value={String(pageTotals.accountCount)}
+                  detail={t('metrics.active')}
+                />
+              </MetricStrip>
               {pageTotals.conversionIssue ? (
                 <div
-                  className="border-warning/30 bg-warning/10 text-warning rounded-lg border px-4 py-3 text-sm"
+                  className="border-warning/30 bg-warning/10 rounded-lg border px-4 py-3 text-sm"
                   role="alert"
                 >
-                  <p className="font-semibold">{t('currency.unavailable')}</p>
+                  <p className="text-warning font-semibold">{t('currency.unavailable')}</p>
                   <p className="text-muted-foreground mt-1">
                     {pageTotals.conversionIssue.reason === 'main_currency_unconfigured'
                       ? t('currency.setupRequired')
@@ -418,227 +393,126 @@ export function Accounts() {
                             currencies: pageTotals.conversionIssue.missingCurrencies.join(', '),
                           })}
                   </p>
-                  {pageTotals.groupedNet.length > 0 && (
-                    <p className="text-muted-foreground mt-2 text-xs">
-                      {t('currency.grouped')}:{' '}
-                      {pageTotals.groupedNet
-                        .map((group) => `${formatMoney(group.amountCentavos, group.currency)}`)
-                        .join(' · ')}
-                    </p>
-                  )}
                 </div>
               ) : null}
-
-              <MetricStrip>
-                <MetricItem
-                  label={t('metrics.net')}
-                  value={formatConverted(pageTotals.net)}
-                  detail={
-                    pageTotals.net.complete
-                      ? t('metrics.netDetail', {
-                          currency: pageTotals.net.preferredCurrency,
-                        })
-                      : t('currency.unavailable')
-                  }
-                />
-                <MetricItem
-                  label={t('metrics.assets')}
-                  value={formatConverted(pageTotals.assets)}
-                  detail={
-                    pageTotals.assets.complete
-                      ? t('metrics.assetsDetail', {
-                          currency: pageTotals.assets.preferredCurrency,
-                        })
-                      : t('currency.unavailable')
-                  }
-                />
-                <MetricItem
-                  label={t('metrics.liabilities')}
-                  value={formatConverted(pageTotals.liabilities)}
-                  detail={t('mix.credit')}
-                />
-                <MetricItem
-                  label={t('metrics.count')}
-                  value={String(pageTotals.accountCount)}
-                  detail={t('metrics.active', { count: liquidAccounts.length })}
-                />
-              </MetricStrip>
-
-              <div className="flex min-w-0 flex-col gap-3">
-                <section className="min-w-0" aria-labelledby="accounts-collection-heading">
-                  <h2 id="accounts-collection-heading" className="sr-only">
-                    {t('list.title')}
-                  </h2>
-                  {liquidAccounts.length > 0 ? (
-                    <div className="grid min-w-0 grid-cols-1 items-stretch gap-3 xl:grid-cols-2">
-                      {liquidAccounts.map((account) => (
-                        <AccountCard
-                          key={account.id}
-                          account={account}
-                          linked={requestedAccountId === account.id}
-                          isExpanded={expandedId === account.id}
-                          onToggleExpand={() => toggleExpand(account.id)}
-                          onEdit={() => openAccountDialog(account.id)}
-                          onSetPrimary={() => handleSetPrimary(account.id)}
-                          isSettingPrimary={settingPrimaryId === account.id}
-                          onArchive={() => setArchiveId(account.id)}
-                          onDelete={() => setDeleteId(account.id)}
-                          historyPoints={historyBatch.series.get(account.id)}
-                          historyStatus={historyBatch.status}
-                          historyWindowStart={historyBatch.windowStart}
-                          t={t}
-                        />
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="px-1 py-2">
-                      <h3 className="text-sm font-semibold">{t('list.empty')}</h3>
-                      <p className="text-muted-foreground mt-1 text-sm">
-                        {t('list.emptyDescription')}
-                      </p>
-                    </div>
-                  )}
-                </section>
-                <LiquidCompositionPanel model={composition} t={t} />
-              </div>
             </>
+          ) : null}
+
+          {accounts.length > 0 ? (
+            <section aria-labelledby="accounts-collection-heading" className="min-w-0 space-y-3">
+              <h2 id="accounts-collection-heading" className="sr-only">
+                {t('list.active')}
+              </h2>
+              <FilterPills
+                ariaLabel={t('filters.label')}
+                selected={filter}
+                options={ACCOUNT_FILTERS.map((value) => ({ value, label: t(`filters.${value}`) }))}
+                onChange={(value) => setFilter(value as AccountFilter)}
+                className="border-border bg-surface w-fit flex-wrap gap-0.5 rounded-lg border p-0.5 [&>button]:min-h-11! md:[&>button]:min-h-9!"
+              />
+              {showBank || showCards ? (
+                <div
+                  className={cn('grid min-w-0 items-start gap-3', balancedGroups && 'xl:grid-cols-2')}
+                >
+                  {showBank && pageTotals ? (
+                    <AccountGroup
+                      kind="bank"
+                      accounts={groups.bank}
+                      total={pageTotals.assets}
+                      stacked={!balancedGroups}
+                    />
+                  ) : null}
+                  {showCards && pageTotals ? (
+                    <AccountGroup
+                      kind="cards"
+                      accounts={groups.cards}
+                      total={pageTotals.liabilities}
+                      stacked={!balancedGroups}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+              {!showBank && !showCards && !(showInvestmentGroup && groups.investments.length > 0) ? (
+                <NativePanel className="px-4 py-5" role="status">
+                  <h3 className="text-sm font-semibold">
+                    {t(filter === 'debts' ? 'filters.noDebts' : 'filters.noAssets')}
+                  </h3>
+                  <p className="text-muted-foreground mt-1 text-sm">{t('filters.tryAnother')}</p>
+                </NativePanel>
+              ) : null}
+            </section>
           ) : (
-            <NativePanel className="p-5">
+            <NativePanel className="px-4 py-5">
               <h2 className="text-base font-semibold">{t('noActive.title')}</h2>
               <p className="text-muted-foreground mt-1 text-sm">{t('noActive.description')}</p>
             </NativePanel>
           )}
 
-          {separatedInvestmentAccountCount > 0 && (
-            <NativePanel className="space-y-4 p-5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                  <h2 className="text-base font-semibold">{t('list.investmentsSeparate')}</h2>
-                  <p className="text-muted-foreground mt-1 text-sm">
-                    {t('list.investmentsSeparateDescription', {
-                      count: separatedInvestmentAccountCount,
-                    })}
-                  </p>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="min-h-11 w-full justify-between sm:w-auto sm:min-w-44"
-                  onClick={() => setShowInvestments((prev) => !prev)}
-                  aria-expanded={showInvestments}
-                >
-                  <span>
-                    {showInvestments ? t('list.investmentsHide') : t('list.investmentsShow')}
-                  </span>
-                  <span className="text-muted-foreground ml-2 text-xs">
-                    {separatedInvestmentAccountCount}
-                  </span>
-                </Button>
-              </div>
-              {showInvestments ? (
-                <div className="space-y-3">
-                  {investmentLikeAccounts.length > 0 ? (
-                    <div className="grid min-w-0 grid-cols-1 items-stretch gap-3 xl:grid-cols-2">
-                      {investmentLikeAccounts.map((account) => (
-                        <AccountCard
-                          key={account.id}
-                          account={account}
-                          linked={requestedAccountId === account.id}
-                          isExpanded={expandedId === account.id}
-                          onToggleExpand={() => toggleExpand(account.id)}
-                          onEdit={() => openAccountDialog(account.id)}
-                          onSetPrimary={() => handleSetPrimary(account.id)}
-                          isSettingPrimary={settingPrimaryId === account.id}
-                          onArchive={() => setArchiveId(account.id)}
-                          onDelete={() => setDeleteId(account.id)}
-                          historyPoints={historyBatch.series.get(account.id)}
-                          historyStatus={historyBatch.status}
-                          historyWindowStart={historyBatch.windowStart}
-                          t={t}
-                        />
-                      ))}
-                    </div>
-                  ) : null}
-                  {archivedInvestmentLikeAccounts.length > 0 ? (
-                    <div className="space-y-2">
-                      <h3 className="text-sm font-semibold">{t('list.investmentsArchived')}</h3>
-                      <div className="grid min-w-0 grid-cols-1 items-stretch gap-3 xl:grid-cols-2">
-                        {archivedInvestmentLikeAccounts.map((account) => (
-                          <AccountCard
-                            key={account.id}
-                            account={account}
-                            linked={requestedAccountId === account.id}
-                            isExpanded={expandedId === account.id}
-                            onToggleExpand={() => toggleExpand(account.id)}
-                            onEdit={() => openAccountDialog(account.id)}
-                            onSetPrimary={() => handleSetPrimary(account.id)}
-                            isSettingPrimary={settingPrimaryId === account.id}
-                            onArchive={() => handleRestore(account.id)}
-                            onDelete={() => setDeleteId(account.id)}
-                            archiveLabel={t('unarchiveAccount')}
-                            archived
-                            historyPoints={historyBatch.series.get(account.id)}
-                            historyStatus={historyBatch.status}
-                            historyWindowStart={historyBatch.windowStart}
-                            t={t}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
+          {showInvestmentGroup ? (
+            <AccountDisclosure
+              id="investment-accounts"
+              title={t('list.investmentsSeparate')}
+              description={t('list.investmentsSeparateDescription', { count: investmentCount })}
+              label={investmentsOpen ? t('list.investmentsHide') : t('list.investmentsShow')}
+              open={investmentsOpen}
+              onToggle={() => setShowInvestments(!investmentsOpen)}
+            >
+              {groups.investments.length > 0 ? (
+                <AccountRows
+                  accounts={groups.investments}
+                  columns={groups.investments.length >= 4}
+                />
+              ) : null}
+              {groups.archivedInvestments.length > 0 ? (
+                <div className={groups.investments.length > 0 ? 'border-border border-t' : undefined}>
+                  <h3 className="text-muted-foreground px-4 pt-3 text-xs font-medium">
+                    {t('list.investmentsArchived')}
+                  </h3>
+                  <AccountRows
+                    accounts={groups.archivedInvestments}
+                    archived
+                    columns={groups.archivedInvestments.length >= 4}
+                  />
                 </div>
               ) : null}
-            </NativePanel>
-          )}
-
-          {archivedLiquidAccounts.length > 0 && (
-            <NativePanel className="space-y-4 p-5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                  <h2 className="text-base font-semibold">{t('archived.title')}</h2>
-                  <p className="text-muted-foreground text-sm">{t('archived.description')}</p>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="w-full justify-between sm:w-auto sm:min-w-44"
-                  onClick={() => setShowArchived((prev) => !prev)}
-                  aria-expanded={showArchived}
-                >
-                  <span>{showArchived ? t('archived.hide') : t('archived.show')}</span>
-                  <span className="text-muted-foreground ml-2 text-xs">
-                    {archivedLiquidAccounts.length}
-                  </span>
-                </Button>
-              </div>
-              {showArchived && (
-                <div className="grid min-w-0 grid-cols-1 items-stretch gap-3 xl:grid-cols-2">
-                  {archivedLiquidAccounts.map((account) => (
-                    <AccountCard
-                      key={account.id}
-                      account={account}
-                      linked={requestedAccountId === account.id}
-                      isExpanded={expandedId === account.id}
-                      onToggleExpand={() => toggleExpand(account.id)}
-                      onEdit={() => openAccountDialog(account.id)}
-                      onSetPrimary={() => handleSetPrimary(account.id)}
-                      isSettingPrimary={settingPrimaryId === account.id}
-                      onArchive={() => handleRestore(account.id)}
-                      onDelete={() => setDeleteId(account.id)}
-                      archiveLabel={t('unarchiveAccount')}
-                      archived
-                      historyPoints={historyBatch.series.get(account.id)}
-                      historyStatus={historyBatch.status}
-                      historyWindowStart={historyBatch.windowStart}
-                      t={t}
-                    />
-                  ))}
-                </div>
-              )}
-            </NativePanel>
-          )}
+            </AccountDisclosure>
+          ) : null}
+          {groups.archivedLiquid.length > 0 ? (
+            <AccountDisclosure
+              id="archived-accounts"
+              title={t('archived.title')}
+              description={`${t('groups.count', { count: groups.archivedLiquid.length })} · ${t('archived.description')}`}
+              label={archivedOpen ? t('archived.hide') : t('archived.show')}
+              open={archivedOpen}
+              onToggle={() => setShowArchived(!archivedOpen)}
+            >
+              <AccountRows
+                accounts={groups.archivedLiquid}
+                archived
+                columns={groups.archivedLiquid.length >= 4}
+              />
+            </AccountDisclosure>
+          ) : null}
+          {composition ? <LiquidCompositionPanel model={composition} t={t} /> : null}
         </>
       )}
+
+      {!selectedAccount ? (
+        <nav aria-label={t('related.label')} className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" size="sm" className="min-h-11">
+            <Link to="/investments">
+              {tCommon('nav.investments')}
+              <ChevronRight aria-hidden="true" />
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="sm" className="min-h-11">
+            <Link to="/receivables">
+              {tCommon('nav.receivables')}
+              <ChevronRight aria-hidden="true" />
+            </Link>
+          </Button>
+        </nav>
+      ) : null}
 
       <Suspense>
         <ConfirmDialog
@@ -667,345 +541,71 @@ export function Accounts() {
   )
 }
 
-const EMPTY_HISTORY: readonly AccountHistoryPoint[] = []
-
-function utilizationTone(utilization: number): 'destructive' | 'warning' | 'success' {
-  if (utilization > 75) return 'destructive'
-  if (utilization > 50) return 'warning'
-  return 'success'
-}
-
-function AccountCard({
-  account,
-  linked = false,
-  isExpanded,
-  onToggleExpand,
-  onEdit,
-  onSetPrimary,
-  isSettingPrimary = false,
-  onArchive,
-  onDelete,
-  archiveLabel,
-  archived = false,
-  historyPoints,
-  historyStatus,
-  historyWindowStart,
-  t,
+function AccountDisclosure({
+  id,
+  title,
+  description,
+  label,
+  open,
+  onToggle,
+  children,
 }: {
-  account: Account
-  linked?: boolean
-  isExpanded: boolean
-  onToggleExpand: () => void
-  onEdit: () => void
-  onSetPrimary?: () => void
-  isSettingPrimary?: boolean
-  onArchive: () => void
-  onDelete: () => void
-  archiveLabel?: string
-  archived?: boolean
-  historyPoints?: readonly AccountHistoryPoint[]
-  historyStatus: 'loading' | 'ready' | 'error'
-  historyWindowStart: string | null
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  t: any
+  id: string
+  title: string
+  description: string
+  label: string
+  open: boolean
+  onToggle: () => void
+  children: ReactNode
 }) {
-  const navigate = useNavigate()
-  const { t: tHistory, i18n } = useTranslation('accountHistory')
-  const { t: tStatements } = useTranslation('cardPayments')
-  const refreshAccounts = useAccountStore((state) => state.fetch)
-  const [maintenanceOpen, setMaintenanceOpen] = useState(false)
-  const [statementsOpen, setStatementsOpen] = useState(false)
-  const [showCreditDetails, setShowCreditDetails] = useState(false)
-
-  const railColor = accountRailColor(account.color)
-  const iconStyle = accountIconAccentStyle(account.color)
-  const TypeIcon = ACCOUNT_TYPE_ICONS[account.type] ?? Landmark
-  const isCreditCard = account.type === 'credit_card'
-  const canSetPrimary =
-    !archived && !isCreditCard && account.type !== 'investment' && account.type !== 'crypto'
-  const isPrimary = account.is_primary === 1
-  const creditLimit = isCreditCard && account.credit_limit ? account.credit_limit : null
-  const availableCredit = creditLimit === null ? null : creditLimit - Math.abs(account.balance)
-  const utilization =
-    creditLimit !== null
-      ? Math.min(100, Math.round((Math.abs(account.balance) / creditLimit) * 100))
-      : null
-  const utilizationColor = utilization === null ? 'success' : utilizationTone(utilization)
-
-  const points = historyPoints ?? EMPTY_HISTORY
-
-  const nameId = `account-${account.id}-name`
-  const locatedId = `account-${account.id}-located`
-  const cardActions: ActionDisclosureItem[] = [
-    {
-      label: t('viewTransactions'),
-      onSelect: () => navigate(`/transactions?account=${encodeURIComponent(account.id)}`),
-    },
-  ]
-  if (isCreditCard) {
-    cardActions.push({ label: tStatements('action'), onSelect: () => setStatementsOpen(true) })
-  }
-  cardActions.push({
-    label: isExpanded ? t('history.hide') : t('history.show'),
-    onSelect: onToggleExpand,
-    expanded: isExpanded,
-  })
-  if (isCreditCard && creditLimit !== null) {
-    cardActions.push({
-      label: showCreditDetails ? t('credit.hideDetails') : t('credit.showDetails'),
-      onSelect: () => setShowCreditDetails((current) => !current),
-      expanded: showCreditDetails,
-    })
-  }
-  cardActions.push({ label: t('actions.edit'), onSelect: onEdit })
-  if (account.account_mode !== 'snapshot_only') {
-    cardActions.push({ label: tHistory('action'), onSelect: () => setMaintenanceOpen(true) })
-  }
-  if (canSetPrimary && onSetPrimary) {
-    cardActions.push({
-      label: isPrimary ? t('actions.primary') : t('actions.setPrimary'),
-      onSelect: onSetPrimary,
-      disabled: isPrimary || isSettingPrimary,
-    })
-  }
-  cardActions.push(
-    {
-      label: archiveLabel ?? t('archiveAccount'),
-      onSelect: onArchive,
-    },
-    {
-      label: t('actions.delete'),
-      onSelect: onDelete,
-      destructive: true,
-    }
-  )
-
   return (
-    <article
-      id={`account-${account.id}`}
-      tabIndex={-1}
-      aria-labelledby={nameId}
-      aria-describedby={linked ? locatedId : undefined}
-      aria-current={linked ? 'true' : undefined}
-      className={`group border-border bg-surface focus-visible:ring-ring relative flex h-full min-w-0 flex-col rounded-[var(--radius-xl)] border px-4 py-4 outline-none focus-visible:ring-2 sm:px-5 ${linked ? 'ring-ring ring-2' : ''}`}
-    >
-      {railColor ? (
-        <span
-          data-account-rail=""
-          aria-hidden="true"
-          className="absolute inset-y-0 left-0 w-[3px]"
-          style={{ width: ACCOUNT_RAIL_WIDTH_PX, backgroundColor: railColor }}
-        />
-      ) : null}
-      {linked ? (
-        <span id={locatedId} className="sr-only">
-          {t('link.located')}
-        </span>
-      ) : null}
-      <div className="flex min-w-0 items-start gap-3">
-        <div
-          className={`account-type-mark mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${iconStyle ? '' : 'bg-accent-muted text-accent'}`}
-          style={iconStyle}
-          aria-hidden="true"
+    <NativePanel className="min-w-0" aria-labelledby={id}>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+        <div className="min-w-0">
+          <h2 id={id} className="text-sm font-semibold">
+            {title}
+          </h2>
+          <p className="text-muted-foreground mt-0.5 text-xs">{description}</p>
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="min-h-11"
+          onClick={onToggle}
+          aria-expanded={open}
+          aria-controls={`${id}-rows`}
         >
-          <TypeIcon size={18} />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start gap-2">
-            <div className="min-w-0 flex-1">
-              <h3
-                id={nameId}
-                className="text-foreground min-w-0 text-base font-semibold break-words"
-              >
-                {account.name}
-              </h3>
-              <div className="mt-1 flex flex-wrap items-center gap-2">
-                <Badge variant="secondary" className="text-xs">
-                  {t(`types.${account.type}`)}
-                </Badge>
-                {isPrimary && (
-                  <Badge variant="outline" className="text-accent border-accent/40 text-xs">
-                    {t('actions.primaryBadge')}
-                  </Badge>
-                )}
-                {archived && (
-                  <Badge variant="outline" className="text-xs">
-                    {t('archived.badge')}
-                  </Badge>
-                )}
-              </div>
-            </div>
-            <ActionDisclosure
-              label={t('actions.more')}
-              ariaLabel={`${t('actions.more')} — ${account.name}`}
-              trigger={<EllipsisVertical aria-hidden="true" />}
-              actions={cardActions}
-              className="shrink-0"
-              triggerClassName="min-h-11 min-w-11 px-2"
-            />
-          </div>
-          <div className="mt-3 min-w-0">
-            <p className="text-muted-foreground text-xs">{t('history.current')}</p>
-            <div className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-              <p
-                data-account-balance=""
-                className="text-foreground max-w-full min-w-0 shrink-0 text-2xl font-medium tracking-tight break-words tabular-nums min-[380px]:text-[1.75rem]"
-              >
-                {formatMoney(account.balance, account.currency)}
-              </p>
-              <p className="text-muted-foreground shrink-0 text-xs tabular-nums">
-                {account.currency}
-              </p>
-            </div>
-          </div>
-        </div>
+          {label}
+        </Button>
       </div>
-      <AccountRecordedHistory
-        accountName={account.name}
-        points={points}
-        currency={account.currency}
-        windowStart={historyWindowStart}
-        status={historyStatus}
-        locale={i18n.language}
-        showExact={isExpanded}
-      />
-
-      {isCreditCard && creditLimit !== null && (
-        <div className="mt-3 grid min-w-0 grid-cols-2 gap-x-4 gap-y-1">
-          <div className="min-w-0">
-            <p className="text-muted-foreground text-xs">{t('credit.limit')}</p>
-            <p className="text-foreground mt-1 max-w-full min-w-0 text-sm font-medium break-words tabular-nums">
-              {formatMoney(creditLimit, account.currency)}
-            </p>
-          </div>
-          <div className="min-w-0">
-            <p className="text-muted-foreground text-xs">{t('credit.available')}</p>
-            <p
-              className={`mt-1 max-w-full min-w-0 text-sm font-medium break-words tabular-nums ${availableCredit !== null && availableCredit < 0 ? 'text-destructive' : 'text-success'}`}
-            >
-              {formatMoney(availableCredit ?? 0, account.currency)}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {isCreditCard && creditLimit !== null && utilization !== null && !showCreditDetails ? (
-        <div className="mt-3 flex min-w-0 items-center gap-3">
-          <ProgressBar
-            value={utilization}
-            size="sm"
-            color={utilizationColor}
-            ariaLabel={t('utilization.label')}
-            className="min-w-0 flex-1"
-          />
-          <span
-            className={`shrink-0 text-xs font-medium tabular-nums ${
-              utilizationColor === 'destructive'
-                ? 'text-destructive'
-                : utilizationColor === 'warning'
-                  ? 'text-warning'
-                  : 'text-success'
-            }`}
-          >
-            {utilization}%
-          </span>
-        </div>
-      ) : null}
-
-      {showCreditDetails && isCreditCard && creditLimit !== null && (
-        <div className="mt-3 min-w-0">
-          <p className="text-muted-foreground text-xs">{t('credit.dates')}</p>
-          <p className="mt-1 text-xs font-semibold tabular-nums">
-            {account.statement_closing_day ? `C ${account.statement_closing_day}` : 'C --'} /{' '}
-            {account.payment_due_day ? `D ${account.payment_due_day}` : 'D --'}
-          </p>
-        </div>
-      )}
-
-      {showCreditDetails && utilization !== null && (
-        <div className="mt-3">
-          <div className="mb-1 flex items-center justify-between">
-            <span className="text-muted-foreground text-xs">{t('utilization.label')}</span>
-            <span className="flex items-center gap-1.5">
-              <span
-                className={`text-xs font-medium tabular-nums ${
-                  utilizationColor === 'destructive'
-                    ? 'text-destructive'
-                    : utilizationColor === 'warning'
-                      ? 'text-warning'
-                      : 'text-success'
-                }`}
-              >
-                {utilization}%
-              </span>
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-xs font-medium ${
-                  utilizationColor === 'destructive'
-                    ? 'bg-destructive/10 text-destructive'
-                    : utilizationColor === 'warning'
-                      ? 'bg-warning/10 text-warning'
-                      : 'bg-success/10 text-success'
-                }`}
-              >
-                {utilization > 75
-                  ? t('utilization.high')
-                  : utilization > 50
-                    ? t('utilization.moderate')
-                    : t('utilization.low')}
-              </span>
-            </span>
-          </div>
-          <ProgressBar
-            value={utilization}
-            size="sm"
-            color={utilizationColor}
-            ariaLabel={t('utilization.label')}
-          />
-        </div>
-      )}
-
-      {account.account_mode !== 'snapshot_only' && (
-        <AccountMaintenanceDialog
-          account={account}
-          open={maintenanceOpen}
-          onOpenChange={setMaintenanceOpen}
-        />
-      )}
-      {isCreditCard && (
-        <CardStatementsDialog
-          account={account}
-          open={statementsOpen}
-          onOpenChange={setStatementsOpen}
-          onChanged={() => refreshAccounts()}
-        />
-      )}
-    </article>
+      <div id={`${id}-rows`} className="border-border border-t" hidden={!open}>
+        {open ? children : null}
+      </div>
+    </NativePanel>
   )
 }
 
-function AccountsSkeleton() {
+function AccountsSkeleton({ label }: { label: string }) {
   return (
-    <>
+    <div className="space-y-3" role="status">
+      <span className="sr-only">{label}</span>
       <div className="metric-strip">
         {Array.from({ length: 4 }).map((_, i) => (
           <div key={i} className="metric-item space-y-2">
             <Skeleton className="h-3 w-20" />
-            <Skeleton className="h-7 w-28" />
+            <Skeleton className="h-6 w-24 max-w-full" />
           </div>
         ))}
       </div>
-      <div className="grid grid-cols-1 gap-3">
+      <NativePanel as="div" className="divide-border divide-y">
         {Array.from({ length: 3 }).map((_, i) => (
-          <div
-            key={i}
-            className="border-border bg-surface space-y-3 rounded-[var(--radius-xl)] border p-4"
-          >
-            <Skeleton className="h-4 w-28" />
-            <Skeleton className="h-8 w-36" />
-            <Skeleton className="h-4 w-40" />
+          <div key={i} className="flex min-h-14 items-center gap-3 px-4">
+            <Skeleton className="size-9 shrink-0" />
+            <Skeleton className="h-4 w-28 max-w-full" />
+            <Skeleton className="ml-auto h-4 w-16 shrink-0" />
           </div>
         ))}
-      </div>
-    </>
+      </NativePanel>
+    </div>
   )
 }

@@ -59,20 +59,6 @@ export function SpendingCategoriesPanel({
   const hasChartData = chartData.some((row) =>
     orderedCategoryIds.some((id) => (row[id] as number) > 0)
   )
-  const visibleBreakdown = categories.currentMonthBreakdown.slice(0, 5)
-  const remainingBreakdown = categories.currentMonthBreakdown.slice(5)
-  if (remainingBreakdown.length > 0) {
-    visibleBreakdown.push({
-      categoryId: categories.otherCategoryId,
-      name: t('analytics.other'),
-      color:
-        categories.categoryMeta[categories.otherCategoryId]?.color ??
-        'var(--color-muted-foreground)',
-      amount: remainingBreakdown.reduce((sum, item) => sum + item.amount, 0),
-      percent:
-        Math.round(remainingBreakdown.reduce((sum, item) => sum + item.percent, 0) * 10) / 10,
-    })
-  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -85,47 +71,6 @@ export function SpendingCategoriesPanel({
           })}
         </Notice>
       ) : null}
-
-      <div className="border-border border-b py-2.5">
-        <p className="text-muted-foreground mb-2 text-[10px] font-semibold tracking-wider uppercase">
-          {t('analytics.topCategories')}
-        </p>
-        {visibleBreakdown.length === 0 ? (
-          <p className="text-muted-foreground text-sm">{t('analytics.noEligibleData')}</p>
-        ) : (
-          <dl className="grid min-w-0 grid-cols-1 gap-x-5 gap-y-2 min-[480px]:grid-cols-2">
-            {visibleBreakdown.map((item) => (
-              <div
-                key={item.categoryId}
-                className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2"
-              >
-                <dt className="flex min-w-0 items-start gap-2 text-xs leading-tight font-semibold">
-                  <span
-                    aria-hidden="true"
-                    className="mt-0.5 h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: item.color ?? 'var(--color-muted-foreground)' }}
-                  />
-                  <span className="[overflow-wrap:anywhere]">
-                    {item.categoryId === categories.otherCategoryId
-                      ? t('analytics.other')
-                      : item.deleted
-                        ? t('analytics.deletedCategory')
-                        : item.name}
-                  </span>
-                </dt>
-                <dd className="min-w-0 text-right">
-                  <span className="block text-xs leading-tight font-semibold [overflow-wrap:anywhere] tabular-nums">
-                    {formatMoney(item.amount, displayCurrency, locale)}
-                  </span>
-                  <span className="text-muted-foreground mt-0.5 block text-[10px] tabular-nums">
-                    {item.percent}%
-                  </span>
-                </dd>
-              </div>
-            ))}
-          </dl>
-        )}
-      </div>
 
       <ul className="flex flex-wrap gap-x-4 gap-y-1.5" aria-label={t('analytics.legend')}>
         {orderedCategoryIds.map((categoryId) => (

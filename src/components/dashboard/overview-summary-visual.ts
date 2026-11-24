@@ -28,6 +28,11 @@ export interface SummaryCompositionSegment {
   kind: 'account' | 'holdings'
 }
 
+interface SummaryBalanceGroup {
+  amount: number
+  rows: SummaryCompositionSegment[]
+}
+
 export interface SummaryComposition {
   currency: string
   segments: SummaryCompositionSegment[]
@@ -35,15 +40,12 @@ export interface SummaryComposition {
   netWorth: number
   totalAssets: number
   assetGroups: {
-    cashAndBank: number
-    investments: number
-    cardCredit: number
-    other: number
+    cashAndBank: SummaryBalanceGroup
+    investments: SummaryBalanceGroup
+    cardCredit: SummaryBalanceGroup
+    other: SummaryBalanceGroup
   }
-  liabilityGroups: {
-    creditCards: number
-    other: number
-  }
+  liabilityRows: SummaryCompositionSegment[]
 }
 
 export type SummaryPlainReason =
@@ -182,11 +184,11 @@ export function reconcileSummaryComposition(
 
   const assetIds = new Set<string>()
   const segments: SummaryCompositionSegment[] = []
-  const assetGroups = {
-    cashAndBank: 0,
-    investments: input.totalInvestments,
-    cardCredit: 0,
-    other: 0,
+  const assetGroups: SummaryComposition['assetGroups'] = {
+    cashAndBank: { amount: 0, rows: [] },
+    investments: { amount: input.totalInvestments, rows: [] },
+    cardCredit: { amount: 0, rows: [] },
+    other: { amount: 0, rows: [] },
   }
   for (const account of input.accountAssets) {
     if (!hasText(account.id) || !hasText(account.name) || !hasText(account.currency)) return null
@@ -194,54 +196,69 @@ export function reconcileSummaryComposition(
     assetIds.add(account.id)
     if (!isSafeMoney(account.convertedBalance) || account.convertedBalance < 0) return null
     if (account.convertedBalance > 0) {
-      switch (account.type) {
-        case 'checking':
-        case 'savings':
-        case 'cash':
-        case 'other':
-          assetGroups.cashAndBank += account.convertedBalance
-          break
-        case 'investment':
-        case 'crypto':
-          assetGroups.investments += account.convertedBalance
-          break
-        case 'credit_card':
-          assetGroups.cardCredit += account.convertedBalance
-          break
-        default:
-          assetGroups.other += account.convertedBalance
-      }
-      segments.push({
+      const row: SummaryCompositionSegment = {
         id: account.id,
         name: account.name,
         amount: account.convertedBalance,
         kind: 'account',
-      })
+      }
+      let group: SummaryBalanceGroup
+      switch (account.type) {
+        case 'checking':
+        case 'savings':
+        case 'cash':
+          group = assetGroups.cashAndBank
+          break
+        case 'investment':
+        case 'crypto':
+          group = assetGroups.investments
+          break
+        case 'credit_card':
+          group = assetGroups.cardCredit
+          break
+        default:
+          group = assetGroups.other
+      }
+      group.amount += row.amount
+      group.rows.push(row)
+      segments.push(row)
     }
   }
 
   if (input.totalInvestments > 0) {
-    segments.push({
+    const holdings: SummaryCompositionSegment = {
       id: 'holdings',
       name: 'holdings',
       amount: input.totalInvestments,
       kind: 'holdings',
-    })
+    }
+    assetGroups.investments.rows.push(holdings)
+    segments.push(holdings)
   }
   const { cashAndBank, investments, cardCredit, other } = assetGroups
-  if (cashAndBank + investments + cardCredit + other !== input.totalAssets) return null
+  if (
+    cashAndBank.amount + investments.amount + cardCredit.amount + other.amount !== input.totalAssets
+  ) {
+    return null
+  }
 
   const liabilityIds = new Set<string>()
-  const liabilityGroups = { creditCards: 0, other: 0 }
+  const liabilityRows: SummaryCompositionSegment[] = []
+  let liabilitySum = 0
   for (const account of input.accountLiabilities) {
     if (!hasText(account.id) || !hasText(account.name) || !hasText(account.currency)) return null
     if (liabilityIds.has(account.id)) return null
     liabilityIds.add(account.id)
     if (!isSafeMoney(account.convertedBalance) || account.convertedBalance < 0) return null
-    if (account.type === 'credit_card') liabilityGroups.creditCards += account.convertedBalance
-    else liabilityGroups.other += account.convertedBalance
+    liabilitySum += account.convertedBalance
+    liabilityRows.push({
+      id: account.id,
+      name: account.name,
+      amount: account.convertedBalance,
+      kind: 'account',
+    })
   }
-  if (liabilityGroups.creditCards + liabilityGroups.other !== input.totalLiabilities) return null
+  if (liabilitySum !== input.totalLiabilities) return null
 
   return {
     currency,
@@ -250,7 +267,7 @@ export function reconcileSummaryComposition(
     netWorth: input.netWorth,
     totalAssets: input.totalAssets,
     assetGroups,
-    liabilityGroups,
+    liabilityRows,
   }
 }
 

@@ -16,37 +16,54 @@ export function SummarySupportPanel({
   headingId,
   title,
   subtitle,
+  metric,
+  metricDetail,
   link,
+  footerAction,
   className,
   children,
 }: {
   headingId: string
   title: string
   subtitle: ReactNode
+  metric?: ReactNode
+  metricDetail?: ReactNode
   link: { to: string; label: string }
+  footerAction?: ReactNode
   className?: string
   children: ReactNode
 }) {
   return (
     <NativePanel
       aria-labelledby={headingId}
-      className={cn('flex min-w-0 flex-col px-4 pt-3 pb-4 sm:px-5', className)}
+      className={cn('flex min-w-0 flex-col px-4 pt-3 pb-2 sm:px-5', className)}
     >
-      <header className="border-border mb-3 border-b pb-2">
-        <div className="flex min-w-0 items-center justify-between gap-2">
+      <header className="border-border mb-1 space-y-1 border-b pb-2">
+        <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2">
           <h3 id={headingId} className="min-w-0 text-sm font-semibold wrap-anywhere">
             {title}
           </h3>
+          <p className="text-muted-foreground text-xs">{subtitle}</p>
+        </div>
+        {metric ? (
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+            <p className="text-lg font-semibold whitespace-nowrap tabular-nums">{metric}</p>
+            {metricDetail ? <div className="text-muted-foreground text-xs">{metricDetail}</div> : null}
+          </div>
+        ) : null}
+      </header>
+      {children}
+      <footer className="mt-auto pt-1">
+        <div className="border-border flex min-w-0 flex-wrap items-center justify-between gap-x-2 border-t">
           <Link
             to={link.to}
-            className="text-accent focus-visible:ring-ring inline-flex min-h-11 min-w-0 items-center rounded-sm text-right text-xs font-semibold wrap-anywhere underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:outline-none sm:min-h-8"
+            className="text-accent focus-visible:ring-ring inline-flex min-h-11 min-w-0 items-center rounded-sm text-xs font-semibold wrap-anywhere underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:outline-none sm:min-h-8"
           >
             {link.label}
           </Link>
+          {footerAction}
         </div>
-        <p className="text-muted-foreground text-xs wrap-anywhere">{subtitle}</p>
-      </header>
-      {children}
+      </footer>
     </NativePanel>
   )
 }

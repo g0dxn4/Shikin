@@ -51,8 +51,7 @@
     "currentValuationAsOf": "Valor actual · tasas manuales al {{date}}",
     "historyValuationThrough": "Tasas manuales por fecha · hasta {{date}}",
     "historyUnavailable": "Historial de patrimonio no disponible",
-    "showAllCategories": "Mostrar todas las categorías",
-    "showFewerCategories": "Mostrar menos categorías",
+    "showAllCategories": "Todas las categorías",
     "viewChartData": "Ver datos del gráfico",
     "focusDate": "Enfoca o apunta una fecha para ver su saldo",
     "chartTitle": "Patrimonio neto en el tiempo",
@@ -144,13 +143,12 @@
   "summarySupport": {
     "outflows": {
       "title": "Salidas",
-      "details": "Informes",
+      "details": "Análisis de gastos",
       "period": "{{month}} hasta hoy",
       "coverage": "{{month}} · {{currency}}",
-      "spent": "Total gastado",
+      "spent": "Total gastado · {{currency}}",
       "chart": "Proporción del gasto por categoría",
-      "remaining": "Resto de las categorías",
-      "preview": "{{shown}} de {{total}} categorías"
+      "remaining": "Resto de las categorías"
     },
     "balance": {
       "title": "Balance",
@@ -163,10 +161,6 @@
         "investments": "Inversiones",
         "cardCredit": "Saldos a favor en tarjetas",
         "other": "Otros activos"
-      },
-      "debtGroups": {
-        "creditCards": "Tarjetas de crédito",
-        "other": "Otros pasivos"
       }
     },
     "upcoming": {
@@ -232,7 +226,6 @@
     "income": "Ingresos",
     "expenses": "Gastos",
     "net": "Neto",
-    "topCategories": "Categorías principales",
     "other": "Otros",
     "uncategorized": "Sin categoría",
     "deletedCategory": "Categoría eliminada",

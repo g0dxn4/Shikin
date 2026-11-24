@@ -51,8 +51,7 @@
     "currentValuationAsOf": "Current value · manual rates as of {{date}}",
     "historyValuationThrough": "Dated manual rates · through {{date}}",
     "historyUnavailable": "Net worth history unavailable",
-    "showAllCategories": "Show all categories",
-    "showFewerCategories": "Show fewer categories",
+    "showAllCategories": "All categories",
     "viewChartData": "View chart data",
     "focusDate": "Focus or point to a date for its balance",
     "chartTitle": "Net worth over time",
@@ -144,13 +143,12 @@
   "summarySupport": {
     "outflows": {
       "title": "Outflows",
-      "details": "Reports",
+      "details": "Spending insights",
       "period": "{{month}} to date",
       "coverage": "{{month}} · {{currency}}",
-      "spent": "Total spent",
+      "spent": "Total spent · {{currency}}",
       "chart": "Share of spending by category",
-      "remaining": "Remaining categories",
-      "preview": "{{shown}} of {{total}} categories"
+      "remaining": "Remaining categories"
     },
     "balance": {
       "title": "Balance sheet",
@@ -163,10 +161,6 @@
         "investments": "Investments",
         "cardCredit": "Card credit balances",
         "other": "Other assets"
-      },
-      "debtGroups": {
-        "creditCards": "Credit cards",
-        "other": "Other liabilities"
       }
     },
     "upcoming": {
@@ -232,7 +226,6 @@
     "income": "Income",
     "expenses": "Expenses",
     "net": "Net",
-    "topCategories": "Top categories",
     "other": "Other",
     "uncategorized": "Uncategorized",
     "deletedCategory": "Deleted category",

@@ -136,8 +136,19 @@ describe('reconcileSummaryComposition', () => {
       liabilities: 25_000,
       netWorth: 75_000,
       totalAssets: 100_000,
-      assetGroups: { cashAndBank: 80_000, investments: 20_000, cardCredit: 0, other: 0 },
-      liabilityGroups: { creditCards: 25_000, other: 0 },
+      assetGroups: {
+        cashAndBank: {
+          amount: 80_000,
+          rows: [{ id: 'checking', name: 'Checking', amount: 80_000, kind: 'account' }],
+        },
+        investments: {
+          amount: 20_000,
+          rows: [{ id: 'holdings', name: 'holdings', amount: 20_000, kind: 'holdings' }],
+        },
+        cardCredit: { amount: 0, rows: [] },
+        other: { amount: 0, rows: [] },
+      },
+      liabilityRows: [{ id: 'card', name: 'Card', amount: 25_000, kind: 'account' }],
     })
   })
 

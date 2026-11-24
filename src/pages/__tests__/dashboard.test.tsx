@@ -470,12 +470,13 @@ describe('Dashboard', () => {
   })
 
   it('draws current composition from the net-worth breakdown, not account liquid totals', async () => {
+    const user = userEvent.setup()
     mockAccounts = [
       { id: 'checking', name: 'Checking', type: 'checking', currency: 'USD', balance: 9_999_999 },
     ]
-    mockNetWorth = 75_000
+    mockNetWorth = 87_500
     mockNetWorthComplete = true
-    mockNetWorthTotalAssets = 100_000
+    mockNetWorthTotalAssets = 112_500
     mockNetWorthTotalLiabilities = 25_000
     mockNetWorthTotalInvestments = 20_000
     mockNetWorthAssetBreakdown = [
@@ -486,6 +487,14 @@ describe('Dashboard', () => {
         currency: 'USD',
         balance: 9_999_999,
         convertedBalance: 80_000,
+      },
+      {
+        id: 'credit-plus',
+        name: 'Card with positive credit',
+        type: 'credit_card',
+        currency: 'USD',
+        balance: 12_500,
+        convertedBalance: 12_500,
       },
     ]
     mockNetWorthLiabilityBreakdown = [
@@ -505,7 +514,7 @@ describe('Dashboard', () => {
 
     const table = await screen.findByRole('table', { name: 'overview.summaryComposition' })
     expect(
-      within(document.getElementById('overview-summary-panel')!).getByText('$750.00', {
+      within(document.getElementById('overview-summary-panel')!).getByText('$875.00', {
         selector: 'strong',
       })
     ).toBeInTheDocument()
@@ -516,18 +525,33 @@ describe('Dashboard', () => {
     expect(table).toHaveTextContent('$250.00')
     expect(screen.queryByText('$99,999.99')).not.toBeInTheDocument()
     const balance = within(screen.getByRole('region', { name: 'summarySupport.balance.title' }))
-    expect(
-      balance.getByText('summarySupport.balance.groups.cashAndBank').parentElement
-    ).toHaveTextContent('$800.00')
-    expect(
-      balance.getByText('summarySupport.balance.groups.investments').parentElement
-    ).toHaveTextContent('$200.00')
-    expect(balance.getByText('summarySupport.balance.liabilities').parentElement).toHaveTextContent(
-      '$250.00'
-    )
+    expect(balance.getByRole('button', { name: /groups\.cashAndBank/ })).toHaveTextContent('$800.00')
+    expect(balance.getByRole('button', { name: /groups\.investments/ })).toHaveTextContent('$200.00')
+    const cardCredit = balance.getByRole('button', { name: /groups\.cardCredit/ })
+    expect(cardCredit).toHaveTextContent('$125.00')
+    expect(cardCredit).not.toHaveTextContent('-$125.00')
+    const liabilities = balance.getByRole('button', { name: /balance\.liabilities/ })
+    expect(liabilities).toHaveTextContent('-$250.00')
     expect(balance.queryByText('Checking')).not.toBeInTheDocument()
     expect(balance.getByRole('link')).toHaveAttribute('href', '/net-worth')
     expect(document.getElementById('overview-summary-recorded-snapshots')).toBeNull()
+
+    await user.click(liabilities)
+    const debtList = screen.getByRole('dialog', { name: 'summarySupport.balance.liabilities' })
+    const debtAccount = within(debtList).getByRole('link', { name: /Card/ })
+    expect(debtAccount).toHaveAttribute('href', '/accounts?account=card')
+    expect(debtAccount).toHaveTextContent('-$250.00')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(liabilities).toHaveFocus())
+
+    await user.click(cardCredit)
+    const creditList = screen.getByRole('dialog', {
+      name: 'summarySupport.balance.groups.cardCredit',
+    })
+    const creditAccount = within(creditList).getByRole('link', { name: /Card with positive credit/ })
+    expect(creditAccount).toHaveAttribute('href', '/accounts?account=credit-plus')
+    expect(creditAccount).toHaveTextContent('$125.00')
+    expect(creditAccount).not.toHaveTextContent('-$125.00')
   })
 
   it.each(['en', 'es'] as const)('previews bills in %s using stored evidence', async (language) => {

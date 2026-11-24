@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
@@ -39,13 +39,38 @@ describe('OverviewCategories', () => {
     expect(screen.getByRole('link', { name: 'Smaller $100.00' })).toBeInTheDocument()
   })
 
-  it('includes the omitted categories in one slice until all categories are disclosed', async () => {
+  it('withholds the chart and preview when conversion is incomplete', () => {
+    render(
+      <MemoryRouter>
+        <OverviewCategories
+          items={[{ categoryId: 'food', name: 'Food', amount: 2500, percent: 100, color: null }]}
+          total={2500}
+          displayCurrency="USD"
+          monthLabel="September"
+          dateFrom="2026-09-01"
+          dateTo="2026-09-30"
+          unavailable
+          unavailableMessage="Missing dated rates"
+        />
+      </MemoryRouter>
+    )
+
+    expect(screen.getByRole('status')).toHaveTextContent('Missing dated rates')
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    expect(screen.queryByText('$25.00')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'summarySupport.outflows.details' })).toHaveAttribute(
+      'href',
+      '/spending-insights'
+    )
+  })
+
+  it('keeps the preview bounded while all categories are available in a keyboard-dismissable sheet', async () => {
     const user = userEvent.setup()
     const items = Array.from({ length: 6 }, (_, index) => ({
       categoryId: `cat-${index}`,
       name: `Category ${index}`,
       amount: (index + 1) * 1000,
-      percent: 10,
+      percent: Math.round(((index + 1) / 21) * 1000) / 10,
       color: null,
     }))
 
@@ -63,18 +88,26 @@ describe('OverviewCategories', () => {
     )
 
     expect(screen.getByText('summarySupport.outflows.remaining').closest('li')).toHaveTextContent(
-      '$30.00'
+      '$60.00'
     )
-    expect(screen.getAllByRole('listitem')).toHaveLength(5)
+    const preview = within(screen.getByRole('region', { name: 'summarySupport.outflows.title' }))
+    expect(preview.getAllByRole('listitem')).toHaveLength(4)
     const more = screen.getByRole('button', { name: 'overview.showAllCategories' })
     expect(more).toHaveAttribute('aria-expanded', 'false')
 
     await user.click(more)
-    expect(screen.getByRole('button', { name: 'overview.showFewerCategories' })).toHaveAttribute(
-      'aria-expanded',
-      'true'
+    const allCategories = screen.getByRole('dialog', { name: 'summarySupport.outflows.chart' })
+    expect(within(allCategories).getAllByRole('listitem')).toHaveLength(6)
+    const category = within(allCategories).getByRole('link', { name: /Category 0 \$10\.00/ })
+    expect(category).toHaveAttribute(
+      'href',
+      '/transactions?type=expense&category=cat-0&dateFrom=2026-09-01&dateTo=2026-09-30'
     )
-    expect(screen.getAllByRole('listitem')).toHaveLength(6)
-    expect(screen.queryByText('summarySupport.outflows.remaining')).not.toBeInTheDocument()
+    expect(category).toHaveTextContent('4.8%')
+
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(more).toHaveFocus())
+    expect(preview.getAllByRole('listitem')).toHaveLength(4)
   })
 })

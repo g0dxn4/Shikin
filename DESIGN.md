@@ -1,10 +1,10 @@
 # Shikin Native Design System
 
-Production appearance is defined here. Do not edit
-`designs/shikin-native-concept/prototype.html`. That file is a legacy reference for the earlier
-native shell. Where it disagrees with this document — palette, chart color, Summary composition, or
-account-card framing — production follows this document. Do not copy its fixtures, balances, or
-scenario math.
+Production appearance and rollout rules are defined here. The
+[`shikin-simple` prototype](designs/shikin-simple/prototype.html) is the approved layout reference
+for the simplified shell, Home, and Accounts, not a spec for shipping every prototype screen.
+`designs/shikin-native-concept/prototype.html` is an earlier, read-only reference. Never copy sample
+records, balances, rates, forecasts, or scenario math from either prototype into production.
 
 Native light remains the new-install default. Native dark is equally supported. A saved custom theme
 stays available and is not rewritten when appearance changes. If the appearance preference is absent
@@ -21,8 +21,9 @@ effect only while appearance is custom.
 - **Depth:** solid semantic surfaces, 1px hairlines, modest 6–16px radii, and very soft neutral
   shadows. Avoid heavy frames, blur, glow, gradients, and decorative background grids.
 - **Motion:** short functional transitions only; always respect reduced motion.
-- **Reference restraint:** observable composition ideas may inform layout, but Sure and the legacy
-  prototype are not code, asset, font, or token sources. This foundation does not load them.
+- **Reference restraint:** use the approved prototype for composition. Production uses its own
+  semantic tokens, components, data, and calculations. Sure and the legacy prototype are not
+  sources of code, assets, fonts, or tokens.
 
 ## Semantic palette
 
@@ -94,39 +95,68 @@ neutral. Chart grids, axes, legends, and tooltips use the shared CSS-variable co
 - Utility screens lead with appearance previews, category icons, and capability tiles, not fake
   financial charts. Prefer fewer default words and clearer visual groups.
 
-## Production layout
+## Production rollout
 
-- Desktop uses a full-height 216px sidebar, collapsing persistently to 72px.
-- The sidebar exposes six groups: Overview, Transactions, Accounts, Planning, Insights, Settings.
-  Multi-route groups expand to show indented destinations, including the group home route. The 72px
-  rail keeps every group reachable and expands before revealing a multi-route group's destinations.
-- The shell keeps one screen-reader-only route `h1`; do not add a visible title-only header bar or
-  cross-page tab row. Tabs switch views within one page. Route navigation belongs in the sidebar and
-  the grouped mobile More sheet.
-- Overview keeps Summary, History, and Compare as mounted tabs in the finance panel. Summary uses
-  compact current/monthly figures with a larger full-width recorded-history chart and compact
-  bottom-right controls. Current net worth remains an independent headline with its as-of and
-  completeness state; selecting history never replaces it. Real dates and money axes explain the
-  plot. Sparse/unavailable history has a truthful fallback, not an invented trend or violet wash.
-  History and Compare retain explicit dates, currencies, conversion, and missing-data states.
-- Accounts are single-frame cards with room for a readable recorded-history figure: at most two
-  columns on desktop and one on mobile. Do not nest a card in a second bordered panel or retain a
-  tiny unlabeled sparkline above a second history chart. Empty/single/unchanged history is explicit,
-  not a giant empty plot or fake line. Native balances, debt signs, and real cache coverage stay
-  visible. The asset/liability mix remains a compact supporting section after the collection, not
-  a sparse sidebar. Budgets retain a full-width primary section and compact intelligence.
+Adopt the five-place shell and the Home and Accounts layouts first. Transactions, Budgets, Reports,
+Settings, and their existing tools retain their working routes and capabilities; their prototype
+redesigns are not part of this increment. A reference screen, action, or tab is not live until it has
+working data and navigation. Keep existing URLs, contextual links, and browser back/forward behavior.
+
+### Shell
+
+- The desktop rail has five primary destinations, in order: Home, Transactions, Accounts, Budgets,
+  Reports. Settings is separate. The rail does not expand into nested route groups and never lists
+  accounts. Account selection belongs in Accounts or in the current task.
+- Mobile keeps the same five destinations in the bottom navigation, with Settings separately
+  reachable from the top bar. Reserve space for the bottom bar and safe area.
+- Keep one route `h1` and avoid a redundant title-only toolbar. Tabs switch views within a page;
+  secondary tools remain reachable through the relevant page or Settings, not a second global nav.
+  Pages own filters and actions locally. Do not introduce globally shared financial filter state.
+
+### Home
+
+- Lead with net worth and cash flow. Current net worth is an independent headline with its as-of
+  and completeness state; selecting a history range never replaces it. Keep the recorded history
+  date and money axes and compact range/display controls. Sparse or unavailable history has a
+  truthful fallback, not an invented trend or violet wash. Retain History and Compare capabilities,
+  with explicit dates, currencies, conversion, and missing-data states.
+- Outflows, Balance sheet, and Coming up share a single equal-width row on desktop and ultrawide,
+  with equal gutters, aligned edges, and the same padding, heading rhythm, and detail-link position.
+  Small screens stack them in that order. Size the row by content, not fixed heights; do not add
+  filler or stretch a long list and two empty panels. Let sparse and localized states breathe.
+- Outflows shows selected-period spending and a short category breakdown with monetary amounts.
+  If more categories exist, roll them into a labeled remainder and link to the full breakdown for
+  the same scope. Show shares only against a valid comparable total.
+- Balance sheet leads with signed group totals at the stated date and in the stated base currency.
+  Individual accounts are reachable on demand, not a default list. Keep account links, native
+  balances, debt signs, and conversion coverage explicit.
+- Coming up is a short chronological preview from a stated horizon. Keep dates, currencies, and
+  estimated versus known amounts visible. Use the working full schedule for details; when adopting
+  the Upcoming view, it must contain the items omitted from the preview. Never label a forecast
+  amount as recorded spending or use a prototype-only route as the detail link.
+
+### Accounts
+
+- Use grouped account rows and a compact balance summary, not a permanent account rail or a grid
+  of nested cards. Keep native balances, debt signs, and FX coverage visible; account names link to
+  their detail pages. Keep account actions and analysis reachable within the appropriate context.
+- Wide account detail keeps the account summary fixed in the workspace while the ledger scrolls
+  independently. The ledger remains the working surface, including filters, pagination, and record
+  inspection. On narrow screens, place account context before the ledger in reading order, with no
+  separate scroll pane. Keep recorded history readable; empty, single-point, and unchanged history
+  must be explicit rather than drawn as an invented line.
+
+### Retained workspaces
+
 - Transactions is one coherent record workspace, not a stack of technical dashboard cards: compact
   search/actions, visible Timeline/Ledger/Review modes, clear filters, and a dense journal/table or
   focused review inspector. Actual records lead. Review counts remain scoped worded counts with
   overlap context, not a paginated money chart or an approval claim.
-- Planning and Insights are data-led. Charts, mixes, and scenarios may only show recorded or
-  explicitly calculated data. Do not fabricate series, sample balances, or decorative charts. Do not
+- Planning and reporting tools are data-led. Budgets retain a full-width primary section and compact
+  supporting analysis. Charts, mixes, and scenarios may only show recorded or explicitly
+  calculated data. Do not fabricate series, sample balances, or decorative charts. Do not
   add incompatible currencies, overlapping plans, or independent recurring estimates. Incomplete FX
   or coverage stays incomplete, never zero.
-- Mobile uses Overview, Transactions, Accounts, and More. More exposes all 18 destinations grouped
-  by the same six sections. Insights opens Reports and groups Reports, Net Worth, Spending Insights,
-  and Heatmap; Forecast remains in Planning. Content reserves the bottom safe area.
-- Pages own filters and actions locally. Do not introduce globally shared financial filter state.
 
 ## Shared presentation vocabulary
 

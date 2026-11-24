@@ -1,7 +1,6 @@
 {
   "app": {
-    "name": "Shikin",
-    "tagline": "Finanzas personales"
+    "name": "Shikin"
   },
   "recurringRefreshWarning": {
     "title": "Movimientos recurrentes guardados",
@@ -11,12 +10,9 @@
     "title": "Guardado; es necesario actualizar las vistas",
     "reload": "Volver a cargar la vista"
   },
-  "sidebar": {
-    "expand": "Expandir barra lateral",
-    "collapse": "Contraer barra lateral"
-  },
   "nav": {
     "dashboard": "Resumen",
+    "home": "Inicio",
     "transactions": "Transacciones",
     "accounts": "Cuentas",
     "budgets": "Presupuestos",
@@ -34,8 +30,7 @@
     "spendingInsights": "Analisis de Gastos",
     "spendingHeatmap": "Mapa de Calor",
     "forecast": "Proyeccion",
-    "settings": "Configuracion",
-    "overview": "Resumen",
+    "settings": "Configuración",
     "planning": "Planificación",
     "preferences": "Preferencias",
     "billCalendar": "Calendario de facturas"
@@ -128,26 +123,13 @@
       }
     }
   },
-  "groups": {
-    "overview": "Resumen",
-    "transactions": "Transacciones",
-    "accounts": "Cuentas",
-    "planning": "Planificación",
-    "insights": "Análisis",
-    "settings": "Configuración"
-  },
   "navigation": {
     "primary": "Navegación principal",
     "main": "Navegación principal",
     "mobile": "Navegación principal móvil",
     "more": "Más páginas",
-    "moreShort": "Más",
-    "allDestinations": "Todos los destinos",
-    "allDestinationsDescription": "Todas las páginas de Shikin, agrupadas por sección.",
-    "expandGroup": "Expandir {{section}}",
-    "collapseGroup": "Contraer {{section}}",
+    "moreDescription": "Herramientas adicionales de Shikin, agrupadas por sección.",
     "manageCategories": "Gestionar categorías",
-    "section": "Navegación de la sección {{section}}",
     "skipToContent": "Saltar al contenido principal"
   },
   "appearance": {

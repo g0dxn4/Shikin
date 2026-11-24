@@ -18,9 +18,6 @@ export const SUPPORTED_LANGUAGES = [
   { code: 'es', name: 'Espa\u00f1ol' },
 ] as const
 
-export const SIDEBAR_WIDTH = 216
-export const SIDEBAR_COLLAPSED_WIDTH = 72
-
 export const CHART_TOOLTIP_STYLE = {
   background: 'var(--color-popover)',
   border: '1px solid var(--color-border)',

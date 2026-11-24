@@ -7,49 +7,50 @@ test.beforeEach(async ({ page }) => {
 })
 
 test.describe('desktop layout', () => {
-  test.skip(({ isMobile }) => isMobile, 'Sidebar layout tests require desktop viewport')
+  test.skip(({ isMobile }) => isMobile, 'Rail layout tests require desktop viewport')
 
-  test('app shell renders sidebar and main content', async ({ page }) => {
-    const sidebar = page.locator('aside').first()
-    await expect(sidebar).toBeVisible()
-
-    const main = page.locator('main')
+  test('app shell renders a compact rail beside the main content', async ({ page }) => {
+    const rail = page.getByRole('complementary', { name: 'Primary navigation' })
+    const main = page.getByRole('main')
+    await expect(rail).toBeVisible()
+    await expect(rail).toHaveCSS('width', '98px')
+    await expect(rail.getByRole('img', { name: 'Shikin' })).toBeVisible()
     await expect(main).toBeVisible()
-
-    await expect(sidebar.getByText('Shikin')).toBeVisible()
+    const railBox = (await rail.boundingBox())!
+    const mainBox = (await main.boundingBox())!
+    expect(mainBox.x).toBe(railBox.x + railBox.width)
   })
 
-  test('sidebar collapse toggle works', async ({ page }) => {
-    const sidebar = page.locator('aside').first()
-
-    await expect(sidebar.getByText('Overview')).toBeVisible()
-
-    const collapseButton = sidebar.getByRole('button', { name: 'Collapse sidebar' })
-    await collapseButton.click()
-
-    await expect(sidebar.getByText('Overview')).not.toBeVisible()
+  test('the fixed rail retains its width and five places across navigation', async ({ page }) => {
+    const rail = page.getByRole('complementary', { name: 'Primary navigation' })
+    const places = rail.getByRole('navigation', { name: 'Main navigation' })
+    for (const [name, path] of [
+      ['Transactions', '/transactions'],
+      ['Accounts', '/accounts'],
+      ['Budgets', '/budgets'],
+      ['Reports', '/reports'],
+      ['Home', '/'],
+    ]) {
+      await places.getByRole('link', { name }).click()
+      await expect(page).toHaveURL(path)
+      await expect(places.getByRole('link', { name })).toHaveAttribute('aria-current', 'page')
+      await expect(rail).toHaveCSS('width', '98px')
+      await expect(places.getByRole('link')).toHaveCount(5)
+    }
+    await expect(rail.getByRole('link', { name: 'Investments' })).toHaveCount(0)
   })
 
-  test('sidebar expand restores labels', async ({ page }) => {
-    const sidebar = page.locator('aside').first()
-    const toggleButton = sidebar.getByRole('button', { name: 'Collapse sidebar' })
-
-    await toggleButton.click()
-    await expect(sidebar.getByText('Overview')).not.toBeVisible()
-
-    await sidebar.getByRole('button', { name: 'Expand sidebar' }).click()
-    await expect(sidebar.getByText('Overview')).toBeVisible()
-    await expect(sidebar.getByText('Transactions')).toBeVisible()
-  })
-
-  test('settings destinations are available from the sidebar group', async ({ page }) => {
-    const sidebar = page.locator('aside').first()
-    const settings = sidebar.getByRole('button', { name: 'Settings' })
-
-    await expect(settings).toBeVisible()
+  test('opens Settings directly and keeps its related destinations accessible', async ({ page }) => {
+    const rail = page.getByRole('complementary', { name: 'Primary navigation' })
+    const settings = rail.getByRole('link', { name: 'Settings' })
     await settings.click()
-    await expect(sidebar.getByRole('link', { name: 'Preferences' })).toBeVisible()
-    await expect(sidebar.getByRole('link', { name: 'Categories' })).toBeVisible()
+    await expect(page).toHaveURL('/settings')
+    await expect(settings).toHaveAttribute('aria-current', 'page')
+    await rail.getByRole('button', { name: 'More pages' }).click()
+    const more = page.getByRole('dialog', { name: 'More pages' })
+    const section = more.getByRole('region', { name: 'Settings' })
+    await expect(section.getByRole('link', { name: 'Categories' })).toBeVisible()
+    await expect(section.getByRole('link', { name: 'Extensions' })).toBeVisible()
   })
 
   test('page content renders in scrollable main area', async ({ page }) => {
@@ -60,9 +61,9 @@ test.describe('desktop layout', () => {
 
   test('omits the native topbar and keeps a screen-reader route heading', async ({ page }) => {
     await expect(page.locator('.native-topbar')).toHaveCount(0)
-    const heading = page.getByRole('heading', { level: 1, name: 'Overview' })
+    const heading = page.getByRole('heading', { level: 1, name: 'Home' })
     await expect(heading).toHaveClass(/sr-only/)
-    await expect(page.getByRole('navigation', { name: /Overview section/ })).toHaveCount(0)
+    await expect(page.getByRole('navigation', { name: /Home section/ })).toHaveCount(0)
     await expect(page.getByRole('main')).toHaveAttribute('aria-labelledby', 'page-title')
   })
 })
@@ -70,9 +71,10 @@ test.describe('desktop layout', () => {
 test.describe('mobile layout', () => {
   test.skip(({ isMobile }) => !isMobile, 'Mobile layout tests require mobile viewport')
 
-  test('sidebar is hidden on mobile', async ({ page }) => {
-    const sidebar = page.locator('aside')
-    await expect(sidebar).not.toBeVisible()
+  test('desktop rail is hidden on mobile', async ({ page }) => {
+    await expect(
+      page.getByRole('complementary', { name: 'Primary navigation' })
+    ).not.toBeVisible()
   })
 
   test('bottom nav is visible on mobile', async ({ page }) => {
@@ -85,10 +87,14 @@ test.describe('mobile layout', () => {
     await expect(main).toBeVisible()
   })
 
-  test('content has bottom padding for nav bar', async ({ page }) => {
-    const contentWrapper = page.locator('main > div')
-    await expect(contentWrapper).toBeVisible()
-    await expect(contentWrapper).toHaveClass(/pb-24/)
+  test('the bottom nav stays outside the main scroller without covering content', async ({ page }) => {
+    const main = page.getByRole('main')
+    const bottomNav = page.getByRole('navigation', { name: 'Mobile primary navigation' })
+    await expect(main.getByRole('navigation', { name: 'Mobile primary navigation' })).toHaveCount(0)
+    const mainBox = (await main.boundingBox())!
+    const navBox = (await bottomNav.boundingBox())!
+    expect(mainBox.y + mainBox.height).toBeCloseTo(navBox.y, 0)
+    expect(navBox.y + navBox.height).toBeCloseTo(page.viewportSize()!.height, 0)
   })
 
   test('omits the native topbar on mobile', async ({ page }) => {

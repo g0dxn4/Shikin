@@ -118,9 +118,9 @@ test.describe('sheet overlay', () => {
       const more = page.getByRole('button', { name: 'More pages' })
       await more.click()
 
-      const sheet = page.getByRole('dialog')
+      const sheet = page.getByRole('dialog', { name: 'More pages' })
       await expect(sheet).toBeVisible()
-      await expect(sheet.getByRole('heading', { name: 'All destinations' })).toBeVisible()
+      await expect(sheet.getByRole('heading', { name: 'More pages' })).toBeVisible()
       await expectFocusInside(sheet)
 
       const overlay = overlayLocator(page)

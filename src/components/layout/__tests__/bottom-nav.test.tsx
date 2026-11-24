@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { BottomNav } from '../bottom-nav'
+import { BottomNav, MobileHeader } from '../bottom-nav'
+import { getNavigationLocation } from '../navigation-model'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -11,104 +12,87 @@ vi.mock('react-i18next', () => ({
       ({
         'navigation.mobile': 'Mobile primary navigation',
         'navigation.more': 'More pages',
-        'navigation.moreShort': 'More',
-        'navigation.allDestinations': 'All destinations',
-        'navigation.allDestinationsDescription': 'Every page',
+        'actions.close': 'Close',
       }[key] ||
         key),
   }),
 }))
 
+function renderMobile(pathname = '/') {
+  const current = getNavigationLocation(pathname)
+  return render(
+    <MemoryRouter initialEntries={[pathname]}>
+      <MobileHeader current={current} />
+      <BottomNav current={current} />
+    </MemoryRouter>
+  )
+}
+
 describe('BottomNav', () => {
-  it('renders Overview, Transactions, Accounts, and More', () => {
-    render(
-      <MemoryRouter>
-        <BottomNav activeHref="/" />
-      </MemoryRouter>
-    )
+  it('renders five navigable places and keeps utility controls in the header', () => {
+    renderMobile()
 
     const nav = screen.getByRole('navigation', { name: 'Mobile primary navigation' })
-    expect(within(nav).getAllByRole('link')).toHaveLength(3)
-    expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute(
-      'aria-current',
-      'page'
+    expect(within(nav).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+      '/',
+      '/transactions',
+      '/accounts',
+      '/budgets',
+      '/reports',
+    ])
+    expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
+    expect(within(nav).queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument()
+    expect(within(nav).queryByRole('button', { name: 'More pages' })).not.toBeInTheDocument()
+
+    const header = screen.getByRole('banner')
+    expect(within(header).getByRole('link', { name: 'Settings' })).toHaveAttribute(
+      'href',
+      '/settings'
     )
-    expect(within(nav).getByRole('link', { name: 'Transactions' })).toBeInTheDocument()
-    expect(within(nav).getByRole('link', { name: 'Accounts' })).toBeInTheDocument()
-    expect(within(nav).getByRole('button', { name: 'More pages' })).toBeInTheDocument()
+    expect(within(header).getByRole('button', { name: 'More pages' })).toBeInTheDocument()
   })
 
   it.each([
     ['/investments', 'Accounts'],
     ['/receivables', 'Accounts'],
-  ])('keeps the primary group active on %s', (path, group) => {
-    render(
-      <MemoryRouter>
-        <BottomNav activeHref={path} />
-      </MemoryRouter>
-    )
+    ['/forecast', 'Budgets'],
+    ['/spending-insights', 'Reports'],
+    ['/categories', 'Settings'],
+  ])('identifies the containing place on %s without claiming it is the current page', (path, name) => {
+    renderMobile(path)
 
-    expect(screen.getByRole('link', { name: group })).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByRole('link', { name: group })).toHaveClass('bottom-nav-link-active')
-    expect(screen.getByRole('button', { name: 'More pages' })).not.toHaveClass(
-      'bottom-nav-link-active'
-    )
-  })
-
-  it.each(['/reports', '/categories'])('marks More active for the non-primary route %s', (path) => {
-    render(
-      <MemoryRouter>
-        <BottomNav activeHref={path} />
-      </MemoryRouter>
-    )
-
-    expect(screen.getByRole('button', { name: 'More pages' })).toHaveClass('bottom-nav-link-active')
+    expect(screen.getByRole('link', { name })).toHaveAttribute('aria-current', 'location')
     expect(screen.getByRole('link', { name: 'Transactions' })).not.toHaveAttribute('aria-current')
   })
 
-  it('shows Categories as the current destination in the Settings section', async () => {
+  it('exposes every secondary route without duplicating the five primary places or Settings', async () => {
     const user = userEvent.setup()
-    render(
-      <MemoryRouter>
-        <BottomNav activeHref="/categories" />
-      </MemoryRouter>
-    )
-
+    renderMobile('/bill-calendar')
     await user.click(screen.getByRole('button', { name: 'More pages' }))
-    const dialog = await screen.findByRole('dialog')
-    const settingsGroup = within(dialog).getByRole('region', { name: 'Settings' })
-    expect(within(settingsGroup).getByRole('link', { name: 'Categories' })).toHaveAttribute(
-      'aria-current',
-      'page'
-    )
-  })
 
-  it('exposes all 18 visible routes in grouped More navigation', async () => {
-    const user = userEvent.setup()
-    render(
-      <MemoryRouter>
-        <BottomNav activeHref="/bill-calendar" />
-      </MemoryRouter>
-    )
-
-    await user.click(screen.getByRole('button', { name: 'More pages' }))
-    const dialog = await screen.findByRole('dialog')
-    const destinations = within(dialog).getAllByRole('link')
-    expect(destinations).toHaveLength(18)
-    expect(within(dialog).queryByRole('link', { name: 'Insights' })).not.toBeInTheDocument()
-    expect(within(dialog).getByRole('heading', { name: 'Planning' })).toBeInTheDocument()
-    const settingsGroup = within(dialog).getByRole('region', { name: 'Settings' })
-    expect(within(settingsGroup).getByRole('link', { name: 'Categories' })).toHaveAttribute(
-      'href',
-      '/categories'
-    )
-    expect(within(dialog).getByRole('link', { name: 'Bill calendar' })).toHaveAttribute(
-      'aria-current',
-      'page'
-    )
-    expect(within(dialog).getByRole('link', { name: 'Extensions' })).toHaveAttribute(
-      'href',
-      '/extensions'
+    const dialog = screen.getByRole('dialog', { name: 'More pages' })
+    expect(
+      within(dialog)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href'))
+    ).toEqual([
+      '/investments',
+      '/receivables',
+      '/goals',
+      '/bills',
+      '/bill-calendar',
+      '/debt-payoff',
+      '/forecast',
+      '/net-worth',
+      '/spending-insights',
+      '/spending-heatmap',
+      '/categories',
+      '/extensions',
+    ])
+    const calendar = within(dialog).getByRole('link', { name: 'Bill calendar' })
+    expect(calendar).toHaveAttribute('aria-current', 'page')
+    expect(within(dialog).getByRole('region', { name: 'Settings' })).toContainElement(
+      within(dialog).getByRole('link', { name: 'Extensions' })
     )
   })
 })

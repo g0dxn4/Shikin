@@ -1,163 +1,81 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
+import { getNavigationLocation } from '../navigation-model'
 import { Sidebar } from '../sidebar'
-import { SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_WIDTH } from '@/lib/constants'
-
-const mockToggleSidebar = vi.fn()
-let mockSidebarCollapsed = false
-let mockPathname = '/'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, fallback?: unknown) =>
-      (typeof fallback === 'string' ? fallback : undefined) ??
+    t: (key: string, fallback?: string) =>
+      fallback ??
       ({
         'navigation.primary': 'Primary navigation',
         'navigation.main': 'Main navigation',
-        'navigation.expandGroup': 'Expand group',
-        'navigation.collapseGroup': 'Collapse group',
-        'sidebar.expand': 'Expand sidebar',
-        'sidebar.collapse': 'Collapse sidebar',
-        'app.tagline': 'Personal finance',
-        'appearance.label': 'Appearance',
-        'appearance.light': 'Light',
-        'appearance.dark': 'Dark',
-        'appearance.custom': 'Custom',
+        'navigation.more': 'More pages',
+        'app.name': 'Shikin',
       }[key] ||
         key),
   }),
 }))
 
-vi.mock('react-router', () => ({
-  useLocation: () => ({ pathname: mockPathname }),
-  Link: ({
-    children,
-    to,
-    className,
-    ...props
-  }: {
-    children: React.ReactNode
-    to: string
-    className: string
-    [key: string]: unknown
-  }) => (
-    <a href={to} className={className} {...props}>
-      {children}
-    </a>
-  ),
-}))
-
-vi.mock('@/stores/ui-store', () => ({
-  useUIStore: () => ({
-    sidebarCollapsed: mockSidebarCollapsed,
-    toggleSidebar: mockToggleSidebar,
-  }),
-}))
+function renderSidebar(pathname = '/') {
+  return render(
+    <MemoryRouter initialEntries={[pathname]}>
+      <Sidebar current={getNavigationLocation(pathname)} />
+    </MemoryRouter>
+  )
+}
 
 describe('Sidebar', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    mockSidebarCollapsed = false
-    mockPathname = '/'
+  it('shows only the five direct places in main navigation and keeps Settings separate', () => {
+    renderSidebar()
+
+    const sidebar = screen.getByRole('complementary', { name: 'Primary navigation' })
+    const mainNav = within(sidebar).getByRole('navigation', { name: 'Main navigation' })
+    expect(within(mainNav).getAllByRole('link').map((link) => link.textContent)).toEqual([
+      'Home',
+      'Transactions',
+      'Accounts',
+      'Budgets',
+      'Reports',
+    ])
+    expect(within(mainNav).getByRole('link', { name: 'Home' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    )
+    expect(within(mainNav).queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument()
+    expect(within(sidebar).getByRole('link', { name: 'Settings' })).toHaveAttribute(
+      'href',
+      '/settings'
+    )
+    expect(within(sidebar).queryByRole('link', { name: 'Investments' })).not.toBeInTheDocument()
+    expect(within(sidebar).queryByRole('button', { name: /appearance/i })).not.toBeInTheDocument()
   })
 
-  it('renders six top-level groups with multi-route groups as disclosure buttons', () => {
-    render(<Sidebar />)
-
-    expect(screen.getByRole('link', { name: 'Overview' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Transactions' })).toBeInTheDocument()
-    for (const label of ['Accounts', 'Planning', 'Insights', 'Settings']) {
-      expect(screen.getByRole('button', { name: label })).toHaveAttribute('aria-expanded', 'false')
-      expect(screen.getByRole('button', { name: label })).toHaveAttribute('aria-controls')
-    }
-  })
-
-  it('uses the approved expanded and collapsed widths', () => {
-    const { rerender } = render(<Sidebar />)
-    expect(screen.getByLabelText('Primary navigation')).toHaveStyle({ width: `${SIDEBAR_WIDTH}px` })
-
-    mockSidebarCollapsed = true
-    rerender(<Sidebar />)
-    expect(screen.getByLabelText('Primary navigation')).toHaveStyle({
-      width: `${SIDEBAR_COLLAPSED_WIDTH}px`,
-    })
-  })
-
-  it('expands a group from the keyboard and exposes its indented home route', async () => {
+  it('marks the containing place as a location and the secondary page as current', async () => {
     const user = userEvent.setup()
-    render(<Sidebar />)
+    renderSidebar('/categories')
 
-    const planning = screen.getByRole('button', { name: 'Planning' })
-    planning.focus()
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
+      'aria-current',
+      'location'
+    )
+    expect(screen.getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current')
+
+    const more = screen.getByRole('button', { name: 'More pages' })
+    expect(more).toHaveAttribute('aria-expanded', 'false')
+    more.focus()
     await user.keyboard('{Enter}')
 
-    expect(planning).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByRole('link', { name: 'Budgets' })).toHaveAttribute('href', '/budgets')
-    expect(screen.getByRole('link', { name: 'Bill calendar' })).toHaveClass('sidebar-child-link')
-  })
-
-  it('opens the active group, marks the actual route current, and keeps a collapsed group active', async () => {
-    const user = userEvent.setup()
-    mockPathname = '/categories'
-    render(<Sidebar />)
-
-    const settings = screen.getByRole('button', { name: 'Settings' })
-    expect(settings).toHaveAttribute('aria-expanded', 'true')
-    expect(settings).toHaveClass('sidebar-group-active')
-    expect(screen.getByRole('link', { name: 'Categories' })).toHaveAttribute('aria-current', 'page')
-
-    await user.click(settings)
-    expect(settings).toHaveAttribute('aria-expanded', 'false')
-    expect(settings).toHaveClass('sidebar-group-active')
-    expect(screen.queryByRole('link', { name: 'Categories' })).not.toBeInTheDocument()
-  })
-
-  it('reopens the active group when navigation changes within that group', async () => {
-    const user = userEvent.setup()
-    mockPathname = '/bills'
-    const { rerender } = render(<Sidebar />)
-
-    const planning = screen.getByRole('button', { name: 'Planning' })
-    await user.click(planning)
-    expect(planning).toHaveAttribute('aria-expanded', 'false')
-
-    mockPathname = '/forecast'
-    rerender(<Sidebar />)
-
-    await waitFor(() => expect(planning).toHaveAttribute('aria-expanded', 'true'))
-    expect(screen.getByRole('link', { name: 'Forecast' })).toHaveAttribute('aria-current', 'page')
-  })
-
-  it('expands the narrow rail before revealing a multi-route group', async () => {
-    const user = userEvent.setup()
-    mockSidebarCollapsed = true
-    const { rerender } = render(<Sidebar />)
-
-    expect(screen.queryByText('Shikin')).not.toBeInTheDocument()
-    const accounts = screen.getByRole('button', { name: 'Accounts' })
-    expect(accounts).toHaveAttribute('aria-expanded', 'false')
-
-    await user.click(accounts)
-    expect(mockToggleSidebar).toHaveBeenCalledOnce()
-
-    mockSidebarCollapsed = false
-    rerender(<Sidebar />)
-    expect(screen.getByRole('button', { name: 'Accounts' })).toHaveAttribute(
-      'aria-expanded',
-      'true'
+    const dialog = screen.getByRole('dialog', { name: 'More pages' })
+    const settings = within(dialog).getByRole('region', { name: 'Settings' })
+    expect(within(settings).getByRole('link', { name: 'Categories' })).toHaveAttribute(
+      'aria-current',
+      'page'
     )
-    expect(screen.getByRole('link', { name: 'Accounts' })).toHaveAttribute('href', '/accounts')
-  })
-
-  it('uses a labelled footer collapse control without duplicating appearance settings', async () => {
-    const user = userEvent.setup()
-    render(<Sidebar />)
-
-    const button = screen.getByRole('button', { name: 'Collapse sidebar' })
-    expect(button).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.queryByRole('button', { name: /appearance/i })).not.toBeInTheDocument()
-    await user.click(button)
-    expect(mockToggleSidebar).toHaveBeenCalledOnce()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(more).toHaveFocus())
   })
 })

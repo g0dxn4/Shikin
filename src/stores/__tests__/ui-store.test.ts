@@ -1,8 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { SIDEBAR_COLLAPSED_STORAGE_KEY, useUIStore } from '../ui-store'
+import { useUIStore } from '../ui-store'
 
 const defaults = {
-  sidebarCollapsed: false,
   accountDialogOpen: false,
   editingAccountId: null,
   transactionDialogOpen: false,
@@ -11,34 +10,7 @@ const defaults = {
 
 describe('ui-store', () => {
   beforeEach(() => {
-    localStorage.clear()
     useUIStore.setState(defaults)
-  })
-
-  describe('sidebar', () => {
-    it('initializes expanded', () => {
-      expect(useUIStore.getState().sidebarCollapsed).toBe(false)
-    })
-
-    it('toggleSidebar flips collapsed state', () => {
-      useUIStore.getState().toggleSidebar()
-      expect(useUIStore.getState().sidebarCollapsed).toBe(true)
-    })
-
-    it('toggleSidebar toggles back', () => {
-      useUIStore.getState().toggleSidebar()
-      useUIStore.getState().toggleSidebar()
-      expect(useUIStore.getState().sidebarCollapsed).toBe(false)
-    })
-
-    it('persists collapse state separately from application settings', () => {
-      useUIStore.getState().setSidebarCollapsed(true)
-      expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('true')
-      expect(useUIStore.getState().sidebarCollapsed).toBe(true)
-
-      useUIStore.getState().setSidebarCollapsed(false)
-      expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('false')
-    })
   })
 
   describe('account dialog', () => {

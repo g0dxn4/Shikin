@@ -9,22 +9,19 @@ test.describe('mobile viewport', () => {
     await page.goto('/')
   })
 
-  test('mobile: sidebar is hidden', async ({ page }) => {
-    const sidebar = page.locator('aside').first()
-    await expect(sidebar).not.toBeVisible()
-  })
-
-  test('mobile: bottom nav is visible with primary items and More menu', async ({ page }) => {
+  test('mobile: desktop rail is hidden and five destinations fit the bottom nav', async ({ page }) => {
+    await expect(page.getByRole('complementary', { name: 'Primary navigation' })).not.toBeVisible()
     const bottomNav = page.getByRole('navigation', { name: 'Mobile primary navigation' })
     await expect(bottomNav).toBeVisible()
-
-    const navLinks = bottomNav.getByRole('link')
-    await expect(navLinks).toHaveCount(3)
-
-    await expect(bottomNav.getByText('Overview')).toBeVisible()
-    await expect(bottomNav.getByText('Transactions')).toBeVisible()
-    await expect(bottomNav.getByText('Accounts')).toBeVisible()
-    await expect(bottomNav.getByRole('button', { name: 'More pages' })).toBeVisible()
+    await expect(bottomNav.getByRole('link')).toHaveCount(5)
+    for (const name of ['Home', 'Transactions', 'Accounts', 'Budgets', 'Reports']) {
+      const link = bottomNav.getByRole('link', { name })
+      await expect(link).toBeVisible()
+      expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    }
+    const header = page.getByRole('banner')
+    await expect(header.getByRole('button', { name: 'More pages' })).toBeVisible()
+    await expect(header.getByRole('link', { name: 'Settings' })).toBeVisible()
   })
 
   test('mobile: bottom nav navigation works', async ({ page }) => {
@@ -38,24 +35,29 @@ test.describe('mobile viewport', () => {
     await page.waitForURL('/accounts')
     expect(page.url()).toContain('/accounts')
 
-    await bottomNav.getByRole('button', { name: 'More pages' }).click()
-    await page.getByRole('dialog').getByRole('link', { name: 'Budgets' }).click()
+    await bottomNav.getByRole('link', { name: 'Budgets' }).click()
     await page.waitForURL('/budgets')
     expect(page.url()).toContain('/budgets')
 
-    await bottomNav.getByRole('button', { name: 'More pages' }).click()
-    await page.getByRole('dialog').getByRole('link', { name: 'Preferences' }).click()
+    await bottomNav.getByRole('link', { name: 'Reports' }).click()
+    await expect(page).toHaveURL('/reports')
+
+    await page.getByRole('banner').getByRole('link', { name: 'Settings' }).click()
     await page.waitForURL('/settings')
     expect(page.url()).toContain('/settings')
 
-    await bottomNav.getByRole('link', { name: 'Overview' }).click()
+    await bottomNav.getByRole('link', { name: 'Home' }).click()
     await page.waitForURL('/')
   })
 
-  test('mobile: content has bottom padding', async ({ page }) => {
-    const contentWrapper = page.locator('main > div')
-    await expect(contentWrapper).toHaveClass(/pb-24/)
-    await expect(page.locator('.native-topbar')).toHaveCount(0)
+  test('mobile: main content and the dock have separate layout space', async ({ page }) => {
+    const main = page.getByRole('main')
+    const nav = page.getByRole('navigation', { name: 'Mobile primary navigation' })
+    await expect(main).toBeVisible()
+    await expect(nav).toBeVisible()
+    const contentBounds = (await main.boundingBox())!
+    const dockBounds = (await nav.boundingBox())!
+    expect(contentBounds.y + contentBounds.height).toBeCloseTo(dockBounds.y, 0)
     await expect(page.getByRole('heading', { level: 1 })).toHaveClass(/sr-only/)
   })
 
@@ -70,8 +72,8 @@ test.describe('mobile viewport', () => {
       })
 
       await page.getByRole('button', { name: 'More pages' }).click()
-      const more = page.getByRole('dialog')
-      await expect(more.getByRole('link')).toHaveCount(18)
+      const more = page.getByRole('dialog', { name: 'More pages' })
+      await expect(more.getByRole('link')).toHaveCount(12)
       await expect(more.getByRole('link', { name: 'Spending Insights' })).toBeVisible()
 
       const overflow = await page.evaluate(() => ({
@@ -94,9 +96,11 @@ test.describe('desktop viewport', () => {
     await page.goto('/')
   })
 
-  test('desktop: sidebar is visible, bottom nav is hidden', async ({ page }) => {
-    const sidebar = page.locator('aside').first()
-    await expect(sidebar).toBeVisible()
+  test('desktop: the 98px rail is visible, mobile chrome is hidden', async ({ page }) => {
+    const rail = page.getByRole('complementary', { name: 'Primary navigation' })
+    await expect(rail).toBeVisible()
+    await expect(rail).toHaveCSS('width', '98px')
+    await expect(page.getByRole('banner')).not.toBeVisible()
 
     const bottomNav = page.getByRole('navigation', { name: 'Mobile primary navigation' })
     await expect(bottomNav).not.toBeVisible()

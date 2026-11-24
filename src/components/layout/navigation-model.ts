@@ -2,11 +2,10 @@ import {
   ArrowLeftRight,
   BarChart3,
   CalendarDays,
-  CalendarRange,
   ChartNoAxesCombined,
   CircleDollarSign,
-  FileChartColumn,
   HandCoins,
+  House,
   Landmark,
   LayoutDashboard,
   ListTree,
@@ -17,68 +16,36 @@ import {
   Tags,
   Target,
   TrendingUp,
-  WalletCards,
   type LucideIcon,
 } from 'lucide-react'
 
-export type NavigationGroupId =
-  | 'overview'
-  | 'transactions'
-  | 'accounts'
-  | 'planning'
-  | 'insights'
-  | 'settings'
-
-export interface NavigationRoute {
+interface NavigationPage {
   path: string
   labelKey: string
   fallbackLabel: string
   icon: LucideIcon
 }
 
-export interface NavigationGroup {
-  id: NavigationGroupId
-  labelKey: string
-  fallbackLabel: string
-  icon: LucideIcon
-  homePath: string
-  routes: readonly NavigationRoute[]
+interface NavigationPlace extends NavigationPage {
+  pages?: readonly NavigationPage[]
 }
 
-export const NAVIGATION_GROUPS: readonly NavigationGroup[] = [
+const HOME = { path: '/', labelKey: 'nav.home', fallbackLabel: 'Home', icon: House }
+
+export const PRIMARY_PLACES: readonly NavigationPlace[] = [
+  HOME,
   {
-    id: 'overview',
-    labelKey: 'groups.overview',
-    fallbackLabel: 'Overview',
-    icon: LayoutDashboard,
-    homePath: '/',
-    routes: [
-      { path: '/', labelKey: 'nav.overview', fallbackLabel: 'Overview', icon: LayoutDashboard },
-    ],
-  },
-  {
-    id: 'transactions',
-    labelKey: 'groups.transactions',
+    path: '/transactions',
+    labelKey: 'nav.transactions',
     fallbackLabel: 'Transactions',
     icon: ArrowLeftRight,
-    homePath: '/transactions',
-    routes: [
-      {
-        path: '/transactions',
-        labelKey: 'nav.transactions',
-        fallbackLabel: 'Transactions',
-        icon: ReceiptText,
-      },
-    ],
   },
   {
-    id: 'accounts',
-    labelKey: 'groups.accounts',
+    path: '/accounts',
+    labelKey: 'nav.accounts',
     fallbackLabel: 'Accounts',
     icon: Landmark,
-    homePath: '/accounts',
-    routes: [
-      { path: '/accounts', labelKey: 'nav.accounts', fallbackLabel: 'Accounts', icon: WalletCards },
+    pages: [
       {
         path: '/investments',
         labelKey: 'nav.investments',
@@ -94,13 +61,11 @@ export const NAVIGATION_GROUPS: readonly NavigationGroup[] = [
     ],
   },
   {
-    id: 'planning',
-    labelKey: 'groups.planning',
-    fallbackLabel: 'Planning',
-    icon: CalendarRange,
-    homePath: '/budgets',
-    routes: [
-      { path: '/budgets', labelKey: 'nav.budgets', fallbackLabel: 'Budgets', icon: PiggyBank },
+    path: '/budgets',
+    labelKey: 'nav.budgets',
+    fallbackLabel: 'Budgets',
+    icon: PiggyBank,
+    pages: [
       { path: '/goals', labelKey: 'nav.goals', fallbackLabel: 'Goals', icon: Target },
       { path: '/bills', labelKey: 'nav.bills', fallbackLabel: 'Bills', icon: ReceiptText },
       {
@@ -112,7 +77,7 @@ export const NAVIGATION_GROUPS: readonly NavigationGroup[] = [
       {
         path: '/debt-payoff',
         labelKey: 'nav.debtPayoff',
-        fallbackLabel: 'Debt payoff',
+        fallbackLabel: 'Debt Payoff',
         icon: CircleDollarSign,
       },
       {
@@ -124,76 +89,81 @@ export const NAVIGATION_GROUPS: readonly NavigationGroup[] = [
     ],
   },
   {
-    id: 'insights',
-    labelKey: 'groups.insights',
-    fallbackLabel: 'Insights',
+    path: '/reports',
+    labelKey: 'nav.reports',
+    fallbackLabel: 'Reports',
     icon: BarChart3,
-    homePath: '/reports',
-    routes: [
-      {
-        path: '/reports',
-        labelKey: 'nav.reports',
-        fallbackLabel: 'Reports',
-        icon: FileChartColumn,
-      },
+    pages: [
       {
         path: '/net-worth',
         labelKey: 'nav.netWorth',
-        fallbackLabel: 'Net worth',
+        fallbackLabel: 'Net Worth',
         icon: TrendingUp,
       },
       {
         path: '/spending-insights',
         labelKey: 'nav.spendingInsights',
-        fallbackLabel: 'Spending insights',
+        fallbackLabel: 'Spending Insights',
         icon: ListTree,
       },
       {
         path: '/spending-heatmap',
         labelKey: 'nav.spendingHeatmap',
-        fallbackLabel: 'Spending heatmap',
+        fallbackLabel: 'Heatmap',
         icon: LayoutDashboard,
       },
     ],
   },
-  {
-    id: 'settings',
-    labelKey: 'groups.settings',
-    fallbackLabel: 'Settings',
-    icon: Settings,
-    homePath: '/settings',
-    routes: [
-      {
-        path: '/settings',
-        labelKey: 'nav.preferences',
-        fallbackLabel: 'Preferences',
-        icon: Settings,
-      },
-      {
-        path: '/categories',
-        labelKey: 'nav.categories',
-        fallbackLabel: 'Categories',
-        icon: Tags,
-      },
-      {
-        path: '/extensions',
-        labelKey: 'nav.extensions',
-        fallbackLabel: 'Extensions',
-        icon: Puzzle,
-      },
-    ],
-  },
-] as const
+]
 
-export const NAVIGATION_ROUTES = NAVIGATION_GROUPS.flatMap((group) => group.routes)
+export const SETTINGS_PLACE = {
+  path: '/settings',
+  labelKey: 'nav.settings',
+  fallbackLabel: 'Settings',
+  icon: Settings,
+  pages: [
+    {
+      path: '/categories',
+      labelKey: 'nav.categories',
+      fallbackLabel: 'Categories',
+      icon: Tags,
+    },
+    {
+      path: '/extensions',
+      labelKey: 'nav.extensions',
+      fallbackLabel: 'Extensions',
+      icon: Puzzle,
+    },
+  ],
+} satisfies NavigationPlace
 
-export function getNavigationGroup(pathname: string): NavigationGroup {
-  return (
-    NAVIGATION_GROUPS.find((group) => group.routes.some((route) => route.path === pathname)) ??
-    NAVIGATION_GROUPS[0]
-  )
+export const SECONDARY_SECTIONS = [...PRIMARY_PLACES, SETTINGS_PLACE].filter(
+  (place): place is NavigationPlace & { pages: readonly NavigationPage[] } =>
+    place.pages !== undefined
+)
+
+export interface NavigationLocation {
+  page: NavigationPage
+  placePath: string
 }
 
-export function getNavigationRoute(pathname: string): NavigationRoute {
-  return NAVIGATION_ROUTES.find((route) => route.path === pathname) ?? NAVIGATION_ROUTES[0]
+const pagesByPath = new Map<string, NavigationLocation>()
+for (const place of [...PRIMARY_PLACES, SETTINGS_PLACE]) {
+  const { path: placePath } = place
+  pagesByPath.set(placePath, { page: place, placePath })
+  for (const page of place.pages ?? []) {
+    pagesByPath.set(page.path, { page, placePath })
+  }
+}
+const homeLocation = { page: HOME, placePath: HOME.path }
+
+export function getNavigationLocation(pathname: string): NavigationLocation {
+  // Match the case-insensitive routes and optional trailing slashes accepted by React Router.
+  const path = pathname.toLowerCase().replace(/\/+$/, '') || '/'
+  return pagesByPath.get(path) ?? homeLocation
+}
+
+export function getNavigationCurrent(path: string, current: NavigationLocation) {
+  if (path === current.page.path) return 'page'
+  if (path === current.placePath) return 'location'
 }

@@ -2,6 +2,7 @@ import * as React from 'react'
 import * as SheetPrimitive from '@radix-ui/react-dialog'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 
 import { cn } from '@/lib/utils'
 import {
@@ -71,6 +72,7 @@ const SheetContent = React.forwardRef<
   React.ElementRef<typeof SheetPrimitive.Content>,
   SheetContentProps
 >(({ side = 'right', className, children, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => {
+  const { t } = useTranslation('common')
   const focusRestorationProps = useOverlayFocusRestoration({
     onOpenAutoFocus,
     onCloseAutoFocus,
@@ -88,7 +90,7 @@ const SheetContent = React.forwardRef<
         {children}
         <SheetPrimitive.Close className="ring-offset-background focus:ring-ring hover:bg-muted text-muted-foreground hover:text-foreground absolute top-4 right-4 rounded-lg p-1 transition-colors focus:ring-2 focus:ring-offset-2 focus:outline-none disabled:pointer-events-none">
           <X className="h-4 w-4" />
-          <span className="sr-only">Close</span>
+          <span className="sr-only">{t('actions.close', 'Close')}</span>
         </SheetPrimitive.Close>
       </SheetPrimitive.Content>
     </SheetPortal>

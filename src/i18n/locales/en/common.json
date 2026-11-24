@@ -1,7 +1,6 @@
 {
   "app": {
-    "name": "Shikin",
-    "tagline": "Personal finance"
+    "name": "Shikin"
   },
   "recurringRefreshWarning": {
     "title": "Recurring entries saved",
@@ -11,12 +10,9 @@
     "title": "Saved; views need refreshing",
     "reload": "Reload view"
   },
-  "sidebar": {
-    "expand": "Expand sidebar",
-    "collapse": "Collapse sidebar"
-  },
   "nav": {
     "dashboard": "Overview",
+    "home": "Home",
     "transactions": "Transactions",
     "accounts": "Accounts",
     "budgets": "Budgets",
@@ -35,7 +31,6 @@
     "spendingHeatmap": "Heatmap",
     "forecast": "Forecast",
     "settings": "Settings",
-    "overview": "Overview",
     "planning": "Planning",
     "preferences": "Preferences",
     "billCalendar": "Bill calendar"
@@ -128,26 +123,13 @@
       }
     }
   },
-  "groups": {
-    "overview": "Overview",
-    "transactions": "Transactions",
-    "accounts": "Accounts",
-    "planning": "Planning",
-    "insights": "Insights",
-    "settings": "Settings"
-  },
   "navigation": {
     "primary": "Primary navigation",
     "main": "Main navigation",
     "mobile": "Mobile primary navigation",
     "more": "More pages",
-    "moreShort": "More",
-    "allDestinations": "All destinations",
-    "allDestinationsDescription": "Every Shikin page, grouped by section.",
-    "expandGroup": "Expand {{section}}",
-    "collapseGroup": "Collapse {{section}}",
+    "moreDescription": "Additional Shikin tools, grouped by section.",
     "manageCategories": "Manage categories",
-    "section": "{{section}} section navigation",
     "skipToContent": "Skip to main content"
   },
   "appearance": {

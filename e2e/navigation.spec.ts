@@ -2,26 +2,22 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures/route-read-settlement'
 import { mockTauri } from './fixtures/tauri-mock'
 
-const ALL_ROUTES = [
-  '/',
-  '/transactions',
-  '/categories',
-  '/accounts',
+const PRIMARY_ROUTES = ['/', '/transactions', '/accounts', '/budgets', '/reports']
+const SECONDARY_ROUTES = [
   '/investments',
   '/receivables',
-  '/budgets',
   '/goals',
   '/bills',
   '/bill-calendar',
   '/debt-payoff',
   '/forecast',
-  '/reports',
   '/net-worth',
   '/spending-insights',
   '/spending-heatmap',
-  '/settings',
+  '/categories',
   '/extensions',
 ]
+const ALL_ROUTES = [...PRIMARY_ROUTES, '/settings', ...SECONDARY_ROUTES]
 
 test.beforeEach(async ({ page, routeReads }) => {
   await mockTauri(page)
@@ -30,49 +26,64 @@ test.beforeEach(async ({ page, routeReads }) => {
 })
 
 test.describe('desktop native navigation', () => {
-  test.skip(({ isMobile }) => isMobile, 'Desktop sidebar is hidden on mobile')
+  test.skip(({ isMobile }) => isMobile, 'Desktop rail is hidden on mobile')
 
-  test('shows six groups with expandable children and no shell tabs', async ({ page }) => {
-    const sidebar = page.getByRole('complementary', { name: 'Primary navigation' })
-    await expect(sidebar.getByRole('link', { name: 'Overview' })).toBeVisible()
-    await expect(sidebar.getByRole('link', { name: 'Transactions' })).toBeVisible()
-    for (const label of ['Accounts', 'Planning', 'Insights', 'Settings']) {
-      await expect(sidebar.getByRole('button', { name: label })).toHaveAttribute(
-        'aria-expanded',
-        'false'
+  test('shows five direct places and exposes the full secondary menu by keyboard', async ({
+    page,
+    routeReads,
+  }) => {
+    const rail = page.getByRole('complementary', { name: 'Primary navigation' })
+    const mainNav = rail.getByRole('navigation', { name: 'Main navigation' })
+    await expect(mainNav.getByRole('link')).toHaveCount(5)
+    await expect(mainNav.getByRole('link', { name: 'Home' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    )
+    const settings = rail.getByRole('link', { name: 'Settings' })
+    await expect(settings).toHaveAttribute('href', '/settings')
+    await expect(mainNav.getByRole('link', { name: 'Settings' })).toHaveCount(0)
+    await expect(rail.getByRole('link', { name: 'Investments' })).toHaveCount(0)
+
+    const more = rail.getByRole('button', { name: 'More pages' })
+    await more.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'More pages' })
+    await expect(dialog.getByRole('link')).toHaveCount(SECONDARY_ROUTES.length)
+    expect(
+      await dialog.getByRole('link').evaluateAll((links) =>
+        links.map((link) => link.getAttribute('href'))
       )
-    }
-
-    const settings = sidebar.getByRole('button', { name: 'Settings' })
-    await settings.press('Enter')
-    await expect(settings).toHaveAttribute('aria-expanded', 'true')
-    await sidebar.getByRole('link', { name: 'Categories' }).click()
-    await page.waitForURL('/categories')
+    ).toEqual(SECONDARY_ROUTES)
+    await dialog.getByRole('link', { name: 'Categories' }).press('Enter')
+    await expect(page).toHaveURL('/categories')
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole('main')).toBeFocused()
+    await routeReads.wait()
 
     const heading = page.getByRole('heading', { level: 1, name: 'Categories' })
     await expect(heading).toHaveClass(/sr-only/)
     await expect(page.locator('.native-subnav')).toHaveCount(0)
-    await expect(settings).toHaveClass(/sidebar-group-active/)
-    await expect(sidebar.getByRole('link', { name: 'Categories' })).toHaveAttribute(
+    await expect(settings).toHaveAttribute('aria-current', 'location')
+    await more.press('Space')
+    await expect(dialog.getByRole('link', { name: 'Categories' })).toHaveAttribute(
       'aria-current',
       'page'
     )
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(more).toBeFocused()
   })
 
-  test('a collapsed rail expands before opening multi-route destinations', async ({ page }) => {
-    const sidebar = page.getByRole('complementary', { name: 'Primary navigation' })
-    await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click()
-
-    const planning = sidebar.getByRole('button', { name: 'Planning' })
-    await expect(planning).toHaveAttribute('aria-expanded', 'false')
-    await planning.click()
-
-    await expect(sidebar.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible()
-    await expect(sidebar.getByRole('button', { name: 'Planning' })).toHaveAttribute(
-      'aria-expanded',
-      'true'
-    )
-    await expect(sidebar.getByRole('link', { name: 'Budgets' })).toBeVisible()
+  test('the skip link focuses main without replacing a Settings deep link', async ({
+    page,
+    routeReads,
+  }) => {
+    const deepLink = '/settings?section=money#manual-rates'
+    await page.goto(deepLink)
+    await expect(page.locator('#manual-rates')).toHaveAttribute('open', '')
+    await routeReads.wait()
+    await page.getByRole('link', { name: 'Skip to main content' }).press('Enter')
+    await expect(page.getByRole('main')).toBeFocused()
+    await expect(page).toHaveURL(deepLink)
   })
 
   test('all 18 visible routes expose the shell title and browser history remains functional', async ({
@@ -85,11 +96,12 @@ test.describe('desktop native navigation', () => {
         'data-startup-state',
         'ready'
       )
+      await routeReads.wait()
+      await expect(page.locator('h1')).toHaveCount(1)
       const heading = page.getByRole('heading', { level: 1 })
       await expect(heading).toHaveCount(1)
       await expect(heading).toHaveClass(/sr-only/)
       await expect(page.locator('.native-topbar')).toHaveCount(0)
-      await routeReads.wait()
     }
 
     await page.goto('/insights')
@@ -110,58 +122,66 @@ test.describe('desktop native navigation', () => {
 test.describe('mobile native navigation', () => {
   test.skip(({ isMobile }) => !isMobile, 'Mobile navigation is hidden on desktop')
 
-  test('keeps primary groups active on their contextual pages', async ({ page, routeReads }) => {
+  test('indicates the proper main section on contextual pages', async ({ page, routeReads }) => {
     const bottomNav = page.getByRole('navigation', { name: 'Mobile primary navigation' })
-    for (const [path, group] of [
+    for (const [path, place] of [
       ['/investments', 'Accounts'],
       ['/receivables', 'Accounts'],
+      ['/bill-calendar', 'Budgets'],
+      ['/spending-insights', 'Reports'],
     ]) {
       await page.goto(path)
-      await expect(bottomNav.getByRole('link', { name: group })).toHaveAttribute(
+      await expect(bottomNav.getByRole('link', { name: place })).toHaveAttribute(
         'aria-current',
-        'page'
+        'location'
       )
-      await expect(bottomNav.getByRole('button', { name: 'More pages' })).not.toHaveClass(
-        /bottom-nav-link-active/
-      )
+      await expect(bottomNav.locator('[aria-current="page"]')).toHaveCount(0)
       await routeReads.wait()
     }
   })
 
-  test('shows three primary destinations and grouped More with all routes', async ({ page }) => {
+  test('shows five places and reaches the 12 secondary pages outside the bottom bar', async ({
+    page,
+    routeReads,
+  }) => {
     const bottomNav = page.getByRole('navigation', { name: 'Mobile primary navigation' })
-    await expect(bottomNav.getByRole('link')).toHaveCount(3)
-    await expect(bottomNav.getByRole('link', { name: 'Overview' })).toBeVisible()
-    await expect(bottomNav.getByRole('link', { name: 'Transactions' })).toBeVisible()
-    await expect(bottomNav.getByRole('link', { name: 'Accounts' })).toBeVisible()
+    const header = page.getByRole('banner')
+    const more = header.getByRole('button', { name: 'More pages' })
+    const settings = header.getByRole('link', { name: 'Settings' })
 
-    await bottomNav.getByRole('button', { name: 'More pages' }).click()
-    const more = page.getByRole('dialog')
-    await expect(more.getByRole('link')).toHaveCount(18)
-    await expect(more.getByRole('link', { name: 'Insights', exact: true })).toHaveCount(0)
-    for (const group of [
-      'Overview',
-      'Transactions',
-      'Accounts',
-      'Planning',
-      'Insights',
-      'Settings',
-    ]) {
-      await expect(more.getByRole('heading', { name: group })).toBeVisible()
+    await expect(bottomNav.getByRole('link')).toHaveCount(PRIMARY_ROUTES.length)
+    expect(
+      await bottomNav.getByRole('link').evaluateAll((links) =>
+        links.map((link) => link.getAttribute('href'))
+      )
+    ).toEqual(PRIMARY_ROUTES)
+    await expect(bottomNav.getByRole('button', { name: 'More pages' })).toHaveCount(0)
+    await expect(settings).toHaveAttribute('href', '/settings')
+
+    await more.click()
+    const dialog = page.getByRole('dialog', { name: 'More pages' })
+    await expect(dialog.getByRole('link')).toHaveCount(SECONDARY_ROUTES.length)
+    expect(
+      await dialog.getByRole('link').evaluateAll((links) =>
+        links.map((link) => link.getAttribute('href'))
+      )
+    ).toEqual(SECONDARY_ROUTES)
+    for (const place of ['Accounts', 'Budgets', 'Reports', 'Settings']) {
+      await expect(dialog.getByRole('heading', { name: place, exact: true })).toBeVisible()
     }
 
-    const settingsGroup = more.getByRole('region', { name: 'Settings' })
-    await expect(settingsGroup.getByRole('link', { name: 'Categories' })).toHaveAttribute(
-      'href',
-      '/categories'
-    )
-
-    await more.getByRole('link', { name: 'Extensions' }).click()
-    await page.waitForURL('/extensions')
+    await dialog.getByRole('link', { name: 'Extensions' }).click()
+    await expect(page).toHaveURL('/extensions')
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole('main')).toBeFocused()
     await expect(page.locator('.native-topbar')).toHaveCount(0)
     await expect(page.getByRole('heading', { level: 1, name: 'Extensions' })).toHaveClass(/sr-only/)
-    await expect(bottomNav.getByRole('button', { name: 'More pages' })).toHaveClass(
-      /bottom-nav-link-active/
-    )
+    await expect(settings).toHaveAttribute('aria-current', 'location')
+    await routeReads.wait()
+
+    await settings.click()
+    await expect(page).toHaveURL('/settings')
+    await expect(settings).toHaveAttribute('aria-current', 'page')
+    await routeReads.wait()
   })
 })

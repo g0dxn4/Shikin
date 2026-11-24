@@ -14,14 +14,29 @@ test.describe('i18n', () => {
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   })
 
-  test('switching to Spanish updates UI', async ({ page }) => {
+  test('switching to Spanish translates the frame and destinations', async ({ page, isMobile }) => {
     await page.goto('/settings')
     await page.waitForLoadState('networkidle')
 
     // Change language to Spanish
     await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('es')
 
-    await page.goto('/transactions')
+    const nav = page.getByRole('navigation', {
+      name: isMobile ? 'Navegación principal móvil' : 'Navegación principal',
+    })
+    await expect(nav.getByRole('link', { name: 'Inicio' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Configuración' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    )
+    await page.getByRole('button', { name: 'Más páginas' }).click()
+    const more = page.getByRole('dialog', { name: 'Más páginas' })
+    await expect(more.getByRole('link', { name: 'Inversiones' })).toBeVisible()
+    await more.getByRole('button', { name: 'Cerrar' }).click()
+    await expect(more).toHaveCount(0)
+
+    await nav.getByRole('link', { name: 'Transacciones' }).click()
+    await expect(page).toHaveURL('/transactions')
     await page.waitForLoadState('networkidle')
 
     await expect(page.getByRole('heading', { level: 1, name: 'Transacciones' })).toBeVisible()

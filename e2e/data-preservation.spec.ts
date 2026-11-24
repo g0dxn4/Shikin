@@ -342,10 +342,11 @@ test.describe('read-only app data preservation', () => {
       wasDark ? 'native-light' : 'native-dark'
     )
 
-    if ((page.viewportSize()?.width ?? 0) >= 768) {
-      await page.getByRole('button', { name: 'Collapse sidebar' }).click()
-      await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
-    }
+    await page.getByRole('button', { name: 'More pages' }).click()
+    const more = page.getByRole('dialog', { name: 'More pages' })
+    await expect(more.getByRole('link', { name: 'Categories' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(more).toHaveCount(0)
     await routeReads.wait()
     await page.reload()
     await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()

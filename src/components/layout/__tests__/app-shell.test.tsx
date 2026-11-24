@@ -6,11 +6,8 @@ let mockPathname = '/'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, value?: string | { section?: string }) => {
-      if (typeof value === 'string') return value
-      if (key === 'navigation.section') return `${value?.section} section navigation`
-      return key
-    },
+    t: (key: string, fallback?: string) =>
+      fallback ?? (key === 'navigation.skipToContent' ? 'Skip to main content' : key),
   }),
 }))
 
@@ -21,6 +18,7 @@ vi.mock('react-router', () => ({
 
 vi.mock('../bottom-nav', () => ({
   BottomNav: () => <div data-testid="bottom-nav">Bottom Nav</div>,
+  MobileHeader: () => <div data-testid="mobile-header">Mobile Header</div>,
 }))
 vi.mock('../sidebar', () => ({
   Sidebar: () => <div data-testid="sidebar">Sidebar</div>,
@@ -45,11 +43,12 @@ describe('AppShell', () => {
     )
     expect(screen.getByTestId('sidebar')).toBeInTheDocument()
     expect(screen.getByTestId('bottom-nav')).toBeInTheDocument()
-    const heading = screen.getByRole('heading', { level: 1, name: 'Overview' })
+    expect(screen.getByTestId('mobile-header')).toBeInTheDocument()
+    const heading = screen.getByRole('heading', { level: 1, name: 'Home' })
     expect(heading).toBeInTheDocument()
     expect(heading).toHaveClass('sr-only')
     expect(document.querySelector('.native-topbar')).not.toBeInTheDocument()
-    expect(screen.getByRole('main')).toHaveAccessibleName('Overview')
+    expect(screen.getByRole('main')).toHaveAccessibleName('Home')
     expect(screen.getByTestId('outlet')).toBeInTheDocument()
   })
 
@@ -65,6 +64,16 @@ describe('AppShell', () => {
     expect(heading).toHaveClass('sr-only')
     expect(document.querySelector('.native-subnav')).not.toBeInTheDocument()
     expect(screen.getByRole('main')).toHaveAccessibleName('Categories')
+  })
+
+  it('keeps the skip link available before route focus moves to main', () => {
+    render(<AppShell />)
+
+    const skipLink = screen.getByRole('link', { name: 'Skip to main content' })
+    expect(skipLink).toHaveAttribute('href', '#main-content')
+    expect(screen.getByRole('main')).not.toHaveFocus()
+    skipLink.click()
+    expect(screen.getByRole('main')).toHaveFocus()
   })
 
   it('resets and focuses the internal page scroller when the route changes', () => {

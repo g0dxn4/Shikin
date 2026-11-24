@@ -2,8 +2,8 @@ import { lazy, Suspense, useEffect, useRef } from 'react'
 import { Outlet, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { Sidebar } from './sidebar'
-import { BottomNav } from './bottom-nav'
-import { getNavigationRoute } from './navigation-model'
+import { BottomNav, MobileHeader } from './bottom-nav'
+import { getNavigationLocation, SETTINGS_PLACE } from './navigation-model'
 import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import { TauriTitleBar } from '@/components/layout/tauri-title-bar'
 
@@ -33,10 +33,16 @@ export function AppShell() {
   const { t } = useTranslation('common')
   const { pathname } = useLocation()
   const mainRef = useRef<HTMLElement>(null)
-  const route = getNavigationRoute(pathname)
-  const routeLabel = t(route.labelKey, route.fallbackLabel)
+  const previousPathname = useRef(pathname)
+  const current = getNavigationLocation(pathname)
+  const routeLabel =
+    current.page.path === SETTINGS_PLACE.path
+      ? t('nav.preferences', 'Preferences')
+      : t(current.page.labelKey, current.page.fallbackLabel)
 
   useEffect(() => {
+    if (previousPathname.current === pathname) return
+    previousPathname.current = pathname
     const main = mainRef.current
     if (!main) return
     main.scrollTop = 0
@@ -48,13 +54,18 @@ export function AppShell() {
       <a
         href="#main-content"
         className="bg-primary text-primary-foreground sr-only fixed top-4 left-4 z-[70] rounded-lg px-3 py-2 focus:not-sr-only"
+        onClick={(event) => {
+          event.preventDefault()
+          mainRef.current?.focus({ preventScroll: true })
+        }}
       >
         {t('navigation.skipToContent')}
       </a>
       <TauriTitleBar />
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <Sidebar key={pathname} />
+        <Sidebar current={current} />
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <MobileHeader current={current} />
           <main
             key={pathname}
             id="main-content"
@@ -66,14 +77,14 @@ export function AppShell() {
             <h1 id="page-title" className="sr-only">
               {routeLabel}
             </h1>
-            <div className="route-content mx-auto w-full max-w-[1320px] p-4 pb-24 sm:p-5 sm:pb-24 lg:p-7 lg:pb-8">
+            <div className="route-content mx-auto w-full max-w-[1320px] p-4 sm:p-5 lg:p-7 lg:pb-8">
               <Suspense fallback={<LoadingSpinner className="min-h-64" />}>
                 <Outlet />
               </Suspense>
             </div>
           </main>
+          <BottomNav current={current} />
         </div>
-        <BottomNav activeHref={pathname} />
       </div>
       <Suspense>
         <AccountDialog />

@@ -1299,15 +1299,16 @@ describe('Dashboard', () => {
       expect(screen.getAllByText('+$600.00 vs last month').length).toBeGreaterThanOrEqual(1)
       expect(screen.getAllByText('+$250.00 vs last month').length).toBeGreaterThanOrEqual(1)
 
-      await user.click(screen.getByText('analytics.categories'))
+      await user.click(screen.getByRole('button', { name: 'overview.showAllCategories' }))
 
-      expect(
-        screen.getByText('Food', { selector: 'dt > span:last-child' }).parentElement?.parentElement
-      ).toHaveTextContent('Food$200.00')
-      expect(
-        screen.getByText('Transport', { selector: 'dt > span:last-child' }).parentElement
-          ?.parentElement
-      ).toHaveTextContent('Transport$100.00')
+      const categories = within(
+        screen.getByRole('dialog', { name: 'summarySupport.outflows.chart' })
+      )
+      expect(categories.getAllByRole('listitem')).toHaveLength(2)
+      const food = within(categories.getByRole('link', { name: /^Food / }))
+      const transport = within(categories.getByRole('link', { name: /^Transport / }))
+      expect(food.getByText('$200.00', { exact: true })).toBeInTheDocument()
+      expect(transport.getByText('$100.00', { exact: true })).toBeInTheDocument()
     })
   })
 
@@ -1727,7 +1728,8 @@ describe('Dashboard', () => {
   })
 
   describe('category drill-down and history period', () => {
-    it('links category bars to the shared transactions query contract', () => {
+    it('links named categories to dated transactions without mislinking uncategorized expenses', async () => {
+      const user = userEvent.setup()
       const today = dayjs()
       mockAccounts = [
         { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 100000 },
@@ -1769,21 +1771,22 @@ describe('Dashboard', () => {
 
       render(<Dashboard />)
 
-      const foodLink = screen.getByRole('link', { name: /Food/ })
+      await user.click(screen.getByRole('button', { name: 'overview.showAllCategories' }))
+
+      const categories = within(
+        screen.getByRole('dialog', { name: 'summarySupport.outflows.chart' })
+      )
+      const foodLink = categories.getByRole('link', { name: /^Food / })
       expect(foodLink).toHaveAttribute(
         'href',
-        expect.stringMatching(
-          new RegExp(
-            `^/transactions\\?type=expense&category=cat-food&dateFrom=${today.startOf('month').format('YYYY-MM-DD')}&dateTo=${today.format('YYYY-MM-DD')}$`
-          )
-        )
+        `/transactions?type=expense&category=cat-food&dateFrom=${today.startOf('month').format('YYYY-MM-DD')}&dateTo=${today.format('YYYY-MM-DD')}`
       )
+      expect(within(foodLink).getByText('$100.00', { exact: true })).toBeInTheDocument()
 
-      const uncategorizedLink = screen.getByRole('link', { name: /analytics\.uncategorized/ })
-      expect(uncategorizedLink.getAttribute('href')).toMatch(
-        /^\/transactions\?type=expense&dateFrom=\d{4}-\d{2}-\d{2}&dateTo=\d{4}-\d{2}-\d{2}$/
-      )
-      expect(uncategorizedLink.getAttribute('href')).not.toContain('category=')
+      const uncategorized = categories.getByText('analytics.uncategorized', { exact: true })
+      const uncategorizedRow = within(uncategorized.closest('li')!)
+      expect(uncategorizedRow.getByText('$40.00', { exact: true })).toBeInTheDocument()
+      expect(uncategorizedRow.queryByRole('link')).not.toBeInTheDocument()
     })
 
     it('loads net worth history for the selected period without writing snapshots', async () => {

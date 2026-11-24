@@ -594,10 +594,12 @@ const baseProps = {
   totalLiabilities: 25_000,
   totalInvestments: 20_000,
   accountAssets: [
-    { id: 'checking', name: 'Checking', currency: 'USD', convertedBalance: 80_000 },
-    { id: 'idle', name: 'Idle', currency: 'EUR', convertedBalance: 0 },
+    { id: 'checking', name: 'Checking', type: 'checking', currency: 'USD', convertedBalance: 80_000 },
+    { id: 'idle', name: 'Idle', type: 'savings', currency: 'EUR', convertedBalance: 0 },
   ],
-  accountLiabilities: [{ id: 'card', name: 'Card', currency: 'MXN', convertedBalance: 25_000 }],
+  accountLiabilities: [
+    { id: 'card', name: 'Card', type: 'credit_card', currency: 'MXN', convertedBalance: 25_000 },
+  ],
 }
 
 describe('Overview chart tick and locale contract', () => {

@@ -1,5 +1,6 @@
 import {
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -38,7 +39,9 @@ import {
   overviewDateTickBudget,
 } from '@/components/dashboard/overview-chart-policy'
 import {
+  reconcileSummaryComposition,
   selectSummaryVisual,
+  type SummaryComposition,
   type SummaryCompositionAccount,
 } from '@/components/dashboard/overview-summary-visual'
 
@@ -46,6 +49,7 @@ type OverviewView = 'summary' | 'history' | 'comparison'
 
 const OVERVIEW_PERIODS: NetWorthPeriod[] = ['month', '3m', '6m', 'ytd', '1y', 'all']
 const OVERVIEW_VIEWS: OverviewView[] = ['summary', 'history', 'comparison']
+const EMPTY_COMPOSITION_ACCOUNTS: readonly SummaryCompositionAccount[] = []
 
 type SummaryRangeName = 'month' | '3m' | '6m' | '1y' | 'all'
 
@@ -135,6 +139,7 @@ interface OverviewNetWorthProps {
   totalInvestments?: number | null
   accountAssets?: readonly SummaryCompositionAccount[]
   accountLiabilities?: readonly SummaryCompositionAccount[]
+  summarySupport?: (composition: SummaryComposition | null) => ReactNode
 }
 
 export function OverviewNetWorth({
@@ -165,8 +170,9 @@ export function OverviewNetWorth({
   totalAssets = null,
   totalLiabilities = null,
   totalInvestments = null,
-  accountAssets = [],
-  accountLiabilities = [],
+  accountAssets = EMPTY_COMPOSITION_ACCOUNTS,
+  accountLiabilities = EMPTY_COMPOSITION_ACCOUNTS,
+  summarySupport,
 }: OverviewNetWorthProps) {
   const { t, i18n } = useTranslation('dashboard')
   const locale = overviewChartLocale(i18n?.resolvedLanguage ?? i18n?.language)
@@ -181,19 +187,37 @@ export function OverviewNetWorth({
   const hasCurrentValue = currentComplete && currentAmount !== null && currentCurrency !== null
   const hasHistory = historyComplete && historyCurrency !== null
   const hasChange = hasCurrentValue && hasHistory && history.length > 1
+  const composition = useMemo(
+    () =>
+      currentComplete
+        ? reconcileSummaryComposition({
+            currency: currentCurrency,
+            netWorth: currentAmount,
+            totalAssets,
+            totalLiabilities,
+            totalInvestments,
+            accountAssets,
+            accountLiabilities,
+          })
+        : null,
+    [
+      currentComplete,
+      currentCurrency,
+      currentAmount,
+      totalAssets,
+      totalLiabilities,
+      totalInvestments,
+      accountAssets,
+      accountLiabilities,
+    ]
+  )
   const summaryVisual = selectSummaryVisual({
     history,
     historyComplete,
     historyCurrency,
     historyPending,
     currentComplete,
-    currentAmount,
-    currentCurrency,
-    totalAssets,
-    totalLiabilities,
-    totalInvestments,
-    accountAssets,
-    accountLiabilities,
+    composition,
   })
   const summaryPeriodLabel = t(summaryPeriodKey(period))
   const historyPeriodLabel = t(`overview.period.${period}`)
@@ -252,8 +276,8 @@ export function OverviewNetWorth({
   }
 
   return (
-    <NativePanel aria-labelledby="overview-finance-heading" className="min-w-0 overflow-hidden">
-      <div className="border-border flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-6">
+    <section aria-labelledby="overview-finance-heading" className="min-w-0 space-y-3.5">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <h2 id="overview-finance-heading" className="text-sm font-semibold">
           {t('overview.financeOverview')}
         </h2>
@@ -294,79 +318,86 @@ export function OverviewNetWorth({
           id="overview-summary-panel"
           role="tabpanel"
           aria-labelledby="overview-summary-tab"
-          className={cn('col-start-1 row-start-1 min-w-0', view !== 'summary' && 'hidden')}
+          className={cn(
+            'col-start-1 row-start-1 min-w-0 space-y-3.5',
+            view !== 'summary' && 'hidden'
+          )}
           hidden={view !== 'summary'}
           aria-hidden={view !== 'summary'}
           inert={view !== 'summary'}
         >
-          <div className="px-4 pt-4 sm:px-6 sm:pt-5">
-            <div
-              className="grid w-full min-w-0 grid-cols-2 items-start gap-x-4 gap-y-3 sm:grid-cols-4"
-              aria-label={t('overview.views.summary')}
-              data-testid="overview-summary-metrics"
-            >
-              <div className="min-w-0">
-                <span className="text-muted-foreground text-xs">{t('overview.netWorth')}</span>
-                <strong className="mt-0.5 block text-xl font-semibold tracking-tight break-all tabular-nums sm:text-2xl">
+          <NativePanel as="div" className="min-w-0 overflow-hidden">
+            <div className="px-4 pt-4 sm:px-6 sm:pt-5">
+              <div
+                className="grid w-full min-w-0 grid-cols-2 items-start gap-x-4 gap-y-3 sm:grid-cols-4"
+                aria-label={t('overview.views.summary')}
+                data-testid="overview-summary-metrics"
+              >
+                <div className="min-w-0">
+                  <span className="text-muted-foreground text-xs">{t('overview.netWorth')}</span>
+                  <strong className="mt-0.5 block text-xl font-semibold tracking-tight break-all tabular-nums sm:text-2xl">
+                    {hasCurrentValue ? (
+                      formatMoney(currentAmount, currentCurrency, locale)
+                    ) : (
+                      <span className="text-warning">—</span>
+                    )}
+                  </strong>
                   {hasCurrentValue ? (
-                    formatMoney(currentAmount, currentCurrency)
-                  ) : (
-                    <span className="text-warning">—</span>
+                    <p className="text-muted-foreground mt-1 text-xs break-words">
+                      {currentAsOfLabel}
+                    </p>
+                  ) : null}
+                </div>
+                <CompactMonthlyMetric
+                  icon={Banknote}
+                  label={t('cards.income')}
+                  value={income}
+                  detail={incomeDetail}
+                />
+                <CompactMonthlyMetric
+                  icon={Receipt}
+                  label={t('cards.spent')}
+                  value={spent}
+                  detail={spentDetail}
+                />
+                <CompactMonthlyMetric
+                  icon={PiggyBank}
+                  label={t('cards.saved')}
+                  value={saved}
+                  valueClassName={cn(
+                    savedTone === 'positive' && 'text-accent',
+                    savedTone === 'negative' && 'text-destructive'
                   )}
-                </strong>
-                {hasCurrentValue ? (
-                  <p className="text-muted-foreground mt-1 text-xs break-words">
-                    {currentAsOfLabel}
-                  </p>
-                ) : null}
+                  detail={
+                    savingsRate ? (
+                      <>
+                        <span>{savingsRate}</span> {t('cards.savings')}
+                      </>
+                    ) : undefined
+                  }
+                />
               </div>
-              <CompactMonthlyMetric
-                icon={Banknote}
-                label={t('cards.income')}
-                value={income}
-                detail={incomeDetail}
-              />
-              <CompactMonthlyMetric
-                icon={Receipt}
-                label={t('cards.spent')}
-                value={spent}
-                detail={spentDetail}
-              />
-              <CompactMonthlyMetric
-                icon={PiggyBank}
-                label={t('cards.saved')}
-                value={saved}
-                valueClassName={cn(
-                  savedTone === 'positive' && 'text-accent',
-                  savedTone === 'negative' && 'text-destructive'
-                )}
-                detail={
-                  savingsRate ? (
-                    <>
-                      <span>{savingsRate}</span> {t('cards.savings')}
-                    </>
-                  ) : undefined
-                }
-              />
+              <p className="text-muted-foreground mt-2 text-xs break-words">{monthlySummaryLabel}</p>
+              {hasCurrentValue ? null : (
+                <p role="alert" className="text-warning mt-2 text-xs break-words">
+                  {t('currency.totalUnavailable')}
+                  {unavailableMessage ? ` · ${unavailableMessage}` : ''}
+                </p>
+              )}
             </div>
-            <p className="text-muted-foreground mt-2 text-xs break-words">{monthlySummaryLabel}</p>
-            {hasCurrentValue ? null : (
-              <p role="alert" className="text-warning mt-2 text-xs break-words">
-                {t('currency.totalUnavailable')}
-                {unavailableMessage ? ` · ${unavailableMessage}` : ''}
-              </p>
-            )}
-          </div>
-          <OverviewRecordedFigure
-            visual={summaryVisual}
-            period={period}
-            periodLabel={summaryPeriodLabel}
-            historyUnavailableMessage={historyUnavailableMessage}
-            onPeriodChange={onPeriodChange}
-          />
+            <OverviewRecordedFigure
+              visual={summaryVisual}
+              period={period}
+              periodLabel={summaryPeriodLabel}
+              historyUnavailableMessage={historyUnavailableMessage}
+              onPeriodChange={onPeriodChange}
+            />
+          </NativePanel>
+          {summarySupport?.(composition)}
         </div>
 
-        <div
+        <NativePanel
+          as="div"
           id="overview-history-panel"
           role="tabpanel"
           aria-labelledby="overview-history-tab"
@@ -476,9 +507,10 @@ export function OverviewNetWorth({
             </details>
           ) : null}
           <HistoryPeriodControl period={period} onPeriodChange={onPeriodChange} />
-        </div>
+        </NativePanel>
 
-        <div
+        <NativePanel
+          as="div"
           id="overview-comparison-panel"
           role="tabpanel"
           aria-labelledby="overview-comparison-tab"
@@ -512,9 +544,9 @@ export function OverviewNetWorth({
               <p className="text-muted-foreground mt-1 text-xs">{t('currency.mainRequired')}</p>
             </div>
           )}
-        </div>
+        </NativePanel>
       </div>
-    </NativePanel>
+    </section>
   )
 }
 

@@ -17,8 +17,7 @@
     "income": "Ingresos",
     "spent": "Gastado",
     "saved": "Ahorrado",
-    "incomeVsLastMonth": "Ingresos vs mes anterior",
-    "expensesVsLastMonth": "Gastos vs mes anterior"
+    "vsLastMonth": "{{amount}} frente al mes pasado"
   },
   "errors": {
     "title": "No se pudo cargar parte de los datos del inicio",
@@ -52,11 +51,8 @@
     "currentValuationAsOf": "Valor actual · tasas manuales al {{date}}",
     "historyValuationThrough": "Tasas manuales por fecha · hasta {{date}}",
     "historyUnavailable": "Historial de patrimonio no disponible",
-    "spendingByCategory": "Gastos por categoría",
-    "categoryHint": "Selecciona una categoría para ver transacciones",
     "showAllCategories": "Mostrar todas las categorías",
     "showFewerCategories": "Mostrar menos categorías",
-    "showingCategories": "Mostrando {{shown}} categorías · el total incluye todas",
     "viewChartData": "Ver datos del gráfico",
     "focusDate": "Enfoca o apunta una fecha para ver su saldo",
     "chartTitle": "Patrimonio neto en el tiempo",
@@ -143,6 +139,50 @@
       "6m": "6 meses",
       "1y": "1A",
       "all": "Todo el historial"
+    }
+  },
+  "summarySupport": {
+    "outflows": {
+      "title": "Salidas",
+      "details": "Informes",
+      "period": "{{month}} hasta hoy",
+      "coverage": "{{month}} · {{currency}}",
+      "spent": "Total gastado",
+      "chart": "Proporción del gasto por categoría",
+      "remaining": "Resto de las categorías",
+      "preview": "{{shown}} de {{total}} categorías"
+    },
+    "balance": {
+      "title": "Balance",
+      "details": "Detalle del patrimonio",
+      "liabilities": "Pasivos",
+      "loading": "Cargando saldos actuales",
+      "empty": "No hay activos ni pasivos en la valoración actual.",
+      "groups": {
+        "cashAndBank": "Efectivo y bancos",
+        "investments": "Inversiones",
+        "cardCredit": "Saldos a favor en tarjetas",
+        "other": "Otros activos"
+      },
+      "debtGroups": {
+        "creditCards": "Tarjetas de crédito",
+        "other": "Otros pasivos"
+      }
+    },
+    "upcoming": {
+      "title": "Próximos pagos",
+      "details": "Calendario de pagos",
+      "horizon_one": "Pagos recurrentes · próximo {{count}} día",
+      "horizon_other": "Pagos recurrentes · próximos {{count}} días",
+      "loading": "Cargando pagos programados",
+      "empty": "No hay pagos pendientes programados en este periodo.",
+      "sourceUnavailable": "No se pudieron cargar las cuentas o las transacciones. La vista previa no está disponible.",
+      "readError": "No se pudieron cargar los pagos recurrentes.",
+      "retry": "Volver a cargar los pagos",
+      "incomplete": "No se pudieron proyectar algunas fechas. Consulta el calendario de pagos.",
+      "amountUnavailable": "Importe no disponible",
+      "more_one": "{{count}} pago más en este periodo",
+      "more_other": "{{count}} pagos más en este periodo"
     }
   },
   "currency": {

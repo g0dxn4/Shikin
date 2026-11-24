@@ -22,11 +22,14 @@ import { formatMoney } from '@/lib/money'
 import { getErrorMessage } from '@/lib/errors'
 import { buildDashboardAnalytics, type ConversionState } from '@/lib/dashboard-analytics'
 import { currencyAuthorityKey } from '@/stores/currency-authority'
+import { OverviewBalanceSheet } from '@/components/dashboard/overview-balance-sheet'
 import { useDashboardSplits } from '@/components/dashboard/use-dashboard-splits'
 import { SpendingAnalytics } from '@/components/dashboard/spending-analytics'
 import { OverviewNetWorth } from '@/components/dashboard/overview-net-worth'
 import type { NetWorthPeriod } from '@/components/dashboard/overview-account-comparison-helpers'
 import { OverviewCategories } from '@/components/dashboard/overview-categories'
+import { OverviewUpcoming } from '@/components/dashboard/overview-upcoming'
+import { SummarySupportGrid } from '@/components/dashboard/summary-support'
 import { GoalIcon } from '@/components/goals/goal-icon'
 
 function describeIncompleteNetWorth(reasons: Array<string | false | undefined>, fallback: string) {
@@ -39,6 +42,7 @@ function describeIncompleteConversion(
   labels: {
     mainRequired: string
     invalidData: string
+    invalidAllocations: string
     missingRates: (currencies: string) => string
     unavailable: string
   }
@@ -46,6 +50,7 @@ function describeIncompleteConversion(
   if (conversion.kind !== 'incomplete') return ''
   if (conversion.reason === 'main_currency_unconfigured') return labels.mainRequired
   if (conversion.reason === 'invalid_currency_data') return labels.invalidData
+  if (conversion.reason === 'invalid_category_allocations') return labels.invalidAllocations
   if (conversion.missingCurrencies.length > 0) {
     return labels.missingRates(conversion.missingCurrencies.join(', '))
   }
@@ -53,7 +58,7 @@ function describeIncompleteConversion(
 }
 
 export function Dashboard() {
-  const { t } = useTranslation('dashboard')
+  const { t, i18n } = useTranslation('dashboard')
   const { t: tTx } = useTranslation('transactions')
   const { t: tAnalytics } = useTranslation('analytics')
   const { openTransactionDialog } = useUIStore()
@@ -104,6 +109,13 @@ export function Dashboard() {
     error: string | null
   }>({ authorityKey: null, accounts: null, investments: null, error: null })
   const now = useMemo(() => dayjs(), [])
+  const locale = i18n.resolvedLanguage ?? i18n.language
+  const valuationDate = now.toDate().toLocaleDateString(locale, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  })
+  const monthLabel = now.toDate().toLocaleDateString(locale, { month: 'long', year: 'numeric' })
   const authorityKey = useMemo(
     () => currencyAuthorityKey({ mainCurrency, manualRates }),
     [mainCurrency, manualRates]
@@ -189,16 +201,18 @@ export function Dashboard() {
   const cashFlowDisplayable =
     !cashFlowSourceError && analytics.cashFlowConversion.kind === 'complete'
   const cashFlowDisplayCurrency = analytics.cashFlowConversion.currency
+  const conversionLabels = {
+    mainRequired: t('currency.mainRequired'),
+    invalidData: t('currency.invalidEvidence'),
+    invalidAllocations: t('analytics.invalidCategoryAllocations'),
+    missingRates: (currencies: string) => t('currency.missingDatedRates', { currencies }),
+    unavailable: t('currency.derivedUnavailable'),
+  }
   const cashFlowUnavailableLabel = cashFlowDisplayable
     ? undefined
     : cashFlowSourceError
       ? t('currency.sourceUnavailable')
-      : describeIncompleteConversion(analytics.cashFlowConversion, {
-          mainRequired: t('currency.mainRequired'),
-          invalidData: t('currency.invalidEvidence'),
-          missingRates: (currencies) => t('currency.missingDatedRates', { currencies }),
-          unavailable: t('currency.derivedUnavailable'),
-        })
+      : describeIncompleteConversion(analytics.cashFlowConversion, conversionLabels)
 
   const savingsRate = useMemo(() => {
     if (monthlyIncome <= 0) return 0
@@ -214,11 +228,11 @@ export function Dashboard() {
     (sum, item) => sum + item.amount,
     0
   )
-  const categorySourceUnavailable =
-    splitsLoading ||
-    Boolean(splitsFetchError) ||
-    Boolean(cashFlowSourceError) ||
-    analytics.categories.conversion.kind !== 'complete'
+  const categoryUnavailableMessage = splitsFetchError
+    ? t('analytics.categoriesUnavailable')
+    : cashFlowSourceError
+      ? t('currency.sourceUnavailable')
+      : describeIncompleteConversion(analytics.categories.conversion, conversionLabels)
   const recentTransactions = useMemo(() => transactions.slice(0, 8), [transactions])
   const dashboardErrors = [
     accountsFetchError ? t('errors.accounts', { message: accountsFetchError }) : null,
@@ -237,6 +251,8 @@ export function Dashboard() {
     netWorthCalculation.authorityKey === authorityKey &&
     netWorthCalculation.accounts === accounts &&
     netWorthCalculation.investments === investments
+  const currentNetWorthPending =
+    mainCurrency !== null && (!netWorthCalculationCurrent || netWorthLoading)
   const currentNetWorthComplete =
     netWorthCalculationCurrent &&
     mainCurrency !== null &&
@@ -245,6 +261,30 @@ export function Dashboard() {
     !netWorthCalculation.error &&
     netWorthComplete &&
     netWorth !== null
+  const currentNetWorthUnavailableMessage = !mainCurrency
+    ? t('currency.mainRequired')
+    : ((netWorthCalculationCurrent ? netWorthCalculation.error : null) ??
+      (!netWorthComplete
+        ? describeIncompleteNetWorth(
+            [
+              netWorthMissingCurrencies.length > 0 &&
+                t('currency.missingRates', {
+                  currencies: netWorthMissingCurrencies.join(', '),
+                }),
+              netWorthIncompleteHoldingIds.length > 0 &&
+                tAnalytics('netWorth.incompleteHoldings', {
+                  count: netWorthIncompleteHoldingIds.length,
+                }),
+              netWorthUnresolvedAccountIds.length > 0 &&
+                tAnalytics('netWorth.unresolvedOwnership', {
+                  count: netWorthUnresolvedAccountIds.length,
+                }),
+            ],
+            tAnalytics('netWorth.unavailable')
+          )
+        : currentNetWorthPending
+          ? t('currency.recalculating')
+          : undefined))
   const historyDisplayable =
     historyComplete &&
     mainCurrency !== null &&
@@ -276,53 +316,40 @@ export function Dashboard() {
         currentComplete={currentNetWorthComplete}
         currentAmount={currentNetWorthComplete ? netWorth : null}
         currentCurrency={netWorthCurrency}
-        unavailableMessage={
-          !mainCurrency
-            ? t('currency.mainRequired')
-            : ((netWorthCalculationCurrent ? netWorthCalculation.error : null) ??
-              (!netWorthComplete
-                ? describeIncompleteNetWorth(
-                    [
-                      netWorthMissingCurrencies.length > 0 &&
-                        t('currency.missingRates', {
-                          currencies: netWorthMissingCurrencies.join(', '),
-                        }),
-                      netWorthIncompleteHoldingIds.length > 0 &&
-                        tAnalytics('netWorth.incompleteHoldings', {
-                          count: netWorthIncompleteHoldingIds.length,
-                        }),
-                      netWorthUnresolvedAccountIds.length > 0 &&
-                        tAnalytics('netWorth.unresolvedOwnership', {
-                          count: netWorthUnresolvedAccountIds.length,
-                        }),
-                    ],
-                    tAnalytics('netWorth.unavailable')
-                  )
-                : t('currency.recalculating')))
+        unavailableMessage={currentNetWorthUnavailableMessage}
+        income={
+          cashFlowDisplayable ? formatMoney(monthlyIncome, cashFlowDisplayCurrency, locale) : '—'
         }
-        income={cashFlowDisplayable ? formatMoney(monthlyIncome, cashFlowDisplayCurrency) : '—'}
         incomeDetail={
           cashFlowDisplayable
-            ? `${incomeDelta >= 0 ? '+' : '-'}${formatMoney(Math.abs(incomeDelta), cashFlowDisplayCurrency)} vs last month`
+            ? t('cards.vsLastMonth', {
+                amount: `${incomeDelta >= 0 ? '+' : '-'}${formatMoney(Math.abs(incomeDelta), cashFlowDisplayCurrency, locale)}`,
+              })
             : cashFlowUnavailableLabel
         }
-        spent={cashFlowDisplayable ? formatMoney(monthlyExpenses, cashFlowDisplayCurrency) : '—'}
+        spent={
+          cashFlowDisplayable ? formatMoney(monthlyExpenses, cashFlowDisplayCurrency, locale) : '—'
+        }
         spentDetail={
           cashFlowDisplayable
-            ? `${expenseDelta >= 0 ? '+' : '-'}${formatMoney(Math.abs(expenseDelta), cashFlowDisplayCurrency)} vs last month`
+            ? t('cards.vsLastMonth', {
+                amount: `${expenseDelta >= 0 ? '+' : '-'}${formatMoney(Math.abs(expenseDelta), cashFlowDisplayCurrency, locale)}`,
+              })
             : cashFlowUnavailableLabel
         }
-        saved={cashFlowDisplayable ? formatMoney(savedAmount, cashFlowDisplayCurrency) : '—'}
+        saved={
+          cashFlowDisplayable ? formatMoney(savedAmount, cashFlowDisplayCurrency, locale) : '—'
+        }
         savingsRate={cashFlowDisplayable ? `${savingsRate}%` : undefined}
         savedTone={!cashFlowDisplayable ? 'muted' : savedAmount >= 0 ? 'positive' : 'negative'}
-        monthlySummaryLabel={t('overview.monthlySummaryDated', {
-          month: now.format('MMMM YYYY'),
-        })}
-        currentAsOfLabel={t('overview.currentValuationAsOf', {
-          date: now.format('MMMM D, YYYY'),
-        })}
+        monthlySummaryLabel={t('overview.monthlySummaryDated', { month: monthLabel })}
+        currentAsOfLabel={t('overview.currentValuationAsOf', { date: valuationDate })}
         historyAsOfLabel={t('overview.historyValuationThrough', {
-          date: dayjs(lastHistoryDate ?? now).format('MMMM D, YYYY'),
+          date: dayjs(lastHistoryDate ?? now).toDate().toLocaleDateString(locale, {
+            month: 'long',
+            day: 'numeric',
+            year: 'numeric',
+          }),
         })}
         history={displayableHistory}
         historyComplete={historyDisplayable}
@@ -353,36 +380,35 @@ export function Dashboard() {
         totalAssets={totalAssets ?? null}
         totalLiabilities={totalLiabilities ?? null}
         totalInvestments={totalInvestments ?? null}
-        accountAssets={assetBreakdown ?? []}
-        accountLiabilities={liabilityBreakdown ?? []}
-      />
-
-      <OverviewCategories
-        items={categorySourceUnavailable ? [] : analytics.categories.currentMonthBreakdown}
-        total={categorySourceUnavailable ? 0 : categoryTotal}
-        displayCurrency={analytics.categories.conversion.currency}
-        comparisonLabel={
-          cashFlowDisplayable
-            ? `${expenseDelta >= 0 ? '+' : '-'}${formatMoney(Math.abs(expenseDelta), cashFlowDisplayCurrency)} vs last month`
-            : (cashFlowUnavailableLabel ?? t('currency.derivedUnavailable'))
-        }
-        dateFrom={monthStart}
-        dateTo={monthEnd}
-        unavailable={categorySourceUnavailable}
-        unavailableMessage={
-          splitsLoading
-            ? t('analytics.loadingSplits')
-            : splitsFetchError
-              ? t('analytics.categoriesUnavailable')
-              : cashFlowSourceError
-                ? t('currency.sourceUnavailable')
-                : describeIncompleteConversion(analytics.categories.conversion, {
-                    mainRequired: t('currency.mainRequired'),
-                    invalidData: t('currency.invalidEvidence'),
-                    missingRates: (currencies) => t('currency.missingDatedRates', { currencies }),
-                    unavailable: t('currency.derivedUnavailable'),
-                  })
-        }
+        accountAssets={assetBreakdown}
+        accountLiabilities={liabilityBreakdown}
+        summarySupport={(composition) => (
+          <SummarySupportGrid>
+            <OverviewCategories
+              items={analytics.categories.currentMonthBreakdown}
+              total={categoryTotal}
+              displayCurrency={analytics.categories.conversion.currency}
+              monthLabel={t('summarySupport.outflows.period', { month: monthLabel })}
+              dateFrom={monthStart}
+              dateTo={monthEnd}
+              loading={splitsLoading}
+              unavailable={Boolean(categoryUnavailableMessage)}
+              unavailableMessage={categoryUnavailableMessage}
+            />
+            <OverviewBalanceSheet
+              composition={composition}
+              date={valuationDate}
+              pending={currentNetWorthPending}
+              unavailableMessage={currentNetWorthUnavailableMessage}
+            />
+            <OverviewUpcoming
+              accounts={accounts}
+              transactions={transactions}
+              today={monthEnd}
+              sourceUnavailable={Boolean(accountsFetchError || transactionsFetchError)}
+            />
+          </SummarySupportGrid>
+        )}
       />
 
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)] xl:items-stretch">
@@ -408,7 +434,7 @@ export function Dashboard() {
           {recentTransactions.length === 0 ? (
             hasTransactionsLoadError ? (
               <ErrorState
-                title="Couldn’t load recent transactions"
+                title={t('errors.recentTransactions')}
                 description={transactionsFetchError}
                 className="flex-1 py-8"
                 onRetry={() => {
@@ -522,7 +548,11 @@ function DashboardSkeleton() {
     <div className="page-content">
       <Skeleton className="h-10 w-40" />
       <Skeleton className="h-72 w-full" />
-      <Skeleton className="h-64 w-full" />
+      <SummarySupportGrid>
+        <Skeleton className="h-28 w-full motion-reduce:animate-none" />
+        <Skeleton className="h-28 w-full motion-reduce:animate-none" />
+        <Skeleton className="h-28 w-full motion-reduce:animate-none @xl:col-span-2 @4xl:col-span-1" />
+      </SummarySupportGrid>
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
         <Skeleton className="h-72 w-full" />
         <Skeleton className="h-72 w-full" />

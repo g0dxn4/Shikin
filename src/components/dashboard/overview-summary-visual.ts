@@ -6,6 +6,7 @@ export interface SummaryHistoryPoint {
 export interface SummaryCompositionAccount {
   id: string
   name: string
+  type: string
   currency: string
   convertedBalance: number | null
 }
@@ -33,6 +34,16 @@ export interface SummaryComposition {
   liabilities: number
   netWorth: number
   totalAssets: number
+  assetGroups: {
+    cashAndBank: number
+    investments: number
+    cardCredit: number
+    other: number
+  }
+  liabilityGroups: {
+    creditCards: number
+    other: number
+  }
 }
 
 export type SummaryPlainReason =
@@ -62,13 +73,7 @@ export interface SummaryVisualInput {
   /** Caller has not settled the requested period. Ignore any series still in hand. */
   historyPending?: boolean
   currentComplete: boolean
-  currentAmount: number | null
-  currentCurrency: string | null
-  totalAssets: number | null
-  totalLiabilities: number | null
-  totalInvestments: number | null
-  accountAssets: readonly SummaryCompositionAccount[]
-  accountLiabilities: readonly SummaryCompositionAccount[]
+  composition: SummaryComposition | null
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -176,16 +181,31 @@ export function reconcileSummaryComposition(
   if (input.totalAssets - input.totalLiabilities !== input.netWorth) return null
 
   const assetIds = new Set<string>()
-  let assetSum = 0
   const segments: SummaryCompositionSegment[] = []
+  const assetGroups = { cashAndBank: 0, investments: input.totalInvestments, cardCredit: 0, other: 0 }
   for (const account of input.accountAssets) {
     if (!hasText(account.id) || !hasText(account.name) || !hasText(account.currency)) return null
     if (assetIds.has(account.id)) return null
     assetIds.add(account.id)
     if (!isSafeMoney(account.convertedBalance) || account.convertedBalance < 0) return null
-    assetSum += account.convertedBalance
-    if (!isSafeMoney(assetSum)) return null
     if (account.convertedBalance > 0) {
+      switch (account.type) {
+        case 'checking':
+        case 'savings':
+        case 'cash':
+        case 'other':
+          assetGroups.cashAndBank += account.convertedBalance
+          break
+        case 'investment':
+        case 'crypto':
+          assetGroups.investments += account.convertedBalance
+          break
+        case 'credit_card':
+          assetGroups.cardCredit += account.convertedBalance
+          break
+        default:
+          assetGroups.other += account.convertedBalance
+      }
       segments.push({
         id: account.id,
         name: account.name,
@@ -203,20 +223,20 @@ export function reconcileSummaryComposition(
       kind: 'holdings',
     })
   }
-  if (assetSum + input.totalInvestments !== input.totalAssets) return null
-  if (!isSafeMoney(assetSum + input.totalInvestments)) return null
+  const { cashAndBank, investments, cardCredit, other } = assetGroups
+  if (cashAndBank + investments + cardCredit + other !== input.totalAssets) return null
 
   const liabilityIds = new Set<string>()
-  let liabilitySum = 0
+  const liabilityGroups = { creditCards: 0, other: 0 }
   for (const account of input.accountLiabilities) {
     if (!hasText(account.id) || !hasText(account.name) || !hasText(account.currency)) return null
     if (liabilityIds.has(account.id)) return null
     liabilityIds.add(account.id)
     if (!isSafeMoney(account.convertedBalance) || account.convertedBalance < 0) return null
-    liabilitySum += account.convertedBalance
-    if (!isSafeMoney(liabilitySum)) return null
+    if (account.type === 'credit_card') liabilityGroups.creditCards += account.convertedBalance
+    else liabilityGroups.other += account.convertedBalance
   }
-  if (liabilitySum !== input.totalLiabilities) return null
+  if (liabilityGroups.creditCards + liabilityGroups.other !== input.totalLiabilities) return null
 
   return {
     currency,
@@ -224,6 +244,8 @@ export function reconcileSummaryComposition(
     liabilities: input.totalLiabilities,
     netWorth: input.netWorth,
     totalAssets: input.totalAssets,
+    assetGroups,
+    liabilityGroups,
   }
 }
 
@@ -250,17 +272,7 @@ export function selectSummaryVisual(input: SummaryVisualInput): SummaryVisual {
     return { kind: 'plain', reason: 'history-unavailable' }
   }
 
-  const composition = input.currentComplete
-    ? reconcileSummaryComposition({
-        currency: input.currentCurrency,
-        totalAssets: input.totalAssets,
-        totalLiabilities: input.totalLiabilities,
-        totalInvestments: input.totalInvestments,
-        netWorth: input.currentAmount,
-        accountAssets: input.accountAssets,
-        accountLiabilities: input.accountLiabilities,
-      })
-    : null
+  const { composition } = input
 
   if (composition && (composition.segments.length > 0 || composition.liabilities > 0)) {
     return { kind: 'composition', composition }

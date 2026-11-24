@@ -12,18 +12,21 @@ import {
 const checking: SummaryCompositionAccount = {
   id: 'checking',
   name: 'Checking',
+  type: 'checking',
   currency: 'USD',
   convertedBalance: 80_000,
 }
 const idle: SummaryCompositionAccount = {
   id: 'idle',
   name: 'Idle',
+  type: 'savings',
   currency: 'USD',
   convertedBalance: 0,
 }
 const card: SummaryCompositionAccount = {
   id: 'card',
   name: 'Card',
+  type: 'credit_card',
   currency: 'MXN',
   convertedBalance: 25_000,
 }
@@ -34,13 +37,15 @@ function visualInput(overrides: Partial<SummaryVisualInput> = {}): SummaryVisual
     historyComplete: true,
     historyCurrency: 'USD',
     currentComplete: true,
-    currentAmount: 75_000,
-    currentCurrency: 'USD',
-    totalAssets: 100_000,
-    totalLiabilities: 25_000,
-    totalInvestments: 20_000,
-    accountAssets: [checking, idle],
-    accountLiabilities: [card],
+    composition: reconcileSummaryComposition({
+      currency: 'USD',
+      totalAssets: 100_000,
+      totalLiabilities: 25_000,
+      totalInvestments: 20_000,
+      netWorth: 75_000,
+      accountAssets: [checking, idle],
+      accountLiabilities: [card],
+    }),
     ...overrides,
   }
 }
@@ -131,6 +136,8 @@ describe('reconcileSummaryComposition', () => {
       liabilities: 25_000,
       netWorth: 75_000,
       totalAssets: 100_000,
+      assetGroups: { cashAndBank: 80_000, investments: 20_000, cardCredit: 0, other: 0 },
+      liabilityGroups: { creditCards: 25_000, other: 0 },
     })
   })
 
@@ -276,7 +283,7 @@ describe('selectSummaryVisual', () => {
   })
 
   it('states why a bar is withheld when reconciliation fails', () => {
-    expect(selectSummaryVisual(visualInput({ totalAssets: 100_001, history: [] }))).toEqual({
+    expect(selectSummaryVisual(visualInput({ composition: null }))).toEqual({
       kind: 'plain',
       reason: 'composition-unproven',
     })
@@ -284,7 +291,7 @@ describe('selectSummaryVisual', () => {
       selectSummaryVisual(
         visualInput({
           history: [{ date: '2026-01-01', netWorth: 1 }],
-          totalAssets: 100_001,
+          composition: null,
         })
       )
     ).toEqual({
@@ -296,12 +303,15 @@ describe('selectSummaryVisual', () => {
       selectSummaryVisual(
         visualInput({
           history: [],
-          totalAssets: 0,
-          totalLiabilities: 0,
-          totalInvestments: 0,
-          currentAmount: 0,
-          accountAssets: [],
-          accountLiabilities: [],
+          composition: reconcileSummaryComposition({
+            currency: 'USD',
+            totalAssets: 0,
+            totalLiabilities: 0,
+            totalInvestments: 0,
+            netWorth: 0,
+            accountAssets: [],
+            accountLiabilities: [],
+          }),
         })
       )
     ).toEqual({ kind: 'plain', reason: 'current-only' })

@@ -17,8 +17,7 @@
     "income": "Income",
     "spent": "Spent",
     "saved": "Saved",
-    "incomeVsLastMonth": "Income vs last month",
-    "expensesVsLastMonth": "Expenses vs last month"
+    "vsLastMonth": "{{amount}} vs last month"
   },
   "errors": {
     "title": "Some dashboard data couldn’t be loaded",
@@ -52,11 +51,8 @@
     "currentValuationAsOf": "Current value · manual rates as of {{date}}",
     "historyValuationThrough": "Dated manual rates · through {{date}}",
     "historyUnavailable": "Net worth history unavailable",
-    "spendingByCategory": "Spending by category",
-    "categoryHint": "Select a category to view transactions",
     "showAllCategories": "Show all categories",
     "showFewerCategories": "Show fewer categories",
-    "showingCategories": "Showing {{shown}} categories · total includes all categories",
     "viewChartData": "View chart data",
     "focusDate": "Focus or point to a date for its balance",
     "chartTitle": "Net worth over time",
@@ -143,6 +139,50 @@
       "6m": "6 months",
       "1y": "1Y",
       "all": "All time"
+    }
+  },
+  "summarySupport": {
+    "outflows": {
+      "title": "Outflows",
+      "details": "Reports",
+      "period": "{{month}} to date",
+      "coverage": "{{month}} · {{currency}}",
+      "spent": "Total spent",
+      "chart": "Share of spending by category",
+      "remaining": "Remaining categories",
+      "preview": "{{shown}} of {{total}} categories"
+    },
+    "balance": {
+      "title": "Balance sheet",
+      "details": "Net worth details",
+      "liabilities": "Liabilities",
+      "loading": "Loading current balances",
+      "empty": "No assets or liabilities in the current valuation.",
+      "groups": {
+        "cashAndBank": "Cash and bank",
+        "investments": "Investments",
+        "cardCredit": "Card credit balances",
+        "other": "Other assets"
+      },
+      "debtGroups": {
+        "creditCards": "Credit cards",
+        "other": "Other liabilities"
+      }
+    },
+    "upcoming": {
+      "title": "Coming up",
+      "details": "Bill calendar",
+      "horizon_one": "Recurring bills · next {{count}} day",
+      "horizon_other": "Recurring bills · next {{count}} days",
+      "loading": "Loading scheduled bills",
+      "empty": "No unpaid bills scheduled in this window.",
+      "sourceUnavailable": "Account or transaction data couldn’t be loaded. The bill preview is unavailable.",
+      "readError": "Couldn’t load recurring bills.",
+      "retry": "Retry loading bills",
+      "incomplete": "Some recurring dates could not be projected. Check the bill calendar for details.",
+      "amountUnavailable": "Amount unavailable",
+      "more_one": "{{count}} more bill in this window",
+      "more_other": "{{count}} more bills in this window"
     }
   },
   "currency": {

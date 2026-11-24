@@ -10,10 +10,10 @@ test.describe('Dashboard', () => {
     await page.goto('/')
     await page.waitForLoadState('networkidle')
 
-    await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible()
   })
 
-  test('keeps the Overview top area focused on finance views', async ({ page }) => {
+  test('keeps the Home top area focused on finance views', async ({ page }) => {
     await page.goto('/')
     await page.waitForLoadState('networkidle')
 
@@ -44,6 +44,50 @@ test.describe('Dashboard', () => {
     await expect(page.getByLabel('Second account')).toHaveCount(0)
   })
 
+  test('aligns Summary panels across desktop, intermediate, and 320px layouts', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    const summary = page.getByRole('tabpanel', { name: 'Summary' })
+    const panels = ['Outflows', 'Balance sheet', 'Coming up'].map((name) =>
+      summary.getByRole('region', { name, exact: true })
+    )
+    for (const panel of panels) await expect(panel).toBeVisible()
+
+    for (const width of [1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 })
+      const [first, second, third] = await Promise.all(panels.map((panel) => panel.boundingBox()))
+      expect(second!.x).toBeGreaterThan(first!.x)
+      expect(third!.x).toBeGreaterThan(second!.x)
+      for (const panel of [second!, third!]) {
+        expect(panel.width).toBeCloseTo(first!.width, 0)
+        expect(panel.y).toBeCloseTo(first!.y, 0)
+        expect(panel.y + panel.height).toBeCloseTo(first!.y + first!.height, 0)
+      }
+    }
+
+    await page.setViewportSize({ width: 850, height: 900 })
+    const [first, second, third] = await Promise.all(panels.map((panel) => panel.boundingBox()))
+    expect(second!.width).toBeCloseTo(first!.width, 0)
+    expect(second!.y).toBeCloseTo(first!.y, 0)
+    expect(second!.height).toBeCloseTo(first!.height, 0)
+    expect(third!.y).toBeGreaterThan(first!.y + first!.height)
+    expect(third!.x).toBeCloseTo(first!.x, 0)
+    expect(third!.x + third!.width).toBeCloseTo(second!.x + second!.width, 0)
+
+    await page.getByRole('tab', { name: 'History' }).click()
+    await expect(panels[0]).toHaveCount(0)
+    await page.getByRole('tab', { name: 'Summary' }).click()
+
+    await page.setViewportSize({ width: 320, height: 900 })
+    const mobile = await Promise.all(panels.map((panel) => panel.boundingBox()))
+    for (const [index, panel] of mobile.slice(1).entries()) {
+      expect(panel!.x).toBeCloseTo(mobile[0]!.x, 0)
+      expect(panel!.width).toBeCloseTo(mobile[0]!.width, 0)
+      expect(panel!.y).toBeGreaterThan(mobile[index]!.y + mobile[index]!.height)
+    }
+    expect(mobile[2]!.x + mobile[2]!.width).toBeLessThanOrEqual(320)
+  })
+
   test('keeps inactive finance panels mounted without inflating the visible view', async ({
     page,
   }) => {
@@ -57,7 +101,7 @@ test.describe('Dashboard', () => {
           const panels = ['summary', 'history', 'comparison'].map(
             (name) => document.getElementById(`overview-${name}-panel`)!
           )
-          const card = summary.closest('.native-panel')!
+          const card = summary.closest('[aria-labelledby="overview-finance-heading"]')!
           const active = panels.find((panel) => panel.getAttribute('aria-hidden') !== 'true')!
           const hidden = panels.filter((panel) => panel !== active)
           return {

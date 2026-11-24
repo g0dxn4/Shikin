@@ -5,11 +5,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { OverviewCategories } from '../overview-categories'
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en-US' } }),
 }))
 
 describe('OverviewCategories', () => {
-  it('scales unsorted amounts against the true maximum without inflating zero spending', () => {
+  it('plots true shares of the displayed total, including no area for zero', () => {
     render(
       <MemoryRouter>
         <OverviewCategories
@@ -20,25 +20,26 @@ describe('OverviewCategories', () => {
           ]}
           total={30000}
           displayCurrency="USD"
-          comparisonLabel="Last month"
+          monthLabel="September"
           dateFrom="2026-09-01"
           dateTo="2026-09-30"
         />
       </MemoryRouter>
     )
 
-    for (const [name, width] of [
-      ['Smaller', '50%'],
-      ['Larger', '100%'],
-      ['Zero', '0%'],
-    ]) {
-      expect(
-        screen.getByRole('link', { name: new RegExp(name) }).querySelector('[style]')
-      ).toHaveStyle({ width })
-    }
+    const ring = screen.getByRole('img', { name: 'summarySupport.outflows.chart' })
+    const [large, small, zero] = ring.querySelectorAll('circle')
+    const shares = [large, small, zero].map((slice) =>
+      Number(slice.getAttribute('stroke-dasharray')?.split(' ')[0])
+    )
+    expect(shares[0]).toBeCloseTo(66.67, 2)
+    expect(shares[1]).toBeCloseTo(33.33, 2)
+    expect(shares[2]).toBe(0)
+    expect(screen.getByRole('link', { name: 'Larger $200.00' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Smaller $100.00' })).toBeInTheDocument()
   })
 
-  it('uses extra width for expanded categories instead of a single tall column', async () => {
+  it('includes the omitted categories in one slice until all categories are disclosed', async () => {
     const user = userEvent.setup()
     const items = Array.from({ length: 6 }, (_, index) => ({
       categoryId: `cat-${index}`,
@@ -48,24 +49,32 @@ describe('OverviewCategories', () => {
       color: null,
     }))
 
-    const { container } = render(
+    render(
       <MemoryRouter>
         <OverviewCategories
           items={items}
           total={21000}
           displayCurrency="USD"
-          comparisonLabel="Last month"
+          monthLabel="September"
           dateFrom="2026-09-01"
           dateTo="2026-09-30"
         />
       </MemoryRouter>
     )
 
-    const list = container.querySelector('.grid.gap-1\\.5')
-    expect(list).not.toHaveClass('md:grid-cols-2')
+    expect(screen.getByText('summarySupport.outflows.remaining').closest('li')).toHaveTextContent(
+      '$30.00'
+    )
+    expect(screen.getAllByRole('listitem')).toHaveLength(5)
+    const more = screen.getByRole('button', { name: 'overview.showAllCategories' })
+    expect(more).toHaveAttribute('aria-expanded', 'false')
 
-    await user.click(screen.getByRole('button', { name: 'overview.showAllCategories' }))
-    expect(list).toHaveClass('md:grid-cols-2')
-    expect(screen.getAllByRole('link')).toHaveLength(6)
+    await user.click(more)
+    expect(screen.getByRole('button', { name: 'overview.showFewerCategories' })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+    expect(screen.getAllByRole('listitem')).toHaveLength(6)
+    expect(screen.queryByText('summarySupport.outflows.remaining')).not.toBeInTheDocument()
   })
 })

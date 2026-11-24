@@ -223,7 +223,7 @@ select.input{appearance:none;-webkit-appearance:none;padding-right:32px;backgrou
 /* ---------- Home ---------- */
 .home-support{display:grid;grid-template-columns:minmax(0,1fr);gap:inherit;grid-column:1/-1}
 @media(min-width:1100px){.home-support{grid-template-columns:repeat(3,minmax(0,1fr))}}
-.home-preview{display:flex;flex-direction:column;min-width:0}
+.home-preview{display:flex;flex-direction:column;min-width:0;container-type:inline-size}
 .home-preview .card-head{align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin-bottom:12px;min-height:0}
 .home-preview .aside,.home-preview .row-sub{color:var(--muted-2)}
 .home-metric{display:grid;gap:3px;padding-bottom:12px;border-bottom:1px solid var(--line-soft)}
@@ -236,8 +236,18 @@ select.input{appearance:none;-webkit-appearance:none;padding-right:32px;backgrou
 .home-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:start;min-height:44px;padding:8px 0}
 .home-row .row-title,.home-row .row-sub,.home-account .row-title{display:block;white-space:normal;overflow-wrap:anywhere}
 .home-row-name{display:flex;align-items:center;gap:8px}
-.home-share{display:block;height:4px;margin-top:8px;border-radius:99px;background:var(--line-soft)}
-.home-share>span{display:block;height:100%;border-radius:inherit}
+.outflow-breakdown{display:grid;grid-template:"ring metric" auto "legend legend" auto / auto minmax(0,1fr);align-items:center;column-gap:16px}
+.outflow-breakdown .home-metric{grid-area:metric;padding-bottom:0;border-bottom:0}
+.outflow-breakdown>.ring{grid-area:ring;width:64px;height:auto;margin-bottom:8px}
+.outflow-breakdown>.list{grid-area:legend;border-top:1px solid var(--line-soft)}
+.outflow-breakdown .list>li+li{border-top:1px solid var(--line-soft)}
+.outflow-breakdown .home-row{align-items:center}
+@container (min-width:400px){
+  .outflow-breakdown{grid-template-areas:"metric metric" "ring legend";column-gap:24px}
+  .outflow-breakdown .home-metric{padding-bottom:12px;border-bottom:1px solid var(--line-soft)}
+  .outflow-breakdown>.ring{width:144px;margin:0}
+  .outflow-breakdown>.list{border-top:0}
+}
 .home-preview summary.home-row{list-style:none;cursor:pointer}
 .home-preview summary.home-row::-webkit-details-marker{display:none}
 .home-preview summary.home-row:hover{background:var(--hover)}
@@ -1494,13 +1504,13 @@ function renderHome(){
   <div class="home-support">
     <section class="card home-preview" aria-labelledby="scH">
       <div class="card-head"><h2 id="scH">${esc(t('outflows'))}</h2><span class="aside">${esc(dShort(reportFrom))} – ${esc(dShort(w.to))}</span></div>
-      <div class="home-metric"><p class="figure-sm num">${money(tot.spending)}</p><p class="row-sub">${esc(t('byCategory'))} · MXN</p></div>
-      ${breakdown.length ? `<ul class="list">${breakdown.map(c => {
-        const share = c.v/tot.spending, color = catColor(c.cat);
-        return `<li class="home-row"><span><span class="home-row-name"><span class="cat-dot" style="background:${color}" aria-hidden="true"></span><span class="row-title">${esc(c.cat==='__other' ? t('remainingCategories') : catLabel(c.cat))}</span></span>
-          <span class="home-share" aria-hidden="true"><span style="width:${share*100}%;background:${color}"></span></span></span>
-          <span class="amt"><span class="num">${money(c.v)}</span><span class="row-sub num">${pct(share)}</span></span></li>`;
-      }).join('')}</ul>` : `<div class="empty"><strong>${esc(t('noSpend'))}</strong></div>`}
+      ${breakdown.length ? `<div class="outflow-breakdown">
+        <div class="home-metric"><p class="figure-sm num">${money(tot.spending)}</p><p class="row-sub">${esc(t('byCategory'))} · MXN</p></div>
+        ${ringSVG(breakdown.map(c => ({v:c.v,color:catColor(c.cat)})),144,14)}
+        <ul class="list">${breakdown.map(c => `<li class="home-row"><span class="home-row-name"><span class="cat-dot" style="background:${catColor(c.cat)}" aria-hidden="true"></span>
+          <span class="row-title">${esc(c.cat==='__other' ? t('remainingCategories') : catLabel(c.cat))}</span></span>
+          <span class="amt"><span class="num">${money(c.v)}</span><span class="row-sub num">${pct(c.v/tot.spending)}</span></span></li>`).join('')}</ul>
+      </div>` : `<div class="empty"><strong>${esc(t('noSpend'))}</strong></div>`}
       <p class="home-action"><a class="link-btn" href="#/reports/${reportFrom}/${w.to}">${esc(t('spendingReport'))}</a></p>
     </section>
     <section class="card home-preview" aria-labelledby="owH">

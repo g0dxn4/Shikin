@@ -1,11 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react'
-import { normalizePostingStatus } from '@shikin/finance-core'
+import { isRealCalendarDate, normalizePostingStatus } from '@shikin/finance-core'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativePanel } from '@/components/ui/native-layout'
-import { formatMoney } from '@/lib/money'
+import { formatNativeMoney } from '@/lib/money'
 import {
   queryAccountActivityPage,
   type AccountActivityPage,
@@ -32,12 +32,8 @@ type ActivityResult = {
   data: AccountActivityPage | null
 }
 
-function displayDate(date: string, formatter: Intl.DateTimeFormat): string {
-  const value = new Date(`${date}T00:00:00Z`)
-  return Number.isNaN(value.getTime()) ? date : formatter.format(value)
-}
-
 function nativeActivityAmount(row: AccountActivityRow, account: string, currency: string) {
+  if (!Number.isSafeInteger(row.amount) || row.amount < 0) return null
   const fromAccount = row.account_id === account
   const accountCurrency = currency.trim().toUpperCase()
   // The persisted amount is in the source currency. An incoming cross-currency leg has no
@@ -259,7 +255,13 @@ export function AccountActivity({ account, currency }: { account: string; curren
                         id={`${rowId}-info`}
                         className="text-muted-foreground mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs"
                       >
-                        <time dateTime={row.date}>{displayDate(row.date, dateFormat)}</time>
+                        {isRealCalendarDate(row.date) ? (
+                          <time dateTime={row.date}>
+                            {dateFormat.format(new Date(`${row.date}T00:00:00Z`))}
+                          </time>
+                        ) : (
+                          <span>{row.date}</span>
+                        )}
                         <span className="wrap-anywhere">{detail}</span>
                         {row.ledger_treatment === 'staged_no_balance_impact' ? (
                           <span className="text-warning font-medium">{t('activity.staged')}</span>
@@ -285,7 +287,7 @@ export function AccountActivity({ account, currency }: { account: string; curren
                             )}
                           >
                             {amount > 0 ? '+' : ''}
-                            {formatMoney(amount, currency, i18n.language)}
+                            {formatNativeMoney(amount, currency, i18n.language, 'separate')}
                           </span>
                           <span className="text-muted-foreground block text-xs">{currency}</span>
                         </>

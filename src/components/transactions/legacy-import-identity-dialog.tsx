@@ -16,7 +16,7 @@ import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { getErrorMessage } from '@/lib/errors'
-import { formatMoney } from '@/lib/money'
+import { formatNativeMoney } from '@/lib/money'
 import {
   previewLegacyImportIdentity,
   readLegacyImportIdentityTransaction,
@@ -260,7 +260,12 @@ function LegacyImportIdentityDialog({
                 </div>
                 <div className="shrink-0 sm:text-right">
                   <p className="font-medium tabular-nums">
-                    {formatMoney(transaction.amount, transaction.currency, i18n.language)}
+                    {formatNativeMoney(
+                      transaction.amount,
+                      transaction.currency,
+                      i18n.language,
+                      'separate'
+                    )}
                   </p>
                   <Badge variant="outline">{transaction.currency}</Badge>
                 </div>

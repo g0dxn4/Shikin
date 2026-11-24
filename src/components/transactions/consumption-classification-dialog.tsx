@@ -19,7 +19,7 @@ import {
   type ConsumptionClassificationContext,
 } from '@/lib/consumption-service'
 import { getErrorMessage } from '@/lib/errors'
-import { formatMoney } from '@/lib/money'
+import { formatNativeMoney } from '@/lib/money'
 
 interface DraftClassification {
   selection: string
@@ -222,7 +222,7 @@ export function ConsumptionClassificationDialog({
             <div className="text-muted-foreground flex min-w-0 flex-col gap-1 text-xs sm:flex-row sm:items-start sm:justify-between sm:gap-4">
               <span className="min-w-0 break-words">{context.transaction.description}</span>
               <span className="shrink-0 font-semibold tabular-nums">
-                {formatMoney(context.transaction.amount, context.transaction.currency || 'USD')}
+                {formatNativeMoney(context.transaction.amount, context.transaction.currency)}
               </span>
             </div>
             {context.allocations.map((allocation, index) => {
@@ -262,10 +262,7 @@ export function ConsumptionClassificationDialog({
                       </p>
                     </div>
                     <span className="shrink-0 text-sm font-semibold tabular-nums">
-                      {formatMoney(
-                        allocation.amountCentavos,
-                        context.transaction.currency || 'USD'
-                      )}
+                      {formatNativeMoney(allocation.amountCentavos, context.transaction.currency)}
                     </span>
                   </div>
 
@@ -349,7 +346,7 @@ export function ConsumptionClassificationDialog({
                           {options.map((option) => (
                             <option key={option.classificationId} value={option.classificationId}>
                               {option.date} · {option.description} ·{' '}
-                              {formatMoney(option.amountCentavos, option.currency)}
+                              {formatNativeMoney(option.amountCentavos, option.currency)}
                             </option>
                           ))}
                         </select>

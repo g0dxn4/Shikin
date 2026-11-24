@@ -268,6 +268,7 @@ export async function queryAccountActivityPage(
             ${NORMALIZED_STATUS_SQL} AS status, t.ledger_treatment
      ${TRANSACTION_JOINS_SQL}
      WHERE ${sql}
+       AND COALESCE(t.transaction_kind, 'standard') <> 'archived_transfer_mirror'
      ORDER BY t.date DESC, t.id ASC
      LIMIT ? OFFSET ?`,
     [...params, ACCOUNT_ACTIVITY_PAGE_SIZE + 1, (page - 1) * ACCOUNT_ACTIVITY_PAGE_SIZE]

@@ -1,7 +1,8 @@
 import { useTranslation } from 'react-i18next'
+import { isRealCalendarDate } from '@shikin/finance-core'
 import dayjs from 'dayjs'
 import { Button } from '@/components/ui/button'
-import { formatMoney } from '@/lib/money'
+import { formatNativeMoney } from '@/lib/money'
 import type { TransactionPageRow } from '@/lib/transaction-query'
 import { TransactionFxEvidenceDetails } from './transaction-fx-evidence'
 import { LegacyImportIdentityAction } from './legacy-import-identity-dialog'
@@ -49,13 +50,17 @@ export function TransactionInspection({
         <p className="mt-3 font-medium break-words">{transaction.description || '—'}</p>
       )}
       <p className="mt-3 font-semibold tabular-nums">
-        {formatMoney(transaction.amount, transaction.currency)}
+        {transaction.amount < 0 ? '—' : formatNativeMoney(transaction.amount, transaction.currency)}
       </p>
       <dl className="border-border mt-3 divide-y border-y">
         <DetailItem label={t('filters.type')} value={t(`types.${transaction.type}`)} />
         <DetailItem
           label={t('ledger.date')}
-          value={dayjs(transaction.date).format('MMMM D, YYYY')}
+          value={
+            isRealCalendarDate(transaction.date)
+              ? dayjs(transaction.date).format('MMMM D, YYYY')
+              : transaction.date
+          }
         />
         <DetailItem
           label={t('ledger.account')}

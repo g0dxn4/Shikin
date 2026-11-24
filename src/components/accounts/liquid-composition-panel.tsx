@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next'
 import { Info } from 'lucide-react'
 import { NativePanel } from '@/components/ui/native-layout'
-import { formatMoney } from '@/lib/money'
+import { formatNativeMoney } from '@/lib/money'
 import type {
   LiquidCompositionModel,
   PositiveSegmentKey,
@@ -90,34 +90,34 @@ export function LiquidCompositionPanel({
                 />
                 <span className="min-w-0 break-words">{t(`mix.segments.${segment.key}`)}</span>
                 <span className="ml-auto shrink-0 font-medium break-words tabular-nums">
-                  {formatMoney(segment.amountCentavos, model.currency)}
+                  {formatNativeMoney(segment.amountCentavos, model.currency)}
                 </span>
               </li>
             ))}
           </ul>
           <p className="sr-only">
-            {formatMoney(model.positiveCentavos, model.currency)} −{' '}
-            {formatMoney(model.debtCentavos, model.currency)} ={' '}
-            {formatMoney(model.netCentavos, model.currency)}
+            {formatNativeMoney(model.positiveCentavos, model.currency)} −{' '}
+            {formatNativeMoney(model.debtCentavos, model.currency)} ={' '}
+            {formatNativeMoney(model.netCentavos, model.currency)}
           </p>
           <div className="mt-3 grid min-w-0 grid-cols-2 gap-x-4 gap-y-2">
             <div className="min-w-0">
               <p className="text-muted-foreground text-xs">{t('mix.spendable')}</p>
               <p className="mt-0.5 text-sm font-medium break-words tabular-nums">
-                {formatMoney(model.positiveCentavos, model.currency)}
+                {formatNativeMoney(model.positiveCentavos, model.currency)}
               </p>
             </div>
             <div className="min-w-0">
               <p className="text-muted-foreground text-xs">{debtLabel(model, t)}</p>
               <p className="text-warning mt-0.5 text-sm font-medium break-words tabular-nums">
-                {formatMoney(model.debtCentavos, model.currency)}
+                {formatNativeMoney(model.debtCentavos, model.currency)}
               </p>
             </div>
           </div>
           <p className="text-muted-foreground mt-3 flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 text-sm">
             <span>{t('mix.net')}</span>
             <span className="text-foreground font-medium break-words tabular-nums">
-              {formatMoney(model.netCentavos, model.currency)}
+              {formatNativeMoney(model.netCentavos, model.currency)}
             </span>
           </p>
         </div>
@@ -130,20 +130,20 @@ export function LiquidCompositionPanel({
             <div className="min-w-0">
               <p className="text-muted-foreground text-xs">{t('mix.spendable')}</p>
               <p className="mt-0.5 text-sm font-medium break-words tabular-nums">
-                {formatMoney(model.positiveCentavos, model.currency)}
+                {formatNativeMoney(model.positiveCentavos, model.currency)}
               </p>
             </div>
             <div className="min-w-0">
               <p className="text-muted-foreground text-xs">{debtLabel(model, t)}</p>
               <p className="text-warning mt-0.5 text-sm font-medium break-words tabular-nums">
-                {formatMoney(model.debtCentavos, model.currency)}
+                {formatNativeMoney(model.debtCentavos, model.currency)}
               </p>
             </div>
           </div>
           <p className="text-muted-foreground mt-3 flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 text-sm">
             <span>{t('mix.net')}</span>
             <span className="text-foreground font-medium break-words tabular-nums">
-              {formatMoney(model.netCentavos, model.currency)}
+              {formatNativeMoney(model.netCentavos, model.currency)}
             </span>
           </p>
         </div>
@@ -161,7 +161,7 @@ export function LiquidCompositionPanel({
                 >
                   <span>{group.currency}</span>
                   <span className="font-medium break-words tabular-nums">
-                    {formatMoney(group.amountCentavos, group.currency)}
+                    {formatNativeMoney(group.amountCentavos, group.currency, undefined, 'separate')}
                   </span>
                 </li>
               ))}

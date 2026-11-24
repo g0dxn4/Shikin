@@ -237,11 +237,20 @@ test.describe('Accounts', () => {
          ) VALUES ${records.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
         records.flat()
       )
+      await executeAccountFixture(
+        `INSERT INTO transactions (
+           id, account_id, type, amount, currency, description, date, is_archived, transaction_kind
+         ) VALUES (?, ?, 'income', 999, 'USD', 'Legacy transfer mirror', ?, 0, 'archived_transfer_mirror')`,
+        [`${CHECKING_ID}-000-mirror`, CHECKING_ID, latest]
+      )
 
       await page.goto(`/accounts?account=${CHECKING_ID}`)
       const activity = page.getByRole('region', { name: 'Activity' })
       const transactions = activity.getByRole('button', { name: /^View transaction:/ })
       await expect(transactions).toHaveCount(25)
+      await expect(
+        activity.getByRole('button', { name: 'View transaction: Legacy transfer mirror' })
+      ).toHaveCount(0)
       const incoming = transactions.nth(0)
       const outgoing = transactions.nth(1)
       const fx = transactions.nth(2)

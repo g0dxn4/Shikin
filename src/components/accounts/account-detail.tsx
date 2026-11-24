@@ -11,7 +11,7 @@ import { useAccountHistoryBatch } from '@/components/accounts/use-account-histor
 import type { AccountHistoryPoint } from '@/components/accounts/account-history-batch'
 import { AccountIdentity } from '@/components/accounts/account-identity'
 import { useAccountStore } from '@/stores/account-store'
-import { formatMoney } from '@/lib/money'
+import { formatNativeMoney } from '@/lib/money'
 import type { Account } from '@/types/database'
 
 const EMPTY_HISTORY: readonly AccountHistoryPoint[] = []
@@ -127,7 +127,7 @@ export function AccountDetail({
               data-account-balance=""
               className="text-3xl font-semibold wrap-anywhere tabular-nums"
             >
-              {formatMoney(account.balance, account.currency)}
+              {formatNativeMoney(account.balance, account.currency, i18n.language, 'separate')}
             </p>
             <p className="text-muted-foreground text-xs tabular-nums">{account.currency}</p>
           </div>
@@ -174,7 +174,7 @@ function CreditDetails({
   creditLimit: number
   expanded: boolean
 }) {
-  const { t } = useTranslation('accounts')
+  const { t, i18n } = useTranslation('accounts')
   const available = creditLimit - Math.abs(account.balance)
   const utilization = Math.min(100, Math.round((Math.abs(account.balance) / creditLimit) * 100))
   const tone = utilization > 75 ? 'destructive' : utilization > 50 ? 'warning' : 'success'
@@ -185,7 +185,7 @@ function CreditDetails({
         <div className="min-w-0">
           <dt className="text-muted-foreground text-xs">{t('credit.limit')}</dt>
           <dd className="mt-1 text-sm font-medium wrap-anywhere tabular-nums">
-            {formatMoney(creditLimit, account.currency)}
+            {formatNativeMoney(creditLimit, account.currency, i18n.language)}
           </dd>
         </div>
         <div className="min-w-0">
@@ -193,7 +193,7 @@ function CreditDetails({
           <dd
             className={`mt-1 text-sm font-medium wrap-anywhere tabular-nums ${available < 0 ? 'text-destructive' : 'text-success'}`}
           >
-            {formatMoney(available, account.currency)}
+            {formatNativeMoney(available, account.currency, i18n.language)}
           </dd>
         </div>
         {expanded ? (

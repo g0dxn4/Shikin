@@ -84,6 +84,19 @@ beforeEach(() => {
   ])
 })
 describe('native metadata and split editor parity', () => {
+  it.each([
+    ['USDT', '0.01 USDT'],
+    ['JPY', '¥0.01'],
+  ])(
+    'inspects exact native %s amounts without normalizing a legacy date',
+    async (currency, amount) => {
+      mocks.get.mockResolvedValue({ ...base, currency, amount: 1, date: '2026-02-30' })
+      render(<TransactionDialog />)
+      expect(await screen.findByText(amount)).toBeInTheDocument()
+      expect(screen.getByText('2026-02-30', { exact: true })).toBeInTheDocument()
+    }
+  )
+
   it('retains the existing dialog design and locks finalized financial fields while submitting metadata', async () => {
     render(<TransactionDialog />)
     const description = await screen.findByLabelText('form.description')

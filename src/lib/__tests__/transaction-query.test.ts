@@ -145,6 +145,9 @@ describe('transaction query boundary', () => {
     expect(sql).toContain('AND t.type = ?')
     expect(sql).toContain('AND t.date >= ?')
     expect(sql).toContain('AND t.date <= ?')
+    expect(sql).toContain(
+      "AND COALESCE(t.transaction_kind, 'standard') <> 'archived_transfer_mirror'"
+    )
     expect(sql).toContain('ORDER BY t.date DESC, t.id ASC')
     expect(sql).toContain('LIMIT ? OFFSET ?')
     expect(params).toEqual([

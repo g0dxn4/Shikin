@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
-import { formatMoney } from '@/lib/money'
+import { formatNativeMoney } from '@/lib/money'
 import { getLatestTransactionFxEvidence } from '@/lib/transaction-fx'
 import type { TransactionFxEvidence } from '@/types/database'
 
@@ -42,11 +42,11 @@ export function TransactionFxEvidenceDetails({ transactionId }: { transactionId:
       <dl className="divide-border mt-3 divide-y text-xs">
         <EvidenceItem
           label={t('fx.originalInput')}
-          value={formatMoney(evidence.input_amount_centavos, evidence.input_currency)}
+          value={formatNativeMoney(evidence.input_amount_centavos, evidence.input_currency)}
         />
         <EvidenceItem
           label={t('fx.accountMovement')}
-          value={formatMoney(evidence.account_amount_centavos, evidence.account_currency)}
+          value={formatNativeMoney(evidence.account_amount_centavos, evidence.account_currency)}
         />
         <EvidenceItem
           label={t('fx.acceptedRate')}
@@ -55,7 +55,10 @@ export function TransactionFxEvidenceDetails({ transactionId }: { transactionId:
         <EvidenceItem label={t('fx.transactionDate')} value={evidence.transaction_date} />
         <EvidenceItem
           label={t('fx.balanceContribution')}
-          value={formatMoney(evidence.account_balance_delta_centavos, evidence.account_currency)}
+          value={formatNativeMoney(
+            evidence.account_balance_delta_centavos,
+            evidence.account_currency
+          )}
         />
       </dl>
     </section>

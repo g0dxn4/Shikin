@@ -25,7 +25,7 @@ import {
 import { useAccountStore } from '@/stores/account-store'
 import { useCategoryStore } from '@/stores/category-store'
 import { useCategorizationStore } from '@/stores/categorization-store'
-import { formatMoney, fromCentavos, toCentavos } from '@/lib/money'
+import { formatNativeMoney, fromCentavos, toCentavos } from '@/lib/money'
 import { query } from '@/lib/database'
 import {
   getLatestTransactionFxEvidence,
@@ -527,9 +527,9 @@ export function TransactionForm({
             <div className="space-y-1">
               <p className="font-medium">{t('fx.previewTitle')}</p>
               <p>
-                {formatMoney(fxPreview.inputAmountCentavos, fxPreview.inputCurrency)} →{' '}
+                {formatNativeMoney(fxPreview.inputAmountCentavos, fxPreview.inputCurrency)} →{' '}
                 <strong>
-                  {formatMoney(fxPreview.accountAmountCentavos, fxPreview.accountCurrency)}
+                  {formatNativeMoney(fxPreview.accountAmountCentavos, fxPreview.accountCurrency)}
                 </strong>
               </p>
               <p className="text-muted-foreground text-xs">
@@ -552,11 +552,11 @@ export function TransactionForm({
       {acceptedFxEvidence && !fxFinancialEdit && (
         <p className="border-border bg-muted/25 rounded-lg border p-3 text-xs">
           {t('fx.acceptedEvidence', {
-            input: formatMoney(
+            input: formatNativeMoney(
               acceptedFxEvidence.input_amount_centavos,
               acceptedFxEvidence.input_currency
             ),
-            account: formatMoney(
+            account: formatNativeMoney(
               acceptedFxEvidence.account_amount_centavos,
               acceptedFxEvidence.account_currency
             ),

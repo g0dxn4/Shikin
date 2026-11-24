@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { toCentavos, fromCentavos, formatMoney, addMoney, subtractMoney } from '../money'
+import {
+  toCentavos,
+  fromCentavos,
+  formatMoney,
+  formatNativeMoney,
+  addMoney,
+  subtractMoney,
+} from '../money'
 
 describe('money utilities', () => {
   describe('toCentavos', () => {
@@ -54,6 +61,21 @@ describe('money utilities', () => {
     it('formats EUR', () => {
       const result = formatMoney(1250, 'EUR', 'en-US')
       expect(result).toContain('12.50')
+    })
+  })
+
+  describe('formatNativeMoney', () => {
+    it('keeps standard formatting and only adds precision when currency defaults lose cents', () => {
+      expect(formatNativeMoney(1200, 'JPY')).toBe('¥12')
+      expect(formatNativeMoney(1201, 'JPY')).toBe('¥12.01')
+      expect(formatNativeMoney(1201, 'KWD')).toBe(formatMoney(1201, 'KWD'))
+      expect(formatNativeMoney(1201, 'EUR', 'es-ES')).toBe(formatMoney(1201, 'EUR', 'es-ES'))
+    })
+
+    it('preserves asset codes and exact safe-integer centavos', () => {
+      expect(formatNativeMoney(-1201, 'USDT')).toBe('-12.01 USDT')
+      expect(formatNativeMoney(1201, 'USDT', 'es-ES')).toBe('12,01 USDT')
+      expect(formatNativeMoney(Number.MAX_SAFE_INTEGER, 'USDT')).toBe('90,071,992,547,409.91 USDT')
     })
   })
 

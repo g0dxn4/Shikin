@@ -1098,6 +1098,76 @@ describe('Accounts', () => {
     expect(mockOpenTransactionDialog).toHaveBeenCalledWith('incoming')
   })
 
+  it.each([
+    ['USDT', '1.01', /1\.01\s*USDT/, /\+0\.01\s*USDT/],
+    ['JPY', '¥1.01', /¥1\.01\s*JPY/, /\+¥0\.01\s*JPY/],
+  ])(
+    'preserves %s centavos in the account balance and activity',
+    async (currency, current, balance, amount) => {
+      mockAccounts = [
+        { id: 'native-account', name: 'Native balance', type: 'checking', currency, balance: 101 },
+      ]
+      mockActivity.mockResolvedValue({
+        rows: [
+          {
+            id: 'native-income',
+            account_id: 'native-account',
+            description: 'Small deposit',
+            type: 'income',
+            amount: 1,
+            currency,
+            source_currency: currency,
+            date: '2026-04-04',
+          },
+        ],
+        hasNext: false,
+      })
+      const user = userEvent.setup()
+      renderAccounts()
+      expect(screen.getByRole('link', { name: 'Native balance' })).toHaveAccessibleDescription(
+        balance
+      )
+      const detail = await openAccount(user, 'Native balance')
+      expect(within(detail).getByText(current, { exact: true })).toHaveAttribute(
+        'data-account-balance'
+      )
+      expect(
+        await screen.findByRole('button', { name: 'activity.openTransaction Small deposit' })
+      ).toHaveAccessibleDescription(amount)
+    }
+  )
+
+  it('keeps malformed legacy records inspectable without signing invalid amounts or shifting dates', async () => {
+    const user = userEvent.setup()
+    mockAccounts = [
+      { id: 'checking', name: 'Checking', type: 'checking', currency: 'USD', balance: 0 },
+    ]
+    mockActivity.mockResolvedValue({
+      rows: [-100, Number.MAX_SAFE_INTEGER + 1, 12.5].map((amount, index) => ({
+        id: `legacy-${index}`,
+        account_id: 'checking',
+        description: `Legacy expense ${index}`,
+        type: 'expense',
+        amount,
+        currency: 'USD',
+        source_currency: 'USD',
+        date: '2026-02-30',
+      })),
+      hasNext: false,
+    })
+    renderAccounts('/accounts?account=checking')
+    const activity = within(screen.getByRole('region', { name: 'activity.title' }))
+    for (const index of [0, 1, 2]) {
+      const row = await activity.findByRole('button', {
+        name: `activity.openTransaction Legacy expense ${index}`,
+      })
+      expect(row).toHaveAccessibleDescription(/2026-02-30.*activity.amountUnavailable USD/)
+      expect(row).not.toHaveTextContent(/[$+]|Mar/)
+      await user.click(row)
+      expect(mockOpenTransactionDialog).toHaveBeenLastCalledWith(`legacy-${index}`)
+    }
+  })
+
   it('distinguishes loading, read errors and an empty account activity result', async () => {
     const user = userEvent.setup()
     mockAccounts = [

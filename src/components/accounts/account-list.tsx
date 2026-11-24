@@ -4,7 +4,7 @@ import { ChevronRight, CreditCard, Landmark } from 'lucide-react'
 import { AccountIdentity } from '@/components/accounts/account-identity'
 import { accountRowId, formatConverted } from '@/components/accounts/account-visuals'
 import { NativePanel } from '@/components/ui/native-layout'
-import { formatMoney } from '@/lib/money'
+import { formatNativeMoney } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import type { ConvertedTotal } from '@/lib/accounts-group-converted-totals'
 import type { Account } from '@/types/database'
@@ -60,6 +60,7 @@ export function AccountRows({
   archived?: boolean
   columns?: boolean
 }) {
+  const { i18n } = useTranslation('accounts')
   return (
     <ul role="list" className={cn('grid min-w-0', columns && 'xl:grid-cols-2')}>
       {accounts.map((account) => {
@@ -92,7 +93,7 @@ export function AccountRows({
               />
               <span id={balanceId} className="min-w-0 text-right tabular-nums">
                 <span data-account-balance="" className="block text-sm font-semibold wrap-anywhere">
-                  {formatMoney(account.balance, account.currency)}
+                  {formatNativeMoney(account.balance, account.currency, i18n.language, 'separate')}
                 </span>
                 <span className="text-muted-foreground block text-xs">{account.currency}</span>
               </span>

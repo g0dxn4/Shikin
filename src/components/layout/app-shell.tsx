@@ -77,7 +77,7 @@ export function AppShell() {
             <h1 id="page-title" className="sr-only">
               {routeLabel}
             </h1>
-            <div className="route-content mx-auto w-full max-w-[1320px] p-4 sm:p-5 lg:p-7 lg:pb-8">
+            <div className="p-4 sm:p-5 lg:p-7 lg:pb-8 2xl:px-10 min-[160rem]:px-12">
               <Suspense fallback={<LoadingSpinner className="min-h-64" />}>
                 <Outlet />
               </Suspense>

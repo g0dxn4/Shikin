@@ -21,6 +21,36 @@ test.describe('desktop layout', () => {
     expect(mainBox.x).toBe(railBox.x + railBox.width)
   })
 
+  test('Home supporting panels fill the ultrawide workspace with aligned edges', async ({ page }) => {
+    await page.setViewportSize({ width: 3440, height: 1440 })
+    const main = page.getByRole('main')
+    const panels = ['Outflows', 'Balance sheet', 'Coming up'].map((name) =>
+      main.getByRole('region', { name, exact: true })
+    )
+    await Promise.all(panels.map((panel) => expect(panel).toBeVisible()))
+
+    const [workArea, [outflows, balanceSheet, comingUp]] = await Promise.all([
+      main.evaluate((element) => ({
+        left: element.getBoundingClientRect().left + element.clientLeft,
+        width: element.clientWidth,
+      })),
+      Promise.all(panels.map(async (panel) => (await panel.boundingBox())!)),
+    ])
+    const leftGutter = outflows.x - workArea.left
+    const rightGutter = workArea.left + workArea.width - comingUp.x - comingUp.width
+    for (const gutter of [leftGutter, rightGutter]) {
+      expect(gutter).toBeGreaterThanOrEqual(24)
+      expect(gutter).toBeLessThanOrEqual(64)
+    }
+    expect(leftGutter).toBeCloseTo(rightGutter, 0)
+
+    for (const panel of [balanceSheet, comingUp]) {
+      expect(panel.y).toBeCloseTo(outflows.y, 0)
+      expect(panel.width).toBeCloseTo(outflows.width, 0)
+      expect(panel.height).toBeCloseTo(outflows.height, 0)
+    }
+  })
+
   test('the fixed rail retains its width and five places across navigation', async ({ page }) => {
     const rail = page.getByRole('complementary', { name: 'Primary navigation' })
     const places = rail.getByRole('navigation', { name: 'Main navigation' })

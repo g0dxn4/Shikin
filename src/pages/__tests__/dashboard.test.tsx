@@ -31,7 +31,7 @@ vi.mock('react-i18next', () => ({
       }
     ) => {
       if (mockUpcomingI18n && key.startsWith('summarySupport.upcoming.')) {
-        return mockUpcomingI18n.t(key, options)
+        return mockUpcomingI18n.t(key, { ns: 'dashboard', defaultValue: key, ...options })
       }
       return options?.currencies
         ? `${key}: ${options.currencies}`
@@ -525,8 +525,12 @@ describe('Dashboard', () => {
     expect(table).toHaveTextContent('$250.00')
     expect(screen.queryByText('$99,999.99')).not.toBeInTheDocument()
     const balance = within(screen.getByRole('region', { name: 'summarySupport.balance.title' }))
-    expect(balance.getByRole('button', { name: /groups\.cashAndBank/ })).toHaveTextContent('$800.00')
-    expect(balance.getByRole('button', { name: /groups\.investments/ })).toHaveTextContent('$200.00')
+    expect(balance.getByRole('button', { name: /groups\.cashAndBank/ })).toHaveTextContent(
+      '$800.00'
+    )
+    expect(balance.getByRole('button', { name: /groups\.investments/ })).toHaveTextContent(
+      '$200.00'
+    )
     const cardCredit = balance.getByRole('button', { name: /groups\.cardCredit/ })
     expect(cardCredit).toHaveTextContent('$125.00')
     expect(cardCredit).not.toHaveTextContent('-$125.00')
@@ -548,7 +552,9 @@ describe('Dashboard', () => {
     const creditList = screen.getByRole('dialog', {
       name: 'summarySupport.balance.groups.cardCredit',
     })
-    const creditAccount = within(creditList).getByRole('link', { name: /Card with positive credit/ })
+    const creditAccount = within(creditList).getByRole('link', {
+      name: /Card with positive credit/,
+    })
     expect(creditAccount).toHaveAttribute('href', '/accounts?account=credit-plus')
     expect(creditAccount).toHaveTextContent('$125.00')
     expect(creditAccount).not.toHaveTextContent('-$125.00')

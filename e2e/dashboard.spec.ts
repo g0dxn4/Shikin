@@ -58,7 +58,9 @@ test.describe('Dashboard', () => {
     for (const width of [1440, 1920]) {
       await page.setViewportSize({ width, height: 900 })
       const [first, second, third] = await Promise.all(panels.map((panel) => panel.boundingBox()))
-      const footers = await Promise.all(panels.map((panel) => panel.locator('footer').boundingBox()))
+      const footers = await Promise.all(
+        panels.map((panel) => panel.locator('footer').boundingBox())
+      )
       expect(second!.x).toBeGreaterThan(first!.x)
       expect(third!.x).toBeGreaterThan(second!.x)
       for (const panel of [second!, third!]) {

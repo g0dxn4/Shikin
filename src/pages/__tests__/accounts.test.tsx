@@ -1082,7 +1082,9 @@ describe('Accounts', () => {
     const incomingFx = activity.getByRole('button', {
       name: 'activity.openTransaction Legacy incoming FX transfer',
     })
-    expect(mockActivity).toHaveBeenCalledWith(expect.objectContaining({ account: 'acc-1', page: 1 }))
+    expect(mockActivity).toHaveBeenCalledWith(
+      expect.objectContaining({ account: 'acc-1', page: 1 })
+    )
     expect(outgoing).toHaveAccessibleDescription(/activity.transferTo Savings.*-\$12\.00.*USD/)
     expect(incoming).toHaveAccessibleDescription(
       /activity.transferFrom Savings.*activity.staged.*\+\$12\.00.*USD/

@@ -13,9 +13,12 @@ import { cn } from '@/lib/utils'
 import type { SummaryComposition, SummaryCompositionSegment } from './overview-summary-visual'
 import { SummaryPanelLoading, SummarySupportPanel } from './summary-support'
 
-const ASSET_GROUPS = ['cashAndBank', 'investments', 'cardCredit', 'other'] as const satisfies readonly (
-  keyof SummaryComposition['assetGroups']
-)[]
+const ASSET_GROUPS = [
+  'cashAndBank',
+  'investments',
+  'cardCredit',
+  'other',
+] as const satisfies readonly (keyof SummaryComposition['assetGroups'])[]
 
 export function OverviewBalanceSheet({
   composition,
@@ -107,10 +110,13 @@ function BalanceGroup({
             className="hover:bg-muted focus-visible:ring-ring flex min-h-11 w-full min-w-0 flex-wrap items-baseline gap-x-2 rounded-sm px-1 py-1 text-left text-sm focus-visible:ring-2 focus-visible:outline-none sm:min-h-9"
           >
             <span className="flex min-w-0 items-center gap-1.5 font-medium wrap-anywhere">
-              <ChevronRight aria-hidden="true" size={13} className="text-muted-foreground shrink-0" />
+              <ChevronRight
+                aria-hidden="true"
+                size={13}
+                className="text-muted-foreground shrink-0"
+              />
               {label}
-            </span>
-            {' '}
+            </span>{' '}
             <span
               className={cn(
                 'ml-auto text-right font-medium whitespace-nowrap tabular-nums',
@@ -160,8 +166,7 @@ function BalanceGroupRows({
           >
             <span className="min-w-0 wrap-anywhere">
               {row.kind === 'holdings' ? t('overview.summaryHoldings') : row.name}
-            </span>
-            {' '}
+            </span>{' '}
             <span className="ml-auto whitespace-nowrap tabular-nums">
               {formatMoney(debt && row.amount > 0 ? -row.amount : row.amount, currency, locale)}
             </span>

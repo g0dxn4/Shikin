@@ -17,7 +17,12 @@ import { cn } from '@/lib/utils'
 import { useUIStore } from '@/stores/ui-store'
 
 const ACTIVITY_TYPES = ['all', 'expense', 'income', 'transfer'] as const
-const INITIAL_FILTERS = { search: '', type: 'all' as TransactionQueryType, dateFrom: '', dateTo: '' }
+const INITIAL_FILTERS = {
+  search: '',
+  type: 'all' as TransactionQueryType,
+  dateFrom: '',
+  dateTo: '',
+}
 type ActivityFilters = typeof INITIAL_FILTERS
 
 type ActivityResult = {
@@ -60,11 +65,13 @@ export function AccountActivity({ account, currency }: { account: string; curren
   const loading = !invalidRange && matchingResult?.revision !== revision
   const activity = matchingResult?.data
   const hasFilters = !!(
-    request.search.trim() || request.type !== 'all' || request.dateFrom || request.dateTo
+    request.search.trim() ||
+    request.type !== 'all' ||
+    request.dateFrom ||
+    request.dateTo
   )
   const showPagination =
-    !invalidRange &&
-    (request.page > 1 || activity?.hasNext || (loading && result?.data?.hasNext))
+    !invalidRange && (request.page > 1 || activity?.hasNext || (loading && result?.data?.hasNext))
   const dateFormat = useMemo(
     () => new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeZone: 'UTC' }),
     [i18n.language]
@@ -261,7 +268,10 @@ export function AccountActivity({ account, currency }: { account: string; curren
                         ) : null}
                       </span>
                     </span>
-                    <span id={`${rowId}-amount`} className="min-w-0 max-w-40 text-right tabular-nums">
+                    <span
+                      id={`${rowId}-amount`}
+                      className="max-w-40 min-w-0 text-right tabular-nums"
+                    >
                       {amount === null ? (
                         <span className="text-muted-foreground block text-xs wrap-anywhere">
                           {t('activity.amountUnavailable', { currency })}

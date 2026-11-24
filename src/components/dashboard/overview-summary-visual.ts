@@ -237,7 +237,8 @@ export function reconcileSummaryComposition(
   }
   const { cashAndBank, investments, cardCredit, other } = assetGroups
   if (
-    cashAndBank.amount + investments.amount + cardCredit.amount + other.amount !== input.totalAssets
+    cashAndBank.amount + investments.amount + cardCredit.amount + other.amount !==
+    input.totalAssets
   ) {
     return null
   }

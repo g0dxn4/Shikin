@@ -21,7 +21,9 @@ test.describe('desktop layout', () => {
     expect(mainBox.x).toBe(railBox.x + railBox.width)
   })
 
-  test('Home supporting panels fill the ultrawide workspace with aligned edges', async ({ page }) => {
+  test('Home supporting panels fill the ultrawide workspace with aligned edges', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 3440, height: 1440 })
     const main = page.getByRole('main')
     const panels = ['Outflows', 'Balance sheet', 'Coming up'].map((name) =>

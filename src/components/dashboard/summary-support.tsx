@@ -48,7 +48,9 @@ export function SummarySupportPanel({
         {metric ? (
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
             <p className="text-lg font-semibold whitespace-nowrap tabular-nums">{metric}</p>
-            {metricDetail ? <div className="text-muted-foreground text-xs">{metricDetail}</div> : null}
+            {metricDetail ? (
+              <div className="text-muted-foreground text-xs">{metricDetail}</div>
+            ) : null}
           </div>
         ) : null}
       </header>

@@ -248,8 +248,7 @@ function CategoryLegendRow({
           : item.categoryId === 'uncategorized'
             ? t('analytics.uncategorized')
             : item.name}
-      </CategoryLegendLabel>
-      {' '}
+      </CategoryLegendLabel>{' '}
       <CategoryLegendAmount value={value} />
       {share ? (
         <span className="text-muted-foreground text-xs whitespace-nowrap"> · {share}</span>
@@ -260,7 +259,12 @@ function CategoryLegendRow({
     <li className="border-border border-b last:border-b-0">
       {isRealCategoryId(item.categoryId) ? (
         <Link
-          to={buildTransactionsHref({ type: 'expense', categoryId: item.categoryId, dateFrom, dateTo })}
+          to={buildTransactionsHref({
+            type: 'expense',
+            categoryId: item.categoryId,
+            dateFrom,
+            dateTo,
+          })}
           className={`${rowClass} hover:bg-muted focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none`}
         >
           {content}
@@ -287,8 +291,6 @@ function CategoryLegendLabel({ color, children }: { color: string | null; childr
 
 function CategoryLegendAmount({ value }: { value: string }) {
   return (
-    <span className="ml-auto text-right font-medium whitespace-nowrap tabular-nums">
-      {value}
-    </span>
+    <span className="ml-auto text-right font-medium whitespace-nowrap tabular-nums">{value}</span>
   )
 }

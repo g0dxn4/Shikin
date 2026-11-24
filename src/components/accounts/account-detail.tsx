@@ -103,7 +103,7 @@ export function AccountDetail({
       aria-labelledby={nameId}
       aria-describedby={locatedId}
       aria-current="true"
-      className="native-panel focus-visible:ring-ring flex min-w-0 scroll-mt-4 flex-col outline-none focus-visible:ring-2 lg:min-h-0 lg:max-h-full lg:self-start"
+      className="native-panel focus-visible:ring-ring flex min-w-0 scroll-mt-4 flex-col outline-none focus-visible:ring-2 lg:max-h-full lg:min-h-0 lg:self-start"
     >
       <span id={locatedId} className="sr-only">
         {t('link.located')}
@@ -123,7 +123,10 @@ export function AccountDetail({
         <div className="min-w-0">
           <p className="text-muted-foreground text-xs">{t('history.current')}</p>
           <div className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-            <p data-account-balance="" className="text-3xl font-semibold wrap-anywhere tabular-nums">
+            <p
+              data-account-balance=""
+              className="text-3xl font-semibold wrap-anywhere tabular-nums"
+            >
               {formatMoney(account.balance, account.currency)}
             </p>
             <p className="text-muted-foreground text-xs tabular-nums">{account.currency}</p>

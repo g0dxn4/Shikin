@@ -250,7 +250,9 @@ test.describe('Accounts', () => {
         /Transfer from QA Travel Card.*Staged.*\+\$25\.00.*USD/
       )
       await expect(outgoing).toHaveAccessibleName('View transaction: Card payment')
-      await expect(outgoing).toHaveAccessibleDescription(/Transfer to QA Travel Card.*-\$16\.00.*USD/)
+      await expect(outgoing).toHaveAccessibleDescription(
+        /Transfer to QA Travel Card.*-\$16\.00.*USD/
+      )
       await expect(fx).toHaveAccessibleName('View transaction: Legacy FX transfer')
       await expect(fx).toHaveAccessibleDescription(
         /Transfer from QA Euro Bank.*Amount unavailable in USD/
@@ -278,7 +280,9 @@ test.describe('Accounts', () => {
       await activity.getByRole('combobox', { name: 'Type' }).selectOption('transfer')
       await expect(incoming).toHaveAccessibleName('View transaction: Incoming transfer')
       await expect(transactions).toHaveCount(3)
-      await expect(activity.getByRole('navigation', { name: 'Account activity pages' })).toHaveCount(0)
+      await expect(
+        activity.getByRole('navigation', { name: 'Account activity pages' })
+      ).toHaveCount(0)
 
       await activity.getByLabel('To date').fill(older)
       await expect(activity.getByText('No transactions match these filters.')).toBeVisible()

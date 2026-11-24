@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import dayjs from 'dayjs'
+import { createInstance, type i18n } from 'i18next'
+import enDashboard from '@/i18n/locales/en/dashboard.json'
+import esDashboard from '@/i18n/locales/es/dashboard.json'
 import type { DatedExchangeRate } from '@shikin/finance-core/fx'
 import type { RecurringRuleWithDetails } from '@/stores/recurring-store'
 import { Dashboard } from '../dashboard'
@@ -12,6 +15,8 @@ globalThis.ResizeObserver = class {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver
+
+let mockUpcomingI18n: i18n | null = null
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -24,8 +29,11 @@ vi.mock('react-i18next', () => ({
         amount?: string
         count?: number
       }
-    ) =>
-      options?.currencies
+    ) => {
+      if (mockUpcomingI18n && key.startsWith('summarySupport.upcoming.')) {
+        return mockUpcomingI18n.t(key, options)
+      }
+      return options?.currencies
         ? `${key}: ${options.currencies}`
         : options?.details
           ? `${key}: ${options.details}`
@@ -35,8 +43,9 @@ vi.mock('react-i18next', () => ({
               ? `${options.amount} vs last month`
               : typeof options?.count === 'number'
                 ? `${key}: ${options.count}`
-                : key,
-    i18n: { language: 'en', changeLanguage: vi.fn() },
+                : key
+    },
+    i18n: { language: mockUpcomingI18n?.language ?? 'en', changeLanguage: vi.fn() },
   }),
 }))
 
@@ -521,7 +530,14 @@ describe('Dashboard', () => {
     expect(document.getElementById('overview-summary-recorded-snapshots')).toBeNull()
   })
 
-  it('previews unpaid occurrences from the bill schedule without writing or guessing currency', async () => {
+  it.each(['en', 'es'] as const)('previews bills in %s using stored evidence', async (language) => {
+    mockUpcomingI18n = createInstance()
+    await mockUpcomingI18n.init({
+      lng: language,
+      fallbackLng: false,
+      resources: { en: { dashboard: enDashboard }, es: { dashboard: esDashboard } },
+      defaultNS: 'dashboard',
+    })
     const today = dayjs('2026-05-23')
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(today.toDate())
@@ -561,6 +577,21 @@ describe('Dashboard', () => {
           frequency: 'yearly',
           next_date: date(11),
         },
+        {
+          ...rule,
+          id: 'token',
+          description: 'Token subscription',
+          currency: 'USDT',
+          amount: 1_234,
+          frequency: 'yearly',
+          next_date: date(12),
+        },
+        ...[1, 2].map((n) => ({
+          ...rule,
+          id: `late-${n}`,
+          description: `Later bill ${n}`,
+          next_date: date(13),
+        })),
         { ...rule, id: 'paused', description: 'Paused bill', active: 0 },
         { ...rule, id: 'archived', description: 'Archived bill', account_id: 'archived' },
         {
@@ -598,19 +629,33 @@ describe('Dashboard', () => {
       mockFetchRules.mockResolvedValue(undefined)
       render(<Dashboard />)
 
-      const upcoming = within(screen.getByRole('region', { name: 'summarySupport.upcoming.title' }))
-      expect(upcoming.getByRole('status')).toHaveTextContent('summarySupport.upcoming.loading')
+      const upcoming = within(
+        screen.getByRole('region', { name: language === 'en' ? 'Coming up' : 'Próximos pagos' })
+      )
+      expect(upcoming.getByRole('status')).toHaveTextContent(
+        language === 'en' ? 'Loading scheduled bills' : 'Cargando pagos programados'
+      )
       const pending = await upcoming.findByText('Pending bill')
-      expect(pending.closest('li')).toHaveTextContent('€65.00')
+      expect(pending.closest('li')).toHaveTextContent(language === 'en' ? '€65.00' : /65,00\s*€/)
+      expect(pending.closest('li')).toHaveTextContent('EUR')
+      expect(pending.closest('li')).toHaveTextContent(
+        language === 'en' ? 'Pending charge' : 'Cargo pendiente'
+      )
       expect(pending.closest('li')?.querySelector('time')).toHaveAttribute('datetime', date(7))
       expect(upcoming.getByText('Undenominated bill').closest('li')).toHaveTextContent(
-        'summarySupport.upcoming.amountUnavailable'
+        language === 'en' ? 'Amount unavailable' : 'Importe no disponible'
       )
-      expect(upcoming.getAllByRole('listitem')).toHaveLength(2)
+      const token = upcoming.getByText('Token subscription').closest('li')
+      expect(token).toHaveTextContent(language === 'en' ? '12.34 USDT' : '12,34 USDT')
+      expect(token).toHaveTextContent(language === 'en' ? 'Projected' : 'Previsto')
+      expect(upcoming.getByText(language === 'en' ? '5 bills' : '5 pagos')).toBeInTheDocument()
+      expect(upcoming.getAllByRole('listitem')).toHaveLength(4)
+      expect(upcoming.queryByText('Later bill 2')).not.toBeInTheDocument()
       expect(upcoming.getByRole('link')).toHaveAttribute('href', '/bill-calendar')
       expect(mockFetchRules).toHaveBeenCalledTimes(1)
       expect(mockDashboardQuery).not.toHaveBeenCalled()
     } finally {
+      mockUpcomingI18n = null
       vi.useRealTimers()
     }
   })

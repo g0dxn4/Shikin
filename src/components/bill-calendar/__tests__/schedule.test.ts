@@ -28,10 +28,13 @@ describe('read-only monthly bill schedule', () => {
 
   it.each([
     { currency: 'EUR', account_currency: 'USD', expected: 'EUR' },
-    { currency: null, account_currency: 'USD', expected: 'USD' },
-    { currency: null, account_currency: undefined, expected: undefined },
+    { currency: null, account_currency: 'USD', expected: null },
+    { currency: undefined, account_currency: 'USD', expected: null },
+    { currency: '  ', account_currency: 'USD', expected: null },
+    { currency: 'US-D', account_currency: 'USD', expected: null },
+    { currency: ' usdt ', account_currency: 'USD', expected: 'USDT' },
   ])(
-    'keeps rule/account currency precedence without normalizing $currency',
+    'projects only the denomination recorded on the rule ($currency), not its account',
     ({ currency, account_currency, expected }) => {
       const source = Object.assign({}, rule, { currency, account_currency })
       const before = JSON.stringify(source)
@@ -40,8 +43,8 @@ describe('read-only monthly bill schedule', () => {
     }
   )
 
-  it('uses recorded payment currency rather than an unknown projected currency', () => {
-    const unknown = Object.assign({}, rule, { currency: null, account_currency: null })
+  it('uses recorded payment currency only for the matching occurrence of an undenominated rule', () => {
+    const unknown = Object.assign({}, rule, { currency: null, account_currency: 'USD' })
     const payment = {
       id: 'posted-known',
       recurring_rule_id: rule.id,
@@ -61,8 +64,14 @@ describe('read-only monthly bill schedule', () => {
         amount: 12345,
         currency: 'GBP',
         paid: true,
+        source: 'transaction',
       },
     ])
+    expect(buildBillSchedule([unknown], [payment], '2028-03').bills[0]).toMatchObject({
+      id: 'rent:2028-03-31',
+      currency: null,
+      source: 'projection',
+    })
     expect(JSON.stringify({ unknown, payment })).toBe(before)
   })
 
@@ -119,8 +128,15 @@ describe('read-only monthly bill schedule', () => {
     expect(result.bills).toHaveLength(1)
     expect(result.bills[0]).toMatchObject({ amount: 12345, paid: true })
     expect(
-      buildBillSchedule([rule], [{ ...payment, status: 'pending' }], '2028-02').bills[0].paid
-    ).toBe(false)
+      buildBillSchedule([rule], [{ ...payment, status: 'pending' }], '2028-02').bills[0]
+    ).toMatchObject({ source: 'transaction', paid: false })
+    const undenominated = Object.assign({}, payment, { currency: null, status: 'pending' })
+    expect(buildBillSchedule([rule], [undenominated], '2028-02').bills[0]).toMatchObject({
+      id: 'posted',
+      source: 'transaction',
+      currency: null,
+      paid: false,
+    })
     expect(
       buildBillSchedule(
         [rule],

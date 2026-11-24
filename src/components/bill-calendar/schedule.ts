@@ -7,13 +7,15 @@ import {
 } from '@shikin/finance-core'
 import type { RecurringRuleWithDetails } from '@/stores/recurring-store'
 import type { Transaction } from '@/types/database'
+import { billCurrency } from './bill-amount'
 
 interface ScheduledBill {
   id: string
   date: string
   description: string
   amount: number
-  currency: string | null | undefined
+  currency: string | null
+  source: 'projection' | 'transaction'
   paid: boolean
 }
 
@@ -28,6 +30,8 @@ export function buildBillSchedule(
   let unresolved = false
   for (const rule of rules) {
     if (rule.active !== 1 || rule.type !== 'expense' || rule.account_is_archived === 1) continue
+    // The account join describes the account today, not the denomination of this rule's amount.
+    const currency = billCurrency(rule.currency)
     let date = rule.next_date
     // Bound old daily rules without changing their stored anchor or next date.
     for (let count = 0; date <= end && count < 40000; count++) {
@@ -38,7 +42,8 @@ export function buildBillSchedule(
           date,
           description: rule.description,
           amount: rule.amount,
-          currency: rule.currency ?? rule.account_currency,
+          currency,
+          source: 'projection',
           paid: false,
         })
       let next: string
@@ -92,7 +97,8 @@ export function buildBillSchedule(
       date: transaction.date,
       description: transaction.description,
       amount: transaction.amount,
-      currency: transaction.currency,
+      currency: billCurrency(transaction.currency),
+      source: 'transaction',
       paid: status === 'posted' || status === 'cleared',
     })
   }

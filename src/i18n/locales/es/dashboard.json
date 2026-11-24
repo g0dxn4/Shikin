@@ -181,8 +181,10 @@
       "retry": "Volver a cargar los pagos",
       "incomplete": "No se pudieron proyectar algunas fechas. Consulta el calendario de pagos.",
       "amountUnavailable": "Importe no disponible",
-      "more_one": "{{count}} pago más en este periodo",
-      "more_other": "{{count}} pagos más en este periodo"
+      "pending": "Cargo pendiente",
+      "projected": "Previsto",
+      "count_one": "{{count}} pago",
+      "count_other": "{{count}} pagos"
     }
   },
   "currency": {

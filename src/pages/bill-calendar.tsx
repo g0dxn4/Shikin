@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button'
 import { PageToolbar, NativePanel } from '@/components/ui/native-layout'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { MonthGrid } from '@/components/bill-calendar/month-grid'
-import { formatMoney, fromCentavos } from '@/lib/money'
+import { fromCentavos } from '@/lib/money'
+import { formatBillAmount } from '@/components/bill-calendar/bill-amount'
 import { query } from '@/lib/database'
 import { useRecurringStore } from '@/stores/recurring-store'
 import { useCurrencyStore } from '@/stores/currency-store'
@@ -139,7 +140,7 @@ export function BillCalendar() {
     return {
       value:
         ready && mainCurrency !== null && complete && unknownRules.size === 0 && !unresolved
-          ? formatMoney(total, mainCurrency)
+          ? formatBillAmount(total, mainCurrency, i18n.language)
           : '—',
       complete,
       missing: [...missing],
@@ -365,12 +366,12 @@ export function BillCalendar() {
                   </div>
                   {selectedDate ? (
                     <p className="min-w-0 text-sm font-medium break-all tabular-nums sm:max-w-[50%] sm:text-right">
-                      {bill.currency === null || bill.currency === undefined
+                      {bill.currency === null
                         ? `${fromCentavos(bill.amount).toLocaleString(i18n.language, {
                             minimumFractionDigits: 2,
                             maximumFractionDigits: 2,
                           })} · ${t('currency.unknown')}`
-                        : formatMoney(bill.amount, bill.currency)}
+                        : formatBillAmount(bill.amount, bill.currency, i18n.language)}
                     </p>
                   ) : null}
                 </div>

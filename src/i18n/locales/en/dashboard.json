@@ -181,8 +181,10 @@
       "retry": "Retry loading bills",
       "incomplete": "Some recurring dates could not be projected. Check the bill calendar for details.",
       "amountUnavailable": "Amount unavailable",
-      "more_one": "{{count}} more bill in this window",
-      "more_other": "{{count}} more bills in this window"
+      "pending": "Pending charge",
+      "projected": "Projected",
+      "count_one": "{{count}} bill",
+      "count_other": "{{count}} bills"
     }
   },
   "currency": {

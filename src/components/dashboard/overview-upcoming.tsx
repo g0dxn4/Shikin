@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import dayjs from 'dayjs'
 import { buildBillSchedule } from '@/components/bill-calendar/schedule'
 import { Button } from '@/components/ui/button'
-import { formatMoney } from '@/lib/money'
+import { formatBillAmount } from '@/components/bill-calendar/bill-amount'
 import { useRecurringStore } from '@/stores/recurring-store'
 import type { Account, Transaction } from '@/types/database'
 import { SummaryPanelLoading, SummarySupportPanel } from './summary-support'
@@ -52,15 +52,7 @@ export function OverviewUpcoming({
     const firstMonth = today.slice(0, 7)
     const lastMonth = end.slice(0, 7)
     const activeAccountIds = new Set(accounts.map((account) => account.id))
-    // Reuse the loaded ledger as settlement evidence. An account's current currency
-    // is not evidence of the denomination of a rule whose stored currency is missing.
-    const activeRules = rules
-      .filter((rule) => activeAccountIds.has(rule.account_id))
-      .map((rule) =>
-        rule.currency == null && rule.account_currency != null
-          ? { ...rule, account_currency: undefined }
-          : rule
-      )
+    const activeRules = rules.filter((rule) => activeAccountIds.has(rule.account_id))
     const recurringTransactions = transactions.filter(
       (transaction) =>
         transaction.type === 'expense' &&
@@ -86,6 +78,11 @@ export function OverviewUpcoming({
     <SummarySupportPanel
       headingId="overview-upcoming-heading"
       title={t('summarySupport.upcoming.title')}
+      metric={
+        schedule && !schedule.unresolved
+          ? t('summarySupport.upcoming.count', { count: schedule.due.length })
+          : undefined
+      }
       subtitle={t('summarySupport.upcoming.horizon', { count: HORIZON_DAYS })}
       link={{ to: '/bill-calendar', label: t('summarySupport.upcoming.details') }}
       className="@xl:col-span-2 @4xl:col-span-1"
@@ -116,34 +113,45 @@ export function OverviewUpcoming({
           {schedule.due.length > 0 ? (
             <ul className="grid gap-x-5 @xl:grid-cols-2 @4xl:grid-cols-1">
               {schedule.due.slice(0, PREVIEW_COUNT).map((bill) => {
-                const currency = bill.currency?.trim().toUpperCase()
-                const hasAmount =
-                  currency &&
-                  /^[A-Z]{3}$/.test(currency) &&
-                  Number.isSafeInteger(bill.amount) &&
-                  bill.amount >= 0
+                const currency = bill.currency
+                const amount =
+                  currency && Number.isSafeInteger(bill.amount) && bill.amount >= 0
+                    ? formatBillAmount(bill.amount, currency, locale)
+                    : null
                 return (
                   <li
                     key={bill.id}
-                    className="border-border flex min-w-0 items-baseline justify-between gap-2 border-b py-2"
+                    className="border-border flex min-w-0 items-baseline justify-between gap-2 border-b py-0.5"
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-medium wrap-anywhere">{bill.description}</p>
-                      <time dateTime={bill.date} className="text-muted-foreground text-xs">
-                        {dayjs(bill.date).toDate().toLocaleDateString(locale, {
-                          month: 'short',
-                          day: 'numeric',
-                        })}
-                      </time>
+                      <p className="text-sm leading-4 font-medium wrap-anywhere">
+                        {bill.description}
+                      </p>
+                      <div className="text-muted-foreground flex flex-wrap gap-x-1 text-xs leading-4">
+                        <time dateTime={bill.date}>
+                          {dayjs(bill.date).toDate().toLocaleDateString(locale, {
+                            month: 'short',
+                            day: 'numeric',
+                          })}
+                        </time>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {t(
+                            bill.source === 'projection'
+                              ? 'summarySupport.upcoming.projected'
+                              : 'summarySupport.upcoming.pending'
+                          )}
+                        </span>
+                      </div>
                     </div>
                     <div className="max-w-[55%] min-w-0 text-right wrap-anywhere">
-                      {hasAmount ? (
-                        <>
-                          <span className="block text-sm font-medium tabular-nums">
-                            {formatMoney(bill.amount, currency, locale)}
-                          </span>
-                          <span className="text-muted-foreground block text-xs">{currency}</span>
-                        </>
+                      {amount && currency ? (
+                        <span className="text-sm leading-4 font-medium tabular-nums">
+                          {amount}
+                          {!amount.includes(currency) && (
+                            <span className="text-muted-foreground text-xs"> {currency}</span>
+                          )}
+                        </span>
                       ) : (
                         <span className="text-warning text-xs">
                           {t('summarySupport.upcoming.amountUnavailable')}
@@ -160,11 +168,6 @@ export function OverviewUpcoming({
           {schedule.unresolved ? (
             <p className="text-warning mt-2 text-xs" role="status">
               {t('summarySupport.upcoming.incomplete')}
-            </p>
-          ) : null}
-          {schedule.due.length > PREVIEW_COUNT ? (
-            <p className="text-muted-foreground mt-2 text-xs">
-              {t('summarySupport.upcoming.more', { count: schedule.due.length - PREVIEW_COUNT })}
             </p>
           ) : null}
         </>

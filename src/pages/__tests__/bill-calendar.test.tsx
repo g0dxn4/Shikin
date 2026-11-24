@@ -230,10 +230,8 @@ describe('BillCalendar', () => {
     }
   })
 
-  it('withholds a rule without recorded currency and marks its plain amount', async () => {
-    recurringStoreMock.rules = [
-      Object.assign({}, originalRule, { currency: null, account_currency: null }),
-    ]
+  it('withholds a rule without stored currency even when its linked account is USD', async () => {
+    recurringStoreMock.rules = [Object.assign({}, originalRule, { currency: null })]
     const convert = vi.fn(convertCurrent)
     useCurrencyStore.setState({ convertCurrentToPreferred: convert })
 
@@ -252,6 +250,32 @@ describe('BillCalendar', () => {
     expect(list.queryByText('$1,200.00')).not.toBeInTheDocument()
     expect(screen.getByText('scheduledCount 1')).toBeInTheDocument()
     Object.values(ledgerWrites).forEach((write) => expect(write).not.toHaveBeenCalled())
+  })
+
+  it('shows the actual occurrence’s native asset amount without a configured currency or rate', async () => {
+    recurringStoreMock.rules = [Object.assign({}, originalRule, { currency: null })]
+    useCurrencyStore.setState({ mainCurrency: null, manualRates: [] })
+    vi.mocked(query).mockResolvedValue([
+      {
+        id: 'pending-token',
+        recurring_rule_id: originalRule.id,
+        date: originalRule.next_date,
+        type: 'expense',
+        status: 'pending',
+        amount: 1234,
+        currency: 'USDT',
+        description: 'Recorded charge',
+      },
+    ])
+    await renderBillCalendar()
+    await userEvent
+      .setup()
+      .click(within(screen.getByRole('list', { name: 'calendar.markedDays' })).getByRole('button'))
+
+    const row = screen.getByText('Recorded charge').closest('li')!
+    expect(within(row).getByText('12.34 USDT')).toBeInTheDocument()
+    expect(within(row).getByText('status.unpaid')).toBeInTheDocument()
+    expect(within(screen.getByText('thisMonth').parentElement!).getByText('—')).toBeInTheDocument()
   })
 
   it('withholds empty unconfigured totals instead of using the EUR setup preference', async () => {

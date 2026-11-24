@@ -33,13 +33,11 @@ describe('BottomNav', () => {
     renderMobile()
 
     const nav = screen.getByRole('navigation', { name: 'Mobile primary navigation' })
-    expect(within(nav).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
-      '/',
-      '/transactions',
-      '/accounts',
-      '/budgets',
-      '/reports',
-    ])
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href'))
+    ).toEqual(['/', '/transactions', '/accounts', '/budgets', '/reports'])
     expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
     expect(within(nav).queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument()
     expect(within(nav).queryByRole('button', { name: 'More pages' })).not.toBeInTheDocument()
@@ -58,12 +56,15 @@ describe('BottomNav', () => {
     ['/forecast', 'Budgets'],
     ['/spending-insights', 'Reports'],
     ['/categories', 'Settings'],
-  ])('identifies the containing place on %s without claiming it is the current page', (path, name) => {
-    renderMobile(path)
+  ])(
+    'identifies the containing place on %s without claiming it is the current page',
+    (path, name) => {
+      renderMobile(path)
 
-    expect(screen.getByRole('link', { name })).toHaveAttribute('aria-current', 'location')
-    expect(screen.getByRole('link', { name: 'Transactions' })).not.toHaveAttribute('aria-current')
-  })
+      expect(screen.getByRole('link', { name })).toHaveAttribute('aria-current', 'location')
+      expect(screen.getByRole('link', { name: 'Transactions' })).not.toHaveAttribute('aria-current')
+    }
+  )
 
   it('exposes every secondary route without duplicating the five primary places or Settings', async () => {
     const user = userEvent.setup()

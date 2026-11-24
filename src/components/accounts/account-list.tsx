@@ -43,7 +43,9 @@ export function AccountGroup({
           </p>
         </div>
         <div className="min-w-0 text-right">
-          <p className="text-sm font-semibold wrap-anywhere tabular-nums">{formatConverted(total)}</p>
+          <p className="text-sm font-semibold wrap-anywhere tabular-nums">
+            {formatConverted(total)}
+          </p>
           <p className="text-muted-foreground mt-0.5 text-xs">
             {total.complete
               ? `${t(kind === 'cards' ? 'mix.cardDebt' : 'groups.balance')} · ${total.preferredCurrency}`

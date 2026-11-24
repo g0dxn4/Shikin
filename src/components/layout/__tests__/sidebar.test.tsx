@@ -33,13 +33,11 @@ describe('Sidebar', () => {
 
     const sidebar = screen.getByRole('complementary', { name: 'Primary navigation' })
     const mainNav = within(sidebar).getByRole('navigation', { name: 'Main navigation' })
-    expect(within(mainNav).getAllByRole('link').map((link) => link.textContent)).toEqual([
-      'Home',
-      'Transactions',
-      'Accounts',
-      'Budgets',
-      'Reports',
-    ])
+    expect(
+      within(mainNav)
+        .getAllByRole('link')
+        .map((link) => link.textContent)
+    ).toEqual(['Home', 'Transactions', 'Accounts', 'Budgets', 'Reports'])
     expect(within(mainNav).getByRole('link', { name: 'Home' })).toHaveAttribute(
       'aria-current',
       'page'

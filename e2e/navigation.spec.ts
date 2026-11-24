@@ -49,9 +49,9 @@ test.describe('desktop native navigation', () => {
     const dialog = page.getByRole('dialog', { name: 'More pages' })
     await expect(dialog.getByRole('link')).toHaveCount(SECONDARY_ROUTES.length)
     expect(
-      await dialog.getByRole('link').evaluateAll((links) =>
-        links.map((link) => link.getAttribute('href'))
-      )
+      await dialog
+        .getByRole('link')
+        .evaluateAll((links) => links.map((link) => link.getAttribute('href')))
     ).toEqual(SECONDARY_ROUTES)
     await dialog.getByRole('link', { name: 'Categories' }).press('Enter')
     await expect(page).toHaveURL('/categories')
@@ -151,9 +151,9 @@ test.describe('mobile native navigation', () => {
 
     await expect(bottomNav.getByRole('link')).toHaveCount(PRIMARY_ROUTES.length)
     expect(
-      await bottomNav.getByRole('link').evaluateAll((links) =>
-        links.map((link) => link.getAttribute('href'))
-      )
+      await bottomNav
+        .getByRole('link')
+        .evaluateAll((links) => links.map((link) => link.getAttribute('href')))
     ).toEqual(PRIMARY_ROUTES)
     await expect(bottomNav.getByRole('button', { name: 'More pages' })).toHaveCount(0)
     await expect(settings).toHaveAttribute('href', '/settings')
@@ -162,9 +162,9 @@ test.describe('mobile native navigation', () => {
     const dialog = page.getByRole('dialog', { name: 'More pages' })
     await expect(dialog.getByRole('link')).toHaveCount(SECONDARY_ROUTES.length)
     expect(
-      await dialog.getByRole('link').evaluateAll((links) =>
-        links.map((link) => link.getAttribute('href'))
-      )
+      await dialog
+        .getByRole('link')
+        .evaluateAll((links) => links.map((link) => link.getAttribute('href')))
     ).toEqual(SECONDARY_ROUTES)
     for (const place of ['Accounts', 'Budgets', 'Reports', 'Settings']) {
       await expect(dialog.getByRole('heading', { name: place, exact: true })).toBeVisible()

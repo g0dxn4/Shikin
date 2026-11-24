@@ -81,7 +81,7 @@ function BalanceRow({ label, value, detail }: { label: string; value: string; de
       >
         {label}
       </dt>
-      <dd className="min-w-0 max-w-[55%] text-right text-sm font-medium wrap-anywhere tabular-nums">
+      <dd className="max-w-[55%] min-w-0 text-right text-sm font-medium wrap-anywhere tabular-nums">
         {value}
       </dd>
     </div>

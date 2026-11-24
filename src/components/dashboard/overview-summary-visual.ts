@@ -182,7 +182,12 @@ export function reconcileSummaryComposition(
 
   const assetIds = new Set<string>()
   const segments: SummaryCompositionSegment[] = []
-  const assetGroups = { cashAndBank: 0, investments: input.totalInvestments, cardCredit: 0, other: 0 }
+  const assetGroups = {
+    cashAndBank: 0,
+    investments: input.totalInvestments,
+    cardCredit: 0,
+    other: 0,
+  }
   for (const account of input.accountAssets) {
     if (!hasText(account.id) || !hasText(account.name) || !hasText(account.currency)) return null
     if (assetIds.has(account.id)) return null

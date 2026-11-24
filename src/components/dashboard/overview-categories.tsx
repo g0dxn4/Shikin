@@ -116,7 +116,10 @@ export function OverviewCategories({
           {items.length > PREVIEW_COUNT ? (
             <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2">
               <span className="text-muted-foreground text-xs">
-                {t('summarySupport.outflows.preview', { shown: visible.length, total: items.length })}
+                {t('summarySupport.outflows.preview', {
+                  shown: visible.length,
+                  total: items.length,
+                })}
               </span>
               <button
                 type="button"
@@ -202,7 +205,7 @@ function CategoryLegendLabel({ color, children }: { color: string | null; childr
 
 function CategoryLegendAmount({ value }: { value: string }) {
   return (
-    <span className="min-w-0 max-w-[58%] text-right font-medium wrap-anywhere tabular-nums">
+    <span className="max-w-[58%] min-w-0 text-right font-medium wrap-anywhere tabular-nums">
       {value}
     </span>
   )

@@ -214,7 +214,9 @@ function CreditDetails({
         <span
           className={`font-medium tabular-nums ${tone === 'destructive' ? 'text-destructive' : tone === 'warning' ? 'text-warning' : 'text-success'}`}
         >
-          {expanded ? `${t(`utilization.${tone === 'destructive' ? 'high' : tone === 'warning' ? 'moderate' : 'low'}`)} · ` : null}
+          {expanded
+            ? `${t(`utilization.${tone === 'destructive' ? 'high' : tone === 'warning' ? 'moderate' : 'low'}`)} · `
+            : null}
           {utilization}%
         </span>
       </div>

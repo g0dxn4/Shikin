@@ -84,7 +84,9 @@ test.describe('Accounts', () => {
     await expect(page.locator('.page-toolbar')).toBeVisible()
   })
 
-  test('filters grouped balances and returns from real recorded account detail', async ({ page }) => {
+  test('filters grouped balances and returns from real recorded account detail', async ({
+    page,
+  }) => {
     await cleanAccountFixture()
     try {
       await executeAccountFixture(

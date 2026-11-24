@@ -377,7 +377,9 @@ export function OverviewNetWorth({
                   }
                 />
               </div>
-              <p className="text-muted-foreground mt-2 text-xs break-words">{monthlySummaryLabel}</p>
+              <p className="text-muted-foreground mt-2 text-xs break-words">
+                {monthlySummaryLabel}
+              </p>
               {hasCurrentValue ? null : (
                 <p role="alert" className="text-warning mt-2 text-xs break-words">
                   {t('currency.totalUnavailable')}

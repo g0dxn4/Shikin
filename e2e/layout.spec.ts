@@ -40,7 +40,9 @@ test.describe('desktop layout', () => {
     await expect(rail.getByRole('link', { name: 'Investments' })).toHaveCount(0)
   })
 
-  test('opens Settings directly and keeps its related destinations accessible', async ({ page }) => {
+  test('opens Settings directly and keeps its related destinations accessible', async ({
+    page,
+  }) => {
     const rail = page.getByRole('complementary', { name: 'Primary navigation' })
     const settings = rail.getByRole('link', { name: 'Settings' })
     await settings.click()
@@ -72,9 +74,7 @@ test.describe('mobile layout', () => {
   test.skip(({ isMobile }) => !isMobile, 'Mobile layout tests require mobile viewport')
 
   test('desktop rail is hidden on mobile', async ({ page }) => {
-    await expect(
-      page.getByRole('complementary', { name: 'Primary navigation' })
-    ).not.toBeVisible()
+    await expect(page.getByRole('complementary', { name: 'Primary navigation' })).not.toBeVisible()
   })
 
   test('bottom nav is visible on mobile', async ({ page }) => {
@@ -87,7 +87,9 @@ test.describe('mobile layout', () => {
     await expect(main).toBeVisible()
   })
 
-  test('the bottom nav stays outside the main scroller without covering content', async ({ page }) => {
+  test('the bottom nav stays outside the main scroller without covering content', async ({
+    page,
+  }) => {
     const main = page.getByRole('main')
     const bottomNav = page.getByRole('navigation', { name: 'Mobile primary navigation' })
     await expect(main.getByRole('navigation', { name: 'Mobile primary navigation' })).toHaveCount(0)

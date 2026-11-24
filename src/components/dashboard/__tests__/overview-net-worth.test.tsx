@@ -594,7 +594,13 @@ const baseProps = {
   totalLiabilities: 25_000,
   totalInvestments: 20_000,
   accountAssets: [
-    { id: 'checking', name: 'Checking', type: 'checking', currency: 'USD', convertedBalance: 80_000 },
+    {
+      id: 'checking',
+      name: 'Checking',
+      type: 'checking',
+      currency: 'USD',
+      convertedBalance: 80_000,
+    },
     { id: 'idle', name: 'Idle', type: 'savings', currency: 'EUR', convertedBalance: 0 },
   ],
   accountLiabilities: [

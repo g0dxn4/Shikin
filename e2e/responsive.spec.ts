@@ -9,7 +9,9 @@ test.describe('mobile viewport', () => {
     await page.goto('/')
   })
 
-  test('mobile: desktop rail is hidden and five destinations fit the bottom nav', async ({ page }) => {
+  test('mobile: desktop rail is hidden and five destinations fit the bottom nav', async ({
+    page,
+  }) => {
     await expect(page.getByRole('complementary', { name: 'Primary navigation' })).not.toBeVisible()
     const bottomNav = page.getByRole('navigation', { name: 'Mobile primary navigation' })
     await expect(bottomNav).toBeVisible()

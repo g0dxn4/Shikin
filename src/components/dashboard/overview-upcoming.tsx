@@ -46,7 +46,9 @@ export function OverviewUpcoming({
   const unavailable = sourceUnavailable || Boolean(fetchError)
   const schedule = useMemo(() => {
     if (pending || unavailable) return null
-    const end = dayjs(today).add(HORIZON_DAYS - 1, 'day').format('YYYY-MM-DD')
+    const end = dayjs(today)
+      .add(HORIZON_DAYS - 1, 'day')
+      .format('YYYY-MM-DD')
     const firstMonth = today.slice(0, 7)
     const lastMonth = end.slice(0, 7)
     const activeAccountIds = new Set(accounts.map((account) => account.id))
@@ -134,7 +136,7 @@ export function OverviewUpcoming({
                         })}
                       </time>
                     </div>
-                    <div className="min-w-0 max-w-[55%] text-right wrap-anywhere">
+                    <div className="max-w-[55%] min-w-0 text-right wrap-anywhere">
                       {hasAmount ? (
                         <>
                           <span className="block text-sm font-medium tabular-nums">

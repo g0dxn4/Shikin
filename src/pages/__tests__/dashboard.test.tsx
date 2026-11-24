@@ -563,7 +563,13 @@ describe('Dashboard', () => {
         },
         { ...rule, id: 'paused', description: 'Paused bill', active: 0 },
         { ...rule, id: 'archived', description: 'Archived bill', account_id: 'archived' },
-        { ...rule, id: 'out-of-window', description: 'Outside the window', next_date: date(14), end_date: null },
+        {
+          ...rule,
+          id: 'out-of-window',
+          description: 'Outside the window',
+          next_date: date(14),
+          end_date: null,
+        },
       ]
       mockTransactions = [
         {
@@ -620,9 +626,9 @@ describe('Dashboard', () => {
 
     mockRecurringRulesError = null
     mockFetchRules.mockResolvedValue(undefined)
-    await userEvent.setup().click(
-      upcoming.getByRole('button', { name: 'summarySupport.upcoming.retry' })
-    )
+    await userEvent
+      .setup()
+      .click(upcoming.getByRole('button', { name: 'summarySupport.upcoming.retry' }))
     expect(await upcoming.findByText('summarySupport.upcoming.empty')).toBeInTheDocument()
   })
 

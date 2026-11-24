@@ -44,7 +44,9 @@ test.describe('Dashboard', () => {
     await expect(page.getByLabel('Second account')).toHaveCount(0)
   })
 
-  test('aligns Summary panels across desktop, intermediate, and 320px layouts', async ({ page }) => {
+  test('aligns Summary panels across desktop, intermediate, and 320px layouts', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/')
     const summary = page.getByRole('tabpanel', { name: 'Summary' })

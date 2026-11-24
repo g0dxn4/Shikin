@@ -345,11 +345,13 @@ export function Dashboard() {
         monthlySummaryLabel={t('overview.monthlySummaryDated', { month: monthLabel })}
         currentAsOfLabel={t('overview.currentValuationAsOf', { date: valuationDate })}
         historyAsOfLabel={t('overview.historyValuationThrough', {
-          date: dayjs(lastHistoryDate ?? now).toDate().toLocaleDateString(locale, {
-            month: 'long',
-            day: 'numeric',
-            year: 'numeric',
-          }),
+          date: dayjs(lastHistoryDate ?? now)
+            .toDate()
+            .toLocaleDateString(locale, {
+              month: 'long',
+              day: 'numeric',
+              year: 'numeric',
+            }),
         })}
         history={displayableHistory}
         historyComplete={historyDisplayable}

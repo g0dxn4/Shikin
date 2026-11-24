@@ -412,7 +412,10 @@ export function Accounts() {
               />
               {showBank || showCards ? (
                 <div
-                  className={cn('grid min-w-0 items-start gap-3', balancedGroups && 'xl:grid-cols-2')}
+                  className={cn(
+                    'grid min-w-0 items-start gap-3',
+                    balancedGroups && 'xl:grid-cols-2'
+                  )}
                 >
                   {showBank && pageTotals ? (
                     <AccountGroup
@@ -432,7 +435,9 @@ export function Accounts() {
                   ) : null}
                 </div>
               ) : null}
-              {!showBank && !showCards && !(showInvestmentGroup && groups.investments.length > 0) ? (
+              {!showBank &&
+              !showCards &&
+              !(showInvestmentGroup && groups.investments.length > 0) ? (
                 <NativePanel className="px-4 py-5" role="status">
                   <h3 className="text-sm font-semibold">
                     {t(filter === 'debts' ? 'filters.noDebts' : 'filters.noAssets')}
@@ -464,7 +469,9 @@ export function Accounts() {
                 />
               ) : null}
               {groups.archivedInvestments.length > 0 ? (
-                <div className={groups.investments.length > 0 ? 'border-border border-t' : undefined}>
+                <div
+                  className={groups.investments.length > 0 ? 'border-border border-t' : undefined}
+                >
                   <h3 className="text-muted-foreground px-4 pt-3 text-xs font-medium">
                     {t('list.investmentsArchived')}
                   </h3>

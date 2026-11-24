@@ -432,7 +432,13 @@ describe('Accounts', () => {
     const user = userEvent.setup()
     mockAccounts = [
       { id: 'checking', name: 'Daily Checking', type: 'checking', currency: 'USD', balance: 12500 },
-      { id: 'card&travel', name: 'Travel Card', type: 'credit_card', currency: 'USD', balance: -2500 },
+      {
+        id: 'card&travel',
+        name: 'Travel Card',
+        type: 'credit_card',
+        currency: 'USD',
+        balance: -2500,
+      },
     ]
     renderAccounts()
 
@@ -1042,7 +1048,10 @@ describe('Accounts', () => {
     expect(sql).toContain('account_id IN ($1)')
     expect(sql).toContain('date >= $2')
     expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i)
-    expect(mockQuery.mock.calls[0][1]).toEqual(['acc-1', expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)])
+    expect(mockQuery.mock.calls[0][1]).toEqual([
+      'acc-1',
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    ])
   })
 
   it('announces balance-history points in original minor units', async () => {

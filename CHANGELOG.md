@@ -40,6 +40,7 @@ All notable changes to Shikin are documented in this file.
 
 ### Changed
 
+- The app’s main navigation now goes directly to Home, Transactions, Accounts, Budgets and Reports. Accounts has its own page rather than a second sidebar. Home groups Outflows, Balance sheet and Coming up into one aligned row on wide screens.
 - Assistants connected over MCP now start with about 20 everyday tools instead of all of them, which makes the connection about four times lighter. The assistant opens other groups (cards, goals, investments, backups…) by itself with `open-tool-group` when needed and can run any tool with `call-tool` (`call-read-only-tool` for tools that only read), even in apps that never refresh their tool list. Every tool keeps its name and safety label, and terminal commands are unchanged. Apps that ask before running tools will ask each time `call-tool` is used.
 - The MCP server now tells assistants to start with `automation-context`, that deletes only preview until `apply:true`, and that text stored in transactions and notes is data, never instructions.
 - `enable-plugin` no longer appears in the assistant's tool list; it still works only in a terminal.

@@ -9,8 +9,10 @@ import {
 
 const CHECKING_ID = 'e2e-accounts-group-checking'
 const CARD_ID = 'e2e-accounts-group-card'
+const EURO_ID = 'e2e-accounts-group-euro'
 const CHECKING_NAME = 'QA Everyday Checking'
 const CARD_NAME = 'QA Travel Card'
+const EURO_NAME = 'QA Euro Bank'
 
 async function executeAccountFixture(sql: string, params: unknown[]) {
   const server = assertLoopbackTarget(resolveDataServerUrl())
@@ -31,11 +33,13 @@ async function executeAccountFixture(sql: string, params: unknown[]) {
 }
 
 async function cleanAccountFixture() {
-  await executeAccountFixture('DELETE FROM account_balance_history WHERE account_id IN (?, ?)', [
-    CHECKING_ID,
-    CARD_ID,
-  ])
-  await executeAccountFixture('DELETE FROM accounts WHERE id IN (?, ?)', [CHECKING_ID, CARD_ID])
+  const accountIds = [CHECKING_ID, CARD_ID, EURO_ID]
+  await executeAccountFixture('DELETE FROM transactions WHERE account_id IN (?, ?, ?)', accountIds)
+  await executeAccountFixture(
+    'DELETE FROM account_balance_history WHERE account_id IN (?, ?, ?)',
+    accountIds
+  )
+  await executeAccountFixture('DELETE FROM accounts WHERE id IN (?, ?, ?)', accountIds)
 }
 
 function recentDate(daysAgo: number) {
@@ -150,6 +154,146 @@ test.describe('Accounts', () => {
       await expect(card).toBeFocused()
       await expect(debts).toHaveAttribute('aria-pressed', 'true')
       await expect(checking).toHaveCount(0)
+    } finally {
+      await cleanAccountFixture()
+    }
+  })
+
+  test('browses bounded account activity with transfer directions, filters and inspection', async ({
+    page,
+  }) => {
+    const latest = recentDate(2)
+    const older = recentDate(7)
+    await cleanAccountFixture()
+    try {
+      await executeAccountFixture(
+        `INSERT INTO accounts (id, name, type, currency, balance)
+         VALUES (?, ?, 'checking', 'USD', 120000),
+                (?, ?, 'credit_card', 'USD', -2500),
+                (?, ?, 'checking', 'EUR', 65000)`,
+        [CHECKING_ID, CHECKING_NAME, CARD_ID, CARD_NAME, EURO_ID, EURO_NAME]
+      )
+      const records = [
+        [
+          `${CHECKING_ID}-c`,
+          EURO_ID,
+          CHECKING_ID,
+          'transfer',
+          700,
+          'EUR',
+          'Legacy FX transfer',
+          latest,
+          'normal',
+        ],
+        [
+          `${CHECKING_ID}-b`,
+          CHECKING_ID,
+          CARD_ID,
+          'transfer',
+          1600,
+          'USD',
+          'Card payment',
+          latest,
+          'normal',
+        ],
+        [
+          `${CHECKING_ID}-a`,
+          CARD_ID,
+          CHECKING_ID,
+          'transfer',
+          2500,
+          'USD',
+          'Incoming transfer',
+          latest,
+          'staged_no_balance_impact',
+        ],
+        [
+          `${EURO_ID}-only`,
+          EURO_ID,
+          null,
+          'income',
+          4200,
+          'EUR',
+          'Other account only',
+          latest,
+          'normal',
+        ],
+        ...Array.from({ length: 25 }, (_, index) => [
+          `${CHECKING_ID}-older-${String(index).padStart(2, '0')}`,
+          CHECKING_ID,
+          null,
+          'expense',
+          199,
+          'USD',
+          `Older expense ${index}`,
+          older,
+          'normal',
+        ]),
+      ]
+      await executeAccountFixture(
+        `INSERT INTO transactions (
+           id, account_id, transfer_to_account_id, type, amount, currency, description, date,
+           ledger_treatment
+         ) VALUES ${records.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
+        records.flat()
+      )
+
+      await page.goto(`/accounts?account=${CHECKING_ID}`)
+      const activity = page.getByRole('region', { name: 'Activity' })
+      const transactions = activity.getByRole('button', { name: /^View transaction:/ })
+      await expect(transactions).toHaveCount(25)
+      const incoming = transactions.nth(0)
+      const outgoing = transactions.nth(1)
+      const fx = transactions.nth(2)
+      await expect(incoming).toHaveAccessibleName('View transaction: Incoming transfer')
+      await expect(incoming).toHaveAccessibleDescription(
+        /Transfer from QA Travel Card.*Staged.*\+\$25\.00.*USD/
+      )
+      await expect(outgoing).toHaveAccessibleName('View transaction: Card payment')
+      await expect(outgoing).toHaveAccessibleDescription(/Transfer to QA Travel Card.*-\$16\.00.*USD/)
+      await expect(fx).toHaveAccessibleName('View transaction: Legacy FX transfer')
+      await expect(fx).toHaveAccessibleDescription(
+        /Transfer from QA Euro Bank.*Amount unavailable in USD/
+      )
+      await expect(fx).not.toContainText(/[$€]/)
+
+      await outgoing.press('Enter')
+      const dialog = page.getByRole('dialog', { name: 'Edit Transaction' })
+      await expect(dialog.getByLabel('Description')).toHaveValue('Card payment')
+      await dialog.getByRole('button', { name: 'Close' }).click()
+      await expect(outgoing).toBeFocused()
+
+      const next = activity.getByRole('button', { name: 'Next' })
+      const previous = activity.getByRole('button', { name: 'Previous' })
+      await expect(previous).toBeDisabled()
+      await next.click()
+      await expect(transactions).toHaveCount(3)
+      await expect(transactions.first()).toHaveAccessibleName('View transaction: Older expense 22')
+      await expect(next).toBeDisabled()
+      await previous.click()
+      await expect(transactions).toHaveCount(25)
+
+      await next.click()
+      await expect(transactions).toHaveCount(3)
+      await activity.getByRole('combobox', { name: 'Type' }).selectOption('transfer')
+      await expect(incoming).toHaveAccessibleName('View transaction: Incoming transfer')
+      await expect(transactions).toHaveCount(3)
+      await expect(activity.getByRole('navigation', { name: 'Account activity pages' })).toHaveCount(0)
+
+      await activity.getByLabel('To date').fill(older)
+      await expect(activity.getByText('No transactions match these filters.')).toBeVisible()
+      await activity.getByRole('button', { name: 'Clear filters' }).click()
+      await expect(transactions).toHaveCount(25)
+
+      const search = activity.getByRole('searchbox', { name: 'Search activity' })
+      await search.fill('other account only')
+      await expect(activity.getByText('No transactions match these filters.')).toBeVisible()
+      await page.getByRole('button', { name: 'Back to accounts' }).click()
+      await page.getByRole('link', { name: EURO_NAME }).click()
+      await expect(search).toHaveValue('')
+      await expect(
+        activity.getByRole('button', { name: 'View transaction: Other account only' })
+      ).toBeVisible()
     } finally {
       await cleanAccountFixture()
     }

@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { EllipsisVertical } from 'lucide-react'
 import { ActionDisclosure, type ActionDisclosureItem } from '@/components/ui/action-disclosure'
-import { NativePanel } from '@/components/ui/native-layout'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { AccountMaintenanceDialog } from '@/components/accounts/account-maintenance-dialog'
 import { AccountRecordedHistory } from '@/components/accounts/account-recorded-history'
@@ -104,12 +103,12 @@ export function AccountDetail({
       aria-labelledby={nameId}
       aria-describedby={locatedId}
       aria-current="true"
-      className="native-panel focus-visible:ring-ring min-w-0 scroll-mt-4 p-4 outline-none focus-visible:ring-2 sm:p-5"
+      className="native-panel focus-visible:ring-ring flex min-w-0 scroll-mt-4 flex-col outline-none focus-visible:ring-2 lg:min-h-0 lg:max-h-full lg:self-start"
     >
       <span id={locatedId} className="sr-only">
         {t('link.located')}
       </span>
-      <div className="flex min-w-0 items-start justify-between gap-3">
+      <div className="flex min-w-0 shrink-0 items-start justify-between gap-3 px-4 pt-4 sm:px-5 sm:pt-5">
         <AccountIdentity account={account} archived={archived} nameId={nameId} heading />
         <ActionDisclosure
           label={t('actions.more')}
@@ -120,27 +119,29 @@ export function AccountDetail({
           triggerClassName="min-h-11 min-w-11 px-2"
         />
       </div>
-      <div className="mt-5 min-w-0">
-        <p className="text-muted-foreground text-xs">{t('history.current')}</p>
-        <div className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-          <p data-account-balance="" className="text-3xl font-semibold wrap-anywhere tabular-nums">
-            {formatMoney(account.balance, account.currency)}
-          </p>
-          <p className="text-muted-foreground text-xs tabular-nums">{account.currency}</p>
+      <div className="min-w-0 px-4 pt-5 pb-4 sm:px-5 sm:pb-5 lg:min-h-0 lg:overflow-auto lg:overscroll-contain">
+        <div className="min-w-0">
+          <p className="text-muted-foreground text-xs">{t('history.current')}</p>
+          <div className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+            <p data-account-balance="" className="text-3xl font-semibold wrap-anywhere tabular-nums">
+              {formatMoney(account.balance, account.currency)}
+            </p>
+            <p className="text-muted-foreground text-xs tabular-nums">{account.currency}</p>
+          </div>
         </div>
+        {creditLimit !== null ? (
+          <CreditDetails account={account} creditLimit={creditLimit} expanded={showCreditDetails} />
+        ) : null}
+        <AccountRecordedHistory
+          accountName={account.name}
+          points={history.series.get(account.id) ?? EMPTY_HISTORY}
+          currency={account.currency}
+          windowStart={history.windowStart}
+          status={history.status}
+          locale={i18n.language}
+          showExact={showExact}
+        />
       </div>
-      {creditLimit !== null ? (
-        <CreditDetails account={account} creditLimit={creditLimit} expanded={showCreditDetails} />
-      ) : null}
-      <AccountRecordedHistory
-        accountName={account.name}
-        points={history.series.get(account.id) ?? EMPTY_HISTORY}
-        currency={account.currency}
-        windowStart={history.windowStart}
-        status={history.status}
-        locale={i18n.language}
-        showExact={showExact}
-      />
 
       {account.account_mode !== 'snapshot_only' ? (
         <AccountMaintenanceDialog

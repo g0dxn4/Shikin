@@ -2,19 +2,12 @@ import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { ChevronRight, CreditCard, Landmark } from 'lucide-react'
 import { AccountIdentity } from '@/components/accounts/account-identity'
+import { accountRowId, formatConverted } from '@/components/accounts/account-visuals'
 import { NativePanel } from '@/components/ui/native-layout'
 import { formatMoney } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import type { ConvertedTotal } from '@/lib/accounts-group-converted-totals'
 import type { Account } from '@/types/database'
-
-export function accountRowId(id: string) {
-  return `account-row-${id}`
-}
-
-export function formatConverted(total: ConvertedTotal): string {
-  return total.complete ? formatMoney(total.amountCentavos, total.preferredCurrency) : '—'
-}
 
 export function AccountGroup({
   kind,

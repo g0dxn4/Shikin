@@ -109,8 +109,12 @@ vi.mock('recharts', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: (namespace: string) => ({
-    t: (key: string) =>
-      key === 'action' && namespace === 'cardPayments' ? 'statements.action' : key,
+    t: (key: string, options?: Record<string, unknown>) =>
+      key === 'action' && namespace === 'cardPayments'
+        ? 'statements.action'
+        : key.startsWith('activity.') && options
+          ? `${key} ${Object.values(options).join(' ')}`
+          : key,
     i18n: { language: 'en', changeLanguage: vi.fn() },
   }),
 }))
@@ -205,10 +209,16 @@ const mockArchive = vi.fn()
 const mockUnarchive = vi.fn()
 const mockSetPrimary = vi.fn()
 const mockOpenAccountDialog = vi.fn()
+const mockOpenTransactionDialog = vi.fn()
+const mockActivity = vi.hoisted(() => vi.fn())
 const mockQuery = vi.hoisted(() => vi.fn())
 
 vi.mock('@/lib/database', () => ({
   query: (sql: string, params?: unknown[]) => mockQuery(sql, params),
+}))
+
+vi.mock('@/lib/transaction-query', () => ({
+  queryAccountActivityPage: mockActivity,
 }))
 
 let mockAccounts: unknown[] = []
@@ -219,9 +229,15 @@ let mockBalanceHistory = new Map<string, Array<{ date: string; balance: number }
 const mockLoadBalanceHistory = vi.fn().mockResolvedValue([])
 
 vi.mock('@/stores/ui-store', () => ({
-  useUIStore: () => ({
-    openAccountDialog: mockOpenAccountDialog,
-  }),
+  useUIStore: (
+    selector?: (state: { openTransactionDialog: typeof mockOpenTransactionDialog }) => unknown
+  ) => {
+    const state = {
+      openAccountDialog: mockOpenAccountDialog,
+      openTransactionDialog: mockOpenTransactionDialog,
+    }
+    return selector ? selector(state) : state
+  },
 }))
 
 vi.mock('@/stores/account-store', () => ({
@@ -270,6 +286,8 @@ describe('Accounts', () => {
     mockLoadBalanceHistory.mockResolvedValue([])
     mockQuery.mockReset()
     mockQuery.mockResolvedValue([])
+    mockActivity.mockReset()
+    mockActivity.mockResolvedValue({ rows: [], hasNext: false })
     useCurrencyStore.setState({ mainCurrency: 'USD', preferredCurrency: 'USD', manualRates: [] })
   })
 
@@ -1005,6 +1023,94 @@ describe('Accounts', () => {
     expect(within(card).getAllByRole('button')).toHaveLength(1)
     await chooseAccountAction(user, 'Daily Checking', 'viewTransactions')
     expect(screen.getByTestId('location')).toHaveTextContent('/transactions?account=acc%26ledger')
+  })
+
+  it('shows only native amounts for both transfer directions and opens real inspection', async () => {
+    const user = userEvent.setup()
+    mockAccounts = [
+      { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 0 },
+    ]
+    const nativeTransfer = {
+      type: 'transfer',
+      amount: 1200,
+      currency: 'USD',
+      source_currency: 'USD',
+      destination_currency: 'USD',
+      date: '2026-04-04',
+      status: 'posted',
+    }
+    mockActivity.mockResolvedValue({
+      rows: [
+        {
+          ...nativeTransfer,
+          id: 'outgoing',
+          account_id: 'acc-1',
+          transfer_to_account_name: 'Savings',
+          description: 'Outgoing payment',
+        },
+        {
+          ...nativeTransfer,
+          id: 'incoming',
+          account_id: 'savings',
+          account_name: 'Savings',
+          description: 'Incoming payment',
+          ledger_treatment: 'staged_no_balance_impact',
+        },
+        {
+          ...nativeTransfer,
+          id: 'incoming-fx',
+          account_id: 'europe',
+          account_name: 'Euro bank',
+          currency: 'EUR',
+          source_currency: 'EUR',
+          description: 'Legacy incoming FX transfer',
+        },
+      ],
+      hasNext: false,
+    })
+    renderAccounts()
+    expect(mockActivity).not.toHaveBeenCalled()
+    await openAccount(user, 'Checking')
+
+    const activity = within(screen.getByRole('region', { name: 'activity.title' }))
+    const outgoing = await activity.findByRole('button', {
+      name: 'activity.openTransaction Outgoing payment',
+    })
+    const incoming = activity.getByRole('button', {
+      name: 'activity.openTransaction Incoming payment',
+    })
+    const incomingFx = activity.getByRole('button', {
+      name: 'activity.openTransaction Legacy incoming FX transfer',
+    })
+    expect(mockActivity).toHaveBeenCalledWith(expect.objectContaining({ account: 'acc-1', page: 1 }))
+    expect(outgoing).toHaveAccessibleDescription(/activity.transferTo Savings.*-\$12\.00.*USD/)
+    expect(incoming).toHaveAccessibleDescription(
+      /activity.transferFrom Savings.*activity.staged.*\+\$12\.00.*USD/
+    )
+    expect(incomingFx).toHaveAccessibleDescription(
+      /activity.transferFrom Euro bank.*activity.amountUnavailable USD/
+    )
+    expect(incomingFx).not.toHaveTextContent(/[$€]/)
+    incoming.focus()
+    await user.keyboard('{Enter}')
+    expect(mockOpenTransactionDialog).toHaveBeenCalledWith('incoming')
+  })
+
+  it('distinguishes loading, read errors and an empty account activity result', async () => {
+    const user = userEvent.setup()
+    mockAccounts = [
+      { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 0 },
+    ]
+    mockActivity.mockRejectedValueOnce(new Error('Transaction read failed'))
+    renderAccounts('/accounts?account=acc-1')
+
+    const activity = within(screen.getByRole('region', { name: 'activity.title' }))
+    expect(activity.getByRole('status')).toHaveTextContent('activity.loading')
+    expect(await activity.findByRole('alert')).toHaveTextContent('activity.error')
+    expect(activity.queryByText('activity.empty')).not.toBeInTheDocument()
+    await user.click(activity.getByRole('button', { name: 'activity.retry' }))
+    expect(await activity.findByText('activity.empty')).toBeInTheDocument()
+    expect(activity.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('toggles exact data from the menu without requerying recorded history', async () => {

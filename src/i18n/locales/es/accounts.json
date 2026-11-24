@@ -15,6 +15,39 @@
   "detail": {
     "back": "Volver a cuentas"
   },
+  "activity": {
+    "title": "Actividad",
+    "search": "Buscar actividad",
+    "type": "Tipo",
+    "types": {
+      "all": "Todos los tipos",
+      "expense": "Gasto",
+      "income": "Ingreso",
+      "transfer": "Transferencia"
+    },
+    "fromDate": "Fecha inicial",
+    "toDate": "Fecha final",
+    "invalidDates": "La fecha final debe ser igual o posterior a la fecha inicial.",
+    "loading": "Cargando actividad…",
+    "error": "No se pudo cargar la actividad de la cuenta.",
+    "retry": "Reintentar",
+    "empty": "No hay transacciones registradas en esta cuenta.",
+    "noMatches": "Ninguna transacción coincide con estos filtros.",
+    "emptyPage": "No hay transacciones en esta página. Vuelve a la anterior para ver resultados.",
+    "clear": "Borrar filtros",
+    "transferFrom": "Transferencia desde {{account}}",
+    "transferTo": "Transferencia a {{account}}",
+    "unknownAccount": "cuenta desconocida",
+    "untitled": "Transacción sin nombre",
+    "staged": "En preparación (sin efecto en el saldo)",
+    "pending": "Pendiente",
+    "amountUnavailable": "Importe no disponible en {{currency}}",
+    "openTransaction": "Ver transacción: {{description}}",
+    "pagination": "Páginas de actividad de la cuenta",
+    "previous": "Anterior",
+    "next": "Siguiente",
+    "page": "Página {{page}}"
+  },
   "filters": {
     "label": "Filtrar cuentas activas",
     "all": "Todas",

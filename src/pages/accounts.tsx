@@ -17,14 +17,11 @@ import { FilterPills } from '@/components/ui/filter-pills'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { ErrorState } from '@/components/ui/error-state'
+import { AccountActivity } from '@/components/accounts/account-activity'
 import { AccountDetail } from '@/components/accounts/account-detail'
 import { MetricItem, MetricStrip, NativePanel, PageToolbar } from '@/components/ui/native-layout'
-import {
-  AccountGroup,
-  AccountRows,
-  accountRowId,
-  formatConverted,
-} from '@/components/accounts/account-list'
+import { AccountGroup, AccountRows } from '@/components/accounts/account-list'
+import { accountRowId, formatConverted } from '@/components/accounts/account-visuals'
 import { buildLiquidComposition } from '@/components/accounts/account-composition'
 import { LiquidCompositionPanel } from '@/components/accounts/liquid-composition-panel'
 import { useUIStore } from '@/stores/ui-store'
@@ -135,7 +132,7 @@ export function Accounts() {
 
   const retry = () => void fetch().catch(() => {})
   const hasAccounts = accounts.length + archivedAccounts.length > 0
-  const hasInitialLoadError = Boolean(fetchError) && !hasAccounts
+  const initialLoadError = hasAccounts ? null : fetchError
   const missingLink =
     requestedAccountId && !pendingInitialLink && !isLoading && !fetchError && !selectedId
   const waitingForLink = requestedAccountId && pendingInitialLink && !selectedId
@@ -302,7 +299,7 @@ export function Accounts() {
 
       <ErrorBanner
         title={t('load.refreshError')}
-        message={!hasInitialLoadError ? fetchError : null}
+        message={initialLoadError ? null : fetchError}
         onRetry={retry}
       />
 
@@ -313,24 +310,29 @@ export function Accounts() {
       ) : null}
 
       {selectedAccount ? (
-        <AccountDetail
+        <div
           key={selectedAccount.id}
-          account={selectedAccount}
-          archived={Boolean(archivedAccount)}
-          panelRef={detailRef}
-          onEdit={() => openAccountDialog(selectedAccount.id)}
-          onSetPrimary={() => void handleSetPrimary(selectedAccount.id)}
-          isSettingPrimary={settingPrimaryId === selectedAccount.id}
-          onArchive={() => {
-            if (archivedAccount) void handleRestore(archivedAccount.id)
-            else setArchiveId(selectedAccount.id)
-          }}
-          onDelete={() => setDeleteId(selectedAccount.id)}
-        />
+          className="grid min-w-0 gap-4 lg:h-[calc(100dvh-10rem)] lg:min-h-80 lg:grid-cols-[minmax(20rem,2fr)_minmax(0,3fr)]"
+        >
+          <AccountDetail
+            account={selectedAccount}
+            archived={Boolean(archivedAccount)}
+            panelRef={detailRef}
+            onEdit={() => openAccountDialog(selectedAccount.id)}
+            onSetPrimary={() => void handleSetPrimary(selectedAccount.id)}
+            isSettingPrimary={settingPrimaryId === selectedAccount.id}
+            onArchive={() => {
+              if (archivedAccount) void handleRestore(archivedAccount.id)
+              else setArchiveId(selectedAccount.id)
+            }}
+            onDelete={() => setDeleteId(selectedAccount.id)}
+          />
+          <AccountActivity account={selectedAccount.id} currency={selectedAccount.currency} />
+        </div>
       ) : (isLoading && !hasAccounts) || waitingForLink ? (
         <AccountsSkeleton label={t('load.loading')} />
-      ) : hasInitialLoadError ? (
-        <ErrorState title={t('load.error')} description={fetchError} onRetry={retry} />
+      ) : initialLoadError ? (
+        <ErrorState title={t('load.error')} description={initialLoadError} onRetry={retry} />
       ) : !hasAccounts ? (
         <NativePanel className="flex flex-col items-center justify-center px-6 py-16 text-center">
           <div className="bg-accent-muted mb-4 flex h-14 w-14 items-center justify-center rounded-xl">

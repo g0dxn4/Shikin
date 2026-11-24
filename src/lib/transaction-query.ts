@@ -61,6 +61,37 @@ export interface TransactionPageResult {
   reviewCounts: TransactionReviewCounts
 }
 
+const ACCOUNT_ACTIVITY_PAGE_SIZE = 25
+
+export type AccountActivityRequest = Pick<
+  TransactionPageRequest,
+  'search' | 'type' | 'dateFrom' | 'dateTo' | 'page'
+> & { account: string }
+
+export interface AccountActivityRow extends Pick<
+  TransactionPageRow,
+  | 'id'
+  | 'date'
+  | 'description'
+  | 'type'
+  | 'amount'
+  | 'currency'
+  | 'account_id'
+  | 'account_name'
+  | 'category_name'
+  | 'transfer_to_account_name'
+  | 'status'
+  | 'ledger_treatment'
+> {
+  source_currency: string | null
+  destination_currency: string | null
+}
+
+export interface AccountActivityPage {
+  rows: AccountActivityRow[]
+  hasNext: boolean
+}
+
 type CountRow = { total: number }
 type CurrencyRow = { currency: string }
 type ReviewCountRow = {
@@ -152,7 +183,10 @@ function reviewReasonSql(reason: TransactionReviewReason | undefined): string | 
   }
 }
 
-function buildBaseWhere(request: TransactionPageRequest): { sql: string; params: unknown[] } {
+function buildBaseWhere(
+  request: TransactionPageRequest,
+  account = request.account === 'all' ? undefined : request.account
+): { sql: string; params: unknown[] } {
   const clauses = ['COALESCE(t.is_archived, 0) = 0']
   const params: unknown[] = []
   const search = request.search?.trim()
@@ -181,9 +215,9 @@ function buildBaseWhere(request: TransactionPageRequest): { sql: string; params:
     clauses.push('t.type = ?')
     params.push(request.type)
   }
-  if (request.account && request.account !== 'all') {
+  if (account) {
     clauses.push('(t.account_id = ? OR t.transfer_to_account_id = ?)')
-    params.push(request.account, request.account)
+    params.push(account, account)
   }
   if (request.category && request.category !== 'all') {
     clauses.push(`(
@@ -215,6 +249,34 @@ function buildBaseWhere(request: TransactionPageRequest): { sql: string; params:
   return { sql: clauses.join('\n AND '), params }
 }
 
+const TRANSACTION_JOINS_SQL = `FROM transactions t
+  LEFT JOIN accounts a ON a.id = t.account_id
+  LEFT JOIN categories c ON c.id = t.category_id
+  LEFT JOIN accounts ta ON ta.id = t.transfer_to_account_id`
+
+/** Read only account activity, with one look-ahead row and no global facets or total. */
+export async function queryAccountActivityPage(
+  request: AccountActivityRequest
+): Promise<AccountActivityPage> {
+  if (!request.account) return { rows: [], hasNext: false }
+  const { sql, params } = buildBaseWhere(request, request.account)
+  const page = normalizePositiveInteger(request.page, 1)
+  const rows = await query<AccountActivityRow>(
+    `SELECT t.id, t.date, t.description, t.type, t.amount, t.currency, t.account_id,
+            a.name AS account_name, c.name AS category_name, ta.name AS transfer_to_account_name,
+            a.currency AS source_currency, ta.currency AS destination_currency,
+            ${NORMALIZED_STATUS_SQL} AS status, t.ledger_treatment
+     ${TRANSACTION_JOINS_SQL}
+     WHERE ${sql}
+     ORDER BY t.date DESC, t.id ASC
+     LIMIT ? OFFSET ?`,
+    [...params, ACCOUNT_ACTIVITY_PAGE_SIZE + 1, (page - 1) * ACCOUNT_ACTIVITY_PAGE_SIZE]
+  )
+  const hasNext = rows.length > ACCOUNT_ACTIVITY_PAGE_SIZE
+  if (hasNext) rows.length = ACCOUNT_ACTIVITY_PAGE_SIZE
+  return { rows, hasNext }
+}
+
 const JOINED_TRANSACTION_SELECT = `
   SELECT t.*,
          ${NORMALIZED_STATUS_SQL} AS status,
@@ -230,10 +292,7 @@ const JOINED_TRANSACTION_SELECT = `
            SELECT 1 FROM account_reconciliations ar
            WHERE ar.account_id = t.account_id AND ar.staging_batch_id = t.staging_batch_id AND ar.selection_mode = 'legacy_batch' AND COALESCE(t.ledger_treatment, 'normal') = 'normal' AND COALESCE(t.status, 'posted') != 'pending'
          )) AS is_finalized_statement
-  FROM transactions t
-  LEFT JOIN accounts a ON a.id = t.account_id
-  LEFT JOIN categories c ON c.id = t.category_id
-  LEFT JOIN accounts ta ON ta.id = t.transfer_to_account_id`
+  ${TRANSACTION_JOINS_SQL}`
 
 /** Read one current transaction without relying on the global transaction cache. */
 export async function getTransactionById(id: string): Promise<TransactionPageRow | null> {
@@ -272,10 +331,7 @@ export async function queryTransactionPage(
     ),
     query<CountRow>(
       `SELECT COUNT(*) AS total
-       FROM transactions t
-       LEFT JOIN accounts a ON a.id = t.account_id
-       LEFT JOIN categories c ON c.id = t.category_id
-       LEFT JOIN accounts ta ON ta.id = t.transfer_to_account_id
+       ${TRANSACTION_JOINS_SQL}
        WHERE ${filteredSql}`,
       base.params
     ),
@@ -293,10 +349,7 @@ export async function queryTransactionPage(
          SUM(CASE WHEN ${PLACEHOLDER_SQL} THEN 1 ELSE 0 END) AS placeholder_count,
          SUM(CASE WHEN ${STAGED_SQL} THEN 1 ELSE 0 END) AS staged_count,
          SUM(CASE WHEN ${UNCLASSIFIED_SQL} THEN 1 ELSE 0 END) AS unclassified_count
-       FROM transactions t
-       LEFT JOIN accounts a ON a.id = t.account_id
-       LEFT JOIN categories c ON c.id = t.category_id
-       LEFT JOIN accounts ta ON ta.id = t.transfer_to_account_id
+       ${TRANSACTION_JOINS_SQL}
        WHERE ${base.sql}`,
       base.params
     ),

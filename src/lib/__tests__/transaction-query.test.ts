@@ -3,6 +3,7 @@ import { query } from '@/lib/database'
 import {
   escapeLikeLiteral,
   getTransactionById,
+  queryAccountActivityPage,
   queryTransactionPage,
 } from '@/lib/transaction-query'
 
@@ -118,6 +119,53 @@ describe('transaction query boundary', () => {
     expect(countSql).toContain('transaction_consumption_classifications')
     expect(reviewSql).toContain('unclassified_count')
     expect(reviewSql).not.toContain('LIMIT')
+  })
+
+  it('reads only the selected account’s activity in stable bounded pages', async () => {
+    const rows = Array.from({ length: 26 }, (_, index) => ({
+      id: `transfer-${index}`,
+      source_currency: 'EUR',
+      destination_currency: 'USD',
+    }))
+    mockQuery.mockResolvedValueOnce(rows)
+
+    const result = await queryAccountActivityPage({
+      account: 'all',
+      search: 'Invoice_%',
+      type: 'transfer',
+      dateFrom: '2026-01-01',
+      dateTo: '2026-02-28',
+      page: 2,
+    })
+
+    expect(mockQuery).toHaveBeenCalledOnce()
+    const [sql, params] = mockQuery.mock.calls[0]
+    expect(sql).toContain('a.currency AS source_currency, ta.currency AS destination_currency')
+    expect(sql).toContain('AND (t.account_id = ? OR t.transfer_to_account_id = ?)')
+    expect(sql).toContain('AND t.type = ?')
+    expect(sql).toContain('AND t.date >= ?')
+    expect(sql).toContain('AND t.date <= ?')
+    expect(sql).toContain('ORDER BY t.date DESC, t.id ASC')
+    expect(sql).toContain('LIMIT ? OFFSET ?')
+    expect(params).toEqual([
+      ...Array(7).fill(String.raw`%invoice\_\%%`),
+      'transfer',
+      'all',
+      'all',
+      '2026-01-01',
+      '2026-02-28',
+      26,
+      25,
+    ])
+    expect(result.rows).toHaveLength(25)
+    expect(result.rows[0]).toMatchObject({ source_currency: 'EUR', destination_currency: 'USD' })
+    expect(result.hasNext).toBe(true)
+
+    mockQuery.mockResolvedValueOnce([])
+    await expect(queryAccountActivityPage({ account: 'all' })).resolves.toEqual({
+      rows: [],
+      hasNext: false,
+    })
   })
 
   it('performs a bounded joined lookup by ID for safe edit mode', async () => {

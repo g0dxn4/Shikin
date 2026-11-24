@@ -15,6 +15,39 @@
   "detail": {
     "back": "Back to accounts"
   },
+  "activity": {
+    "title": "Activity",
+    "search": "Search activity",
+    "type": "Type",
+    "types": {
+      "all": "All types",
+      "expense": "Expense",
+      "income": "Income",
+      "transfer": "Transfer"
+    },
+    "fromDate": "From date",
+    "toDate": "To date",
+    "invalidDates": "The end date must be on or after the start date.",
+    "loading": "Loading activity…",
+    "error": "Account activity could not be loaded.",
+    "retry": "Try again",
+    "empty": "No transactions recorded for this account.",
+    "noMatches": "No transactions match these filters.",
+    "emptyPage": "No transactions on this page. Return to the previous page.",
+    "clear": "Clear filters",
+    "transferFrom": "Transfer from {{account}}",
+    "transferTo": "Transfer to {{account}}",
+    "unknownAccount": "unknown account",
+    "untitled": "Untitled transaction",
+    "staged": "Staged (no balance impact)",
+    "pending": "Pending",
+    "amountUnavailable": "Amount unavailable in {{currency}}",
+    "openTransaction": "View transaction: {{description}}",
+    "pagination": "Account activity pages",
+    "previous": "Previous",
+    "next": "Next",
+    "page": "Page {{page}}"
+  },
   "filters": {
     "label": "Filter active accounts",
     "all": "All",

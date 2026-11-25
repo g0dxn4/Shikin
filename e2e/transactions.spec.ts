@@ -184,11 +184,18 @@ test.describe('Transactions', () => {
       await expect.poll(() => visibleRowIds(page)).toEqual(ids.slice(0, 50))
       await expect(page.getByText('1–50 of 125 transactions')).toBeVisible()
 
-      const pager = page.getByRole('navigation', { name: 'Transaction pages' })
-      await expect(pager.getByRole('button', { name: 'Page 1' })).toHaveAttribute(
-        'aria-current',
-        'page'
-      )
+      // Phones hide the numbered buttons and page from the list header; wider screens
+      // have both.
+      const narrow = (page.viewportSize()?.width ?? 0) < 640
+      const pager = page.getByRole('navigation', {
+        name: narrow ? 'Previous and next page' : 'Transaction pages',
+      })
+      if (!narrow) {
+        await expect(pager.getByRole('button', { name: 'Page 1' })).toHaveAttribute(
+          'aria-current',
+          'page'
+        )
+      }
       await expect(pager.getByRole('button', { name: 'Previous page' })).toBeDisabled()
 
       await pager.getByRole('button', { name: 'Next page' }).click()
@@ -198,7 +205,9 @@ test.describe('Transactions', () => {
       // The totals describe the whole matching scope, never the page.
       await expectWorkspaceTotals(page, whole)
 
-      await pager.getByRole('button', { name: 'Page 3' }).click()
+      if (narrow) await pager.getByRole('button', { name: 'Next page' }).click()
+      else await pager.getByRole('button', { name: 'Page 3' }).click()
+      await expect.poll(param(page, 'page')).toBe('3')
       await expect.poll(() => visibleRowIds(page)).toEqual(ids.slice(100))
       await expect(page.getByText('101–125 of 125 transactions')).toBeVisible()
       await expect(pager.getByRole('button', { name: 'Next page' })).toBeDisabled()
@@ -419,9 +428,10 @@ test.describe('Transactions', () => {
       const detail = transactionDetail(page)
       await expect(detail.getByRole('heading', { name: `${WS} Split` })).toBeVisible()
       await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
+      // Parts are listed largest first.
       await expect(detail.locator('[data-transaction-split-parts] li')).toHaveText([
-        `${WS} Expense$30.00`,
         `${WS} Expense$47.77`,
+        `${WS} Expense$30.00`,
       ])
       await expect(detail.getByText(WORKSPACE_SPLIT.id, { exact: true })).toBeVisible()
       await expect(detail).toContainText(
@@ -592,7 +602,13 @@ test.describe('Transactions', () => {
       ).toBeVisible()
       await expect(dialog).not.toBeVisible()
       await expect(page.getByText('Import failed', { exact: true })).not.toBeVisible()
-      await expect(page.locator(`[aria-label="Edit ${qaName('Refresh Import')}"]`)).toBeVisible()
+      // The row's pencil shows from md; below it the row itself opens the detail.
+      const imported = qaName('Refresh Import')
+      await expect(
+        (page.viewportSize()?.width ?? 0) < 768
+          ? page.locator('[data-transaction-row]').filter({ hasText: imported })
+          : page.locator(`[aria-label="Edit ${imported}"]`)
+      ).toBeVisible()
       expect(
         await queryE2eSql('SELECT amount FROM transactions WHERE account_id = ?', [
           'qa-refresh-account',
@@ -838,8 +854,8 @@ P${name} Salary
       const panel = page.locator('#transactions-upcoming-panel')
       const rule = WORKSPACE_RULES[1]!
       const stored = () =>
-        queryE2eSql<{ description: string; amount: number; is_active: number }>(
-          'SELECT description, amount, is_active FROM recurring_rules WHERE id = ?',
+        queryE2eSql<{ description: string; amount: number; active: number }>(
+          'SELECT description, amount, active FROM recurring_rules WHERE id = ?',
           [rule.id]
         )
 
@@ -857,7 +873,7 @@ P${name} Salary
       await expect(dialog).toHaveCount(0)
 
       expect(await stored()).toEqual([
-        { description: `${rule.name} Edited`, amount: 12000, is_active: 1 },
+        { description: `${rule.name} Edited`, amount: 12000, active: 1 },
       ])
       await expect(panel.getByRole('button', { name: `Edit ${rule.name} Edited` })).toBeVisible()
       // The schedule is recomputed from the edited rule.
@@ -873,10 +889,10 @@ P${name} Salary
 
       await panel.getByRole('button', { name: `Pause ${rule.name} Edited` }).click()
       await expect(panel.getByText('4 active · 1 paused')).toBeVisible()
-      expect((await stored())[0]?.is_active).toBe(0)
+      expect((await stored())[0]?.active).toBe(0)
       await panel.getByRole('button', { name: `Resume ${rule.name} Edited` }).click()
       await expect(panel.getByText('5 active · 0 paused')).toBeVisible()
-      expect((await stored())[0]?.is_active).toBe(1)
+      expect((await stored())[0]?.active).toBe(1)
     })
 
     test('Home links to the tab, where the item Home omitted is visible', async ({ page }) => {

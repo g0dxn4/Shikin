@@ -10,12 +10,33 @@ const mocks = vi.hoisted(() => ({
   close: vi.fn(),
   fetch: vi.fn().mockResolvedValue(undefined),
   query: vi.fn().mockResolvedValue([]),
+  // The editor previews cross-currency inputs through a read transaction. The synthetic
+  // ledger knows the account and main currency but no exchange rates, so the preview settles
+  // as unavailable.
+  txQuery: vi.fn(async (sql: string) =>
+    sql.includes('FROM accounts')
+      ? [{ id: 'a', currency: 'USD', is_archived: 0, account_mode: 'transactional' }]
+      : sql.includes('FROM settings')
+        ? [{ value: 'USD' }]
+        : []
+  ),
 }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
-vi.mock('@/lib/database', () => ({ query: mocks.query }))
+vi.mock('@/lib/database', () => ({
+  query: mocks.query,
+  withTransaction: <T,>(
+    fn: (tx: { query: typeof mocks.txQuery; execute: () => never }) => Promise<T>
+  ) =>
+    fn({
+      query: mocks.txQuery,
+      execute: () => {
+        throw new Error('The FX preview is read-only.')
+      },
+    }),
+}))
 vi.mock('@/lib/transaction-query', () => ({ getTransactionById: mocks.get }))
 vi.mock('@/lib/split-service', () => ({ getSplits: mocks.splits }))
 vi.mock('@/lib/transaction-query-events', () => ({ invalidateTransactionPage: vi.fn() }))
@@ -87,15 +108,19 @@ beforeEach(() => {
 })
 describe('native metadata and split editor parity', () => {
   it.each([
-    ['USDT', '0.01 USDT'],
-    ['JPY', '¥0.01'],
+    ['USDT', '0.01 USDT', 'Unsupported currency: USDT'],
+    ['JPY', '¥0.01', 'Invalid calendar date: 2026-02-30'],
   ])(
     'inspects exact native %s amounts without normalizing a legacy date',
-    async (currency, amount) => {
+    async (currency, amount, previewRefusal) => {
       mocks.get.mockResolvedValue({ ...base, currency, amount: 1, date: '2026-02-30' })
       render(<TransactionDialog />)
       expect(await screen.findByText(amount)).toBeInTheDocument()
       expect(screen.getByText('2026-02-30', { exact: true })).toBeInTheDocument()
+      // The debounced cross-currency preview settles (and refuses) before the dialog is torn
+      // down, so no read outlives the test.
+      expect(await screen.findByRole('alert')).toHaveTextContent(previewRefusal)
+      expect(mocks.txQuery).toHaveBeenCalled()
     }
   )
 

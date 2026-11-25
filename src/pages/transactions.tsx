@@ -72,7 +72,11 @@ function useMediaQuery(query: string): boolean {
   )
 }
 
-type GoToLocation = (next: TransactionListLocation, options?: { replace?: boolean }) => void
+/** Every address change is derived from the latest location, never from a captured render. */
+type GoToLocation = (
+  update: (current: TransactionListLocation) => TransactionListLocation,
+  options?: { replace?: boolean }
+) => void
 
 export function Transactions() {
   const { t } = useTranslation('transactions')
@@ -95,14 +99,37 @@ export function Transactions() {
     if (canonical !== null) setSearchParams(new URLSearchParams(canonical), { replace: true })
   }, [defaultPageSize, searchParams, setSearchParams])
 
-  const go = useCallback<GoToLocation>(
-    (next, options = {}) => {
-      setSearchParams(
-        new URLSearchParams(serializeTransactionListLocation(next, searchParams, defaultPageSize)),
-        { replace: options.replace ?? false }
-      )
+  // The router exposes a new address only after a re-render, so two changes in one batch (a
+  // filter, then sort) would both start from the rendered address and the first would be
+  // lost. Until the next render commits, build on the address this render already wrote.
+  const writtenRef = useRef<{ from: string; to: string } | null>(null)
+  useEffect(() => {
+    writtenRef.current = null
+  }, [searchParams])
+  const latestParams = useCallback((): URLSearchParams => {
+    const written = writtenRef.current
+    return written && written.from === searchParams.toString()
+      ? new URLSearchParams(written.to)
+      : searchParams
+  }, [searchParams])
+  const writeParams = useCallback(
+    (next: URLSearchParams, replace: boolean) => {
+      writtenRef.current = { from: searchParams.toString(), to: next.toString() }
+      setSearchParams(next, { replace })
     },
-    [defaultPageSize, searchParams, setSearchParams]
+    [searchParams, setSearchParams]
+  )
+  const go = useCallback<GoToLocation>(
+    (update, options = {}) => {
+      const latest = latestParams()
+      const next = serializeTransactionListLocation(
+        update(parseTransactionListLocation(latest, defaultPageSize)),
+        latest,
+        defaultPageSize
+      )
+      writeParams(new URLSearchParams(next), options.replace ?? false)
+    },
+    [defaultPageSize, latestParams, writeParams]
   )
 
   const importRequested = searchParams.get('action') === 'import'
@@ -110,15 +137,15 @@ export function Transactions() {
     if (open) return
     setImportOpen(false)
     if (importRequested) {
-      const next = new URLSearchParams(searchParams)
+      const next = new URLSearchParams(latestParams())
       next.delete('action')
-      setSearchParams(next, { replace: true })
+      writeParams(next, true)
     }
   }
 
   const selectTab = (tab: TransactionsTab) => {
     if (tab === location.tab) return
-    go({ ...location, tab, selected: null })
+    go((current) => ({ ...current, tab, selected: null }))
   }
 
   return (
@@ -198,8 +225,8 @@ function AllTransactions({
   }, [fetchAccounts, fetchCategories])
 
   const scope = (patch: TransactionScopePatch, options?: { replace?: boolean }) =>
-    go(withTransactionScope(location, patch), options)
-  const openRecord = (id: string) => go({ ...location, selected: id })
+    go((current) => withTransactionScope(current, patch), options)
+  const openRecord = (id: string) => go((current) => ({ ...current, selected: id }))
   const showRelated = ({
     description,
     account_id: account,
@@ -242,8 +269,8 @@ function AllTransactions({
   // A page past the end (deleted rows, a shared link) settles on the last real page.
   useEffect(() => {
     if (!settled || location.page <= totalPages) return
-    go({ ...location, page: totalPages }, { replace: true })
-  }, [go, location, settled, totalPages])
+    go((current) => ({ ...current, page: totalPages }), { replace: true })
+  }, [go, location.page, settled, totalPages])
 
   const allAccounts = useMemo(
     () => [...accounts, ...archivedAccounts],
@@ -255,8 +282,8 @@ function AllTransactions({
 
   // Leaving a record by choice is navigation; a record that ended (deleted, missing) is not,
   // so Back never reopens it.
-  const leaveSelection = () => go({ ...location, selected: null })
-  const endSelection = () => go({ ...location, selected: null }, { replace: true })
+  const leaveSelection = () => go((current) => ({ ...current, selected: null }))
+  const endSelection = () => go((current) => ({ ...current, selected: null }), { replace: true })
   // The sheet keeps its last record through the closing animation and for focus return.
   const [sheetRecord, setSheetRecord] = useState(location.selected)
   if (location.selected !== null && location.selected !== sheetRecord) {
@@ -361,11 +388,13 @@ function AllTransactions({
             emptyState={emptyState}
             onSelect={openRecord}
             onStep={
-              docked ? (id) => go({ ...location, selected: id }, { replace: true }) : undefined
+              docked
+                ? (id) => go((current) => ({ ...current, selected: id }), { replace: true })
+                : undefined
             }
             onEdit={(id) => openTransactionDialog(id)}
             onSort={(sort, direction) => scope({ sort, direction })}
-            onPage={(page) => go({ ...location, page })}
+            onPage={(page) => go((current) => ({ ...current, page }))}
             onPageSize={(pageSize) => scope({ pageSize })}
           />
         </div>

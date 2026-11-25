@@ -644,7 +644,15 @@ describe('Transactions', () => {
     expect(cleared.querySelector('[data-transaction-flag="status-cleared"]')).not.toBeNull()
     expect(cleared.querySelector('[data-transaction-flag="source"]')).toBeNull()
     expect(within(cleared).queryByText('ofx')).not.toBeInTheDocument()
-    expect(within(cleared).getByRole('button', { name: 'list.edit' })).toHaveClass('!h-11')
+    // Phones open the detail from the row; the pencil is a wider-screen shortcut.
+    expect(within(cleared).getByRole('button', { name: 'list.edit' }).parentElement).toHaveClass(
+      'max-md:hidden'
+    )
+    // The narrow second line is one ellipsized line beside the unwrapped amount.
+    const meta = cleared.querySelector('[data-transaction-meta]')
+    expect(meta).toHaveTextContent('Checking · Salary')
+    expect(meta).toHaveClass('truncate', 'min-w-0', 'flex-1')
+    expect(meta).toHaveAttribute('title', 'Checking · Salary')
   })
 
   it('groups by day only for date order and shows the date in each row otherwise', async () => {
@@ -1026,6 +1034,44 @@ describe('Transactions', () => {
     expect(replace).not.toHaveBeenCalled()
     push.mockRestore()
     replace.mockRestore()
+  })
+
+  it('keeps both of two address changes made before the page re-renders', () => {
+    setRows([makeRow()], 150)
+    renderPage()
+    const type = screen.getByLabelText('filters.type')
+    const sort = screen.getByLabelText('list.sort')
+    // Captured now: the selection sheet below hides the page from the accessibility tree.
+    const upcomingTab = screen.getByRole('tab', { name: 'tabs.upcoming' })
+    const rowsSelect = screen.getByLabelText('pagination.rows') as HTMLSelectElement
+    // Both changes land in one batch: the second must build on the first, not the stale render.
+    act(() => {
+      ;(type as HTMLSelectElement).value = 'income'
+      type.dispatchEvent(new Event('change', { bubbles: true }))
+      ;(sort as HTMLSelectElement).value = 'amount:desc'
+      sort.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(params().get('type')).toBe('income')
+    expect(params().get('sort')).toBe('amount')
+
+    act(() => {
+      within(screen.getByRole('navigation', { name: 'pagination.label' }))
+        .getByRole('button', { name: 'pagination.next' })
+        .click()
+      screen.getByRole('button', { name: 'Coffee' }).click()
+    })
+    expect(params().get('page')).toBe('2')
+    expect(params().get('selected')).toBe('tx-1')
+    expect(params().get('type')).toBe('income')
+
+    act(() => {
+      upcomingTab.click()
+      rowsSelect.value = '100'
+      rowsSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(params().get('tab')).toBe('upcoming')
+    expect(params().get('pageSize')).toBe('100')
+    expect(params().get('type')).toBe('income')
   })
 
   it('keeps archived accounts available for historical filters', () => {

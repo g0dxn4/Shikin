@@ -254,9 +254,10 @@ test.describe('read-only app data preservation', () => {
     const detail = transactionDetail(page)
     await page.locator(`[data-transaction-row="${IDS.splitTransaction}"]`).click()
     await expect(detail.getByRole('heading', { name: `${PREFIX} Split Ledger` })).toBeVisible()
+    // Parts are listed largest first.
     await expect(detail.locator('[data-transaction-split-parts] li')).toHaveText([
-      `${PREFIX} Expense$30.00`,
       `${PREFIX} Expense$47.77`,
+      `${PREFIX} Expense$30.00`,
     ])
     await page.keyboard.press('Escape')
     await expect(detail).toHaveCount(0)
@@ -377,6 +378,9 @@ test.describe('read-only app data preservation', () => {
     await page.goto(`/transactions?search=${PREFIX}&selected=${IDS.splitTransaction}`)
     await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
     await expect(page.locator(`[data-transaction-detail="${IDS.splitTransaction}"]`)).toBeVisible()
+    // The list's own reads must have finished: a reload would abort any still in flight.
+    await expect(page.locator('[data-totals-count]')).toHaveText('58 transactions')
+    await routeReads.wait()
     await page.reload()
     await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
     await expect(page.locator(`[data-transaction-detail="${IDS.splitTransaction}"]`)).toBeVisible()

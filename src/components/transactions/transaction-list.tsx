@@ -681,10 +681,16 @@ function TransactionListRow({
   const { t, i18n } = useTranslation('transactions')
   const metaId = useId()
   const accountLabel = transactionAccountLabel(transaction)
+  const categoryLabel =
+    transaction.type === 'transfer'
+      ? t('types.transfer')
+      : transaction.has_splits
+        ? t('split.badge')
+        : transaction.category_name?.trim() || t('form.categoryNone')
   const canEdit = !transactionProtection(transaction)
   // Narrow: the title takes the full first line; account · category and the amount share the
-  // second. Wide (@3xl): one line of columns. The stretched title button makes the whole row
-  // the target.
+  // second, and the row itself opens the detail (which offers Edit). Wide (@3xl): one line of
+  // columns. The stretched title button makes the whole row the target.
   return (
     <li
       data-transaction-item={transaction.id}
@@ -712,15 +718,18 @@ function TransactionListRow({
         className="text-muted-foreground col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs leading-4"
       >
         {showDate ? (
-          <span className="tabular-nums">
+          <span className="shrink-0 tabular-nums">
             {formatTransactionDate(transaction.date, i18n.language || 'en', 'medium')}
           </span>
         ) : null}
-        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 @3xl:hidden">
-          {showDate ? <span aria-hidden="true">·</span> : null}
-          <span className="min-w-0 break-words">{accountLabel}</span>
-          <span aria-hidden="true">·</span>
-          <CategoryCell transaction={transaction} />
+        {/* Narrow: one line that ellipsizes; the detail shows the full account and category. */}
+        <span
+          data-transaction-meta=""
+          className="min-w-0 flex-1 basis-0 truncate @3xl:hidden"
+          title={`${accountLabel} · ${categoryLabel}`}
+        >
+          {showDate ? '· ' : ''}
+          {accountLabel} · {categoryLabel}
         </span>
         <TransactionFlags transaction={transaction} />
       </div>
@@ -738,13 +747,13 @@ function TransactionListRow({
           transaction={transaction}
           className="text-sm @3xl:col-start-4 @3xl:row-span-2 @3xl:row-start-1 @3xl:justify-self-end"
         />
-        <div className="flex justify-end @3xl:col-start-5 @3xl:row-span-2 @3xl:row-start-1">
+        <div className="flex justify-end max-md:hidden @3xl:col-start-5 @3xl:row-span-2 @3xl:row-start-1">
           {canEdit ? (
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              className="relative z-[2] !h-11 !w-11 opacity-100 md:!h-8 md:!w-8 md:opacity-0 md:group-focus-within/row:opacity-100 md:group-hover/row:opacity-100"
+              className="relative z-[2] md:!h-8 md:!w-8 md:opacity-0 md:group-focus-within/row:opacity-100 md:group-hover/row:opacity-100"
               aria-label={t('list.edit', { description: transaction.description })}
               onClick={() => onEdit(transaction.id)}
             >

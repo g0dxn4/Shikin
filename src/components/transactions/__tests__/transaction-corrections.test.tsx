@@ -11,7 +11,9 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn().mockResolvedValue(undefined),
   query: vi.fn().mockResolvedValue([]),
 }))
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+}))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
 vi.mock('@/lib/database', () => ({ query: mocks.query }))
 vi.mock('@/lib/transaction-query', () => ({ getTransactionById: mocks.get }))

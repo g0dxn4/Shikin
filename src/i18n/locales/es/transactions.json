@@ -3,9 +3,12 @@
   "addTransaction": "Agregar Transaccion",
   "editTransaction": "Editar Transaccion",
   "deleteTransaction": "Eliminar Transaccion",
-  "deleteConfirm": "Estas seguro de que deseas eliminar esta transaccion? El saldo de la cuenta se ajustara. Esta accion no se puede deshacer.",
+  "deleteConfirm": "¿Eliminar esta transacción? Se revertirá su efecto registrado en el saldo. Puedes deshacer la eliminación con el asistente.",
   "actions": {
-    "more": "Más acciones"
+    "more": "Más acciones",
+    "importFile": "Importar un archivo bancario",
+    "repeatingRules": "Reglas repetitivas",
+    "categories": "Categorías"
   },
   "form": {
     "amount": "Monto",
@@ -24,7 +27,12 @@
     "notesPlaceholder": "Notas opcionales...",
     "suggested": "Sugerido",
     "acceptSuggestion": "Aceptar sugerencia",
-    "dismissSuggestion": "Descartar sugerencia"
+    "dismissSuggestion": "Descartar sugerencia",
+    "currencyRequired": "Elige una cuenta con moneda registrada.",
+    "currencyPlaceholder": "Elige una moneda",
+    "subcategoryStored": "Subcategoría guardada",
+    "subcategoriesFailed": "No se pudieron cargar las subcategorías. Cierra y vuelve a abrir la transacción para reintentar.",
+    "moreOptions": "Más opciones: moneda, división, notas"
   },
   "fx": {
     "inputCurrency": "Moneda ingresada",
@@ -55,7 +63,6 @@
     "confidence": "Confianza"
   },
   "types": {
-    "all": "Todos",
     "expense": "Gasto",
     "income": "Ingreso",
     "transfer": "Transferencia"
@@ -87,26 +94,79 @@
     "description": "Agrega tu primera transaccion para comenzar a rastrear tus gastos."
   },
   "noMatching": "No se encontraron transacciones",
+  "totals": {
+    "label": "Totales de las transacciones coincidentes",
+    "matching": "Coincidentes",
+    "count_one": "{{count}} transacción",
+    "count_other": "{{count}} transacciones",
+    "income": "Ingresos",
+    "spending": "Gastos",
+    "none": "Ninguno",
+    "incomplete": "Incompleto",
+    "incompleteReason": {
+      "currency": "Algunos importes no tienen moneda registrada.",
+      "allocation": "Algunas divisiones no suman el total de su transacción.",
+      "overflow": "Un importe es demasiado grande para sumarlo con seguridad."
+    },
+    "unavailable": "No disponible"
+  },
+  "pointer": {
+    "needClassifying_one": "{{count}} transacción necesita clasificación: pídeselo al asistente.",
+    "needClassifying_other": "{{count}} transacciones necesitan clasificación: pídeselo al asistente.",
+    "showThem": "Mostrarlas",
+    "showing": "Mostrando transacciones que necesitan clasificación.",
+    "clear": "Mostrar todas"
+  },
+  "list": {
+    "heading": "Transacciones",
+    "sort": "Ordenar",
+    "sorts": {
+      "date-desc": "Más recientes primero",
+      "date-asc": "Más antiguas primero",
+      "amount-desc": "Mayor importe",
+      "amount-asc": "Menor importe",
+      "description-asc": "Descripción A–Z",
+      "description-desc": "Descripción Z–A"
+    },
+    "edit": "Editar {{description}}",
+    "loading": "Cargando transacciones"
+  },
+  "flags": {
+    "unclassified": "Sin clasificar"
+  },
   "filters": {
-    "allResults": "Todos los resultados",
-    "uncategorized": "Sin categoria ({{count}})",
-    "search": "Buscar transacciones",
-    "type": "Tipo de transacción",
-    "dateRange": "Rango de fechas",
-    "from": "Fecha desde",
-    "to": "Fecha hasta",
+    "search": "Buscar",
+    "type": "Tipo",
+    "from": "Desde",
+    "to": "Hasta",
     "account": "Cuenta",
     "category": "Categoría",
     "status": "Estado",
     "currency": "Moneda",
     "clear": "Limpiar filtros",
     "toolbar": "Filtros de transacciones",
-    "activeCount": "{{count}} activos",
-    "showAdvanced": "Filtros avanzados",
-    "hideAdvanced": "Ocultar filtros avanzados",
-    "activeAdvanced": "Filtros avanzados activos",
-    "remove": "Quitar filtro",
-    "filtersButton": "Filtros",
+    "remove": "Quitar filtro: {{filter}}",
+    "searchPlaceholder": "Descripción, cuenta o categoría",
+    "anyType": "Todos los tipos",
+    "anyCategory": "Cualquier categoría",
+    "anyAccount": "Cualquier cuenta",
+    "archivedAccount": "{{name}} (archivada)",
+    "period": "Periodo",
+    "more": "Más filtros",
+    "anyStatus": "Cualquier estado",
+    "anyCurrency": "Cualquier moneda",
+    "reason": "Requiere atención",
+    "reasons": {
+      "none": "Sin filtro de atención",
+      "all": "Cualquier motivo"
+    },
+    "reasonCount": "{{reason}} ({{count}})",
+    "reasonOverlap": "Los motivos se superponen: una transacción puede contar en varios, así que los conteos no se suman.",
+    "activeMore": "Filtros adicionales activos",
+    "datePlaceholder": "AAAA-MM-DD",
+    "dateInvalid": "Escribe una fecha real como AAAA-MM-DD.",
+    "dateReversed": "La fecha final es anterior a la inicial.",
+    "dateHint": "Ambas fechas se incluyen. Deja una vacía para un rango abierto.",
     "dates": {
       "all": "Todo el tiempo",
       "this-month": "Este mes",
@@ -117,15 +177,7 @@
       "30-days": "Últimos 30 días",
       "90-days": "Últimos 90 días",
       "custom": "Rango personalizado"
-    },
-    "searchPlaceholder": "Buscar transacciones"
-  },
-  "views": {
-    "label": "Vistas de transacciones",
-    "display": "Vista",
-    "timeline": "Cronología",
-    "ledger": "Libro mayor",
-    "review": "Revisar"
+    }
   },
   "status": {
     "posted": "Registrada",
@@ -137,33 +189,23 @@
   },
   "ledger": {
     "date": "Fecha",
-    "description": "Descripción",
     "account": "Cuenta",
     "category": "Categoría",
     "status": "Estado",
-    "source": "Origen",
-    "debit": "Débito",
-    "credit": "Crédito",
-    "amount": "Monto",
-    "actions": "Acciones"
+    "source": "Origen"
   },
   "review": {
-    "queueLabel": "Cola de revisión",
-    "empty": "No hay transacciones que requieran atención con estos filtros.",
     "category": "Categoría",
     "account": "Cuenta",
     "updated": "Se actualizó {{description}}",
     "reviewSplit": "Revisar división",
     "filters": {
-      "all": "Todas",
       "needs-category": "Necesita categoría",
       "pending": "Pendientes",
       "placeholder": "Pendientes de resolver",
       "staged": "En preparación"
     },
     "reasons": {
-      "needs-category": "Necesita categoría",
-      "pending": "Transacción pendiente",
       "placeholder": "Marcador sin resolver",
       "staged": "En preparación — sin impacto en saldo"
     },
@@ -176,13 +218,6 @@
       "workflow": "Este registro financiero requiere su flujo dedicado.",
       "transfer": "Las transferencias requieren su flujo de edición dedicado.",
       "placeholderLifecycle": "Los marcadores completados requieren su flujo de ciclo de vida dedicado."
-    },
-    "navigation": {
-      "label": "Navegación de revisión",
-      "previous": "Anterior",
-      "next": "Siguiente",
-      "position": "{{current}} de {{total}}",
-      "empty": "No hay elementos para revisar"
     }
   },
   "pagination": {
@@ -243,7 +278,10 @@
   },
   "tabs": {
     "transactions": "Transacciones",
-    "recurring": "Recurrentes"
+    "recurring": "Recurrentes",
+    "label": "Espacio de transacciones",
+    "all": "Todas",
+    "upcoming": "Próximas"
   },
   "split": {
     "toggle": "Dividir",
@@ -260,7 +298,6 @@
     "breakdown": "Desglose de division"
   },
   "import": {
-    "button": "Importar Estado",
     "title": "Importar Estado de Cuenta",
     "description": "Importa transacciones desde archivos de estado de cuenta OFX, QFX o QIF.",
     "treatment": "Tratamiento de importación",
@@ -318,31 +355,9 @@
     "rowIndex": "Fila {{number}}",
     "refreshPreview": "Actualizar vista previa",
     "stalePreview": "Esta vista previa está desactualizada. Actualiza antes de importar.",
-    "missingCandidateDetails": "No hay detalles de la coincidencia. Actualiza la vista previa antes de elegir una acción."
-  },
-  "summary": {
-    "label": "Resumen de resultados de transacciones",
-    "results": "Registros coincidentes",
-    "resultsDetail": "En todas las páginas",
-    "review": "Necesitan revisión",
-    "reviewDetail": "Con los filtros actuales",
-    "currencies": "Monedas",
-    "currenciesDetail": "Disponibles en el libro mayor",
-    "attention": "Atención de revisión",
-    "flagged": "Marcados",
-    "otherMatching": "Otros coincidentes",
-    "notVerified": "No verificado",
-    "overlap": "Se solapan, no se suman",
-    "count": "Cantidad",
-    "ledgerCaption": "Registros marcados y otros coincidentes. Los otros coincidentes no están verificados.",
-    "reviewCaption": "Conteos de revisión independientes. Los motivos se solapan y no se suman.",
-    "reasons": {
-      "needs-category": "Categoría",
-      "pending": "Pendiente",
-      "placeholder": "Marcador",
-      "staged": "Preparado",
-      "unclassified": "Sin clasificar"
-    }
+    "missingCandidateDetails": "No hay detalles de la coincidencia. Actualiza la vista previa antes de elegir una acción.",
+    "denominationUnknown": "Esta cuenta no tiene moneda registrada, por lo que no se pueden mostrar importes. Elige otra cuenta o define primero su moneda.",
+    "amountUnavailable": "Importe no disponible"
   },
   "loadError": {
     "title": "No se pudieron cargar las transacciones"
@@ -366,7 +381,16 @@
     "details": "Detalles y evidencia",
     "readOnlyTitle": "Detalles de la transacción",
     "notes": "Notas",
-    "reference": "Referencia"
+    "reference": "Referencia",
+    "heading": "Transacción",
+    "description": "Datos registrados, correcciones y acciones de la transacción seleccionada.",
+    "loading": "Cargando transacción",
+    "missing": "Esta transacción ya no existe. Puede que se haya eliminado o archivado.",
+    "close": "Cerrar",
+    "loadFailed": "No se pudo cargar esta transacción.",
+    "retry": "Reintentar",
+    "corrections": "Correcciones rápidas",
+    "tags": "Etiquetas"
   },
   "correction": {
     "financialLocked": "Solo corrección de metadatos. El historial financiero está protegido; borra las clasificaciones o desvincula la evidencia antes de reemplazar las asignaciones.",

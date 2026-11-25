@@ -10,7 +10,7 @@ import {
 } from '@shikin/finance-core'
 import { useTranslation } from 'react-i18next'
 import dayjs from 'dayjs'
-import { Check, X, Split, Plus } from 'lucide-react'
+import { Check, ChevronDown, X, Split, Plus } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
@@ -26,7 +26,10 @@ import { useAccountStore } from '@/stores/account-store'
 import { useCategoryStore } from '@/stores/category-store'
 import { useCategorizationStore } from '@/stores/categorization-store'
 import { formatNativeMoney, fromCentavos, toCentavos } from '@/lib/money'
-import { query } from '@/lib/database'
+import {
+  readTransactionSubcategories,
+  type TransactionSubcategoryOption,
+} from '@/lib/transaction-subcategories'
 import {
   getLatestTransactionFxEvidence,
   previewTransactionFxInput,
@@ -144,6 +147,9 @@ export function TransactionForm({
   )
 
   const [isSplitMode, setIsSplitMode] = useState(!!initialSplits?.length)
+  // New entries keep rarely used inputs folded; editing shows everything already recorded.
+  const [moreOpen, setMoreOpen] = useState(false)
+  const showMore = !!transaction || moreOpen
   const [splitRows, setSplitRows] = useState<SplitRowData[]>(
     initialSplits?.length
       ? initialSplits
@@ -168,7 +174,7 @@ export function TransactionForm({
     resolver: zodResolver(schema),
     defaultValues: {
       amount: transaction ? fromCentavos(transaction.amount) : undefined,
-      inputCurrency: transaction?.currency ?? 'USD',
+      inputCurrency: transaction?.currency ?? '',
       fxAcceptanceGuard: null,
       fxFinancialEdit: false,
       type: transaction?.type ?? 'expense',
@@ -178,7 +184,7 @@ export function TransactionForm({
       reportingTreatment: transaction?.reporting_treatment ?? 'normal',
       accountId: transaction?.account_id ?? '',
       transferToAccountId: transaction?.transfer_to_account_id ?? null,
-      currency: transaction?.currency ?? 'USD',
+      currency: transaction?.currency ?? '',
       date: transaction?.date ?? dayjs().format('YYYY-MM-DD'),
       notes: transaction?.notes ?? null,
     },
@@ -191,9 +197,11 @@ export function TransactionForm({
   const categoryIdValue = watch('categoryId')
   const subcategoryValue = watch('subcategoryId')
   const reportingValue = watch('reportingTreatment')
-  const [subcategories, setSubcategories] = useState<
-    { id: string; category_id: string; name: string }[]
-  >([])
+  const [subcategoryRead, setSubcategoryRead] = useState<{
+    categoryId: string | null
+    options: TransactionSubcategoryOption[]
+    failed: boolean
+  }>({ categoryId: null, options: [], failed: false })
   const descriptionValue = watch('description')
   const amountValue = watch('amount')
   const inputCurrencyValue = watch('inputCurrency')
@@ -224,6 +232,28 @@ export function TransactionForm({
       }
     }
   }, [selectedAccountCurrency, selectedAccountId, setValue, transaction, typeValue])
+
+  // Only the chosen category's subcategories are offered; a category change starts empty.
+  const readsSubcategories = !!transaction && !isSplitMode && !!categoryIdValue
+  useEffect(() => {
+    if (!readsSubcategories || !categoryIdValue) return
+    let cancelled = false
+    readTransactionSubcategories(categoryIdValue)
+      .then((options) => {
+        if (!cancelled) setSubcategoryRead({ categoryId: categoryIdValue, options, failed: false })
+      })
+      .catch(() => {
+        if (!cancelled)
+          setSubcategoryRead({ categoryId: categoryIdValue, options: [], failed: true })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [categoryIdValue, readsSubcategories])
+  const subcategories =
+    subcategoryRead.categoryId === categoryIdValue ? subcategoryRead.options : []
+  const subcategoriesFailed =
+    subcategoryRead.categoryId === categoryIdValue && subcategoryRead.failed
 
   useEffect(() => {
     let cancelled = false
@@ -430,6 +460,40 @@ export function TransactionForm({
     onDirtyChange?.(isDirty || hasDirtySplits || (isSplitMode && !initialSplits?.length))
   }, [isDirty, isSplitMode, onDirtyChange, splitRows, initialSplits])
 
+  const inputCurrencyField = (
+    <div className="space-y-1.5">
+      <Label htmlFor="tx-input-currency">{t('fx.inputCurrency')}</Label>
+      <Select
+        value={inputCurrencyValue}
+        onValueChange={(value) =>
+          setValue('inputCurrency', value, { shouldDirty: true, shouldValidate: true })
+        }
+        disabled={metadataOnly}
+      >
+        <SelectTrigger
+          id="tx-input-currency"
+          aria-invalid={!!errors.inputCurrency}
+          aria-describedby={errors.inputCurrency ? 'tx-input-currency-error' : undefined}
+        >
+          <SelectValue placeholder={t('form.currencyPlaceholder')} />
+        </SelectTrigger>
+        <SelectContent>
+          {FX_CURRENCIES.map((currency) => (
+            <SelectItem key={currency} value={currency}>
+              {currency}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <p className="text-muted-foreground text-xs">{t('fx.inputCurrencyHint')}</p>
+      {errors.inputCurrency && (
+        <p id="tx-input-currency-error" className="text-destructive text-xs" role="alert">
+          {t('form.currencyRequired')}
+        </p>
+      )}
+    </div>
+  )
+
   return (
     <form onSubmit={handleSubmit(handleFormSubmit)} className="space-y-5" noValidate>
       <ErrorBanner
@@ -494,30 +558,7 @@ export function TransactionForm({
         )}
       </div>
 
-      {typeValue !== 'transfer' && (
-        <div className="space-y-1.5">
-          <Label htmlFor="tx-input-currency">{t('fx.inputCurrency')}</Label>
-          <Select
-            value={inputCurrencyValue}
-            onValueChange={(value) =>
-              setValue('inputCurrency', value, { shouldDirty: true, shouldValidate: true })
-            }
-            disabled={metadataOnly}
-          >
-            <SelectTrigger id="tx-input-currency">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {FX_CURRENCIES.map((currency) => (
-                <SelectItem key={currency} value={currency}>
-                  {currency}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <p className="text-muted-foreground text-xs">{t('fx.inputCurrencyHint')}</p>
-        </div>
-      )}
+      {typeValue !== 'transfer' && !!transaction && inputCurrencyField}
 
       {requiresFxPreview && (
         <div className="border-border bg-muted/35 rounded-lg border p-3 text-sm" aria-live="polite">
@@ -608,6 +649,11 @@ export function TransactionForm({
           {errors.accountId && (
             <p id="tx-account-error" className="text-destructive text-xs" role="alert">
               {errors.accountId.message}
+            </p>
+          )}
+          {!errors.accountId && errors.currency && (
+            <p id="tx-currency-error" className="text-destructive text-xs" role="alert">
+              {t('form.currencyRequired')}
             </p>
           )}
         </div>
@@ -748,35 +794,38 @@ export function TransactionForm({
             <div className="space-y-1.5">
               <Label htmlFor="tx-subcategory">{t('correction.subcategory')}</Label>
               <Select
-                onOpenChange={(open) => {
-                  if (open)
-                    void query<{ id: string; category_id: string; name: string }>(
-                      'SELECT id, category_id, name FROM subcategories'
-                    )
-                      .then(setSubcategories)
-                      .catch(() => {})
-                }}
                 value={subcategoryValue ?? '__none__'}
                 onValueChange={(value) =>
                   setValue('subcategoryId', value === '__none__' ? null : value, {
                     shouldDirty: true,
                   })
                 }
+                disabled={!categoryIdValue}
               >
-                <SelectTrigger id="tx-subcategory">
+                <SelectTrigger
+                  id="tx-subcategory"
+                  aria-describedby={subcategoriesFailed ? 'tx-subcategory-error' : undefined}
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="__none__">{t('correction.clear')}</SelectItem>
-                  {subcategories
-                    .filter((item) => item.category_id === categoryIdValue)
-                    .map((item) => (
-                      <SelectItem key={item.id} value={item.id}>
-                        {item.name}
-                      </SelectItem>
-                    ))}
+                  {subcategoryValue &&
+                  !subcategories.some((item) => item.id === subcategoryValue) ? (
+                    <SelectItem value={subcategoryValue}>{t('form.subcategoryStored')}</SelectItem>
+                  ) : null}
+                  {subcategories.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.name}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
+              {subcategoriesFailed && (
+                <p id="tx-subcategory-error" className="text-destructive text-xs" role="alert">
+                  {t('form.subcategoriesFailed')}
+                </p>
+              )}
             </div>
           )}
           <div className="space-y-1.5">
@@ -800,13 +849,32 @@ export function TransactionForm({
           </div>
         </div>
       )}
+
+      {!transaction && (
+        <Button
+          type="button"
+          variant="ghost"
+          className="text-muted-foreground -ml-2 h-11 gap-1.5 px-2 text-xs md:h-8"
+          aria-expanded={moreOpen}
+          onClick={() => setMoreOpen((open) => !open)}
+        >
+          <ChevronDown
+            size={14}
+            aria-hidden="true"
+            className={moreOpen ? 'rotate-180 transition-transform' : 'transition-transform'}
+          />
+          {t('form.moreOptions')}
+        </Button>
+      )}
+      {typeValue !== 'transfer' && !transaction && moreOpen && inputCurrencyField}
+
       {/* Split toggle */}
-      {!isSplitMode && (
+      {!isSplitMode && showMore && (
         <button
           type="button"
           disabled={requiresFxPreview}
           onClick={() => setIsSplitMode(true)}
-          className="text-muted-foreground hover:text-accent flex items-center gap-1.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+          className="text-muted-foreground hover:text-accent flex min-h-11 items-center gap-1.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 md:min-h-8"
         >
           <Split size={12} />
           {t('split.toggle')}
@@ -909,7 +977,7 @@ export function TransactionForm({
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="tx-date">{t('form.date')}</Label>
           <Input
@@ -936,15 +1004,19 @@ export function TransactionForm({
           )}
         </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="notes">{t('form.notes')}</Label>
-          <Input id="notes" placeholder={t('form.notesPlaceholder')} {...register('notes')} />
-        </div>
+        {showMore && (
+          <div className="space-y-1.5">
+            <Label htmlFor="notes">{t('form.notes')}</Label>
+            <Input id="notes" placeholder={t('form.notesPlaceholder')} {...register('notes')} />
+          </div>
+        )}
       </div>
 
-      <Button type="submit" className="w-full" disabled={isSubmitDisabled}>
-        {isLoading ? '...' : tCommon('actions.save')}
-      </Button>
+      <div className="bg-surface border-border sticky bottom-0 z-10 -mx-1 border-t px-1 pt-3 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+        <Button type="submit" className="h-11 w-full md:h-9" disabled={isSubmitDisabled}>
+          {isLoading ? '...' : tCommon('actions.save')}
+        </Button>
+      </div>
     </form>
   )
 }

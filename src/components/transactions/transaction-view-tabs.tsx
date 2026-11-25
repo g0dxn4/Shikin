@@ -1,13 +1,12 @@
 import { useRef, type KeyboardEvent } from 'react'
 import { cn } from '@/lib/utils'
+import type { TransactionsTab } from '@/lib/transaction-list-location'
 
-const transactionViews = ['timeline', 'ledger', 'review'] as const
-
-export type TransactionViewTab = (typeof transactionViews)[number]
+const transactionTabs = ['all', 'upcoming'] as const satisfies readonly TransactionsTab[]
 
 /**
- * Roving tablist for Timeline / Ledger / Review. Arrow, Home, and End match the
- * Overview tabs: they move selection and focus, and do not wrap a second widget.
+ * Roving tablist for All / Upcoming. Arrow, Home, and End match the Overview tabs: they move
+ * selection and focus, and do not wrap a second widget.
  */
 export function TransactionViewTabs({
   label,
@@ -16,23 +15,22 @@ export function TransactionViewTabs({
   onChange,
 }: {
   label: string
-  value: TransactionViewTab
-  labels: Record<TransactionViewTab, string>
-  onChange: (view: TransactionViewTab) => void
+  value: TransactionsTab
+  labels: Record<TransactionsTab, string>
+  onChange: (tab: TransactionsTab) => void
 }) {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   const selectFromKeyboard = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     let nextIndex: number | null = null
-    if (event.key === 'ArrowRight') nextIndex = (index + 1) % transactionViews.length
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % transactionTabs.length
     if (event.key === 'ArrowLeft')
-      nextIndex = (index - 1 + transactionViews.length) % transactionViews.length
+      nextIndex = (index - 1 + transactionTabs.length) % transactionTabs.length
     if (event.key === 'Home') nextIndex = 0
-    if (event.key === 'End') nextIndex = transactionViews.length - 1
+    if (event.key === 'End') nextIndex = transactionTabs.length - 1
     if (nextIndex === null) return
     event.preventDefault()
-    const next = transactionViews[nextIndex]
-    onChange(next)
+    onChange(transactionTabs[nextIndex])
     tabRefs.current[nextIndex]?.focus()
   }
 
@@ -40,32 +38,32 @@ export function TransactionViewTabs({
     <div
       role="tablist"
       aria-label={label}
-      className="border-border bg-muted grid w-full min-w-0 grid-cols-3 gap-0.5 rounded-lg border p-0.5 md:flex md:w-auto"
+      className="border-border bg-muted grid w-full min-w-0 grid-cols-2 gap-0.5 rounded-lg border p-0.5 sm:inline-flex sm:w-auto"
     >
-      {transactionViews.map((view, index) => {
-        const selected = value === view
+      {transactionTabs.map((tab, index) => {
+        const selected = value === tab
         return (
           <button
-            key={view}
+            key={tab}
             ref={(element) => {
               tabRefs.current[index] = element
             }}
-            id={`transactions-${view}-tab`}
+            id={`transactions-${tab}-tab`}
             type="button"
             role="tab"
             aria-selected={selected}
-            aria-controls={`transactions-${view}-panel`}
+            aria-controls={`transactions-${tab}-panel`}
             tabIndex={selected ? 0 : -1}
-            onClick={() => onChange(view)}
+            onClick={() => onChange(tab)}
             onKeyDown={(event) => selectFromKeyboard(event, index)}
             className={cn(
-              'focus-visible:ring-ring h-11 min-h-11 min-w-0 rounded-md px-1 text-center text-[11px] leading-tight font-medium break-words whitespace-normal focus-visible:ring-2 focus-visible:outline-none md:h-8 md:min-h-8 md:px-3 md:text-xs md:whitespace-nowrap',
+              'focus-visible:ring-ring h-11 min-h-11 min-w-0 rounded-md px-4 text-center text-sm font-medium focus-visible:ring-2 focus-visible:outline-none md:h-8 md:min-h-8',
               selected
                 ? 'bg-surface text-foreground shadow-sm'
                 : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'
             )}
           >
-            {labels[view]}
+            {labels[tab]}
           </button>
         )
       })}

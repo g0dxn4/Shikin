@@ -57,6 +57,36 @@ vi.mock('@/stores/categorization-store', () => ({
   }),
 }))
 
+const subcategoryMocks = vi.hoisted(() => ({ read: vi.fn() }))
+vi.mock('@/lib/transaction-subcategories', () => ({
+  readTransactionSubcategories: subcategoryMocks.read,
+}))
+
+function nativeSelectWith(value: string): HTMLSelectElement {
+  return [...document.querySelectorAll('select')].find((select) =>
+    [...select.options].some((option) => option.value === value)
+  ) as HTMLSelectElement
+}
+
+const editable: TransactionWithDetails = {
+  id: 'tx-sub',
+  account_id: 'acc-1',
+  category_id: 'cat-1',
+  subcategory_id: 'sub-1',
+  type: 'expense',
+  amount: 1200,
+  currency: 'USD',
+  description: 'Espresso',
+  notes: null,
+  date: '2024-06-15',
+  tags: '',
+  is_recurring: 0,
+  transfer_to_account_id: null,
+  created_at: '2024-06-15T00:00:00Z',
+  updated_at: '2024-06-15T00:00:00Z',
+  account_name: 'Checking',
+}
+
 describe('TransactionForm', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -64,16 +94,89 @@ describe('TransactionForm', () => {
     mockCategoriesFetchError = null
     fxMocks.getLatestTransactionFxEvidence.mockResolvedValue(null)
     fxMocks.previewTransactionFxInput.mockReset()
+    subcategoryMocks.read.mockResolvedValue([])
   })
 
-  it('renders all fields', () => {
+  it('renders the essential fields and folds currency, split, and notes for a new entry', async () => {
+    const user = userEvent.setup()
     render(<TransactionForm onSubmit={vi.fn()} />)
 
     expect(screen.getByLabelText('form.amount')).toBeInTheDocument()
     expect(screen.getByLabelText('form.description')).toBeInTheDocument()
     expect(screen.getByLabelText('form.date')).toBeInTheDocument()
-    expect(screen.getByLabelText('form.notes')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'actions.save' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('form.notes')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'split.toggle' })).not.toBeInTheDocument()
+
+    const more = screen.getByRole('button', { name: 'form.moreOptions' })
+    expect(more).toHaveAttribute('aria-expanded', 'false')
+    await user.click(more)
+    expect(more).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByLabelText('form.notes')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'split.toggle' })).toBeInTheDocument()
+    expect(document.querySelector('#tx-input-currency')).toBeInTheDocument()
+  })
+
+  it('keeps Save reachable in a sticky footer', () => {
+    render(<TransactionForm onSubmit={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'actions.save' }).parentElement).toHaveClass(
+      'sticky',
+      'bottom-0'
+    )
+  })
+
+  it('does not assume a currency before an account is chosen', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    render(<TransactionForm onSubmit={onSubmit} />)
+    await user.click(screen.getByRole('button', { name: 'form.moreOptions' }))
+
+    const inputCurrency = document.querySelector('#tx-input-currency') as HTMLElement
+    expect(inputCurrency).toHaveTextContent('form.currencyPlaceholder')
+    expect(inputCurrency).not.toHaveTextContent('USD')
+
+    fireEvent.change(nativeSelectWith('acc-2'), { target: { value: 'acc-2' } })
+    await waitFor(() => expect(inputCurrency).toHaveTextContent('EUR'))
+
+    await user.click(screen.getByRole('button', { name: 'actions.save' }))
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('reads only the stored category subcategories and shows the stored choice', async () => {
+    subcategoryMocks.read.mockResolvedValue([{ id: 'sub-1', name: 'Coffee shops' }])
+    render(<TransactionForm transaction={editable} onSubmit={vi.fn()} />)
+
+    await waitFor(() => expect(subcategoryMocks.read).toHaveBeenCalledWith('cat-1'))
+    await waitFor(() => {
+      const select = nativeSelectWith('sub-1')
+      expect(select.value).toBe('sub-1')
+      expect([...select.options].map((option) => option.text)).toContain('Coffee shops')
+    })
+    expect(subcategoryMocks.read).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears the subcategory and its list when the category changes', async () => {
+    subcategoryMocks.read.mockImplementation(async (categoryId: string) =>
+      categoryId === 'cat-1' ? [{ id: 'sub-1', name: 'Coffee shops' }] : []
+    )
+    render(<TransactionForm transaction={editable} onSubmit={vi.fn()} />)
+    await waitFor(() => expect(nativeSelectWith('sub-1').value).toBe('sub-1'))
+
+    fireEvent.change(nativeSelectWith('cat-3'), { target: { value: 'cat-3' } })
+    await waitFor(() => expect(subcategoryMocks.read).toHaveBeenLastCalledWith('cat-3'))
+    await waitFor(() =>
+      expect(
+        [...document.querySelectorAll('select')].some((select) =>
+          [...select.options].some((option) => option.value === 'sub-1')
+        )
+      ).toBe(false)
+    )
+  })
+
+  it('explains a failed subcategory read instead of showing an empty list as complete', async () => {
+    subcategoryMocks.read.mockRejectedValue(new Error('locked'))
+    render(<TransactionForm transaction={editable} onSubmit={vi.fn()} />)
+    expect(await screen.findByText('form.subcategoriesFailed')).toHaveAttribute('role', 'alert')
   })
 
   it('calls fetchAccounts and fetchCategories on mount', () => {
@@ -327,6 +430,7 @@ describe('TransactionForm', () => {
       [...select.options].some((option) => option.text === 'Checking')
     )!
     fireEvent.change(accountSelect, { target: { value: 'acc-1' } })
+    await user.click(screen.getByRole('button', { name: 'form.moreOptions' }))
     const currencySelect = [...document.querySelectorAll('select')].find((select) =>
       [...select.options].some((option) => option.value === 'EUR')
     )!
@@ -359,8 +463,9 @@ describe('TransactionForm', () => {
   })
 
   describe('accessibility', () => {
-    it('has proper label associations for all fields', () => {
+    it('has proper label associations for all fields', async () => {
       render(<TransactionForm onSubmit={vi.fn()} />)
+      await userEvent.setup().click(screen.getByRole('button', { name: 'form.moreOptions' }))
 
       // Check that all inputs have associated labels
       expect(screen.getByLabelText('form.amount')).toHaveAttribute('id', 'tx-amount')
@@ -398,8 +503,9 @@ describe('TransactionForm', () => {
       expect(accountSelect).toBeInTheDocument()
     })
 
-    it('has accessible split toggle button', () => {
+    it('has accessible split toggle button', async () => {
       render(<TransactionForm onSubmit={vi.fn()} />)
+      await userEvent.setup().click(screen.getByRole('button', { name: 'form.moreOptions' }))
 
       // Split toggle should be a button with accessible name
       const splitToggle = screen.getByRole('button', { name: 'split.toggle' })

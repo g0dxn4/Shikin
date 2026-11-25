@@ -3,9 +3,12 @@
   "addTransaction": "Add Transaction",
   "editTransaction": "Edit Transaction",
   "deleteTransaction": "Delete Transaction",
-  "deleteConfirm": "Are you sure you want to delete this transaction? The account balance will be adjusted accordingly. This action cannot be undone.",
+  "deleteConfirm": "Delete this transaction? Its recorded balance effect will be reversed. You can undo the deletion with the assistant.",
   "actions": {
-    "more": "More actions"
+    "more": "More actions",
+    "importFile": "Import a bank file",
+    "repeatingRules": "Repeating rules",
+    "categories": "Categories"
   },
   "form": {
     "amount": "Amount",
@@ -24,7 +27,12 @@
     "notesPlaceholder": "Optional notes...",
     "suggested": "Suggested",
     "acceptSuggestion": "Accept suggestion",
-    "dismissSuggestion": "Dismiss suggestion"
+    "dismissSuggestion": "Dismiss suggestion",
+    "currencyRequired": "Choose an account with a recorded currency.",
+    "currencyPlaceholder": "Choose a currency",
+    "subcategoryStored": "Saved subcategory",
+    "subcategoriesFailed": "Couldn’t load subcategories. Close and reopen the transaction to try again.",
+    "moreOptions": "More options: currency, split, notes"
   },
   "fx": {
     "inputCurrency": "Entered currency",
@@ -55,7 +63,6 @@
     "confidence": "Confidence"
   },
   "types": {
-    "all": "All",
     "expense": "Expense",
     "income": "Income",
     "transfer": "Transfer"
@@ -87,26 +94,79 @@
     "description": "Add your first transaction to start tracking your spending."
   },
   "noMatching": "No matching transactions",
+  "totals": {
+    "label": "Totals for the matching transactions",
+    "matching": "Matching",
+    "count_one": "{{count}} transaction",
+    "count_other": "{{count}} transactions",
+    "income": "Income",
+    "spending": "Spending",
+    "none": "None",
+    "incomplete": "Incomplete",
+    "incompleteReason": {
+      "currency": "Some amounts have no recorded currency.",
+      "allocation": "Some split amounts don’t add up to their transaction.",
+      "overflow": "An amount is too large to total safely."
+    },
+    "unavailable": "Unavailable"
+  },
+  "pointer": {
+    "needClassifying_one": "{{count}} transaction needs classifying — ask the assistant.",
+    "needClassifying_other": "{{count}} transactions need classifying — ask the assistant.",
+    "showThem": "Show them",
+    "showing": "Showing transactions that need classifying.",
+    "clear": "Show all"
+  },
+  "list": {
+    "heading": "Transactions",
+    "sort": "Sort",
+    "sorts": {
+      "date-desc": "Newest first",
+      "date-asc": "Oldest first",
+      "amount-desc": "Largest amount",
+      "amount-asc": "Smallest amount",
+      "description-asc": "Description A–Z",
+      "description-desc": "Description Z–A"
+    },
+    "edit": "Edit {{description}}",
+    "loading": "Loading transactions"
+  },
+  "flags": {
+    "unclassified": "Unclassified"
+  },
   "filters": {
-    "allResults": "All results",
-    "uncategorized": "Uncategorized ({{count}})",
-    "search": "Search transactions",
-    "type": "Transaction type",
-    "dateRange": "Date range",
-    "from": "From date",
-    "to": "To date",
+    "search": "Search",
+    "type": "Type",
+    "from": "From",
+    "to": "To",
     "account": "Account",
     "category": "Category",
     "status": "Status",
     "currency": "Currency",
     "clear": "Clear filters",
     "toolbar": "Transaction filters",
-    "activeCount": "{{count}} active",
-    "showAdvanced": "Advanced filters",
-    "hideAdvanced": "Hide advanced filters",
-    "activeAdvanced": "Active advanced filters",
-    "remove": "Remove filter",
-    "filtersButton": "Filters",
+    "remove": "Remove filter: {{filter}}",
+    "searchPlaceholder": "Description, account or category",
+    "anyType": "All types",
+    "anyCategory": "Any category",
+    "anyAccount": "Any account",
+    "archivedAccount": "{{name}} (archived)",
+    "period": "Period",
+    "more": "More filters",
+    "anyStatus": "Any status",
+    "anyCurrency": "Any currency",
+    "reason": "Needs attention",
+    "reasons": {
+      "none": "No attention filter",
+      "all": "Any reason"
+    },
+    "reasonCount": "{{reason}} ({{count}})",
+    "reasonOverlap": "Reasons overlap: one transaction can count under several, so the counts are not added.",
+    "activeMore": "Active extra filters",
+    "datePlaceholder": "YYYY-MM-DD",
+    "dateInvalid": "Enter a real date as YYYY-MM-DD.",
+    "dateReversed": "The end date is before the start date.",
+    "dateHint": "Both dates are included. Leave one empty for an open range.",
     "dates": {
       "all": "All time",
       "this-month": "This month",
@@ -117,15 +177,7 @@
       "30-days": "Last 30 days",
       "90-days": "Last 90 days",
       "custom": "Custom range"
-    },
-    "searchPlaceholder": "Search transactions"
-  },
-  "views": {
-    "label": "Transaction views",
-    "display": "Display",
-    "timeline": "Timeline",
-    "ledger": "Ledger",
-    "review": "Review"
+    }
   },
   "status": {
     "posted": "Posted",
@@ -137,33 +189,23 @@
   },
   "ledger": {
     "date": "Date",
-    "description": "Description",
     "account": "Account",
     "category": "Category",
     "status": "Status",
-    "source": "Source",
-    "debit": "Debit",
-    "credit": "Credit",
-    "amount": "Amount",
-    "actions": "Actions"
+    "source": "Source"
   },
   "review": {
-    "queueLabel": "Review queue",
-    "empty": "No transactions need attention with these filters.",
     "category": "Category",
     "account": "Account",
     "updated": "Updated {{description}}",
     "reviewSplit": "Review split",
     "filters": {
-      "all": "All",
       "needs-category": "Needs category",
       "pending": "Pending",
       "placeholder": "Placeholder",
       "staged": "Staged"
     },
     "reasons": {
-      "needs-category": "Needs category",
-      "pending": "Pending transaction",
       "placeholder": "Unresolved placeholder",
       "staged": "Staged — no balance impact"
     },
@@ -176,13 +218,6 @@
       "workflow": "This financial record requires its dedicated workflow.",
       "transfer": "Transfers require their dedicated edit workflow.",
       "placeholderLifecycle": "Completed placeholder lifecycle rows require their dedicated workflow."
-    },
-    "navigation": {
-      "label": "Review navigation",
-      "previous": "Previous",
-      "next": "Next",
-      "position": "{{current}} of {{total}}",
-      "empty": "No review items"
     }
   },
   "pagination": {
@@ -243,7 +278,10 @@
   },
   "tabs": {
     "transactions": "Transactions",
-    "recurring": "Recurring"
+    "recurring": "Recurring",
+    "label": "Transactions workspace",
+    "all": "All",
+    "upcoming": "Upcoming"
   },
   "split": {
     "toggle": "Split",
@@ -260,7 +298,6 @@
     "breakdown": "Split breakdown"
   },
   "import": {
-    "button": "Import Statement",
     "title": "Import Bank Statement",
     "description": "Import transactions from OFX, QFX, or QIF bank statement files.",
     "treatment": "Import treatment",
@@ -318,31 +355,9 @@
     "rowIndex": "Row {{number}}",
     "refreshPreview": "Refresh preview",
     "stalePreview": "This preview is out of date. Refresh before importing.",
-    "missingCandidateDetails": "Match details are unavailable. Refresh the preview before choosing an action."
-  },
-  "summary": {
-    "label": "Transaction result summary",
-    "results": "Matching records",
-    "resultsDetail": "Across all result pages",
-    "review": "Needs review",
-    "reviewDetail": "Across current filters",
-    "currencies": "Currencies",
-    "currenciesDetail": "Available in the ledger",
-    "attention": "Review attention",
-    "flagged": "Flagged",
-    "otherMatching": "Other matching",
-    "notVerified": "Not verified",
-    "overlap": "Overlapping, not added",
-    "count": "Count",
-    "ledgerCaption": "Flagged and other matching records. Other matching is not verified.",
-    "reviewCaption": "Independent review counts. Reasons overlap and are not added.",
-    "reasons": {
-      "needs-category": "Category",
-      "pending": "Pending",
-      "placeholder": "Placeholder",
-      "staged": "Staged",
-      "unclassified": "Unclassified"
-    }
+    "missingCandidateDetails": "Match details are unavailable. Refresh the preview before choosing an action.",
+    "denominationUnknown": "This account has no recorded currency, so amounts cannot be shown. Choose another account or set the account currency first.",
+    "amountUnavailable": "Amount unavailable"
   },
   "loadError": {
     "title": "Couldn’t load transactions"
@@ -366,7 +381,16 @@
     "details": "Details and evidence",
     "readOnlyTitle": "Transaction details",
     "notes": "Notes",
-    "reference": "Reference"
+    "reference": "Reference",
+    "heading": "Transaction",
+    "description": "Recorded facts, corrections and actions for the selected transaction.",
+    "loading": "Loading transaction",
+    "missing": "This transaction no longer exists. It may have been deleted or archived.",
+    "close": "Close",
+    "loadFailed": "Couldn’t load this transaction.",
+    "retry": "Try again",
+    "corrections": "Quick corrections",
+    "tags": "Tags"
   },
   "correction": {
     "financialLocked": "Metadata correction only. Financial history is protected; clear classifications or unlink evidence before replacing allocations.",

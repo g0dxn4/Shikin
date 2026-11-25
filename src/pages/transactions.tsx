@@ -122,15 +122,15 @@ export function Transactions() {
   }
 
   return (
-    <div className="page-content animate-fade-in-up flex min-w-0 flex-col gap-3 min-[1920px]:h-[calc(100dvh-6.5rem)]">
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+    <div className="page-content animate-fade-in-up flex min-w-0 flex-col gap-2 min-[1920px]:h-[calc(100dvh-6.5rem)] sm:gap-3">
+      <div className="flex min-w-0 items-center justify-between gap-1.5 sm:gap-2">
         <TransactionViewTabs
           label={t('tabs.label')}
           value={location.tab}
           labels={{ all: t('tabs.all'), upcoming: t('tabs.upcoming') }}
           onChange={selectTab}
         />
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <ActionDisclosure
             className="shrink-0"
             label={t('actions.more')}
@@ -152,7 +152,7 @@ export function Transactions() {
             aria-label={t('actions.newTransaction')}
             onClick={() => openTransactionDialog()}
           >
-            <Plus size={15} aria-hidden="true" />
+            <Plus size={15} aria-hidden="true" className="max-sm:hidden" />
             {t('actions.new')}
           </Button>
         </div>
@@ -318,11 +318,11 @@ function AllTransactions({
         aria-labelledby="transactions-all-tab"
         className={
           docked && shownId
-            ? 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)] gap-4'
+            ? 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(420px,26vw,600px)] gap-4'
             : 'flex min-w-0 flex-col min-[1920px]:min-h-0 min-[1920px]:flex-1'
         }
       >
-        <div className="flex min-w-0 flex-col gap-3 min-[1920px]:min-h-0 min-[1920px]:flex-1">
+        <div className="flex min-w-0 flex-col gap-2 min-[1920px]:min-h-0 min-[1920px]:flex-1 sm:gap-3">
           <TransactionFilters
             location={location}
             searchDraft={searchDraft}

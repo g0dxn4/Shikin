@@ -115,8 +115,11 @@
   "pointer": {
     "needClassifying_one": "{{count}} transaction needs classifying — ask the assistant.",
     "needClassifying_other": "{{count}} transactions need classifying — ask the assistant.",
+    "needClassifyingShort_one": "{{count}} needs classifying",
+    "needClassifyingShort_other": "{{count}} need classifying",
     "showThem": "Show them",
     "showing": "Showing transactions that need classifying.",
+    "showingShort": "Needs classifying only",
     "clear": "Show all"
   },
   "list": {
@@ -231,7 +234,8 @@
     "previous": "Previous page",
     "next": "Next page",
     "page": "Page {{page}}",
-    "rows": "Rows"
+    "rows": "Rows",
+    "quick": "Previous and next page"
   },
   "viewAll": "View All",
   "recentTransactions": "Recent Transactions",

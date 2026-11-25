@@ -431,7 +431,10 @@ describe('Transactions', () => {
       'totals.income',
       'totals.spending',
     ])
-    expect(totals).toHaveClass('grid-cols-3')
+    // One card of rows on narrow containers; three equal cards once every amount fits.
+    const grid = totals.querySelector('[data-totals-modules]')
+    expect(grid).toHaveClass('grid-cols-1', '@3xl:grid-cols-3')
+    for (const module of modules) expect(grid).toContainElement(module)
     expect(within(modules[0]).getByText('totals.count')).toBeInTheDocument()
     const income = within(modules[1]).getByText(`+${native(500000, 'MXN')}`)
     expect(income).toHaveClass('text-success')
@@ -482,7 +485,9 @@ describe('Transactions', () => {
     renderPage('/transactions?type=expense&page=2')
 
     const pointer = screen.getByTestId('classification-pointer')
-    expect(pointer).toHaveTextContent('pointer.needClassifying')
+    // A short phone line and the assistant hint from `sm` up.
+    expect(within(pointer).getByText('pointer.needClassifyingShort')).toHaveClass('sm:hidden')
+    expect(within(pointer).getByText('pointer.needClassifying')).toHaveClass('max-sm:hidden')
     await user.click(within(pointer).getByRole('button', { name: 'pointer.showThem' }))
     expect(params().get('reviewReason')).toBe('unclassified')
     expect(params().get('type')).toBe('expense')
@@ -734,7 +739,10 @@ describe('Transactions', () => {
     expect(within(aside).getByTestId('transaction-detail')).toHaveAttribute('data-id', 'first')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(push).not.toHaveBeenCalled()
-    expect(screen.getByRole('tabpanel')).toHaveClass('grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)]')
+    // The detail pane is clamped; the list takes the rest of the width.
+    expect(screen.getByRole('tabpanel')).toHaveClass(
+      'grid-cols-[minmax(0,1fr)_clamp(420px,26vw,600px)]'
+    )
 
     await user.click(screen.getByRole('button', { name: 'Second' }))
     expect(push).toHaveBeenCalledTimes(1)
@@ -876,11 +884,24 @@ describe('Transactions', () => {
     )
   })
 
-  it('keeps the pager reachable above the phone bottom bar', () => {
+  it('pages from the list header on phones and keeps the end pager in the flow', async () => {
     setRows([makeRow()], 150)
+    const user = userEvent.setup()
     renderPage()
     const pager = screen.getByRole('navigation', { name: 'pagination.label' })
-    expect(pager.closest('.max-md\\:sticky')).toHaveClass('max-md:bottom-0', 'bg-surface')
+    expect(pager.closest('.max-md\\:sticky')).toBeNull()
+
+    const quick = screen.getByRole('navigation', { name: 'pagination.quick' })
+    expect(quick).toHaveClass('sm:hidden')
+    expect(within(quick).getByRole('button', { name: 'pagination.previous' })).toBeDisabled()
+    await user.click(within(quick).getByRole('button', { name: 'pagination.next' }))
+    expect(params().get('page')).toBe('2')
+  })
+
+  it('has no header paging when everything fits on one page', () => {
+    setRows([makeRow()])
+    renderPage()
+    expect(screen.queryByRole('navigation', { name: 'pagination.quick' })).not.toBeInTheDocument()
   })
 
   it('formats amounts and totals in the UI language while keeping native codes', () => {
@@ -898,7 +919,10 @@ describe('Transactions', () => {
     expect(row('es-row').querySelector('[data-transaction-figure]')).toHaveTextContent(
       `−${spanish}`
     )
-    expect(row('es-row').querySelector('[data-transaction-money]')).toHaveTextContent('MXN')
+    // The code is shown exactly once, whether the formatter wrote it or a label adds it.
+    expect(
+      row('es-row').querySelector('[data-transaction-money]')?.textContent?.match(/MXN/g)
+    ).toHaveLength(1)
     const spending = within(screen.getByRole('region', { name: 'totals.label' })).getByRole(
       'group',
       { name: 'totals.spending' }

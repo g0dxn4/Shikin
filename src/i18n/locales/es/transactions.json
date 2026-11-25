@@ -115,8 +115,11 @@
   "pointer": {
     "needClassifying_one": "{{count}} transacción necesita clasificación: pídeselo al asistente.",
     "needClassifying_other": "{{count}} transacciones necesitan clasificación: pídeselo al asistente.",
+    "needClassifyingShort_one": "{{count}} por clasificar",
+    "needClassifyingShort_other": "{{count}} por clasificar",
     "showThem": "Mostrarlas",
     "showing": "Mostrando transacciones que necesitan clasificación.",
+    "showingShort": "Solo por clasificar",
     "clear": "Mostrar todas"
   },
   "list": {
@@ -231,7 +234,8 @@
     "previous": "Página anterior",
     "next": "Página siguiente",
     "page": "Página {{page}}",
-    "rows": "Filas"
+    "rows": "Filas",
+    "quick": "Página anterior y siguiente"
   },
   "viewAll": "Ver Todas",
   "recentTransactions": "Transacciones Recientes",

@@ -33,6 +33,35 @@ function useMoneyLocale(): string {
   return i18n.language || 'en'
 }
 
+/**
+ * The UI-language amount and, unless the formatter already wrote it, the native code: a symbol
+ * alone ($, kr) does not identify the denomination, and a code is never written twice.
+ */
+function NativeAmountText({
+  centavos,
+  currency,
+  sign,
+  figureClassName,
+}: {
+  centavos: number
+  currency: string
+  sign: string
+  figureClassName: string
+}) {
+  const locale = useMoneyLocale()
+  const formatted = formatNativeMoney(centavos, currency, locale)
+  return (
+    <>
+      <span data-transaction-figure="" className={cn('font-semibold', figureClassName)}>
+        {`${sign}${formatted}`}
+      </span>
+      {formatted.includes(currency) ? null : (
+        <span className="text-muted-foreground text-xs font-medium">{currency}</span>
+      )}
+    </>
+  )
+}
+
 /** Income is a green `+`, spending an ordinary `−`, transfers stay neutral and unsigned. */
 export function TransactionAmount({
   transaction,
@@ -41,9 +70,13 @@ export function TransactionAmount({
   transaction: Pick<TransactionPageRow, 'type' | 'amount' | 'currency'>
   className?: string
 }) {
-  const locale = useMoneyLocale()
-  const sign = transaction.type === 'income' ? '+' : transaction.type === 'expense' ? '−' : ''
   const known = Number.isSafeInteger(transaction.amount) && transaction.amount >= 0
+  const tone =
+    transaction.type === 'income'
+      ? 'text-success'
+      : transaction.type === 'transfer'
+        ? 'text-muted-foreground'
+        : 'text-foreground'
   return (
     <span
       data-transaction-money=""
@@ -52,22 +85,21 @@ export function TransactionAmount({
         className
       )}
     >
-      <span
-        data-transaction-figure=""
-        className={cn(
-          'font-semibold',
-          transaction.type === 'income'
-            ? 'text-success'
-            : transaction.type === 'transfer'
-              ? 'text-muted-foreground'
-              : 'text-foreground'
-        )}
-      >
-        {known
-          ? `${sign}${formatNativeMoney(transaction.amount, transaction.currency, locale, 'separate')}`
-          : '—'}
-      </span>
-      <span className="text-muted-foreground text-xs font-medium">{transaction.currency}</span>
+      {known ? (
+        <NativeAmountText
+          centavos={transaction.amount}
+          currency={transaction.currency}
+          sign={transaction.type === 'income' ? '+' : transaction.type === 'expense' ? '−' : ''}
+          figureClassName={tone}
+        />
+      ) : (
+        <>
+          <span data-transaction-figure="" className={cn('font-semibold', tone)}>
+            —
+          </span>
+          <span className="text-muted-foreground text-xs font-medium">{transaction.currency}</span>
+        </>
+      )}
     </span>
   )
 }
@@ -178,20 +210,26 @@ function CategoryCell({ transaction }: { transaction: TransactionPageRow }) {
 
 /* ------------------------------------------------------------------ totals */
 
-/** One of three equal modules; on phones the three fold into one compact strip. */
+/**
+ * Narrow: one card with a row per module (label left, figures right). From the width where
+ * every amount fits on one line, three equal cards.
+ */
 function SummaryModule({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <NativePanel
-      as="div"
-      className="flex min-w-0 flex-col gap-1 px-4 py-3 max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:px-2.5 max-sm:py-2 max-sm:shadow-none"
+    <div
+      className="@3xl:bg-surface @3xl:border-border flex min-w-0 items-baseline justify-between gap-3 px-3 py-2 @3xl:flex-col @3xl:items-stretch @3xl:justify-start @3xl:gap-1 @3xl:rounded-xl @3xl:border @3xl:px-4 @3xl:py-3 @3xl:shadow-(--shadow-panel)"
       role="group"
       aria-label={label}
     >
-      <span className="text-muted-foreground truncate text-xs font-medium">{label}</span>
-      <div className="min-w-0">{children}</div>
-    </NativePanel>
+      <span className="text-muted-foreground shrink-0 text-xs font-medium @3xl:truncate">
+        {label}
+      </span>
+      <div className="min-w-0 text-right @3xl:text-left">{children}</div>
+    </div>
   )
 }
+
+const FIGURE_SIZE = 'text-sm @3xl:text-xl'
 
 function NativeSumFigures({
   sum,
@@ -201,7 +239,6 @@ function NativeSumFigures({
   direction: 'income' | 'spending'
 }) {
   const { t } = useTranslation('transactions')
-  const locale = useMoneyLocale()
   if (!sum.complete)
     return (
       <p className="text-sm" data-totals-incomplete={sum.reason}>
@@ -213,29 +250,24 @@ function NativeSumFigures({
     )
   if (sum.amounts.length === 0)
     return (
-      <p className="text-muted-foreground text-xl font-semibold max-sm:text-sm">
-        {t('totals.none')}
-      </p>
+      <p className={cn('text-muted-foreground font-semibold', FIGURE_SIZE)}>{t('totals.none')}</p>
     )
   return (
-    <ul className="flex flex-col gap-0.5">
+    <ul className="flex flex-col items-end gap-0.5 @3xl:items-start">
       {sum.amounts.map((amount) => (
         <li
           key={amount.currency}
           className={cn(
-            'flex min-w-0 flex-wrap items-baseline gap-x-1.5 tabular-nums',
-            sum.amounts.length === 1 ? 'text-xl max-sm:text-sm' : 'text-base max-sm:text-xs'
+            'flex items-baseline gap-x-1.5 whitespace-nowrap tabular-nums',
+            sum.amounts.length === 1 ? FIGURE_SIZE : 'text-sm @3xl:text-base'
           )}
         >
-          <span
-            className={cn(
-              'font-semibold [overflow-wrap:anywhere]',
-              direction === 'income' ? 'text-success' : 'text-foreground'
-            )}
-          >
-            {`${direction === 'income' ? '+' : '−'}${formatNativeMoney(amount.centavos, amount.currency, locale, 'separate')}`}
-          </span>
-          <span className="text-muted-foreground text-xs font-medium">{amount.currency}</span>
+          <NativeAmountText
+            centavos={amount.centavos}
+            currency={amount.currency}
+            sign={direction === 'income' ? '+' : '−'}
+            figureClassName={direction === 'income' ? 'text-success' : 'text-foreground'}
+          />
         </li>
       ))}
     </ul>
@@ -256,9 +288,9 @@ export function TransactionTotals({
   const { t } = useTranslation('transactions')
   const placeholder =
     state === 'loading' ? (
-      <Skeleton className="mt-1 h-6 w-24" />
+      <Skeleton className="h-5 w-20 @3xl:mt-1 @3xl:h-6 @3xl:w-24" />
     ) : (
-      <p className="text-muted-foreground text-xl font-semibold max-sm:text-sm">
+      <p className={cn('text-muted-foreground font-semibold', FIGURE_SIZE)}>
         <span aria-hidden="true">—</span>
         <span className="sr-only">{t('totals.unavailable')}</span>
       </p>
@@ -267,36 +299,47 @@ export function TransactionTotals({
     <section
       aria-label={t('totals.label')}
       aria-busy={state === 'loading' || undefined}
-      className="border-border bg-surface max-sm:divide-border grid min-w-0 grid-cols-3 gap-0 max-sm:divide-x max-sm:overflow-hidden max-sm:rounded-lg max-sm:border sm:gap-3 sm:border-0 sm:bg-transparent"
+      className="@container min-w-0"
     >
-      <SummaryModule label={t('totals.matching')}>
-        {state === 'ready' ? (
-          <p className="text-xl font-semibold tabular-nums max-sm:text-sm" data-totals-count="">
-            {t('totals.count', { count: result.total })}
-          </p>
-        ) : (
-          placeholder
-        )}
-      </SummaryModule>
-      <SummaryModule label={t('totals.income')}>
-        {state === 'ready' ? (
-          <NativeSumFigures sum={result.money.income} direction="income" />
-        ) : (
-          placeholder
-        )}
-      </SummaryModule>
-      <SummaryModule label={t('totals.spending')}>
-        {state === 'ready' ? (
-          <NativeSumFigures sum={result.money.spending} direction="spending" />
-        ) : (
-          placeholder
-        )}
-      </SummaryModule>
+      <div
+        data-totals-modules=""
+        className="bg-surface border-border divide-border grid min-w-0 grid-cols-1 divide-y rounded-xl border shadow-(--shadow-panel) @3xl:grid-cols-3 @3xl:gap-3 @3xl:divide-y-0 @3xl:rounded-none @3xl:border-0 @3xl:bg-transparent @3xl:shadow-none"
+      >
+        <SummaryModule label={t('totals.matching')}>
+          {state === 'ready' ? (
+            <p
+              className={cn('font-semibold whitespace-nowrap tabular-nums', FIGURE_SIZE)}
+              data-totals-count=""
+            >
+              {t('totals.count', { count: result.total })}
+            </p>
+          ) : (
+            placeholder
+          )}
+        </SummaryModule>
+        <SummaryModule label={t('totals.income')}>
+          {state === 'ready' ? (
+            <NativeSumFigures sum={result.money.income} direction="income" />
+          ) : (
+            placeholder
+          )}
+        </SummaryModule>
+        <SummaryModule label={t('totals.spending')}>
+          {state === 'ready' ? (
+            <NativeSumFigures sum={result.money.spending} direction="spending" />
+          ) : (
+            placeholder
+          )}
+        </SummaryModule>
+      </div>
     </section>
   )
 }
 
-/** Points to the assistant for classification work; it never selects records for a write. */
+/**
+ * Points to the assistant for classification work; it never selects records for a write.
+ * Phones get one short line; the assistant hint appears from the `sm` screen up.
+ */
 export function ClassificationPointer({
   count,
   active,
@@ -313,16 +356,21 @@ export function ClassificationPointer({
   return (
     <p
       data-testid="classification-pointer"
-      className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm"
+      className="text-muted-foreground flex min-w-0 items-center gap-x-2 text-sm"
     >
       <MessageSquareText size={16} aria-hidden="true" className="shrink-0" />
-      <span className="min-w-0">
+      <span className="min-w-0 truncate sm:hidden">
+        {active
+          ? t('pointer.showingShort')
+          : t('pointer.needClassifyingShort', { count: count ?? 0 })}
+      </span>
+      <span className="min-w-0 max-sm:hidden">
         {active ? t('pointer.showing') : t('pointer.needClassifying', { count: count ?? 0 })}
       </span>
       <Button
         type="button"
         variant="link"
-        className="text-accent !h-11 !min-h-11 px-1 md:!h-8 md:!min-h-8"
+        className="text-accent !h-11 !min-h-11 shrink-0 px-1 md:!h-8 md:!min-h-8"
         onClick={active ? onClear : onShow}
       >
         {active ? t('pointer.clear') : t('pointer.showThem')}
@@ -445,8 +493,11 @@ export function TransactionList({
   }, [page, firstRowId])
 
   const pager = (
-    <div className="flex min-w-0 flex-row flex-wrap items-center justify-between gap-2">
-      <p className="text-muted-foreground text-xs tabular-nums" aria-live="polite">
+    <div className="flex min-w-0 flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <p
+        className="text-muted-foreground min-w-0 flex-1 text-xs tabular-nums sm:flex-none"
+        aria-live="polite"
+      >
         {t('pagination.range', { from: firstVisible, to: lastVisible, total })}
       </p>
       <nav className="flex items-center gap-1" aria-label={t('pagination.label')}>
@@ -516,16 +567,41 @@ export function TransactionList({
       aria-labelledby={headingId}
       className="flex min-w-0 flex-col overflow-clip min-[1920px]:min-h-0 min-[1920px]:flex-1"
     >
-      <div className="border-border flex min-w-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
+      <div className="border-border flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-2">
         <h2
           id={headingId}
           ref={headingRef}
           tabIndex={-1}
-          className="focus-visible:ring-ring rounded-sm text-sm font-semibold outline-none focus-visible:ring-2"
+          className="focus-visible:ring-ring min-w-0 flex-1 rounded-sm text-sm font-semibold outline-none focus-visible:ring-2"
         >
           {t('list.heading')}
         </h2>
-        <label className="text-muted-foreground flex min-w-0 items-center gap-2 text-xs">
+        {totalPages > 1 ? (
+          // Phones reach the next page here without scrolling past every row.
+          <nav className="flex items-center sm:hidden" aria-label={t('pagination.quick')}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="!h-11 !w-11"
+              disabled={page <= 1}
+              onClick={() => onPage(page - 1)}
+              aria-label={t('pagination.previous')}
+            >
+              <ChevronLeft size={16} aria-hidden="true" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="!h-11 !w-11"
+              disabled={page >= totalPages}
+              onClick={() => onPage(page + 1)}
+              aria-label={t('pagination.next')}
+            >
+              <ChevronRight size={16} aria-hidden="true" />
+            </Button>
+          </nav>
+        ) : null}
+        <label className="text-muted-foreground flex min-w-0 items-center gap-2 text-xs max-sm:basis-full">
           {t('list.sort')}
           <select
             value={`${sort}:${direction}`}
@@ -533,7 +609,7 @@ export function TransactionList({
               const option = SORT_OPTIONS.find(({ value }) => value === event.target.value)
               if (option) onSort(option.sort, option.direction)
             }}
-            className="native-select text-foreground !h-11 min-w-0 md:!h-8"
+            className="native-select text-foreground !h-11 min-w-0 max-sm:flex-1 md:!h-8"
           >
             {SORT_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -581,7 +657,7 @@ export function TransactionList({
             ))}
       </div>
       {rows.length > 0 ? (
-        <div className="border-border bg-surface z-[2] border-t px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] max-md:sticky max-md:bottom-0 md:pb-2">
+        <div className="border-border border-t px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:pb-2">
           {pager}
         </div>
       ) : null}

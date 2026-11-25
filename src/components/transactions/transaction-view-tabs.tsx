@@ -38,7 +38,7 @@ export function TransactionViewTabs({
     <div
       role="tablist"
       aria-label={label}
-      className="border-border bg-muted grid w-full min-w-0 grid-cols-2 gap-0.5 rounded-lg border p-0.5 sm:inline-flex sm:w-auto"
+      className="border-border bg-muted grid min-w-0 flex-1 grid-cols-2 gap-0.5 rounded-lg border p-0.5 sm:inline-flex sm:flex-none"
     >
       {transactionTabs.map((tab, index) => {
         const selected = value === tab
@@ -57,7 +57,7 @@ export function TransactionViewTabs({
             onClick={() => onChange(tab)}
             onKeyDown={(event) => selectFromKeyboard(event, index)}
             className={cn(
-              'focus-visible:ring-ring h-11 min-h-11 min-w-0 rounded-md px-4 text-center text-sm font-medium focus-visible:ring-2 focus-visible:outline-none md:h-8 md:min-h-8',
+              'focus-visible:ring-ring h-11 min-h-11 min-w-0 truncate rounded-md px-2 text-center text-sm font-medium focus-visible:ring-2 focus-visible:outline-none sm:px-4 md:h-8 md:min-h-8',
               selected
                 ? 'bg-surface text-foreground shadow-sm'
                 : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'

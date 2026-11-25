@@ -253,6 +253,28 @@ describe('RecurringRuleDialog accessibility', () => {
     })
   })
 
+  it('keeps typed edits when the same rule is re-read under a new identity, and resets for another rule', async () => {
+    const user = userEvent.setup()
+    mockEditingRecurringId = 'rule-1'
+    mockGetRecurringById.mockReturnValue(mockRules[0])
+    const { rerender } = render(<RecurringRuleDialog />)
+    const description = screen.getByLabelText('recurring.form.description')
+    await waitFor(() => expect(description).toHaveValue('Monthly Rent'))
+
+    await user.clear(description)
+    await user.type(description, 'Rent v2')
+    // A store refetch returns an equal rule as a new object while the dialog stays open.
+    mockGetRecurringById.mockReturnValue({ ...mockRules[0] })
+    rerender(<RecurringRuleDialog />)
+    expect(description).toHaveValue('Rent v2')
+    expect(mockFetchRecurring).not.toHaveBeenCalled()
+
+    mockEditingRecurringId = 'rule-2'
+    mockGetRecurringById.mockReturnValue({ ...mockRules[0], id: 'rule-2', description: 'Gym' })
+    rerender(<RecurringRuleDialog />)
+    await waitFor(() => expect(description).toHaveValue('Gym'))
+  })
+
   it('clears subcategory when category is none or changed, and empty end date/notes become null', () => {
     const existing = { category_id: 'cat-1', subcategory_id: 'sub-1' }
     const values = {

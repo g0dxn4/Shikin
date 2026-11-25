@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -77,7 +77,8 @@ export function RecurringRuleDialog() {
   const { t } = useTranslation('transactions')
   const { t: tCommon } = useTranslation('common')
   const { recurringDialogOpen, editingRecurringId, closeRecurringDialog } = useUIStore()
-  const { create, update, getById, fetch: fetchRecurring } = useRecurringStore()
+  // Openers list rules from this store already; re-reading them here gave `rule` a new identity.
+  const { create, update, getById } = useRecurringStore()
   const { accounts, fetch: fetchAccounts } = useAccountStore()
   const { categories, fetch: fetchCategories } = useCategoryStore()
   const [isLoading, setIsLoading] = useState(false)
@@ -125,11 +126,18 @@ export function RecurringRuleDialog() {
 
     void fetchAccounts().catch(() => {})
     void fetchCategories().catch(() => {})
-    void fetchRecurring().catch(() => {})
-  }, [fetchAccounts, fetchCategories, fetchRecurring, recurringDialogOpen])
+  }, [fetchAccounts, fetchCategories, recurringDialogOpen])
 
+  // Fill the form when the dialog opens or targets another rule; an equal rule re-read while
+  // open must never wipe what the user has typed.
+  const resetKey = recurringDialogOpen
+    ? `${editingRecurringId ?? ''}:${rule ? 'found' : 'none'}`
+    : null
+  const appliedResetKey = useRef<string | null>(null)
   useEffect(() => {
-    if (!recurringDialogOpen) return
+    if (resetKey === appliedResetKey.current) return
+    appliedResetKey.current = resetKey
+    if (resetKey === null) return
 
     reset({
       type:
@@ -145,7 +153,7 @@ export function RecurringRuleDialog() {
       tags: rule?.tags ?? '',
       notes: rule?.notes ?? '',
     })
-  }, [recurringDialogOpen, reset, rule])
+  }, [resetKey, reset, rule])
 
   const onSubmit = async (values: RecurringRuleValues) => {
     setIsLoading(true)

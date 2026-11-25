@@ -294,9 +294,16 @@ test.describe('Transactions', () => {
       await openTransactions(page, searchFor(WS))
       const { unclassified } = workspaceFigures()
       const pointer = page.getByTestId('classification-pointer')
-      await expect(pointer).toContainText(
-        `${unclassified} transactions need classifying — ask the assistant.`
-      )
+      const narrow = (page.viewportSize()?.width ?? 0) < 640
+      // One short line on phones, the full sentence from 640px; both are in the document.
+      await expect(
+        pointer.getByText(
+          narrow
+            ? `${unclassified} need classifying`
+            : `${unclassified} transactions need classifying — ask the assistant.`,
+          { exact: true }
+        )
+      ).toBeVisible()
 
       await pointer.getByRole('button', { name: 'Show them' }).click()
       await expect.poll(param(page, 'reviewReason')).toBe('unclassified')

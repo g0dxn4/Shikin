@@ -241,7 +241,10 @@ test.describe('read-only app data preservation', () => {
     await expect.poll(() => visibleRowIds(page)).toEqual(FIRST_PAGE)
     await expect(page.getByText('1–50 of 58 transactions')).toBeVisible()
 
-    await page.getByRole('button', { name: 'Next page' }).click()
+    await page
+      .getByRole('navigation', { name: 'Transaction pages' })
+      .getByRole('button', { name: 'Next page' })
+      .click()
     await expect(page).toHaveURL(/page=2/)
     await expect.poll(() => visibleRowIds(page)).toEqual(SECOND_PAGE)
     await expect(page.getByText('51–58 of 58 transactions')).toBeVisible()

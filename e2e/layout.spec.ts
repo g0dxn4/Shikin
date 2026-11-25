@@ -183,8 +183,8 @@ test.describe('desktop layout', () => {
 
         const dock = (await aside(page).boundingBox())!
         const list = (await listRegion(page).boundingBox())!
-        expect(list.width / dock.width).toBeGreaterThan(1.75)
-        expect(list.width / dock.width).toBeLessThan(1.85)
+        // The dock is clamp(420px, 26vw, 600px) wide; the list takes the rest.
+        expect(Math.abs(dock.width - Math.min(600, Math.max(420, width * 0.26)))).toBeLessThan(2)
         expect(dock.x).toBeGreaterThan(list.x + list.width)
 
         const filters = page.getByRole('search', { name: 'Transaction filters' })
@@ -314,19 +314,66 @@ test.describe('mobile layout', () => {
       expect(await horizontalOverflow(page)).toEqual({ page: 0, main: 0 })
     })
 
-    test('the first record is inside the first screen', async ({ page }) => {
-      await page.setViewportSize({ width: 320, height: 700 })
+    for (const { code, nav: navName } of [
+      { code: 'en', nav: 'Mobile primary navigation' },
+      { code: 'es', nav: 'Navegación principal móvil' },
+    ]) {
+      test(`the first record is inside the first screen and can be hit in ${code}`, async ({
+        page,
+      }) => {
+        await page.addInitScript((language) => {
+          localStorage.setItem('i18nextLng', language)
+        }, code)
+        await page.setViewportSize({ width: 320, height: 700 })
+        await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+        await expect(page.locator('html')).toHaveAttribute('lang', code)
+        await expect(page.locator('[data-totals-count]')).toBeVisible()
+        const first = page.locator('[data-transaction-row]').first()
+        await expect(first).toBeVisible()
+        const row = (await first.boundingBox())!
+        const nav = (await page.getByRole('navigation', { name: navName }).boundingBox())!
+        expect(row.y).toBeGreaterThanOrEqual(0)
+        // Above the bottom bar, without scrolling.
+        expect(row.y + row.height).toBeLessThanOrEqual(nav.y)
+        // Nothing (sticky bar, bottom bar, overlay) covers the row's centre.
+        expect(
+          await first.evaluate((element) => {
+            const box = element.getBoundingClientRect()
+            const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+            return top !== null && element.closest('li')?.contains(top) === true
+          })
+        ).toBe(true)
+      })
+    }
+
+    test('the three totals fold into one card of rows', async ({ page }) => {
       await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
       await expect(page.locator('[data-totals-count]')).toBeVisible()
-      const first = page.locator('[data-transaction-row]').first()
-      await expect(first).toBeVisible()
-      const row = (await first.boundingBox())!
-      const nav = (await page
-        .getByRole('navigation', { name: 'Mobile primary navigation' })
-        .boundingBox())!
-      expect(row.y).toBeGreaterThanOrEqual(0)
-      // Above the bottom bar, without scrolling.
-      expect(row.y + row.height).toBeLessThanOrEqual(nav.y)
+      const modules = page.locator('[data-totals-modules]')
+      const card = (await modules.boundingBox())!
+      const groups = await Promise.all(
+        ['Matching', 'Income', 'Spending'].map(
+          async (name) => (await modules.getByRole('group', { name, exact: true }).boundingBox())!
+        )
+      )
+      for (const [index, group] of groups.entries()) {
+        expect(group.x).toBeCloseTo(card.x, 0)
+        expect(group.width).toBeCloseTo(card.width, 0)
+        if (index > 0)
+          expect(group.y).toBeGreaterThanOrEqual(
+            groups[index - 1]!.y + groups[index - 1]!.height - 1
+          )
+      }
+    })
+
+    test('phones reach the next page from the list header', async ({ page }) => {
+      await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+      await expect(page.locator('[data-totals-count]')).toBeVisible()
+      const quick = page.getByRole('navigation', { name: 'Previous and next page' })
+      await expect(quick.getByRole('button', { name: 'Previous page' })).toBeDisabled()
+      await quick.getByRole('button', { name: 'Next page' }).click()
+      await expect.poll(() => new URL(page.url()).searchParams.get('page')).toBe('2')
+      await expect(quick.getByRole('button', { name: 'Previous page' })).toBeEnabled()
     })
 
     test('every filter but search folds behind a Filters button that counts what is active', async ({

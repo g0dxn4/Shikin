@@ -6,6 +6,7 @@ import {
   cleanupWorkspace,
   seedWorkspace,
   seedWorkspaceRules,
+  filterControl,
   transactionDetail,
   workspaceRowsFor,
 } from './fixtures/transactions-workspace'
@@ -313,6 +314,52 @@ test.describe('mobile layout', () => {
       expect(await horizontalOverflow(page)).toEqual({ page: 0, main: 0 })
     })
 
+    test('the first record is inside the first screen', async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 700 })
+      await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+      await expect(page.locator('[data-totals-count]')).toBeVisible()
+      const first = page.locator('[data-transaction-row]').first()
+      await expect(first).toBeVisible()
+      const row = (await first.boundingBox())!
+      const nav = (await page
+        .getByRole('navigation', { name: 'Mobile primary navigation' })
+        .boundingBox())!
+      expect(row.y).toBeGreaterThanOrEqual(0)
+      // Above the bottom bar, without scrolling.
+      expect(row.y + row.height).toBeLessThanOrEqual(nav.y)
+    })
+
+    test('every filter but search folds behind a Filters button that counts what is active', async ({
+      page,
+    }) => {
+      await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+      await expect(page.locator('[data-totals-count]')).toBeVisible()
+      const toggle = page.getByRole('button', { name: /^Filters/ })
+      await expect(page.getByRole('searchbox', { name: /^Search/ })).toBeVisible()
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      // Search is always on screen, so it is not counted.
+      await expect(toggle).toHaveAccessibleName('Filters')
+      for (const label of ['Type', 'Category', 'Account', 'Period']) {
+        await expect(filterControl(page, label)).toHaveCount(0)
+      }
+
+      await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      for (const label of ['Type', 'Category', 'Account', 'Period']) {
+        await expect(filterControl(page, label)).toBeVisible()
+      }
+      await filterControl(page, 'Type').selectOption('income')
+      await expect(toggle).toHaveAccessibleName('Filters 1')
+      expect(await horizontalOverflow(page)).toEqual({ page: 0, main: 0 })
+
+      await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(filterControl(page, 'Type')).toHaveCount(0)
+      // Folding the fields does not drop the filter.
+      await expect(toggle).toHaveAccessibleName('Filters 1')
+      expect(new URL(page.url()).searchParams.get('type')).toBe('income')
+    })
+
     test('the editor and rule dialogs keep their footer reachable', async ({ page }) => {
       const reachable = async (dialog: Locator) => {
         const save = dialog.getByRole('button', { name: 'Save', exact: true })
@@ -331,7 +378,7 @@ test.describe('mobile layout', () => {
 
       await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
       await expect(page.locator('[data-totals-count]')).toBeVisible()
-      await page.getByRole('button', { name: 'Add Transaction' }).first().click()
+      await page.getByRole('button', { name: 'New transaction', exact: true }).click()
       const editor = page.getByRole('dialog', { name: 'Add Transaction', exact: true })
       await expect(editor).toBeVisible()
       await reachable(editor)

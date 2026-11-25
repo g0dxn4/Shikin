@@ -5,6 +5,8 @@ import {
   WS,
   cleanupWorkspace,
   filterControl,
+  openMonthlyEstimate,
+  showFilters,
   seedWorkspace,
   seedWorkspaceRules,
   transactionDetail,
@@ -162,6 +164,9 @@ const WORKSPACE_COPY = [
     pauseRule: (name: string) => `Pause ${name}`,
     addRule: 'Add rule',
     estimate: 'Monthly cost estimate',
+    phoneFilters: 'Filters',
+    newTransaction: 'New transaction',
+    newLabel: 'New',
     perMonth: /a month$/,
     basis: /^From 5 active repeating expenses/,
   },
@@ -200,6 +205,9 @@ const WORKSPACE_COPY = [
     pauseRule: (name: string) => `Pausar ${name}`,
     addRule: 'Agregar regla',
     estimate: 'Costo mensual estimado',
+    phoneFilters: 'Filtros',
+    newTransaction: 'Nueva transacción',
+    newLabel: 'Nueva',
     perMonth: /al mes$/,
     basis: /^A partir de 5 gastos recurrentes activos/,
   },
@@ -225,10 +233,12 @@ for (const copy of WORKSPACE_COPY) {
       page,
     }) => {
       const figures = workspaceFigures()
-      await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+      await page.goto(`/transactions?search=${encodeURIComponent(WS)}&pageSize=50`)
       await expect(page.locator('html')).toHaveAttribute('lang', copy.code)
       await expect(page.locator('[data-totals-count]')).toHaveText(copy.count(figures.count))
       await expect(page.getByRole('heading', { level: 1, name: copy.title })).toBeVisible()
+      const add = page.getByRole('button', { name: copy.newTransaction, exact: true })
+      await expect(add).toHaveText(copy.newLabel)
 
       const tabs = page.getByRole('tablist', { name: copy.tablist })
       await expect(tabs.getByRole('tab')).toHaveText([...copy.tabs])
@@ -250,6 +260,7 @@ for (const copy of WORKSPACE_COPY) {
       await expect(
         page.getByRole('searchbox', { name: new RegExp(`^${copy.search}`) })
       ).toHaveValue(WS)
+      await showFilters(page, copy.phoneFilters)
       for (const label of [...copy.filters, copy.sort, copy.rows]) {
         await expect(filterControl(page, label)).toBeVisible()
       }
@@ -276,7 +287,7 @@ for (const copy of WORKSPACE_COPY) {
       await expect(panel.getByRole('heading', { level: 2, name: copy.due })).toBeVisible()
       const counts = panel.getByLabel(copy.counts)
       await expect(counts.locator('dt')).toHaveText([...copy.countLabels])
-      await expect(counts.locator('dd')).toHaveText(['0', '5', '16'])
+      await expect(counts.locator('dd:first-of-type')).toHaveText(['0', '5', '16'])
       await expect(panel.getByRole('list', { name: copy.dueList }).locator('li')).toHaveCount(10)
       await expect(panel.getByRole('button', { name: copy.showMore })).toBeVisible()
       await expect(panel.getByText(copy.shown, { exact: true })).toBeVisible()
@@ -287,7 +298,7 @@ for (const copy of WORKSPACE_COPY) {
       await expect(panel.getByRole('button', { name: copy.editRule(rule.name) })).toBeVisible()
       await expect(panel.getByRole('button', { name: copy.pauseRule(rule.name) })).toBeVisible()
       await expect(panel.getByRole('button', { name: copy.addRule })).toBeVisible()
-      await panel.getByRole('button', { name: copy.estimate }).click()
+      await openMonthlyEstimate(page, panel, copy.estimate)
       await expect(panel.getByText(copy.perMonth)).toBeVisible()
       await expect(panel.getByText(copy.basis)).toBeVisible()
     })

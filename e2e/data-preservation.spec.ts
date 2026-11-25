@@ -2,7 +2,12 @@ import { expect } from '@playwright/test'
 import { executeE2eSql as execute, queryE2eSql as query } from './fixtures/e2e-db'
 import { test } from './fixtures/route-read-settlement'
 import { mockTauri } from './fixtures/tauri-mock'
-import { filterControl, transactionDetail, visibleRowIds } from './fixtures/transactions-workspace'
+import {
+  filterControl,
+  showFilters,
+  transactionDetail,
+  visibleRowIds,
+} from './fixtures/transactions-workspace'
 
 const PREFIX = 'PRESERVE-P2B'
 const IDS = {
@@ -227,7 +232,8 @@ test.describe('read-only app data preservation', () => {
   }) => {
     test.setTimeout(60000)
     const before = await captureProtectedState()
-    const scope = `search=${PREFIX}&sort=description&direction=asc`
+    // An explicit size makes phones read 50 rows as well; their default is 25.
+    const scope = `search=${PREFIX}&sort=description&direction=asc&pageSize=50`
 
     await page.goto(`/transactions?${scope}`)
     await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
@@ -257,6 +263,7 @@ test.describe('read-only app data preservation', () => {
     await expect(detail).toHaveCount(0)
 
     // The account filter matches a transfer by its destination, and restarts paging.
+    await showFilters(page)
     await filterControl(page, 'Account').selectOption(IDS.savings)
     await expect(page).not.toHaveURL(/page=2/)
     await expect.poll(() => visibleRowIds(page)).toEqual([`${PREFIX}-transaction-transfer`])

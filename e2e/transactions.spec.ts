@@ -10,6 +10,8 @@ import {
   cleanupWorkspace,
   expectWorkspaceTotals,
   filterControl,
+  openMonthlyEstimate,
+  showFilters,
   localDay,
   seedWorkspace,
   seedWorkspaceRules,
@@ -58,8 +60,9 @@ function qaName(value: string) {
   return `${TEST_PREFIX} ${value}`
 }
 
+// Narrow screens read 25 rows by default; an explicit size makes every viewport read 50.
 function searchFor(value: string) {
-  return `/transactions?search=${encodeURIComponent(value)}`
+  return `/transactions?search=${encodeURIComponent(value)}&pageSize=50`
 }
 
 /** Opens the workspace and waits for the settled result of the current scope. */
@@ -114,7 +117,9 @@ test.describe('Transactions', () => {
       'aria-selected',
       'false'
     )
-    await expect(page.getByRole('button', { name: 'Add Transaction' }).first()).toBeVisible()
+    const add = page.getByRole('button', { name: 'New transaction', exact: true })
+    await expect(add).toBeVisible()
+    await expect(add).toHaveText('New')
     await expect(page.getByRole('button', { name: 'More actions', exact: true })).toBeVisible()
     // The retired three-mode switch is gone.
     await expect(page.getByRole('tab', { name: 'Timeline' })).toHaveCount(0)
@@ -214,6 +219,7 @@ test.describe('Transactions', () => {
       page,
     }) => {
       await openTransactions(page, searchFor(WS))
+      await showFilters(page)
       await expect(page.getByRole('searchbox', { name: /^Search/ })).toHaveValue(WS)
 
       await filterControl(page, 'Type').selectOption('income')
@@ -267,7 +273,9 @@ test.describe('Transactions', () => {
       await page.getByRole('button', { name: 'Clear filters' }).click()
       await expect(page.getByRole('searchbox', { name: /^Search/ })).toHaveValue('')
       await expect(page.getByRole('button', { name: 'Clear filters' })).toHaveCount(0)
-      expect(new URL(page.url()).search).toBe('')
+      expect(
+        [...new URL(page.url()).searchParams.keys()].filter((key) => key !== 'pageSize')
+      ).toEqual([])
     })
 
     test('a filter with no match is distinct from the true empty state', async ({ page }) => {
@@ -303,6 +311,7 @@ test.describe('Transactions', () => {
       page,
     }) => {
       await openTransactions(page, searchFor(WS))
+      await showFilters(page)
       const period = filterControl(page, 'Period')
       for (const [value, label] of [
         ['all', 'All time'],
@@ -452,10 +461,7 @@ test.describe('Transactions', () => {
       )
 
     await openTransactions(page)
-    await page
-      .getByRole('button', { name: /Add Transaction/i })
-      .first()
-      .click()
+    await page.getByRole('button', { name: 'New transaction', exact: true }).click()
     const addDialog = page.getByRole('dialog', { name: 'Add Transaction', exact: true })
     await addDialog.getByLabel('Amount', { exact: true }).fill('12.34')
     await addDialog.getByLabel('Description', { exact: true }).fill(qaName('Lunch'))
@@ -713,6 +719,73 @@ P${name} Salary
     })
   }
 
+  test('the detail lists other records with the same description in this account', async ({
+    page,
+  }) => {
+    const now = '2026-03-01T12:00:00.000Z'
+    for (const [id, name] of [
+      ['qa-e2e-rel-a', qaName('Related A')],
+      ['qa-e2e-rel-b', qaName('Related B')],
+    ]) {
+      await executeE2eSql(
+        `INSERT INTO accounts (id, name, type, currency, balance, is_archived, is_primary, account_mode, created_at, updated_at)
+         VALUES (?, ?, 'checking', 'USD', 100000, 0, 0, 'transactional', ?, ?)`,
+        [id, name, now, now]
+      )
+    }
+    const coffee = qaName('Coffee')
+    // Three in account A (the related ones), one in account B (never related), one other in A.
+    for (const [id, account, description, date, amount] of [
+      ['qa-e2e-rel-a1', 'qa-e2e-rel-a', coffee, '2025-03-01', 450],
+      ['qa-e2e-rel-a2', 'qa-e2e-rel-a', coffee, '2025-03-02', 460],
+      ['qa-e2e-rel-a3', 'qa-e2e-rel-a', coffee, '2025-03-03', 470],
+      ['qa-e2e-rel-b1', 'qa-e2e-rel-b', coffee, '2025-03-04', 999],
+      ['qa-e2e-rel-a4', 'qa-e2e-rel-a', qaName('Tea'), '2025-03-05', 300],
+    ] as const) {
+      await executeE2eSql(
+        `INSERT INTO transactions (
+          id, account_id, category_id, type, amount, currency, description, notes, status, source,
+          date, tags, is_recurring, is_archived, ledger_treatment, reporting_treatment,
+          transaction_kind, created_at, updated_at
+        ) VALUES (?, ?, NULL, 'expense', ?, 'USD', ?, NULL, 'posted', 'manual',
+          ?, '[]', 0, 0, 'normal', 'normal', 'standard', ?, ?)`,
+        [id, account, amount, description, date, now, now]
+      )
+    }
+
+    await openTransactions(page, `${searchFor(coffee)}&selected=qa-e2e-rel-a3`)
+    const detail = transactionDetail(page)
+    await expect(detail.getByRole('heading', { name: coffee })).toBeVisible()
+    const related = detail.getByRole('region', { name: 'Same description in this account' })
+    // Newest first, never the record itself and never another account's.
+    await expect
+      .poll(() =>
+        related
+          .locator('[data-related-transaction]')
+          .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-related-transaction')))
+      )
+      .toEqual(['qa-e2e-rel-a2', 'qa-e2e-rel-a1'])
+    await expect(related.locator('[data-related-transaction="qa-e2e-rel-a2"]')).toContainText(
+      `${MINUS}$4.60`
+    )
+
+    await related.locator('[data-related-transaction="qa-e2e-rel-a2"]').click()
+    await expect.poll(param(page, 'selected')).toBe('qa-e2e-rel-a2')
+    await expect(page.locator('[data-transaction-detail="qa-e2e-rel-a2"]')).toBeVisible()
+    await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
+    await expect(detail.locator('[data-related-transaction="qa-e2e-rel-a3"]')).toBeVisible()
+    await expect(detail.locator('[data-related-transaction="qa-e2e-rel-a2"]')).toHaveCount(0)
+
+    await detail.getByRole('button', { name: 'Show all', exact: true }).click()
+    await expect.poll(param(page, 'account')).toBe('qa-e2e-rel-a')
+    await expect.poll(param(page, 'search')).toBe(coffee)
+    await expect.poll(param(page, 'selected')).toBeNull()
+    await expect(page.locator('[data-totals-count]')).toHaveText('3 transactions')
+    await expect
+      .poll(() => visibleRowIds(page))
+      .toEqual(['qa-e2e-rel-a3', 'qa-e2e-rel-a2', 'qa-e2e-rel-a1'])
+  })
+
   test.describe('Upcoming', () => {
     test.beforeEach(async () => {
       await seedWorkspace()
@@ -733,11 +806,11 @@ P${name} Salary
       const panel = page.locator('#transactions-upcoming-panel')
       await expect(panel.getByRole('heading', { level: 2, name: 'Due schedule' })).toBeVisible()
       // Five weekly rules, first due tomorrow through five days out: 21 items in 30 days.
-      await expect(panel.getByLabel('Unsettled items by due date').locator('dd')).toHaveText([
-        '0',
-        '5',
-        '16',
-      ])
+      const counts = panel.getByLabel('Unsettled items by due date')
+      await expect(counts.locator('dd:first-of-type')).toHaveText(['0', '5', '16'])
+      // Each counter lists its own per-currency total: 5 and 16 weekly $100.00 expenses.
+      await expect(counts).toContainText('−$500.00')
+      await expect(counts).toContainText('−$1,600.00')
       const items = panel.getByRole('list', { name: 'Due in the next 30 days' }).locator('li')
       await expect(items).toHaveCount(10)
       await expect(panel.getByText('10 of 21')).toBeVisible()
@@ -763,9 +836,7 @@ P${name} Salary
           [rule.id]
         )
 
-      const estimate = panel.getByRole('button', { name: 'Monthly cost estimate' })
-      await expect(estimate).toHaveAttribute('aria-expanded', 'false')
-      await estimate.click()
+      await openMonthlyEstimate(page, panel)
       // 5 × $100.00 weekly = 5 × (10000 × 869 / 200) centavos a month.
       await expect(panel.getByText('≈ $2,172.50 a month')).toBeVisible()
       await expect(panel.getByText(/^From 5 active repeating expenses/)).toBeVisible()

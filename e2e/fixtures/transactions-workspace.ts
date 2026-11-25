@@ -365,3 +365,24 @@ export async function expectWorkspaceTotals(page: Page, figures: WorkspaceFigure
     }
   }
 }
+
+/** Phones (below 768px) fold every filter but search behind one Filters button. */
+export async function showFilters(page: Page, toggleName = 'Filters'): Promise<void> {
+  if ((page.viewportSize()?.width ?? 0) >= 768) return
+  const toggle = page.getByRole('button', { name: new RegExp(`^${toggleName}`) })
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+}
+
+/** The estimate opens by itself from 1280px up; below that it is closed until chosen. */
+export async function openMonthlyEstimate(
+  page: Page,
+  panel: Locator,
+  toggleName = 'Monthly cost estimate'
+): Promise<void> {
+  const toggle = panel.getByRole('button', { name: toggleName })
+  const wide = (page.viewportSize()?.width ?? 0) >= 1280
+  await expect(toggle).toHaveAttribute('aria-expanded', wide ? 'true' : 'false')
+  if (!wide) await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+}

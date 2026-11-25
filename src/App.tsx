@@ -53,10 +53,6 @@ const SpendingInsights = lazy(() =>
 const SettingsPage = lazy(() =>
   import('@/pages/settings').then((m) => ({ default: m.SettingsPage }))
 )
-const BillsPage = lazy(() => import('@/pages/bills').then((m) => ({ default: m.BillsPage })))
-const BillCalendar = lazy(() =>
-  import('@/pages/bill-calendar').then((m) => ({ default: m.BillCalendar }))
-)
 const ReportsPage = lazy(() => import('@/pages/reports').then((m) => ({ default: m.ReportsPage })))
 const ExtensionsPage = lazy(() =>
   import('@/pages/extensions').then((m) => ({ default: m.ExtensionsPage }))
@@ -64,6 +60,39 @@ const ExtensionsPage = lazy(() =>
 const CategoryManagement = lazy(() =>
   import('@/pages/category-management').then((m) => ({ default: m.CategoryManagement }))
 )
+
+/** Route table; `/bills` and `/bill-calendar` now live in the Transactions Upcoming tab. */
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route element={<AppShell />}>
+        <Route path="/" element={<Dashboard />} />
+        <Route path="/transactions" element={<Transactions />} />
+        <Route path="/accounts" element={<Accounts />} />
+        <Route path="/budgets" element={<Budgets />} />
+        <Route path="/goals" element={<Goals />} />
+        <Route path="/insights" element={<Navigate to="/reports" replace />} />
+        <Route path="/investments" element={<Investments />} />
+        <Route path="/debt-payoff" element={<DebtPayoff />} />
+        <Route path="/receivables" element={<Receivables />} />
+        <Route path="/forecast" element={<Forecast />} />
+        <Route path="/net-worth" element={<NetWorth />} />
+        <Route path="/spending-insights" element={<SpendingInsights />} />
+        <Route path="/spending-heatmap" element={<SpendingHeatmap />} />
+        <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/bills" element={<Navigate replace to="/transactions?tab=upcoming" />} />
+        <Route
+          path="/bill-calendar"
+          element={<Navigate replace to="/transactions?tab=upcoming" />}
+        />
+        <Route path="/reports" element={<ReportsPage />} />
+        <Route path="/extensions" element={<ExtensionsPage />} />
+        <Route path="/categories" element={<CategoryManagement />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  )
+}
 
 export default function App() {
   const { t } = useTranslation('common')
@@ -341,30 +370,7 @@ export default function App() {
             )}
 
           <Suspense fallback={<LoadingSpinner />}>
-            <Routes>
-              <Route element={<AppShell />}>
-                <Route path="/" element={<Dashboard />} />
-                <Route path="/transactions" element={<Transactions />} />
-                <Route path="/accounts" element={<Accounts />} />
-                <Route path="/budgets" element={<Budgets />} />
-                <Route path="/goals" element={<Goals />} />
-                <Route path="/insights" element={<Navigate to="/reports" replace />} />
-                <Route path="/investments" element={<Investments />} />
-                <Route path="/debt-payoff" element={<DebtPayoff />} />
-                <Route path="/receivables" element={<Receivables />} />
-                <Route path="/forecast" element={<Forecast />} />
-                <Route path="/net-worth" element={<NetWorth />} />
-                <Route path="/spending-insights" element={<SpendingInsights />} />
-                <Route path="/spending-heatmap" element={<SpendingHeatmap />} />
-                <Route path="/settings" element={<SettingsPage />} />
-                <Route path="/bills" element={<BillsPage />} />
-                <Route path="/bill-calendar" element={<BillCalendar />} />
-                <Route path="/reports" element={<ReportsPage />} />
-                <Route path="/extensions" element={<ExtensionsPage />} />
-                <Route path="/categories" element={<CategoryManagement />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Route>
-            </Routes>
+            <AppRoutes />
           </Suspense>
         </div>
       </BrowserRouter>

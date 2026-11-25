@@ -14,7 +14,7 @@ import enReceivables from './locales/en/receivables.json'
 import enForecast from './locales/en/forecast.json'
 import enGoals from './locales/en/goals.json'
 import enAnalytics from './locales/en/analytics.json'
-import enBillCalendar from './locales/en/billCalendar.json'
+import enUpcoming from './locales/en/upcoming.json'
 import enCategories from './locales/en/categories.json'
 import enExtensions from './locales/en/extensions.json'
 import enConsumption from './locales/en/consumption.json'
@@ -33,7 +33,7 @@ import esReceivables from './locales/es/receivables.json'
 import esForecast from './locales/es/forecast.json'
 import esGoals from './locales/es/goals.json'
 import esAnalytics from './locales/es/analytics.json'
-import esBillCalendar from './locales/es/billCalendar.json'
+import esUpcoming from './locales/es/upcoming.json'
 import esCategories from './locales/es/categories.json'
 import esExtensions from './locales/es/extensions.json'
 import esConsumption from './locales/es/consumption.json'
@@ -54,7 +54,7 @@ export const resources = {
     forecast: enForecast,
     goals: enGoals,
     analytics: enAnalytics,
-    billCalendar: enBillCalendar,
+    upcoming: enUpcoming,
     categories: enCategories,
     extensions: enExtensions,
     consumption: enConsumption,
@@ -74,7 +74,7 @@ export const resources = {
     forecast: esForecast,
     goals: esGoals,
     analytics: esAnalytics,
-    billCalendar: esBillCalendar,
+    upcoming: esUpcoming,
     categories: esCategories,
     extensions: esExtensions,
     consumption: esConsumption,
@@ -103,7 +103,7 @@ i18n
       'forecast',
       'goals',
       'analytics',
-      'billCalendar',
+      'upcoming',
       'categories',
       'extensions',
       'consumption',

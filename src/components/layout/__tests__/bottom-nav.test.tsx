@@ -68,7 +68,7 @@ describe('BottomNav', () => {
 
   it('exposes every secondary route without duplicating the five primary places or Settings', async () => {
     const user = userEvent.setup()
-    renderMobile('/bill-calendar')
+    renderMobile('/debt-payoff')
     await user.click(screen.getByRole('button', { name: 'More pages' }))
 
     const dialog = screen.getByRole('dialog', { name: 'More pages' })
@@ -80,8 +80,6 @@ describe('BottomNav', () => {
       '/investments',
       '/receivables',
       '/goals',
-      '/bills',
-      '/bill-calendar',
       '/debt-payoff',
       '/forecast',
       '/net-worth',
@@ -90,8 +88,8 @@ describe('BottomNav', () => {
       '/categories',
       '/extensions',
     ])
-    const calendar = within(dialog).getByRole('link', { name: 'Bill calendar' })
-    expect(calendar).toHaveAttribute('aria-current', 'page')
+    const debtPayoff = within(dialog).getByRole('link', { name: 'Debt Payoff' })
+    expect(debtPayoff).toHaveAttribute('aria-current', 'page')
     expect(within(dialog).getByRole('region', { name: 'Settings' })).toContainElement(
       within(dialog).getByRole('link', { name: 'Extensions' })
     )

@@ -1,0 +1,53 @@
+import { useEffect, useId, useMemo, useState } from 'react'
+import { useLocation } from 'react-router'
+import dayjs from 'dayjs'
+import { useUpcomingSchedule } from '@/hooks/use-upcoming-schedule'
+import { useRecurringStore } from '@/stores/recurring-store'
+import { UpcomingDue } from './upcoming-due'
+import { UpcomingRules } from './upcoming-rules'
+
+/** Thirty days including today. */
+const WINDOW_DAYS = 30
+
+export function Upcoming() {
+  const [today] = useState(() => dayjs().format('YYYY-MM-DD'))
+  const end = dayjs(today)
+    .add(WINDOW_DAYS - 1, 'day')
+    .format('YYYY-MM-DD')
+  const schedule = useUpcomingSchedule(today, end)
+  const rules = useRecurringStore((state) => state.rules)
+  const rulesLoading = useRecurringStore((state) => state.isLoading)
+  const rulesError = useRecurringStore((state) => state.fetchError)
+  const rulesById = useMemo(() => new Map(rules.map((rule) => [rule.id, rule])), [rules])
+  const repeatingHeadingId = useId()
+  const { hash } = useLocation()
+
+  useEffect(() => {
+    if (hash !== '#repeating') return
+    const heading = document.getElementById(repeatingHeadingId)
+    heading?.scrollIntoView?.({ block: 'start' })
+    heading?.focus({ preventScroll: true })
+  }, [hash, repeatingHeadingId])
+
+  return (
+    <div className="grid min-w-0 gap-3 xl:grid-cols-2 xl:items-stretch">
+      <UpcomingDue
+        schedule={schedule.data}
+        loading={schedule.loading}
+        error={schedule.error}
+        onRetry={schedule.retry}
+        today={today}
+        end={end}
+        rulesById={rulesById}
+      />
+      <UpcomingRules
+        rules={rules}
+        loading={rules.length === 0 && !rulesError && (rulesLoading || schedule.loading)}
+        error={rules.length === 0 ? rulesError : null}
+        onRetry={schedule.retry}
+        today={today}
+        headingId={repeatingHeadingId}
+      />
+    </div>
+  )
+}

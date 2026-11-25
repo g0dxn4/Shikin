@@ -17,7 +17,6 @@
     "accounts": "Cuentas",
     "budgets": "Presupuestos",
     "categories": "Categorías",
-    "bills": "Facturas",
     "reports": "Informes",
     "insights": "Analisis",
     "extensions": "Extensiones",
@@ -32,8 +31,7 @@
     "forecast": "Proyeccion",
     "settings": "Configuración",
     "planning": "Planificación",
-    "preferences": "Preferencias",
-    "billCalendar": "Calendario de facturas"
+    "preferences": "Preferencias"
   },
   "actions": {
     "save": "Guardar",
@@ -83,44 +81,6 @@
       "dismiss": "Descartar aviso de actualización",
       "downloadProgress": "{{downloaded}} de {{total}} descargados",
       "downloadProgressAria": "Progreso de descarga de la actualización"
-    }
-  },
-  "extensions": {
-    "title": "Extensiones",
-    "description": "Herramientas e integraciones locales para usar Shikin dia a dia.",
-    "localFirst": "Kit local primero",
-    "heroTitle": "Todo funciona con tu boveda personal, no con una cuenta en la nube.",
-    "heroDescription": "Usa esta pagina como centro de control para importaciones, claves API, base de datos local, automatizacion MCP y mantenimiento de la app.",
-    "status": {
-      "ready": "Listo",
-      "configure": "Configurar"
-    },
-    "items": {
-      "csvImport": {
-        "title": "Importar extractos",
-        "description": "Importa CSV bancarios a transacciones, asigna campos y revisa filas antes de tocar tu libro mayor.",
-        "action": "Abrir importaciones"
-      },
-      "mcp": {
-        "title": "CLI y servidor MCP",
-        "description": "Automatiza los mismos datos financieros locales desde terminales y clientes compatibles con MCP usando los comandos incluidos.",
-        "action": "Ver configuracion"
-      },
-      "marketData": {
-        "title": "Claves de mercado",
-        "description": "Conecta claves de Alpha Vantage o Finnhub para actualizar precios de inversiones desde tus proveedores configurados.",
-        "action": "Configurar claves"
-      },
-      "localData": {
-        "title": "Boveda de datos local",
-        "description": "Revisa donde Shikin guarda SQLite y conserva propiedad de tus cuentas, presupuestos e historial de transacciones.",
-        "action": "Abrir ajustes"
-      },
-      "updates": {
-        "title": "Actualizaciones firmadas",
-        "description": "Las versiones de escritorio revisan lanzamientos firmados al iniciar para mantenerse al dia sin sacar datos del dispositivo.",
-        "action": "Revisar ajustes"
-      }
     }
   },
   "navigation": {

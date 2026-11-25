@@ -1,7 +1,6 @@
 import {
   ArrowLeftRight,
   BarChart3,
-  CalendarDays,
   ChartNoAxesCombined,
   CircleDollarSign,
   HandCoins,
@@ -11,7 +10,6 @@ import {
   ListTree,
   PiggyBank,
   Puzzle,
-  ReceiptText,
   Settings,
   Tags,
   Target,
@@ -67,13 +65,6 @@ export const PRIMARY_PLACES: readonly NavigationPlace[] = [
     icon: PiggyBank,
     pages: [
       { path: '/goals', labelKey: 'nav.goals', fallbackLabel: 'Goals', icon: Target },
-      { path: '/bills', labelKey: 'nav.bills', fallbackLabel: 'Bills', icon: ReceiptText },
-      {
-        path: '/bill-calendar',
-        labelKey: 'nav.billCalendar',
-        fallbackLabel: 'Bill calendar',
-        icon: CalendarDays,
-      },
       {
         path: '/debt-payoff',
         labelKey: 'nav.debtPayoff',

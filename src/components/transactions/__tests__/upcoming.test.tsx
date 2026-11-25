@@ -1,0 +1,278 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import i18n from '@/i18n'
+import { formatNativeMoney } from '@/lib/money'
+import { invalidateTransactionPage } from '@/lib/transaction-query-events'
+import { useRecurringStore } from '@/stores/recurring-store'
+import { useUIStore } from '@/stores/ui-store'
+import {
+  addAccount,
+  addLink,
+  addRule,
+  addStatement,
+  addTransaction,
+  closeUpcomingDatabase,
+  openUpcomingDatabase,
+  tableCounts,
+} from '@/test/upcoming-fixture'
+import { Upcoming } from '../upcoming'
+
+// vi.mock is hoisted above static imports, so the factory loads the fixture itself.
+vi.mock('@/lib/database', async () => (await import('@/test/upcoming-fixture')).databaseAdapter)
+
+function renderUpcoming(entry = '/transactions?tab=upcoming') {
+  return render(
+    <MemoryRouter initialEntries={[entry]}>
+      <Upcoming />
+    </MemoryRouter>
+  )
+}
+
+const dueList = () => screen.findByRole('list', { name: 'Due in the next 30 days' })
+const rulesList = () => screen.findByRole('list', { name: 'Repeating rules' })
+
+function seedSchedule() {
+  addAccount({ id: 'card', name: 'Visa', type: 'credit_card' })
+  addRule({ id: 'rent', description: 'Rent', amount: 120000, next_date: '2028-02-03' })
+  addRule({
+    id: 'salary',
+    description: 'Salary',
+    type: 'income',
+    amount: 500000,
+    next_date: '2028-02-15',
+  })
+  addRule({
+    id: 'gym',
+    description: 'Gym',
+    amount: 3700,
+    frequency: 'weekly',
+    next_date: '2028-01-25',
+  })
+  addTransaction({ id: 'gym-paid', recurring_rule_id: 'gym', date: '2028-02-01', amount: 3700 })
+  addStatement({
+    id: 'visa-feb',
+    account_id: 'card',
+    due_date: '2028-02-12',
+    statement_balance: 50000,
+    paid_amount: 20000,
+  })
+  addLink({ id: 'visa-link', statement_id: 'visa-feb', amount: 20000 })
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2028, 1, 1, 12))
+  openUpcomingDatabase()
+  addAccount({ id: 'checking', name: 'Checking', currency: 'USD' })
+  useRecurringStore.setState({ rules: [], fetchError: null, error: null, isLoading: false })
+  useUIStore.setState({ recurringDialogOpen: false, editingRecurringId: null })
+  await i18n.changeLanguage('en')
+})
+
+afterEach(() => {
+  closeUpcomingDatabase()
+  vi.useRealTimers()
+})
+
+describe('Upcoming', () => {
+  it('shows due items and repeating rules as two equal-width peers', async () => {
+    seedSchedule()
+    const { container } = renderUpcoming()
+    const due = await dueList()
+
+    expect(container.firstElementChild).toHaveClass('grid', 'xl:grid-cols-2')
+    expect(screen.getByRole('heading', { level: 2, name: 'Due schedule' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Repeating' })).toBeInTheDocument()
+
+    const counts = within(screen.getByLabelText('Unsettled items by due date'))
+    expect(counts.getByText('Overdue').nextElementSibling).toHaveTextContent('1')
+    expect(counts.getByText('Next 7 days').nextElementSibling).toHaveTextContent('1')
+    expect(counts.getByText('8–30 days').nextElementSibling).toHaveTextContent('6')
+
+    const overdue = screen.getByRole('heading', { level: 3, name: 'Overdue' }).closest('section')!
+    expect(within(overdue).getByText('Gym')).toBeInTheDocument()
+    expect(within(overdue).getByText('7 days overdue')).toBeInTheDocument()
+
+    const rows = within(due).getAllByRole('listitem')
+    expect(rows.map((row) => row.querySelector('time')?.getAttribute('dateTime'))).toEqual([
+      '2028-02-01',
+      '2028-02-03',
+      '2028-02-08',
+      '2028-02-12',
+      '2028-02-15',
+      '2028-02-15',
+      '2028-02-22',
+      '2028-02-29',
+    ])
+    expect(rows[0]).toHaveTextContent('Paid')
+    expect(rows[1]).toHaveTextContent('Rent')
+    expect(rows[1]).toHaveTextContent('Projected')
+    expect(within(rows[1]).getByText('−$1,200.00')).not.toHaveClass('text-success')
+    expect(rows[3]).toHaveTextContent('Visa statement')
+    expect(rows[3]).toHaveTextContent('Recorded statement')
+    expect(rows[3]).toHaveTextContent('−$300.00')
+    const salary = rows.find((row) => row.textContent?.includes('Salary'))!
+    expect(within(salary).getByText('+$5,000.00')).toHaveClass('text-success')
+  })
+
+  it('re-reads when a transaction change is announced', async () => {
+    addRule({ id: 'rent', description: 'Rent', amount: 120000, next_date: '2028-02-03' })
+    renderUpcoming()
+    const due = await dueList()
+    expect(within(due).getByRole('listitem')).toHaveTextContent('Projected')
+
+    addTransaction({ id: 'rent-paid', recurring_rule_id: 'rent', date: '2028-02-03' })
+    act(() => invalidateTransactionPage('add'))
+
+    await waitFor(() => expect(within(due).getByRole('listitem')).toHaveTextContent('Paid'))
+  })
+
+  it('pages long schedules and rule lists', async () => {
+    addRule({ id: 'coffee', description: 'Coffee', amount: 100, frequency: 'daily' })
+    for (let index = 0; index < 11; index++)
+      addRule({ id: `sub-${index}`, description: `Subscription ${index}`, next_date: '2028-03-02' })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderUpcoming()
+
+    const due = await dueList()
+    expect(within(due).getAllByRole('listitem')).toHaveLength(10)
+    await user.click(screen.getByRole('button', { name: 'Show 10 more' }))
+    expect(within(due).getAllByRole('listitem')).toHaveLength(20)
+
+    const rules = await rulesList()
+    expect(within(rules).getAllByRole('listitem')).toHaveLength(10)
+    expect(screen.getByText('10 of 12')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Show 2 more' }))
+    expect(within(rules).getAllByRole('listitem')).toHaveLength(12)
+  })
+
+  it('opens the shared rule dialog by exact id, or empty for a new rule, from mouse and keyboard', async () => {
+    addRule({ id: 'rent-id', description: 'Rent', amount: 120000 })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderUpcoming()
+    await rulesList()
+    const before = tableCounts()
+
+    await user.click(screen.getByRole('button', { name: 'Edit Rent' }))
+    expect(useUIStore.getState()).toMatchObject({
+      recurringDialogOpen: true,
+      editingRecurringId: 'rent-id',
+    })
+
+    useUIStore.setState({ recurringDialogOpen: false, editingRecurringId: null })
+    screen.getByRole('button', { name: 'Edit Rent' }).focus()
+    await user.keyboard('{Enter}')
+    expect(useUIStore.getState().editingRecurringId).toBe('rent-id')
+
+    useUIStore.setState({ recurringDialogOpen: false, editingRecurringId: null })
+    screen.getByRole('button', { name: 'Add rule' }).focus()
+    await user.keyboard(' ')
+    expect(useUIStore.getState()).toMatchObject({
+      recurringDialogOpen: true,
+      editingRecurringId: null,
+    })
+    expect(tableCounts()).toEqual(before)
+  })
+
+  it('pauses and resumes a rule and takes it off the schedule while paused', async () => {
+    addRule({ id: 'rent', description: 'Rent', amount: 120000, next_date: '2028-02-03' })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderUpcoming()
+    await dueList()
+
+    await user.click(screen.getByRole('button', { name: 'Pause Rent' }))
+    const rules = await rulesList()
+    await waitFor(() => expect(within(rules).getByText('Paused')).toBeInTheDocument())
+    expect(await screen.findByText('Nothing is due in the next 30 days.')).toBeInTheDocument()
+    expect(screen.getByText('0 active · 1 paused')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Resume Rent' }))
+    const due = await dueList()
+    expect(within(due).getByText('Rent')).toBeInTheDocument()
+    expect(screen.getByText('1 active · 0 paused')).toBeInTheDocument()
+  })
+
+  it('marks archived and missing accounts and unknown currencies without inventing one', async () => {
+    addAccount({ id: 'old', name: 'Old bank', is_archived: 1 })
+    addRule({ id: 'archived', description: 'Archived rule', account_id: 'old' })
+    addRule({ id: 'orphan', description: 'Orphan rule', account_id: 'gone' })
+    addRule({ id: 'nocode', description: 'Mystery', amount: 1234, currency: null })
+    renderUpcoming()
+    const rules = await rulesList()
+    const row = (name: string) => within(rules).getByText(name).closest('li')!
+
+    expect(row('Archived rule')).toHaveTextContent('Account archived')
+    expect(row('Orphan rule')).toHaveTextContent('Account missing')
+    expect(row('Mystery')).toHaveTextContent('12.34 · no currency recorded')
+    expect(await screen.findByText(/could not be projected/)).toBeInTheDocument()
+  })
+
+  it('shows the monthly estimate per currency only on demand', async () => {
+    addRule({ id: 'weekly', description: 'Cleaner', frequency: 'weekly', amount: 3700 })
+    addRule({ id: 'rent', description: 'Rent', amount: 120000, currency: 'EUR' })
+    addRule({ id: 'bad', description: 'Broken', frequency: 'bogus', currency: 'MXN' })
+    addRule({ id: 'salary', description: 'Salary', type: 'income', amount: 900000 })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderUpcoming()
+    await rulesList()
+
+    const toggle = screen.getByRole('button', { name: 'Monthly cost estimate' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText(/a month/)).not.toBeInTheDocument()
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('≈ €1,200.00 a month')).toBeInTheDocument()
+    expect(screen.getByText('≈ $160.77 a month')).toBeInTheDocument()
+    expect(screen.getByText(/MXN total withheld/)).toBeInTheDocument()
+    expect(screen.getByText('Not estimated: Broken.')).toBeInTheDocument()
+    expect(screen.getByText(/From 3 active repeating expenses/)).toBeInTheDocument()
+  })
+
+  it('renders in Spanish', async () => {
+    seedSchedule()
+    addRule({ id: 'eur', description: 'Alquiler', amount: 120000, currency: 'EUR' })
+    await i18n.changeLanguage('es')
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderUpcoming()
+    await screen.findByRole('list', { name: 'Vencen en los próximos 30 días' })
+
+    expect(screen.getByRole('heading', { name: 'Calendario de vencimientos' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Recurrentes' })).toBeInTheDocument()
+    expect(screen.getByText('Vencido hace 7 días')).toBeInTheDocument()
+    expect(screen.getByText('Estado de cuenta de Visa')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Costo mensual estimado' }))
+    // Testing Library collapses the locale's non-breaking spaces in rendered text.
+    const euros = formatNativeMoney(120000, 'EUR', 'es').replace(/\s+/g, ' ')
+    expect(screen.getByText(`≈ ${euros} al mes`)).toBeInTheDocument()
+  })
+
+  it('shows empty states when nothing repeats or comes due', async () => {
+    renderUpcoming()
+    expect(await screen.findByText('Nothing is due in the next 30 days.')).toBeInTheDocument()
+    expect(screen.getByText('No repeating rules yet')).toBeInTheDocument()
+  })
+
+  it('recovers from a failed schedule read with retry', async () => {
+    const database = openUpcomingDatabase()
+    addAccount({ id: 'checking', name: 'Checking', currency: 'USD' })
+    addRule({ id: 'rent', description: 'Rent', next_date: '2028-02-03' })
+    database.exec('ALTER TABLE credit_card_statements RENAME TO statements_offline')
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderUpcoming()
+
+    expect(await screen.findByText('Couldn’t load the due schedule.')).toBeInTheDocument()
+    database.exec('ALTER TABLE statements_offline RENAME TO credit_card_statements')
+    await user.click(screen.getAllByRole('button', { name: 'Try again' })[0])
+    expect(within(await dueList()).getByText('Rent')).toBeInTheDocument()
+  })
+
+  it('moves focus to the repeating rules when opened at #repeating', async () => {
+    addRule({ id: 'rent', description: 'Rent' })
+    renderUpcoming('/transactions?tab=upcoming#repeating')
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 2, name: 'Repeating' })).toHaveFocus()
+    )
+  })
+})

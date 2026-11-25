@@ -403,12 +403,7 @@ export function Dashboard() {
               pending={currentNetWorthPending}
               unavailableMessage={currentNetWorthUnavailableMessage}
             />
-            <OverviewUpcoming
-              accounts={accounts}
-              transactions={transactions}
-              today={monthEnd}
-              sourceUnavailable={Boolean(accountsFetchError || transactionsFetchError)}
-            />
+            <OverviewUpcoming today={monthEnd} />
           </SummarySupportGrid>
         )}
       />

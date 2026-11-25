@@ -15,8 +15,6 @@ const EXPECTED_ROUTES = [
   '/receivables',
   '/budgets',
   '/goals',
-  '/bills',
-  '/bill-calendar',
   '/debt-payoff',
   '/forecast',
   '/reports',
@@ -49,7 +47,7 @@ describe('navigation model', () => {
   it.each([
     ['/investments', '/accounts', 'Investments'],
     ['/receivables', '/accounts', 'Receivables'],
-    ['/bill-calendar', '/budgets', 'Bill calendar'],
+    ['/debt-payoff', '/budgets', 'Debt Payoff'],
     ['/forecast', '/budgets', 'Forecast'],
     ['/net-worth', '/reports', 'Net Worth'],
     ['/spending-heatmap', '/reports', 'Heatmap'],

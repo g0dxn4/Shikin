@@ -2,11 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import dayjs from 'dayjs'
-import { createInstance, type i18n } from 'i18next'
-import enDashboard from '@/i18n/locales/en/dashboard.json'
-import esDashboard from '@/i18n/locales/es/dashboard.json'
 import type { DatedExchangeRate } from '@shikin/finance-core/fx'
-import type { RecurringRuleWithDetails } from '@/stores/recurring-store'
+import type { UpcomingScheduleState } from '@/hooks/use-upcoming-schedule'
+import type { UpcomingItem } from '@/lib/upcoming-schedule'
 import { Dashboard } from '../dashboard'
 
 // ResizeObserver polyfill for jsdom
@@ -15,8 +13,6 @@ globalThis.ResizeObserver = class {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver
-
-let mockUpcomingI18n: i18n | null = null
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -30,9 +26,6 @@ vi.mock('react-i18next', () => ({
         count?: number
       }
     ) => {
-      if (mockUpcomingI18n && key.startsWith('summarySupport.upcoming.')) {
-        return mockUpcomingI18n.t(key, { ns: 'dashboard', defaultValue: key, ...options })
-      }
       return options?.currencies
         ? `${key}: ${options.currencies}`
         : options?.details
@@ -45,7 +38,7 @@ vi.mock('react-i18next', () => ({
                 ? `${key}: ${options.count}`
                 : key
     },
-    i18n: { language: mockUpcomingI18n?.language ?? 'en', changeLanguage: vi.fn() },
+    i18n: { language: 'en', changeLanguage: vi.fn() },
   }),
 }))
 
@@ -64,7 +57,8 @@ const mockRetrySplits = vi.fn()
 const mockLoadHistory = vi.fn().mockResolvedValue(undefined)
 const mockCalculateCurrent = vi.fn().mockResolvedValue(undefined)
 const mockDashboardQuery = vi.fn().mockResolvedValue([])
-const mockFetchRules = vi.fn<() => Promise<void>>()
+const mockUpcomingRetry = vi.fn()
+const mockUseUpcomingSchedule = vi.fn<(from: string, to: string) => UpcomingScheduleState>()
 
 vi.mock('@/lib/database', () => ({
   query: (...args: unknown[]) => mockDashboardQuery(...args),
@@ -175,8 +169,6 @@ let mockTransactionError: string | null = null
 let mockGoalError: string | null = null
 let mockCurrencyError: string | null = null
 let mockSplitsError: string | null = null
-let mockRecurringRules: RecurringRuleWithDetails[] = []
-let mockRecurringRulesError: string | null = null
 let mockLinkedPaymentIds: ReadonlySet<string> | null = new Set()
 let mockLinkedPaymentsError: string | null = null
 
@@ -206,14 +198,8 @@ vi.mock('@/stores/transaction-store', () => ({
   }),
 }))
 
-vi.mock('@/stores/recurring-store', () => ({
-  useRecurringStore: (selector: (state: Record<string, unknown>) => unknown) =>
-    selector({
-      rules: mockRecurringRules,
-      isLoading: false,
-      fetchError: mockRecurringRulesError,
-      fetch: mockFetchRules,
-    }),
+vi.mock('@/hooks/use-upcoming-schedule', () => ({
+  useUpcomingSchedule: (from: string, to: string) => mockUseUpcomingSchedule(from, to),
 }))
 
 vi.mock('@/stores/goal-store', () => ({
@@ -349,10 +335,14 @@ describe('Dashboard', () => {
     mockDashboardQuery.mockResolvedValue([])
     mockCalculateCurrent.mockReset()
     mockCalculateCurrent.mockImplementation(() => new Promise<void>(() => {}))
-    mockRecurringRules = []
-    mockRecurringRulesError = null
-    mockFetchRules.mockReset()
-    mockFetchRules.mockImplementation(() => new Promise<void>(() => {}))
+    mockUpcomingRetry.mockReset()
+    mockUseUpcomingSchedule.mockReset()
+    mockUseUpcomingSchedule.mockReturnValue({
+      data: null,
+      loading: true,
+      error: null,
+      retry: mockUpcomingRetry,
+    })
   })
 
   it('fails category analytics closed when split allocations cannot be loaded', async () => {
@@ -560,151 +550,70 @@ describe('Dashboard', () => {
     expect(creditAccount).not.toHaveTextContent('-$125.00')
   })
 
-  it.each(['en', 'es'] as const)('previews bills in %s using stored evidence', async (language) => {
-    mockUpcomingI18n = createInstance()
-    await mockUpcomingI18n.init({
-      lng: language,
-      fallbackLng: false,
-      resources: { en: { dashboard: enDashboard }, es: { dashboard: esDashboard } },
-      defaultNS: 'dashboard',
-    })
-    const today = dayjs('2026-05-23')
+  it('previews the shared Upcoming schedule for fourteen days without the transaction cache', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(today.toDate())
+    vi.setSystemTime(new Date(2026, 4, 23, 12))
     try {
-      mockAccounts = [{ id: 'active', name: 'Cash', type: 'cash', currency: 'USD' }]
-      mockMainCurrency = null
-      const date = (days: number) => today.add(days, 'day').format('YYYY-MM-DD')
-      const rule: RecurringRuleWithDetails = {
-        id: 'rule',
-        description: 'Scheduled bill',
-        amount: 4_500,
+      mockTransactionError = 'Transactions failed'
+      const item = (id: string, date: string, settled = false): UpcomingItem => ({
+        id,
+        ruleId: id,
+        accountId: 'cash',
+        description: `Scheduled ${id}`,
+        date,
+        kind: 'expense',
+        source: 'projection',
+        settled,
+        amountCentavos: 4_500,
         currency: 'USD',
-        type: 'expense',
-        frequency: 'weekly',
-        next_date: date(0),
-        end_date: date(13),
-        account_id: 'active',
-        to_account_id: null,
-        category_id: null,
-        subcategory_id: null,
-        tags: '',
-        notes: null,
-        active: 1,
-        anchor_kind: null,
-        anchor_day: null,
-        created_at: '',
-        updated_at: '',
-      }
-      mockRecurringRules = [
-        rule,
-        {
-          ...rule,
-          id: 'unknown-currency',
-          description: 'Undenominated bill',
-          currency: null,
-          account_currency: 'USD',
-          frequency: 'yearly',
-          next_date: date(11),
+      })
+      mockUseUpcomingSchedule.mockReturnValue({
+        data: {
+          items: [
+            item('paid', '2026-05-23', true),
+            item('1', '2026-05-23'),
+            item('2', '2026-05-26'),
+            item('3', '2026-05-30'),
+            item('4', '2026-06-02'),
+            item('5', '2026-06-05'),
+          ],
+          unresolved: false,
         },
-        {
-          ...rule,
-          id: 'token',
-          description: 'Token subscription',
-          currency: 'USDT',
-          amount: 1_234,
-          frequency: 'yearly',
-          next_date: date(12),
-        },
-        ...[1, 2].map((n) => ({
-          ...rule,
-          id: `late-${n}`,
-          description: `Later bill ${n}`,
-          next_date: date(13),
-        })),
-        { ...rule, id: 'paused', description: 'Paused bill', active: 0 },
-        { ...rule, id: 'archived', description: 'Archived bill', account_id: 'archived' },
-        {
-          ...rule,
-          id: 'out-of-window',
-          description: 'Outside the window',
-          next_date: date(14),
-          end_date: null,
-        },
-      ]
-      mockTransactions = [
-        {
-          id: 'paid',
-          account_id: 'active',
-          recurring_rule_id: 'rule',
-          description: 'Paid bill',
-          date: date(0),
-          type: 'expense',
-          status: 'posted',
-          currency: 'USD',
-          amount: 4_500,
-        },
-        {
-          id: 'pending',
-          account_id: 'active',
-          recurring_rule_id: 'rule',
-          description: 'Pending bill',
-          date: date(7),
-          type: 'expense',
-          status: 'pending',
-          currency: 'EUR',
-          amount: 6_500,
-        },
-      ]
-      mockFetchRules.mockResolvedValue(undefined)
+        loading: false,
+        error: null,
+        retry: mockUpcomingRetry,
+      })
       render(<Dashboard />)
 
-      const upcoming = within(
-        screen.getByRole('region', { name: language === 'en' ? 'Coming up' : 'Próximos pagos' })
-      )
-      expect(upcoming.getByRole('status')).toHaveTextContent(
-        language === 'en' ? 'Loading scheduled bills' : 'Cargando pagos programados'
-      )
-      const pending = await upcoming.findByText('Pending bill')
-      expect(pending.closest('li')).toHaveTextContent(language === 'en' ? '€65.00' : /65,00\s*€/)
-      expect(pending.closest('li')).toHaveTextContent('EUR')
-      expect(pending.closest('li')).toHaveTextContent(
-        language === 'en' ? 'Pending charge' : 'Cargo pendiente'
-      )
-      expect(pending.closest('li')?.querySelector('time')).toHaveAttribute('datetime', date(7))
-      expect(upcoming.getByText('Undenominated bill').closest('li')).toHaveTextContent(
-        language === 'en' ? 'Amount unavailable' : 'Importe no disponible'
-      )
-      const token = upcoming.getByText('Token subscription').closest('li')
-      expect(token).toHaveTextContent(language === 'en' ? '12.34 USDT' : '12,34 USDT')
-      expect(token).toHaveTextContent(language === 'en' ? 'Projected' : 'Previsto')
-      expect(upcoming.getByText(language === 'en' ? '5 bills' : '5 pagos')).toBeInTheDocument()
+      expect(mockUseUpcomingSchedule).toHaveBeenCalledWith('2026-05-23', '2026-06-05')
+      const upcoming = within(screen.getByRole('region', { name: 'summarySupport.upcoming.title' }))
       expect(upcoming.getAllByRole('listitem')).toHaveLength(4)
-      expect(upcoming.queryByText('Later bill 2')).not.toBeInTheDocument()
-      expect(upcoming.getByRole('link')).toHaveAttribute('href', '/bill-calendar')
-      expect(mockFetchRules).toHaveBeenCalledTimes(1)
-      expect(mockDashboardQuery).not.toHaveBeenCalled()
+      expect(upcoming.queryByText('Scheduled paid')).not.toBeInTheDocument()
+      expect(upcoming.queryByText('Scheduled 5')).not.toBeInTheDocument()
+      expect(upcoming.getByText('summarySupport.upcoming.count: 5')).toBeInTheDocument()
+      expect(upcoming.getByRole('link')).toHaveAttribute('href', '/transactions?tab=upcoming')
     } finally {
-      mockUpcomingI18n = null
       vi.useRealTimers()
     }
   })
 
-  it('keeps the bill calendar reachable when reading recurring rules fails', async () => {
-    mockRecurringRulesError = 'Read failed'
-    mockFetchRules.mockRejectedValue(new Error(mockRecurringRulesError))
+  it('keeps Upcoming reachable and retries when the schedule cannot be read', async () => {
+    mockUseUpcomingSchedule.mockReturnValue({
+      data: null,
+      loading: false,
+      error: 'Read failed',
+      retry: mockUpcomingRetry,
+    })
     render(<Dashboard />)
     const upcoming = within(screen.getByRole('region', { name: 'summarySupport.upcoming.title' }))
-    expect(await upcoming.findByText('summarySupport.upcoming.readError')).toBeInTheDocument()
-    expect(upcoming.getByRole('link')).toHaveAttribute('href', '/bill-calendar')
+    expect(upcoming.getByText('summarySupport.upcoming.readError')).toBeInTheDocument()
+    expect(upcoming.getByRole('link')).toHaveAttribute('href', '/transactions?tab=upcoming')
     expect(upcoming.queryByText('summarySupport.upcoming.empty')).not.toBeInTheDocument()
 
-    mockRecurringRulesError = null
-    mockFetchRules.mockResolvedValue(undefined)
     await userEvent
       .setup()
       .click(upcoming.getByRole('button', { name: 'summarySupport.upcoming.retry' }))
-    expect(await upcoming.findByText('summarySupport.upcoming.empty')).toBeInTheDocument()
+    expect(mockUpcomingRetry).toHaveBeenCalledTimes(1)
   })
 
   it('does not draw a composition bar when the breakdown does not reconcile', async () => {

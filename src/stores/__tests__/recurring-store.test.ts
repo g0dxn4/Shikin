@@ -101,7 +101,6 @@ describe('recurring-store', () => {
           created_at: '2026-01-01T00:00:00Z',
           updated_at: '2026-01-01T00:00:00Z',
           account_name: 'Checking',
-          account_currency: 'USD',
           account_is_archived: 0,
           category_name: 'Entertainment',
           category_color: '#8b5cf6',
@@ -112,6 +111,12 @@ describe('recurring-store', () => {
       await useRecurringStore.getState().fetch()
 
       expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining('LEFT JOIN accounts'))
+      // A missing account is null, not active: the schedule reports it instead of projecting.
+      expect(mockQuery).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.is_archived, 0) END as account_is_archived'
+        )
+      )
       expect(useRecurringStore.getState().rules).toEqual(mockRules)
     })
 

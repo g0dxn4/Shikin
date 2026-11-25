@@ -23,9 +23,9 @@ import type { TransactionType, RecurringFrequency, CurrencyCode } from '@/types/
 import dayjs from 'dayjs'
 
 export interface RecurringRuleWithDetails extends RecurringRule {
-  account_name?: string
-  account_currency?: CurrencyCode
-  account_is_archived?: number
+  account_name?: string | null
+  /** 0 active, 1 archived, null when the rule's account no longer exists. */
+  account_is_archived?: number | null
   category_name?: string
   category_color?: string
 }
@@ -145,7 +145,9 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
     set({ isLoading: true, fetchError: null })
     try {
       const rules = await query<RecurringRuleWithDetails>(
-        `SELECT r.*, a.name as account_name, a.currency as account_currency, c.name as category_name, c.color as category_color
+        `SELECT r.*, a.name as account_name,
+                CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.is_archived, 0) END as account_is_archived,
+                c.name as category_name, c.color as category_color
           FROM recurring_rules r
           LEFT JOIN accounts a ON r.account_id = a.id
           LEFT JOIN categories c ON r.category_id = c.id

@@ -2,20 +2,6 @@ import { formatNativeMoney } from '@/lib/money'
 import type { UpcomingItem } from '@/lib/upcoming-schedule'
 import { cn } from '@/lib/utils'
 
-/** Formats a stored local `YYYY-MM-DD` without a UTC shift. */
-export function formatScheduleDate(
-  isoDate: string,
-  locale: string,
-  options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' }
-) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate)
-  if (!match) return isoDate
-  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).toLocaleDateString(
-    locale,
-    options
-  )
-}
-
 /** Native signed amount: income green with +, outflows plain with −; unknown stays unknown. */
 export function UpcomingAmount({
   item,

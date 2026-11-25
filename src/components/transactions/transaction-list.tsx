@@ -22,7 +22,7 @@ import { transactionProtection } from './transaction-inspection-eligibility'
 /** The docking breakpoint is a CSS-pixel width, deliberately not a Tailwind screen. */
 export const TRANSACTION_DOCK_QUERY = '(min-width: 1920px)'
 
-export function storedTransactionDate(date: string): string {
+function storedTransactionDate(date: string): string {
   return /^(\d{4}-\d{2}-\d{2})(?:$|T)/.exec(date)?.[1] ?? date
 }
 
@@ -64,7 +64,7 @@ export function TransactionAmount({
   )
 }
 
-export function transactionAccountLabel(transaction: TransactionPageRow): string {
+function transactionAccountLabel(transaction: TransactionPageRow): string {
   const source = transaction.account_name ?? '—'
   return transaction.type === 'transfer'
     ? `${source} → ${transaction.transfer_to_account_name ?? '—'}`
@@ -317,14 +317,29 @@ export function ClassificationPointer({
 
 /* -------------------------------------------------------------------- list */
 
-const SORT_OPTIONS: { sort: TransactionSort; direction: TransactionSortDirection }[] = [
-  { sort: 'date', direction: 'desc' },
-  { sort: 'date', direction: 'asc' },
-  { sort: 'amount', direction: 'desc' },
-  { sort: 'amount', direction: 'asc' },
-  { sort: 'description', direction: 'asc' },
-  { sort: 'description', direction: 'desc' },
-]
+const SORT_OPTIONS = [
+  { value: 'date:desc', sort: 'date', direction: 'desc', label: 'list.sorts.date-desc' },
+  { value: 'date:asc', sort: 'date', direction: 'asc', label: 'list.sorts.date-asc' },
+  { value: 'amount:desc', sort: 'amount', direction: 'desc', label: 'list.sorts.amount-desc' },
+  { value: 'amount:asc', sort: 'amount', direction: 'asc', label: 'list.sorts.amount-asc' },
+  {
+    value: 'description:asc',
+    sort: 'description',
+    direction: 'asc',
+    label: 'list.sorts.description-asc',
+  },
+  {
+    value: 'description:desc',
+    sort: 'description',
+    direction: 'desc',
+    label: 'list.sorts.description-desc',
+  },
+] as const satisfies readonly {
+  value: string
+  sort: TransactionSort
+  direction: TransactionSortDirection
+  label: string
+}[]
 
 function pageNumbers(current: number, total: number): Array<number | 'ellipsis'> {
   if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1)
@@ -500,20 +515,14 @@ export function TransactionList({
           <select
             value={`${sort}:${direction}`}
             onChange={(event) => {
-              const [nextSort, nextDirection] = event.target.value.split(':') as [
-                TransactionSort,
-                TransactionSortDirection,
-              ]
-              onSort(nextSort, nextDirection)
+              const option = SORT_OPTIONS.find(({ value }) => value === event.target.value)
+              if (option) onSort(option.sort, option.direction)
             }}
             className="native-select text-foreground !h-11 min-w-0 md:!h-8"
           >
             {SORT_OPTIONS.map((option) => (
-              <option
-                key={`${option.sort}:${option.direction}`}
-                value={`${option.sort}:${option.direction}`}
-              >
-                {t(`list.sorts.${option.sort}-${option.direction}`)}
+              <option key={option.value} value={option.value}>
+                {t(option.label)}
               </option>
             ))}
           </select>

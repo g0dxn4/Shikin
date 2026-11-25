@@ -1,3 +1,12 @@
+// First import: it is evaluated before anything that loads the mocked database module.
+import {
+  addAccount,
+  addRule,
+  addTransaction,
+  closeUpcomingDatabase,
+  databaseAdapter,
+  openUpcomingDatabase,
+} from '@/test/upcoming-fixture'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -5,17 +14,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Upcoming } from '@/components/transactions/upcoming'
 import i18n from '@/i18n'
 import { useRecurringStore } from '@/stores/recurring-store'
-import {
-  addAccount,
-  addRule,
-  addTransaction,
-  closeUpcomingDatabase,
-  openUpcomingDatabase,
-} from '@/test/upcoming-fixture'
 import { OverviewUpcoming } from '../overview-upcoming'
 
-// vi.mock is hoisted above static imports, so the factory loads the fixture itself.
-vi.mock('@/lib/database', async () => (await import('@/test/upcoming-fixture')).databaseAdapter)
+vi.mock('@/lib/database', () => databaseAdapter)
 
 function renderHome() {
   return render(

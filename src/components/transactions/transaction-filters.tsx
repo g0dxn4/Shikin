@@ -26,29 +26,7 @@ import type {
 const CONTROL_CLASS = '!h-11 !min-h-11 w-full min-w-0 text-sm md:!h-9 md:!min-h-9'
 const SELECT_CLASS = cn('native-select text-foreground', CONTROL_CLASS)
 
-/**
- * Review counts are independent and overlapping, and cover the filters without the reason.
- * Show them only for a settled, internally consistent result: never while loading, after an
- * error, for a stale search, when the union is smaller than one of its reasons, or (with no
- * reason applied) when the union exceeds the matching total.
- */
-export function settledReviewCounts(
-  counts: TransactionReviewCounts,
-  { settled, unfilteredTotal }: { settled: boolean; unfilteredTotal: number | null }
-): TransactionReviewCounts | null {
-  if (!settled) return null
-  const values = TRANSACTION_REVIEW_REASONS.map((reason) => counts[reason])
-  if (values.some((value) => !Number.isSafeInteger(value) || value < 0)) return null
-  if (values.some((value) => value > counts.all)) return null
-  if (
-    unfilteredTotal !== null &&
-    (!Number.isSafeInteger(unfilteredTotal) || counts.all > unfilteredTotal)
-  )
-    return null
-  return counts
-}
-
-export interface FilterAccountOption {
+interface FilterAccountOption {
   id: string
   name: string
   is_archived?: number
@@ -286,7 +264,9 @@ export function TransactionFilters({
         <CustomDateRange
           dateFrom={location.dateFrom}
           dateTo={location.dateTo}
-          onCommit={(dateFrom, dateTo) => onScope({ dateFrom, dateTo, datePreset: null })}
+          onCommit={(dateFrom, dateTo) =>
+            onScope({ dateFrom, dateTo, datePreset: null }, { replace: true })
+          }
         />
       ) : null}
 
@@ -399,7 +379,8 @@ function dateDraftError(draft: string): DateDraftError {
 
 /**
  * Typed inclusive bounds. Either side may stay open. Only a complete, ordered range reaches
- * the address, so an invalid draft never produces a misleading query.
+ * the address, replacing the current entry so Back never steps through half-typed ranges.
+ * An emptied field is still mid-edit: it opens its bound only on blur or Enter.
  */
 function CustomDateRange({
   dateFrom,
@@ -428,14 +409,18 @@ function CustomDateRange({
   const toError: DateDraftError =
     toFormatError ?? (!fromError && fromDraft && toDraft && toDraft < fromDraft ? 'reversed' : null)
 
-  const update = (nextFrom: string, nextTo: string) => {
-    setFromDraft(nextFrom)
-    setToDraft(nextTo)
+  const commit = (nextFrom: string, nextTo: string) => {
     const from = nextFrom.trim()
     const to = nextTo.trim()
     if (dateDraftError(from) || dateDraftError(to) || (from && to && to < from)) return
     if (from === dateFrom && to === dateTo) return
     onCommit(from, to)
+  }
+
+  const update = (nextFrom: string, nextTo: string, edited: string) => {
+    setFromDraft(nextFrom)
+    setToDraft(nextTo)
+    if (edited.trim() !== '') commit(nextFrom, nextTo)
   }
 
   const field = (
@@ -459,6 +444,10 @@ function CustomDateRange({
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${id}-${which}-error` : `${id}-hint`}
         onChange={(event) => onChange(event.target.value)}
+        onBlur={() => commit(fromDraft, toDraft)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') commit(fromDraft, toDraft)
+        }}
         className={cn(CONTROL_CLASS, 'tabular-nums')}
       />
       {error ? (
@@ -472,8 +461,8 @@ function CustomDateRange({
   return (
     <fieldset className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 md:max-w-lg">
       <legend className="sr-only">{t('filters.dates.custom')}</legend>
-      {field('from', fromDraft, fromError, (value) => update(value, toDraft))}
-      {field('to', toDraft, toError, (value) => update(fromDraft, value))}
+      {field('from', fromDraft, fromError, (value) => update(value, toDraft, value))}
+      {field('to', toDraft, toError, (value) => update(fromDraft, value, value))}
       <p id={`${id}-hint`} className="text-muted-foreground text-xs sm:col-span-2">
         {t('filters.dateHint')}
       </p>

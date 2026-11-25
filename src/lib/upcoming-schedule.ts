@@ -80,7 +80,7 @@ function ruleKind(rule: RecurringRuleWithDetails): RuleKind | null {
 }
 
 /** Active income/expense rules on an existing, unarchived account. */
-export function isSchedulableRule(rule: RecurringRuleWithDetails): boolean {
+function isSchedulableRule(rule: RecurringRuleWithDetails): boolean {
   return (
     rule.active === 1 &&
     ruleKind(rule) !== null &&
@@ -106,7 +106,7 @@ function advance(rule: RecurringRuleWithDetails, date: string) {
 }
 
 /** Occurrence dates from the stored next date through `to`, inclusive. */
-export function projectRuleDates(
+function projectRuleDates(
   rule: RecurringRuleWithDetails,
   to: string
 ): { dates: string[]; unresolved: boolean } {
@@ -121,7 +121,7 @@ export function projectRuleDates(
       if (result.status !== 'resolved') {
         // Ambiguous legacy day 28–31: the next date is either the clamped day or month end.
         // The window is incomplete only when the earlier candidate could still fall inside it.
-        const earliest = advanceAnchoredRecurrence(date, rule.frequency, {
+        const earliest = advanceAnchoredRecurrence(result.currentDate, result.frequency, {
           kind: 'day_of_month',
           day: Number(date.slice(8)),
         })

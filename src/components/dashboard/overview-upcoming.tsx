@@ -1,7 +1,8 @@
 import { useTranslation } from 'react-i18next'
 import dayjs from 'dayjs'
 import { Button } from '@/components/ui/button'
-import { formatScheduleDate, UpcomingAmount } from '@/components/transactions/upcoming-amount'
+import { UpcomingAmount } from '@/components/transactions/upcoming-amount'
+import { formatScheduleDate } from '@/components/transactions/upcoming-date'
 import { useUpcomingSchedule } from '@/hooks/use-upcoming-schedule'
 import { SummaryPanelLoading, SummarySupportPanel } from './summary-support'
 

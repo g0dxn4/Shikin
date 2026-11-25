@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// First import: it is evaluated before anything that loads the mocked database module.
 import {
   addAccount,
   addLink,
@@ -7,15 +7,16 @@ import {
   addStatement,
   addTransaction,
   closeUpcomingDatabase,
+  databaseAdapter,
   openUpcomingDatabase,
   sqlLog,
   tableCounts,
 } from '@/test/upcoming-fixture'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { estimateMonthlyCost, readUpcomingSchedule } from '@/lib/upcoming-schedule'
 import { useRecurringStore } from '@/stores/recurring-store'
 
-// vi.mock is hoisted above static imports, so the factory loads the fixture itself.
-vi.mock('@/lib/database', async () => (await import('@/test/upcoming-fixture')).databaseAdapter)
+vi.mock('@/lib/database', () => databaseAdapter)
 
 async function schedule(from: string, to: string) {
   await useRecurringStore.getState().fetch()
@@ -85,6 +86,26 @@ describe('readUpcomingSchedule against real SQLite', () => {
       '2028-01-31',
       '2028-02-29',
       '2028-03-31',
+    ])
+    expect(result.unresolved).toBe(false)
+  })
+
+  it('lists every daily date across a leap month end, ignoring a stored day anchor', async () => {
+    addRule({
+      id: 'daily',
+      description: 'Parking',
+      frequency: 'daily',
+      next_date: '2028-02-28',
+      end_date: '2028-03-02',
+      anchor_kind: 'fixed_day',
+      anchor_day: 28,
+    })
+    const result = await schedule('2028-02-28', '2028-03-10')
+    expect(dates(result.items, 'daily')).toEqual([
+      '2028-02-28',
+      '2028-02-29',
+      '2028-03-01',
+      '2028-03-02',
     ])
     expect(result.unresolved).toBe(false)
   })

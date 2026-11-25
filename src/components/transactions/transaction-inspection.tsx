@@ -23,7 +23,7 @@ function DetailItem({ label, children }: { label: string; children: ReactNode })
 }
 
 /** Stored dates are civil calendar days; format them without a local-time shift. */
-export function formatLongTransactionDate(date: string, locale: string): string {
+function formatLongTransactionDate(date: string, locale: string): string {
   const day = date.slice(0, 10)
   if (!isRealCalendarDate(day)) return date
   return new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeZone: 'UTC' }).format(

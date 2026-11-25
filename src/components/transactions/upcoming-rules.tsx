@@ -10,16 +10,28 @@ import { estimateMonthlyCost, storedCurrency } from '@/lib/upcoming-schedule'
 import { cn } from '@/lib/utils'
 import { useRecurringStore, type RecurringRuleWithDetails } from '@/stores/recurring-store'
 import { useUIStore } from '@/stores/ui-store'
-import { formatScheduleDate, UpcomingAmount } from './upcoming-amount'
+import { UpcomingAmount } from './upcoming-amount'
+import { formatScheduleDate } from './upcoming-date'
 
 const PAGE_SIZE = 10
-const FREQUENCY_KEYS: Record<string, string> = {
-  daily: 'frequency.daily',
-  weekly: 'frequency.weekly',
-  biweekly: 'frequency.biweekly',
-  monthly: 'frequency.monthly',
-  quarterly: 'frequency.quarterly',
-  yearly: 'frequency.yearly',
+
+function frequencyKey(frequency: string) {
+  switch (frequency) {
+    case 'daily':
+      return 'frequency.daily'
+    case 'weekly':
+      return 'frequency.weekly'
+    case 'biweekly':
+      return 'frequency.biweekly'
+    case 'monthly':
+      return 'frequency.monthly'
+    case 'quarterly':
+      return 'frequency.quarterly'
+    case 'yearly':
+      return 'frequency.yearly'
+    default:
+      return 'frequency.unknown'
+  }
 }
 
 function RuleRow({
@@ -72,13 +84,7 @@ function RuleRow({
           ) : null}
         </p>
         <p className="text-muted-foreground flex min-w-0 flex-wrap gap-x-1 text-xs">
-          <span>
-            {t(
-              Object.prototype.hasOwnProperty.call(FREQUENCY_KEYS, rule.frequency)
-                ? FREQUENCY_KEYS[rule.frequency]
-                : 'frequency.unknown'
-            )}
-          </span>
+          <span>{t(frequencyKey(rule.frequency))}</span>
           {rule.account_name ? (
             <>
               <span aria-hidden="true">·</span>

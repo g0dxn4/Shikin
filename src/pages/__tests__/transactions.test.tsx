@@ -340,6 +340,7 @@ describe('Transactions', () => {
     const user = userEvent.setup()
     renderPage()
     await user.selectOptions(screen.getByLabelText('filters.period'), 'custom')
+    const push = vi.spyOn(window.history, 'pushState')
 
     const from = screen.getByLabelText('filters.from')
     const to = screen.getByLabelText('filters.to')
@@ -364,6 +365,20 @@ describe('Transactions', () => {
     expect(mockUseQuery).toHaveBeenLastCalledWith(
       expect.objectContaining({ dateFrom: '2026-03-10', dateTo: '2026-03-31' })
     )
+    // Typed bounds replace the entry, so Back never steps through half-typed ranges.
+    expect(push).not.toHaveBeenCalled()
+
+    // An emptied field is still mid-edit: no all-time query until it is left.
+    await user.clear(from)
+    expect(params().get('dateFrom')).toBe('2026-03-10')
+    expect(mockUseQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ dateFrom: '2026-03-10', dateTo: '2026-03-31' })
+    )
+    await user.tab()
+    expect(params().get('dateFrom')).toBeNull()
+    expect(params().get('dateTo')).toBe('2026-03-31')
+    expect(push).not.toHaveBeenCalled()
+    push.mockRestore()
   })
 
   it('shows three equal summary modules with per-currency totals that are never added', () => {
@@ -696,10 +711,49 @@ describe('Transactions', () => {
     push.mockRestore()
   })
 
+  it('ends a docked record that was deleted without a history entry Back could reopen', async () => {
+    dock(true)
+    setRows([
+      makeRow({ id: 'first', description: 'First' }),
+      makeRow({ id: 'second', description: 'Second' }),
+    ])
+    const user = userEvent.setup()
+    renderPage('/transactions?type=expense')
+    const push = vi.spyOn(window.history, 'pushState')
+
+    // Showing the default first row: ending it writes nothing.
+    await user.click(screen.getByRole('button', { name: 'detail done' }))
+    expect(push).not.toHaveBeenCalled()
+    expect(window.location.search).toBe('?type=expense')
+
+    await user.click(screen.getByRole('button', { name: 'Second' }))
+    expect(push).toHaveBeenCalledTimes(1)
+    expect(params().get('selected')).toBe('second')
+    const entries = window.history.length
+
+    push.mockClear()
+    await user.click(screen.getByRole('button', { name: 'detail done' }))
+    expect(push).not.toHaveBeenCalled()
+    expect(window.history.length).toBe(entries)
+    expect(params().get('selected')).toBeNull()
+    expect(params().get('type')).toBe('expense')
+    push.mockRestore()
+  })
+
   it('does not dock an empty result', () => {
     dock(true)
     renderPage()
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+  })
+
+  it('does not read the All page behind the Upcoming tab', async () => {
+    const user = userEvent.setup()
+    renderPage('/transactions?tab=upcoming&type=expense')
+    expect(screen.getByTestId('upcoming')).toBeInTheDocument()
+    expect(mockUseQuery).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('tab', { name: 'tabs.all' }))
+    expect(mockUseQuery).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'expense' }))
   })
 
   it('moves row focus with J/K below 1920px without selecting, and never while typing', async () => {

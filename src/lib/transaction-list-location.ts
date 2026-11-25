@@ -29,7 +29,7 @@ export const TRANSACTION_REVIEW_REASONS: readonly TransactionReviewReason[] = [
   'unclassified',
 ]
 
-export const TRANSACTION_LIST_SORTS: readonly TransactionSort[] = ['date', 'description', 'amount']
+const TRANSACTION_LIST_SORTS: readonly TransactionSort[] = ['date', 'description', 'amount']
 
 /** Everything the Transactions route keeps in its address. The URL is the only owner. */
 export interface TransactionListLocation {

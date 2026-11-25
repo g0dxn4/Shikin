@@ -8,7 +8,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import type { UpcomingItem, UpcomingSchedule } from '@/lib/upcoming-schedule'
 import { cn } from '@/lib/utils'
 import type { RecurringRuleWithDetails } from '@/stores/recurring-store'
-import { formatScheduleDate, UpcomingAmount } from './upcoming-amount'
+import { UpcomingAmount } from './upcoming-amount'
+import { formatScheduleDate } from './upcoming-date'
 
 const PAGE_SIZE = 10
 

@@ -23,10 +23,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { TransactionViewTabs } from '@/components/transactions/transaction-view-tabs'
-import {
-  TransactionFilters,
-  settledReviewCounts,
-} from '@/components/transactions/transaction-filters'
+import { TransactionFilters } from '@/components/transactions/transaction-filters'
 import {
   ClassificationPointer,
   TRANSACTION_DOCK_QUERY,
@@ -41,6 +38,7 @@ import { useAccountStore } from '@/stores/account-store'
 import { useCategoryStore } from '@/stores/category-store'
 import { useTransactionPageQuery } from '@/hooks/use-transaction-page-query'
 import { invalidateTransactionPage } from '@/lib/transaction-query-events'
+import { settledReviewCounts } from '@/lib/transaction-review-counts'
 import {
   CLEARED_TRANSACTION_FILTERS,
   canonicalTransactionListSearch,
@@ -68,21 +66,15 @@ function useDockedDetail(): boolean {
   )
 }
 
+type GoToLocation = (next: TransactionListLocation, options?: { replace?: boolean }) => void
+
 export function Transactions() {
   const { t } = useTranslation('transactions')
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const location = useMemo(() => parseTransactionListLocation(searchParams), [searchParams])
-  const docked = useDockedDetail()
   const { openTransactionDialog } = useUIStore()
-  const { accounts, archivedAccounts, fetch: fetchAccounts } = useAccountStore()
-  const { categories, fetch: fetchCategories } = useCategoryStore()
   const [importOpen, setImportOpen] = useState(false)
-  const listHeadingRef = useRef<HTMLHeadingElement>(null)
-
-  useEffect(() => {
-    void Promise.allSettled([fetchAccounts(), fetchCategories()])
-  }, [fetchAccounts, fetchCategories])
 
   // Legacy and malformed addresses are rewritten once, without a history entry.
   useEffect(() => {
@@ -90,53 +82,14 @@ export function Transactions() {
     if (canonical !== null) setSearchParams(new URLSearchParams(canonical), { replace: true })
   }, [searchParams, setSearchParams])
 
-  const go = useCallback(
-    (next: TransactionListLocation, options: { replace?: boolean } = {}) => {
+  const go = useCallback<GoToLocation>(
+    (next, options = {}) => {
       setSearchParams(new URLSearchParams(serializeTransactionListLocation(next, searchParams)), {
         replace: options.replace ?? false,
       })
     },
     [searchParams, setSearchParams]
   )
-  const scope = (patch: TransactionScopePatch, options?: { replace?: boolean }) =>
-    go(withTransactionScope(location, patch), options)
-
-  // The draft follows the address whenever it changes (typing, Back, Clear) so Back restores it.
-  const [searchDraft, setSearchDraft] = useState(location.search)
-  const [addressSearch, setAddressSearch] = useState(location.search)
-  if (addressSearch !== location.search) {
-    setAddressSearch(location.search)
-    setSearchDraft(location.search)
-  }
-  const deferredSearch = useDeferredValue(location.search)
-
-  const pageQuery = useTransactionPageQuery({
-    search: deferredSearch,
-    type: location.type,
-    account: location.account,
-    category: location.category,
-    dateFrom: location.dateFrom,
-    dateTo: location.dateTo,
-    status: location.status,
-    currency: location.currency,
-    reviewReason: location.reviewReason ?? undefined,
-    sort: location.sort,
-    direction: location.direction,
-    page: location.page,
-    pageSize: location.pageSize,
-  })
-  const settled = !pageQuery.isLoading && !pageQuery.error && deferredSearch === searchDraft
-  const reviewCounts = settledReviewCounts(pageQuery.reviewCounts, {
-    settled,
-    unfilteredTotal: location.reviewReason === null ? pageQuery.total : null,
-  })
-  const totalPages = Math.max(1, Math.ceil(pageQuery.total / location.pageSize))
-
-  // A page past the end (deleted rows, a shared link) settles on the last real page.
-  useEffect(() => {
-    if (location.tab !== 'all' || !settled || location.page <= totalPages) return
-    go({ ...location, page: totalPages }, { replace: true })
-  }, [go, location, settled, totalPages])
 
   const importRequested = searchParams.get('action') === 'import'
   const closeImport = (open: boolean) => {
@@ -153,68 +106,6 @@ export function Transactions() {
     if (tab === location.tab) return
     go({ ...location, tab, selected: null })
   }
-
-  const allAccounts = useMemo(
-    () => [...accounts, ...archivedAccounts],
-    [accounts, archivedAccounts]
-  )
-  const hasActiveFilters = countActiveTransactionFilters(location) > 0
-  const shownId = location.selected ?? (docked ? (pageQuery.rows[0]?.id ?? null) : null)
-  const totalsState = pageQuery.error ? 'unavailable' : settled ? 'ready' : 'loading'
-
-  const closeSelection = () => go({ ...location, selected: null })
-  // The sheet keeps its last record through the closing animation and for focus return.
-  const [sheetRecord, setSheetRecord] = useState(location.selected)
-  if (location.selected !== null && location.selected !== sheetRecord) {
-    setSheetRecord(location.selected)
-  }
-
-  const emptyState =
-    pageQuery.isLoading && pageQuery.rows.length === 0 ? (
-      <div className="flex flex-col gap-2 p-3" aria-busy="true">
-        <span className="sr-only" role="status">
-          {t('list.loading')}
-        </span>
-        {Array.from({ length: 6 }, (_, index) => (
-          <Skeleton key={index} className="h-12 w-full" />
-        ))}
-      </div>
-    ) : pageQuery.error ? (
-      <ErrorState
-        title={t('loadError.title')}
-        description={pageQuery.error}
-        onRetry={() => invalidateTransactionPage('review')}
-        className="py-8"
-      />
-    ) : !hasActiveFilters ? (
-      <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
-        <span className="bg-muted text-muted-foreground mb-3 grid h-10 w-10 place-items-center rounded-lg">
-          <ArrowLeftRight size={18} aria-hidden="true" />
-        </span>
-        <p className="text-base font-semibold">{t('empty.title')}</p>
-        <p className="text-muted-foreground mt-1 max-w-sm text-sm">{t('empty.description')}</p>
-        <div className="mt-3 flex flex-wrap justify-center gap-2">
-          <Button className="!h-11 md:!h-9" onClick={() => openTransactionDialog()}>
-            <Plus size={16} aria-hidden="true" /> {t('addTransaction')}
-          </Button>
-          <Button variant="outline" className="!h-11 md:!h-9" onClick={() => setImportOpen(true)}>
-            {t('actions.importFile')}
-          </Button>
-        </div>
-      </div>
-    ) : (
-      <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
-        <Search size={18} className="text-muted-foreground" aria-hidden="true" />
-        <p className="mt-2 text-base font-semibold">{t('noMatching')}</p>
-        <Button
-          variant="ghost"
-          className="mt-2 !h-11 md:!h-9"
-          onClick={() => scope(CLEARED_TRANSACTION_FILTERS)}
-        >
-          {t('filters.clear')}
-        </Button>
-      </div>
-    )
 
   return (
     <div className="page-content animate-fade-in-up flex min-w-0 flex-col gap-3 min-[1920px]:h-[calc(100dvh-6.5rem)]">
@@ -262,86 +153,221 @@ export function Transactions() {
           <Upcoming />
         </div>
       ) : (
-        <div
-          id="transactions-all-panel"
-          role="tabpanel"
-          aria-labelledby="transactions-all-tab"
-          className={
-            docked && shownId
-              ? 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)] gap-4'
-              : 'flex min-w-0 flex-col min-[1920px]:min-h-0 min-[1920px]:flex-1'
-          }
-        >
-          <div className="flex min-w-0 flex-col gap-3 min-[1920px]:min-h-0 min-[1920px]:flex-1">
-            <TransactionFilters
-              location={location}
-              searchDraft={searchDraft}
-              accounts={allAccounts}
-              categories={categories}
-              currencies={pageQuery.currencies}
-              reviewCounts={reviewCounts}
-              onSearchChange={(search) => {
-                setSearchDraft(search)
-                scope({ search }, { replace: true })
-              }}
-              onScope={scope}
-              onClear={() => scope(CLEARED_TRANSACTION_FILTERS)}
-            />
-            <TransactionTotals result={pageQuery} state={totalsState} />
-            <ClassificationPointer
-              count={reviewCounts?.unclassified ?? null}
-              active={location.reviewReason === 'unclassified'}
-              onShow={() => scope({ reviewReason: 'unclassified' })}
-              onClear={() => scope({ reviewReason: null })}
-            />
-            <ErrorBanner
-              title={t('loadError.title')}
-              message={pageQuery.rows.length > 0 ? pageQuery.error : null}
-              onRetry={() => invalidateTransactionPage('review')}
-            />
-            <TransactionList
-              rows={pageQuery.rows}
-              total={pageQuery.total}
-              page={location.page}
-              pageSize={location.pageSize}
-              sort={location.sort}
-              direction={location.direction}
-              selectedId={shownId}
-              headingRef={listHeadingRef}
-              emptyState={emptyState}
-              onSelect={(id) => go({ ...location, selected: id })}
-              onStep={
-                docked ? (id) => go({ ...location, selected: id }, { replace: true }) : undefined
-              }
-              onEdit={(id) => openTransactionDialog(id)}
-              onSort={(sort, direction) => scope({ sort, direction })}
-              onPage={(page) => go({ ...location, page })}
-              onPageSize={(pageSize) => scope({ pageSize })}
-            />
-          </div>
-
-          {docked && shownId ? (
-            <aside
-              aria-labelledby="transaction-detail-heading"
-              className="native-panel min-h-0 min-w-0 overflow-y-auto overscroll-contain p-5"
-            >
-              <h2
-                id="transaction-detail-heading"
-                className="text-muted-foreground mb-3 text-xs font-medium tracking-wide uppercase"
-              >
-                {t('detail.heading')}
-              </h2>
-              <TransactionDetail key={shownId} id={shownId} onClose={closeSelection} />
-            </aside>
-          ) : null}
-        </div>
+        // The All workspace (and its page query) exists only while its tab is shown.
+        <AllTransactions location={location} go={go} onImport={() => setImportOpen(true)} />
       )}
 
-      {!docked && location.tab === 'all' ? (
+      <StatementImportDialog open={importOpen || importRequested} onOpenChange={closeImport} />
+    </div>
+  )
+}
+
+function AllTransactions({
+  location,
+  go,
+  onImport,
+}: {
+  location: TransactionListLocation
+  go: GoToLocation
+  onImport: () => void
+}) {
+  const { t } = useTranslation('transactions')
+  const docked = useDockedDetail()
+  const { openTransactionDialog } = useUIStore()
+  const { accounts, archivedAccounts, fetch: fetchAccounts } = useAccountStore()
+  const { categories, fetch: fetchCategories } = useCategoryStore()
+  const listHeadingRef = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    void Promise.allSettled([fetchAccounts(), fetchCategories()])
+  }, [fetchAccounts, fetchCategories])
+
+  const scope = (patch: TransactionScopePatch, options?: { replace?: boolean }) =>
+    go(withTransactionScope(location, patch), options)
+
+  // The draft follows the address whenever it changes (typing, Back, Clear) so Back restores it.
+  const [searchDraft, setSearchDraft] = useState(location.search)
+  const [addressSearch, setAddressSearch] = useState(location.search)
+  if (addressSearch !== location.search) {
+    setAddressSearch(location.search)
+    setSearchDraft(location.search)
+  }
+  const deferredSearch = useDeferredValue(location.search)
+
+  const pageQuery = useTransactionPageQuery({
+    search: deferredSearch,
+    type: location.type,
+    account: location.account,
+    category: location.category,
+    dateFrom: location.dateFrom,
+    dateTo: location.dateTo,
+    status: location.status,
+    currency: location.currency,
+    reviewReason: location.reviewReason ?? undefined,
+    sort: location.sort,
+    direction: location.direction,
+    page: location.page,
+    pageSize: location.pageSize,
+  })
+  const settled = !pageQuery.isLoading && !pageQuery.error && deferredSearch === searchDraft
+  const reviewCounts = settledReviewCounts(pageQuery.reviewCounts, {
+    settled,
+    unfilteredTotal: location.reviewReason === null ? pageQuery.total : null,
+  })
+  const totalPages = Math.max(1, Math.ceil(pageQuery.total / location.pageSize))
+
+  // A page past the end (deleted rows, a shared link) settles on the last real page.
+  useEffect(() => {
+    if (!settled || location.page <= totalPages) return
+    go({ ...location, page: totalPages }, { replace: true })
+  }, [go, location, settled, totalPages])
+
+  const allAccounts = useMemo(
+    () => [...accounts, ...archivedAccounts],
+    [accounts, archivedAccounts]
+  )
+  const hasActiveFilters = countActiveTransactionFilters(location) > 0
+  const shownId = location.selected ?? (docked ? (pageQuery.rows[0]?.id ?? null) : null)
+  const totalsState = pageQuery.error ? 'unavailable' : settled ? 'ready' : 'loading'
+
+  // Leaving a record by choice is navigation; a record that ended (deleted, missing) is not,
+  // so Back never reopens it.
+  const leaveSelection = () => go({ ...location, selected: null })
+  const endSelection = () => go({ ...location, selected: null }, { replace: true })
+  // The sheet keeps its last record through the closing animation and for focus return.
+  const [sheetRecord, setSheetRecord] = useState(location.selected)
+  if (location.selected !== null && location.selected !== sheetRecord) {
+    setSheetRecord(location.selected)
+  }
+
+  const emptyState =
+    pageQuery.isLoading && pageQuery.rows.length === 0 ? (
+      <div className="flex flex-col gap-2 p-3" aria-busy="true">
+        <span className="sr-only" role="status">
+          {t('list.loading')}
+        </span>
+        {Array.from({ length: 6 }, (_, index) => (
+          <Skeleton key={index} className="h-12 w-full" />
+        ))}
+      </div>
+    ) : pageQuery.error ? (
+      <ErrorState
+        title={t('loadError.title')}
+        description={pageQuery.error}
+        onRetry={() => invalidateTransactionPage('review')}
+        className="py-8"
+      />
+    ) : !hasActiveFilters ? (
+      <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
+        <span className="bg-muted text-muted-foreground mb-3 grid h-10 w-10 place-items-center rounded-lg">
+          <ArrowLeftRight size={18} aria-hidden="true" />
+        </span>
+        <p className="text-base font-semibold">{t('empty.title')}</p>
+        <p className="text-muted-foreground mt-1 max-w-sm text-sm">{t('empty.description')}</p>
+        <div className="mt-3 flex flex-wrap justify-center gap-2">
+          <Button className="!h-11 md:!h-9" onClick={() => openTransactionDialog()}>
+            <Plus size={16} aria-hidden="true" /> {t('addTransaction')}
+          </Button>
+          <Button variant="outline" className="!h-11 md:!h-9" onClick={onImport}>
+            {t('actions.importFile')}
+          </Button>
+        </div>
+      </div>
+    ) : (
+      <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
+        <Search size={18} className="text-muted-foreground" aria-hidden="true" />
+        <p className="mt-2 text-base font-semibold">{t('noMatching')}</p>
+        <Button
+          variant="ghost"
+          className="mt-2 !h-11 md:!h-9"
+          onClick={() => scope(CLEARED_TRANSACTION_FILTERS)}
+        >
+          {t('filters.clear')}
+        </Button>
+      </div>
+    )
+
+  return (
+    <>
+      <div
+        id="transactions-all-panel"
+        role="tabpanel"
+        aria-labelledby="transactions-all-tab"
+        className={
+          docked && shownId
+            ? 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)] gap-4'
+            : 'flex min-w-0 flex-col min-[1920px]:min-h-0 min-[1920px]:flex-1'
+        }
+      >
+        <div className="flex min-w-0 flex-col gap-3 min-[1920px]:min-h-0 min-[1920px]:flex-1">
+          <TransactionFilters
+            location={location}
+            searchDraft={searchDraft}
+            accounts={allAccounts}
+            categories={categories}
+            currencies={pageQuery.currencies}
+            reviewCounts={reviewCounts}
+            onSearchChange={(search) => {
+              setSearchDraft(search)
+              scope({ search }, { replace: true })
+            }}
+            onScope={scope}
+            onClear={() => scope(CLEARED_TRANSACTION_FILTERS)}
+          />
+          <TransactionTotals result={pageQuery} state={totalsState} />
+          <ClassificationPointer
+            count={reviewCounts?.unclassified ?? null}
+            active={location.reviewReason === 'unclassified'}
+            onShow={() => scope({ reviewReason: 'unclassified' })}
+            onClear={() => scope({ reviewReason: null })}
+          />
+          <ErrorBanner
+            title={t('loadError.title')}
+            message={pageQuery.rows.length > 0 ? pageQuery.error : null}
+            onRetry={() => invalidateTransactionPage('review')}
+          />
+          <TransactionList
+            rows={pageQuery.rows}
+            total={pageQuery.total}
+            page={location.page}
+            pageSize={location.pageSize}
+            sort={location.sort}
+            direction={location.direction}
+            selectedId={shownId}
+            headingRef={listHeadingRef}
+            emptyState={emptyState}
+            onSelect={(id) => go({ ...location, selected: id })}
+            onStep={
+              docked ? (id) => go({ ...location, selected: id }, { replace: true }) : undefined
+            }
+            onEdit={(id) => openTransactionDialog(id)}
+            onSort={(sort, direction) => scope({ sort, direction })}
+            onPage={(page) => go({ ...location, page })}
+            onPageSize={(pageSize) => scope({ pageSize })}
+          />
+        </div>
+
+        {docked && shownId ? (
+          <aside
+            aria-labelledby="transaction-detail-heading"
+            className="native-panel min-h-0 min-w-0 overflow-y-auto overscroll-contain p-5"
+          >
+            <h2
+              id="transaction-detail-heading"
+              className="text-muted-foreground mb-3 text-xs font-medium tracking-wide uppercase"
+            >
+              {t('detail.heading')}
+            </h2>
+            <TransactionDetail key={shownId} id={shownId} onClose={endSelection} />
+          </aside>
+        ) : null}
+      </div>
+
+      {!docked ? (
         <Sheet
           open={location.selected !== null}
           onOpenChange={(open) => {
-            if (!open) closeSelection()
+            if (!open) leaveSelection()
           }}
         >
           <SheetContent
@@ -363,17 +389,11 @@ export function Transactions() {
               <SheetDescription className="sr-only">{t('detail.description')}</SheetDescription>
             </SheetHeader>
             {sheetRecord ? (
-              <TransactionDetail
-                key={sheetRecord}
-                id={sheetRecord}
-                onClose={() => go({ ...location, selected: null }, { replace: true })}
-              />
+              <TransactionDetail key={sheetRecord} id={sheetRecord} onClose={endSelection} />
             ) : null}
           </SheetContent>
         </Sheet>
       ) : null}
-
-      <StatementImportDialog open={importOpen || importRequested} onOpenChange={closeImport} />
-    </div>
+    </>
   )
 }

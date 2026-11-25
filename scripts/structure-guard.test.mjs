@@ -12,8 +12,6 @@ const snapshotPage = 'src/pages/settings.tsx'
 const frozenAdapterUsers = [
   'src/components/accounts/use-account-history-batch.ts',
   'src/components/dashboard/use-overview-account-comparison.ts',
-  'src/components/transactions/transaction-form.tsx',
-  'src/pages/bill-calendar.tsx',
   'src/pages/forecast.tsx',
   snapshotPage,
 ]

@@ -21,41 +21,47 @@ Practical map of the current React frontend for hardening and follow-up work.
 
 ### Routed pages (current)
 
-| Route                | Page component                      |
-| -------------------- | ----------------------------------- |
-| `/`                  | `src/pages/dashboard.tsx`           |
-| `/transactions`      | `src/pages/transactions.tsx`        |
-| `/accounts`          | `src/pages/accounts.tsx`            |
-| `/budgets`           | `src/pages/budgets.tsx`             |
-| `/goals`             | `src/pages/goals.tsx`               |
-| `/insights`          | Redirect to `/reports`              |
-| `/receivables`       | `src/pages/receivables.tsx`         |
-| `/investments`       | `src/pages/investments.tsx`         |
-| `/debt-payoff`       | `src/pages/debt-payoff.tsx`         |
-| `/forecast`          | `src/pages/forecast.tsx`            |
-| `/net-worth`         | `src/pages/net-worth.tsx`           |
-| `/spending-insights` | `src/pages/spending-insights.tsx`   |
-| `/spending-heatmap`  | `src/pages/spending-heatmap.tsx`    |
-| `/settings`          | `src/pages/settings.tsx`            |
-| `/bills`             | `src/pages/bills.tsx`               |
-| `/bill-calendar`     | `src/pages/bill-calendar.tsx`       |
-| `/reports`           | `src/pages/reports.tsx`             |
-| `/extensions`        | `src/pages/extensions.tsx`          |
-| `/categories`        | `src/pages/category-management.tsx` |
+| Route                | Page component                           |
+| -------------------- | ---------------------------------------- |
+| `/`                  | `src/pages/dashboard.tsx`                |
+| `/transactions`      | `src/pages/transactions.tsx`             |
+| `/accounts`          | `src/pages/accounts.tsx`                 |
+| `/budgets`           | `src/pages/budgets.tsx`                  |
+| `/goals`             | `src/pages/goals.tsx`                    |
+| `/insights`          | Redirect to `/reports`                   |
+| `/receivables`       | `src/pages/receivables.tsx`              |
+| `/investments`       | `src/pages/investments.tsx`              |
+| `/debt-payoff`       | `src/pages/debt-payoff.tsx`              |
+| `/forecast`          | `src/pages/forecast.tsx`                 |
+| `/net-worth`         | `src/pages/net-worth.tsx`                |
+| `/spending-insights` | `src/pages/spending-insights.tsx`        |
+| `/spending-heatmap`  | `src/pages/spending-heatmap.tsx`         |
+| `/settings`          | `src/pages/settings.tsx`                 |
+| `/bills`             | Redirect to `/transactions?tab=upcoming` |
+| `/bill-calendar`     | Redirect to `/transactions?tab=upcoming` |
+| `/reports`           | `src/pages/reports.tsx`                  |
+| `/extensions`        | `src/pages/extensions.tsx`               |
+| `/categories`        | `src/pages/category-management.tsx`      |
 
 ### Direct page-to-data access (bypassing stores)
 
-| Page                             | Direct calls                                                                                 |
-| -------------------------------- | -------------------------------------------------------------------------------------------- |
-| `src/pages/settings.tsx`         | `lib/storage` (`load`) + `lib/database` (`exportDatabaseSnapshot`, `importDatabaseSnapshot`) |
-| `src/pages/forecast.tsx`         | `lib/database` (`query`) inside `useSubscriptions()`                                         |
-| `src/pages/bill-calendar.tsx`    | `lib/database` (`query`) for recurring transactions                                          |
+| Page                     | Direct calls                                                                                 |
+| ------------------------ | -------------------------------------------------------------------------------------------- |
+| `src/pages/settings.tsx` | `lib/storage` (`load`) + `lib/database` (`exportDatabaseSnapshot`, `importDatabaseSnapshot`) |
+| `src/pages/forecast.tsx` | `lib/database` (`query`) inside `useSubscriptions()`                                         |
+
+### Transactions workspace
+
+- `src/pages/transactions.tsx` owns the All and Upcoming tabs. The address is the single owner of the tab, filters, sort, page, and selected record; `src/lib/transaction-list-location.ts` parses and writes it.
+- All: `transaction-filters.tsx` (search, filters, typed date bounds), `transaction-list.tsx` (totals, classification pointer, rows, pager), `transaction-detail.tsx` (the one inspector: a sheet below 1920 px, a docked `aside` from 1920 px). Data comes from `src/hooks/use-transaction-page-query.ts` over `src/lib/transaction-query.ts` and `transaction-review-counts.ts`, refreshed through `transaction-query-events.ts`.
+- Upcoming: `upcoming.tsx` pairs `upcoming-due.tsx` (Due schedule from `src/hooks/use-upcoming-schedule.ts` and `src/lib/upcoming-schedule.ts`) with `upcoming-rules.tsx` (Repeating rules and the on-demand monthly cost estimate). Home's "Coming up" (`dashboard/overview-upcoming.tsx`) links here.
+- `/bills` and `/bill-calendar` are `Navigate replace` routes in `src/App.tsx`; the Bills and Bill calendar pages no longer exist.
 
 ## 2) Dialog/form pattern overview
 
 - Dialog ownership split:
-  - **Shell-mounted (`app-shell.tsx`, UI-store owned):** `AccountDialog`, `TransactionDialog`, `BudgetDialog`, `GoalDialog`.
-  - **Feature-local (page owned):** `InvestmentDialog` in `src/pages/investments.tsx`; recurring rule dialog component (`RecurringRuleDialog`) in `src/pages/transactions.tsx`; `ConfirmDialog` lazily mounted in feature pages.
+  - **Shell-mounted (`app-shell.tsx`, UI-store owned):** `AccountDialog`, `TransactionDialog`, `RecurringRuleDialog`, `BudgetDialog`, `GoalDialog`.
+  - **Feature-local (page owned):** `InvestmentDialog` in `src/pages/investments.tsx`; `StatementImportDialog` and the selected-record dialogs (consumption classification, legacy import identity) in the Transactions workspace; `ConfirmDialog` lazily mounted in feature pages.
 - Standard form stack:
   - `react-hook-form`
   - `zod` + `zodResolver`
@@ -122,7 +128,7 @@ Practical map of the current React frontend for hardening and follow-up work.
 - **Startup consumers (`App.tsx`):**
   - `initPriceScheduler()` (background DB/service path)
   - `materializeTransactions`, `loadRates`, `fetchAccounts/snapshotBalances`, `refreshNetWorth` (store-driven DB/storage usage)
-- **Page consumers (direct):** Settings (snapshot import/export), Forecast (subscriptions), Bill Calendar (recurring transactions).
+- **Page consumers (direct):** Settings (snapshot import/export), Forecast (subscriptions).
 - **Store consumers:**
   - DB-backed: account, transaction, category, budget, goal, investment, recurring, debt, net-worth, spending-insights.
   - Storage-backed: currency preferences.
@@ -132,12 +138,12 @@ Practical map of the current React frontend for hardening and follow-up work.
 
 ### Compact feature ownership/dependency map
 
-| Feature                   | Page owner               | Primary state owner                                | Direct data path                               | Runtime boundary                                              |
-| ------------------------- | ------------------------ | -------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------- |
-| Accounts                  | `pages/accounts.tsx`     | `account-store`                                    | via store → `database`                         | Tauri SQL plugin / browser bridge `/api/db/*`                 |
-| Transactions + recurring  | `pages/transactions.tsx` | `transaction-store`, `recurring-store`, `ui-store` | recurring dialog local + stores                | same as above                                                 |
-| Investments + prices      | `pages/investments.tsx`  | `investment-store`                                 | `price-service`/`price-scheduler` + DB         | same as above + external price APIs                           |
-| Settings (backup + keys)  | `pages/settings.tsx`     | `currency-store` (+ local page state)              | **direct** `database` + `storage`              | Tauri plugin-store/fs or browser `/api/db/*` + `/api/store/*` |
+| Feature                  | Page owner               | Primary state owner                                | Direct data path                              | Runtime boundary                                              |
+| ------------------------ | ------------------------ | -------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------- |
+| Accounts                 | `pages/accounts.tsx`     | `account-store`                                    | via store → `database`                        | Tauri SQL plugin / browser bridge `/api/db/*`                 |
+| Transactions + Upcoming  | `pages/transactions.tsx` | `transaction-store`, `recurring-store`, `ui-store` | page and schedule readers in `lib/*` + stores | same as above                                                 |
+| Investments + prices     | `pages/investments.tsx`  | `investment-store`                                 | `price-service`/`price-scheduler` + DB        | same as above + external price APIs                           |
+| Settings (backup + keys) | `pages/settings.tsx`     | `currency-store` (+ local page state)              | **direct** `database` + `storage`             | Tauri plugin-store/fs or browser `/api/db/*` + `/api/store/*` |
 
 Accounts no longer has a quick-pay action. Use the card's **Statements → Record payment** flow to review and link a payment. For a transfer without a statement, use Transactions.
 

@@ -75,7 +75,7 @@ test.describe('mobile viewport', () => {
 
       await page.getByRole('button', { name: 'More pages' }).click()
       const more = page.getByRole('dialog', { name: 'More pages' })
-      await expect(more.getByRole('link')).toHaveCount(12)
+      await expect(more.getByRole('link')).toHaveCount(10)
       await expect(more.getByRole('link', { name: 'Spending Insights' })).toBeVisible()
 
       const overflow = await page.evaluate(() => ({

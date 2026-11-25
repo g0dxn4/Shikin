@@ -238,7 +238,7 @@ test('non-dashboard post-filter gap drains document activity before accepting an
     }
   }
   Object.assign(h.page, {
-    url: () => 'http://e2e.test/transactions?currency=USD&status=pending&view=review',
+    url: () => 'http://e2e.test/goals?currency=USD&status=pending',
     locator: () => new Locator(),
     waitForLoadState: async (state: string, options: { timeout: number }) => {
       assert.equal(state, 'networkidle')

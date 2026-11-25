@@ -100,8 +100,14 @@ export class RouteReadSettlement {
         'data-startup-state',
         'ready'
       )
-      if (new URL(this.page.url()).pathname === '/insights') {
+      const initial = new URL(this.page.url()).pathname
+      if (initial === '/insights') {
         await expect(this.page).toHaveURL(/\/reports$/)
+      }
+      if (initial === '/bills' || initial === '/bill-calendar') {
+        // Both retired addresses replace themselves with the Upcoming tab; the redirect must
+        // have completed before the destination can be judged.
+        await expect(this.page).toHaveURL(/\/transactions\?tab=upcoming$/)
       }
       const route = new URL(this.page.url()).pathname
       if (route === '/') {
@@ -127,6 +133,22 @@ export class RouteReadSettlement {
         await expect(this.page.locator('#category-actuals-title')).toBeAttached()
         await expect(this.page.locator('.page-content [aria-busy="true"]')).toHaveCount(0)
         await expect(this.page.locator('.page-content [role="alert"]')).toHaveCount(0)
+      } else if (route === '/transactions') {
+        if (new URL(this.page.url()).searchParams.get('tab') === 'upcoming') {
+          // The due counts render only after the schedule read settled; the rules summary
+          // only after the rule list settled (with or without rules). Skeletons and errors
+          // have neither.
+          const panel = this.page.locator('#transactions-upcoming-panel')
+          await expect(panel.locator('dl')).toBeVisible()
+          await expect(panel.locator('#repeating header p')).toBeVisible()
+          await expect(panel.locator('[role="alert"]')).toHaveCount(0)
+        } else {
+          // The matching count is published only for the settled, current scope.
+          const panel = this.page.locator('#transactions-all-panel')
+          await expect(panel.locator('[data-totals-count]')).toBeVisible()
+          await expect(panel.locator('[aria-busy="true"]')).toHaveCount(0)
+          await expect(panel.locator('[role="alert"]')).toHaveCount(0)
+        }
       }
       // Every survey route can chain reads across an empty DB-tracker sample, not
       // just the dashboard. Drain document activity after positive route readiness.

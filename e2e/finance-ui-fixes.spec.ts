@@ -4,7 +4,9 @@ import {
   cleanupGainLayoutHoldingFixture,
   seedGainLayoutHoldingFixture,
 } from './fixtures/gain-layout-holding'
+import { executeE2eSql } from './fixtures/e2e-db'
 import { mockTauri } from './fixtures/tauri-mock'
+import { transactionDetail } from './fixtures/transactions-workspace'
 
 const VIEWPORTS = [
   { width: 1280, height: 900 },
@@ -138,9 +140,45 @@ test.describe('finance UI layout fixes', () => {
   })
 })
 
+const FUI_ACCOUNT = 'qa-fui-account'
+const FUI_TRANSACTION = 'qa-fui-transaction'
+const FUI_DESCRIPTION =
+  'QA FUI legacy transaction with deliberately verbose description that must wrap inside the selected record and both nested dialogs'
+
+async function cleanupFinanceUiFixture() {
+  await executeE2eSql('DELETE FROM transactions WHERE id = ?', [FUI_TRANSACTION])
+  await executeE2eSql('DELETE FROM account_balance_history WHERE account_id = ?', [FUI_ACCOUNT])
+  await executeE2eSql('DELETE FROM accounts WHERE id = ?', [FUI_ACCOUNT])
+}
+
+/** One posted manual expense with no import identity: eligible to classify and to bind. */
+async function seedFinanceUiFixture() {
+  await cleanupFinanceUiFixture()
+  const now = '2026-03-01T12:00:00.000Z'
+  await executeE2eSql(
+    `INSERT INTO accounts (id, name, type, currency, balance, is_archived, is_primary, account_mode, created_at, updated_at)
+     VALUES (?, 'QA FUI Checking', 'checking', 'USD', 100000, 0, 0, 'transactional', ?, ?)`,
+    [FUI_ACCOUNT, now, now]
+  )
+  await executeE2eSql(
+    `INSERT INTO transactions (
+      id, account_id, category_id, type, amount, currency, description, notes, status, source,
+      date, tags, is_recurring, is_archived, ledger_treatment, reporting_treatment,
+      transaction_kind, created_at, updated_at
+    ) VALUES (?, ?, NULL, 'expense', 4321, 'USD', ?, NULL, 'posted', 'manual',
+      '2026-03-01', '[]', 0, 0, 'normal', 'normal', 'standard', ?, ?)`,
+    [FUI_TRANSACTION, FUI_ACCOUNT, FUI_DESCRIPTION, now, now]
+  )
+}
+
 test.describe('finance nested dialog wrapping', () => {
   test.beforeEach(async ({ page }) => {
     await mockTauri(page)
+    await seedFinanceUiFixture()
+  })
+
+  test.afterEach(async () => {
+    await cleanupFinanceUiFixture()
   })
 
   for (const viewport of [
@@ -151,46 +189,33 @@ test.describe('finance nested dialog wrapping', () => {
     test(`classification and identity dialogs fit at ${viewport.width}x${viewport.height}`, async ({
       page,
     }) => {
-      await page.setViewportSize(viewport.width === 320 ? { width: 390, height: 844 } : viewport)
-      await page.goto('/transactions')
+      await page.setViewportSize(viewport)
+      await page.goto('/transactions?search=QA%20FUI')
       await expect(page.locator('[data-startup-state]')).toHaveAttribute(
         'data-startup-state',
         'ready'
       )
-      const staged = page.getByRole('button', {
-        name: /QA staged legacy transaction with deliberately verbose/,
-      })
-      if ((await staged.count()) === 0) {
-        test.skip()
-        return
-      }
+      await expect(page.locator('[data-totals-count]')).toHaveText('1 transaction')
 
-      await staged.first().click()
-      await page.getByText('Details and evidence', { exact: true }).click()
-      const classify = page.getByRole('button', { name: /Classify consumption/ })
-      await expect(classify).toBeVisible()
-      await classify.click()
-      const classification = page.getByRole('dialog').last()
+      await page.locator(`[data-transaction-row="${FUI_TRANSACTION}"]`).click()
+      const record = transactionDetail(page)
+      await expect(record.getByRole('heading', { name: FUI_DESCRIPTION })).toBeVisible()
+      await expectNoHorizontalOverflow(record)
+
+      await record.getByRole('button', { name: 'Classify consumption' }).click()
+      const classification = page.getByRole('dialog', { name: 'Classify consumption' })
       await expect(classification).toBeVisible()
-      if (viewport.width === 320) await page.setViewportSize(viewport)
       await expectNoHorizontalOverflow(classification)
       await expectInViewport(classification.getByRole('button', { name: 'Close' }), viewport)
-      await expectInViewport(
-        classification.getByRole('button', { name: /Save role|Done/ }).last(),
-        viewport
-      )
+      await expectInViewport(classification.getByRole('button', { name: 'Done' }), viewport)
       await page.keyboard.press('Escape')
-      if (viewport.width === 320) await page.setViewportSize({ width: 390, height: 844 })
+      await expect(classification).toHaveCount(0)
 
-      // Closing the nested dialog returns to the same transaction modal.
-      const bind = page.getByRole('button', { name: 'Bind verified ID' })
-      if ((await bind.count()) === 0) {
-        return
-      }
-      await bind.click()
-      const identity = page.getByRole('dialog').last()
+      // Closing the nested dialog returns to the same selected record.
+      await expect(record).toBeVisible()
+      await record.getByRole('button', { name: 'Bind verified ID' }).click()
+      const identity = page.getByRole('dialog', { name: 'Bind legacy import identity' })
       await expect(identity).toBeVisible()
-      if (viewport.width === 320) await page.setViewportSize(viewport)
       await expectNoHorizontalOverflow(identity)
       const source = identity.getByLabel('Source namespace')
       const external = identity.getByLabel('Exact external ID')
@@ -199,9 +224,11 @@ test.describe('finance nested dialog wrapping', () => {
       expect(await source.inputValue()).toContain('unbroken-source-namespace')
       expect(await external.inputValue()).toContain('UNBROKENLONGEXTERNALIDENTIFIER')
       await expect(identity.getByRole('checkbox')).toBeEnabled()
+      await expectNoHorizontalOverflow(identity)
       await expectInViewport(identity.getByRole('button', { name: 'Close' }), viewport)
+      await expectInViewport(identity.getByRole('button', { name: 'Cancel' }), viewport)
       await expectInViewport(
-        identity.getByRole('button', { name: /Review identity binding|Cancel/ }).first(),
+        identity.getByRole('button', { name: 'Review identity binding' }),
         viewport
       )
     })

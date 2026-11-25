@@ -1,9 +1,10 @@
 import { expect } from '@playwright/test'
+import { executeE2eSql as execute, queryE2eSql as query } from './fixtures/e2e-db'
 import { test } from './fixtures/route-read-settlement'
 import { mockTauri } from './fixtures/tauri-mock'
+import { filterControl, transactionDetail, visibleRowIds } from './fixtures/transactions-workspace'
 
 const PREFIX = 'PRESERVE-P2B'
-const BRIDGE_TOKEN = process.env.SHIKIN_DATA_SERVER_BRIDGE_TOKEN || 'shikin-e2e-bridge-token'
 const IDS = {
   checking: `${PREFIX}-account-checking`,
   savings: `${PREFIX}-account-savings`,
@@ -34,37 +35,6 @@ const PROTECTED_TABLES = [
   'credit_card_statements',
   'account_reconciliations',
 ] as const
-
-function dataServerUrl() {
-  return (
-    process.env.VITE_DATA_SERVER_URL ||
-    process.env.SHIKIN_DATA_SERVER_URL ||
-    `http://localhost:${process.env.SHIKIN_DATA_SERVER_PORT || '1480'}`
-  ).replace(/\/+$/, '')
-}
-
-async function dbRequest<T>(
-  route: 'query' | 'execute',
-  sql: string,
-  params: unknown[] = []
-): Promise<T> {
-  const response = await fetch(`${dataServerUrl()}/api/db/${route}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Origin: process.env.SHIKIN_E2E_ORIGIN || 'http://localhost:1420',
-      'X-Shikin-Bridge': BRIDGE_TOKEN,
-    },
-    body: JSON.stringify({ sql, params }),
-  })
-  if (!response.ok)
-    throw new Error(`E2E database ${route} failed (${response.status}): ${await response.text()}`)
-  return response.json() as Promise<T>
-}
-
-const execute = (sql: string, params: unknown[] = []) => dbRequest('execute', sql, params)
-const query = <T extends Record<string, unknown>>(sql: string, params: unknown[] = []) =>
-  dbRequest<T[]>('query', sql, params)
 
 async function cleanup() {
   await execute('DELETE FROM transaction_splits WHERE id LIKE ?', [`${PREFIX}%`])
@@ -230,6 +200,19 @@ async function captureProtectedState() {
   return { counts, fixtures }
 }
 
+/** The first page of the description-ascending scope, then the second page's eight rows. */
+const ledgerIds = (indexes: number[]) =>
+  indexes.map((index) => `${PREFIX}-transaction-${String(index).padStart(3, '0')}`)
+const FIRST_PAGE = [
+  `${PREFIX}-transaction-eur`,
+  ...ledgerIds(Array.from({ length: 49 }, (_, index) => index)),
+]
+const SECOND_PAGE = [
+  ...ledgerIds([49, 50, 51, 52, 53, 54]),
+  IDS.splitTransaction,
+  `${PREFIX}-transaction-transfer`,
+]
+
 test.describe('read-only app data preservation', () => {
   test.beforeEach(async ({ page }) => {
     await mockTauri(page)
@@ -238,63 +221,96 @@ test.describe('read-only app data preservation', () => {
   })
   test.afterEach(async () => cleanup())
 
-  test('full app reads, transaction paging, reload, and appearance changes preserve finance rows exactly', async ({
+  test('list paging, split, transfer, filters, selection and tabs preserve finance rows exactly', async ({
+    page,
+    routeReads,
+  }) => {
+    test.setTimeout(60000)
+    const before = await captureProtectedState()
+    const scope = `search=${PREFIX}&sort=description&direction=asc`
+
+    await page.goto(`/transactions?${scope}`)
+    await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
+    await expect(page.locator('[data-totals-count]')).toHaveText('58 transactions')
+    await expect.poll(() => visibleRowIds(page)).toEqual(FIRST_PAGE)
+    await expect(page.getByText('1–50 of 58 transactions')).toBeVisible()
+
+    await page.getByRole('button', { name: 'Next page' }).click()
+    await expect(page).toHaveURL(/page=2/)
+    await expect.poll(() => visibleRowIds(page)).toEqual(SECOND_PAGE)
+    await expect(page.getByText('51–58 of 58 transactions')).toBeVisible()
+    await expect(page.locator('[data-totals-count]')).toHaveText('58 transactions')
+
+    // The split keeps both parts, and the transfer shows its destination.
+    const detail = transactionDetail(page)
+    await page.locator(`[data-transaction-row="${IDS.splitTransaction}"]`).click()
+    await expect(detail.getByRole('heading', { name: `${PREFIX} Split Ledger` })).toBeVisible()
+    await expect(detail.locator('[data-transaction-split-parts] li')).toHaveText([
+      `${PREFIX} Expense$30.00`,
+      `${PREFIX} Expense$47.77`,
+    ])
+    await page.keyboard.press('Escape')
+    await expect(detail).toHaveCount(0)
+    await page.locator(`[data-transaction-row="${PREFIX}-transaction-transfer"]`).click()
+    await expect(detail).toContainText(`${PREFIX} Checking → ${PREFIX} Savings`)
+    await page.keyboard.press('Escape')
+    await expect(detail).toHaveCount(0)
+
+    // The account filter matches a transfer by its destination, and restarts paging.
+    await filterControl(page, 'Account').selectOption(IDS.savings)
+    await expect(page).not.toHaveURL(/page=2/)
+    await expect.poll(() => visibleRowIds(page)).toEqual([`${PREFIX}-transaction-transfer`])
+    await filterControl(page, 'Account').selectOption('all')
+    await expect.poll(() => visibleRowIds(page)).toEqual(FIRST_PAGE)
+
+    await page.getByRole('button', { name: 'More filters' }).click()
+    await filterControl(page, 'Currency').selectOption('EUR')
+    await expect.poll(() => visibleRowIds(page)).toEqual([`${PREFIX}-transaction-eur`])
+    await filterControl(page, 'Currency').selectOption('USD')
+    await expect(page.locator('[data-totals-count]')).toHaveText('57 transactions')
+    await filterControl(page, 'Status').selectOption('pending')
+
+    // The 19 pending fixtures are indices 0, 3, ..., 54, in the description-ascending sort
+    // the address asks for. The previous result stays on screen during reads: require this
+    // latest one before a possibly cached document networkidle state.
+    const pending = ledgerIds(Array.from({ length: 19 }, (_, index) => index * 3))
+    await expect.poll(() => visibleRowIds(page)).toEqual(pending)
+    await expect(page.locator('[data-totals-count]')).toHaveText('19 transactions')
+    await expect(page.getByRole('group', { name: 'Income', exact: true })).toContainText('None')
+    await expect(page.getByRole('group', { name: 'Spending', exact: true })).toContainText('None')
+
+    // Exactly one inspector for the selected record, and none without a selection.
+    await expect(page.locator('[data-transaction-detail]')).toHaveCount(0)
+    await page.locator(`[data-transaction-row="${pending[0]}"]`).click()
+    await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
+    await expect(page.locator(`[data-transaction-detail="${pending[0]}"]`)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('[data-transaction-detail]')).toHaveCount(0)
+
+    // The Upcoming tab keeps the scope for the way back.
+    await page.getByRole('tab', { name: 'Upcoming', exact: true }).click()
+    await expect(page.locator('#transactions-upcoming-panel dl')).toBeVisible()
+    await page.getByRole('tab', { name: 'All', exact: true }).click()
+    await expect(page.locator('[data-totals-count]')).toHaveText('19 transactions')
+    await expect.poll(() => visibleRowIds(page)).toEqual(pending)
+    await routeReads.wait()
+
+    const after = await captureProtectedState()
+    expect(after.counts).toEqual(before.counts)
+    expect(after.fixtures).toEqual(before.fixtures)
+  })
+
+  test('every route, both retired addresses, reload and appearance preserve finance rows exactly', async ({
     page,
     routeReads,
   }) => {
     test.setTimeout(60000)
     const before = await captureProtectedState()
 
-    await page.goto('/transactions?search=PRESERVE-P2B&view=ledger&sort=description&direction=asc')
-    await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
-    await expect(
-      page.getByRole('button', { name: new RegExp(`^${PREFIX} Ledger 001(?: |$)`) })
-    ).toBeVisible()
-    await page.getByRole('button', { name: 'Next page' }).click()
-    await expect(page).toHaveURL(/page=2/)
-    await expect(
-      page.getByRole('button', { name: new RegExp(`^${PREFIX} Split Ledger(?: |$)`) })
-    ).toBeVisible()
-    const transactionViews = page.getByRole('tablist', {
-      name: 'Transaction views',
-      exact: true,
-    })
-    await transactionViews.getByRole('tab', { name: 'Timeline', exact: true }).click()
-    await transactionViews.getByRole('tab', { name: 'Ledger', exact: true }).click()
-    if ((page.viewportSize()?.width ?? 0) < 768) {
-      // aria-label is "Advanced filters" or "Advanced filters (N)" when advanced filters are active.
-      const advancedFilters = page.getByRole('button', {
-        name: /^Advanced filters(?: \(\d+\))?$/,
-      })
-      await expect(advancedFilters).toBeVisible()
-      await advancedFilters.click()
-    }
-    await page.getByLabel('Account', { exact: true }).selectOption(IDS.savings)
-    await expect(
-      page.getByRole('button', { name: new RegExp(`^${PREFIX} Transfer Ledger(?: |$)`) })
-    ).toBeVisible()
-    await page.getByLabel('Currency').selectOption('USD')
-    await page.getByLabel('Account', { exact: true }).selectOption('all')
-    await page.getByLabel('Status').selectOption('pending')
-    await transactionViews.getByRole('tab', { name: 'Review', exact: true }).click()
-
-    // The 19 pending fixtures are indices 0, 3, ..., 54. Review sorts by date DESC,
-    // then ID ASC, unlike the preceding ledger result. Old rows remain during reads;
-    // require this latest result before a possibly cached document networkidle state.
-    // ReviewView lists each result in [data-review-row]. The description is that row's
-    // content paragraph, not the single [data-review-inspector] copy and not a note <p>.
-    const pendingReviewDescriptions = Array.from({ length: 19 }, (_, index) => index * 3)
-      .sort((a, b) => (b % 27) - (a % 27) || a - b)
-      .map((index) => `${PREFIX} Ledger ${String(index).padStart(3, '0')}`)
-    await expect(
-      page.locator('#transactions-review-panel [data-review-row] > div > div > p')
-    ).toHaveText(pendingReviewDescriptions)
-    await expect(page.locator('#transactions-review-panel [data-review-inspector]')).toHaveCount(1)
-    await routeReads.wait()
-
     for (const path of [
       '/',
       '/transactions',
+      '/transactions?tab=upcoming',
       '/categories',
       '/accounts',
       '/investments',
@@ -336,11 +352,9 @@ test.describe('read-only app data preservation', () => {
     await expect(darkAppearance).toBeVisible()
     await expect(appearance.getByRole('radio', { name: 'Saved custom', exact: true })).toBeVisible()
     const wasDark = (await darkAppearance.getAttribute('aria-checked')) === 'true'
+    const appearanceValue = wasDark ? 'native-light' : 'native-dark'
     await (wasDark ? lightAppearance : darkAppearance).click()
-    await expect(page.locator('html')).toHaveAttribute(
-      'data-appearance',
-      wasDark ? 'native-light' : 'native-dark'
-    )
+    await expect(page.locator('html')).toHaveAttribute('data-appearance', appearanceValue)
 
     await page.getByRole('button', { name: 'More pages' }).click()
     const more = page.getByRole('dialog', { name: 'More pages' })
@@ -348,8 +362,18 @@ test.describe('read-only app data preservation', () => {
     await page.keyboard.press('Escape')
     await expect(more).toHaveCount(0)
     await routeReads.wait()
+
+    // A selected record survives a reload, and the chosen appearance outlives both.
+    await page.goto(`/transactions?search=${PREFIX}&selected=${IDS.splitTransaction}`)
+    await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
+    await expect(page.locator(`[data-transaction-detail="${IDS.splitTransaction}"]`)).toBeVisible()
     await page.reload()
     await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
+    await expect(page.locator(`[data-transaction-detail="${IDS.splitTransaction}"]`)).toBeVisible()
+    await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
+    await expect(page.locator('html')).toHaveAttribute('data-appearance', appearanceValue)
+    await page.keyboard.press('Escape')
+    await expect(page.locator('[data-transaction-detail]')).toHaveCount(0)
 
     await routeReads.wait()
     const after = await captureProtectedState()

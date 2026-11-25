@@ -97,7 +97,7 @@ neutral. Chart grids, axes, legends, and tooltips use the shared CSS-variable co
 
 ## Production rollout
 
-Adopt the five-place shell and the Home and Accounts layouts first. Transactions, Budgets, Reports,
+Adopt the five-place shell and the Home, Accounts, and Transactions layouts. Budgets, Reports,
 Settings, and their existing tools retain their working routes and capabilities; their prototype
 redesigns are not part of this increment. A reference screen, action, or tab is not live until it has
 working data and navigation. Keep existing URLs, contextual links, and browser back/forward behavior.
@@ -131,9 +131,42 @@ working data and navigation. Keep existing URLs, contextual links, and browser b
   Individual accounts are reachable on demand, not a default list. Keep account links, native
   balances, debt signs, and conversion coverage explicit.
 - Coming up is a short chronological preview from a stated horizon. Keep dates, currencies, and
-  estimated versus known amounts visible. Use the working full schedule for details; when adopting
-  the Upcoming view, it must contain the items omitted from the preview. Never label a forecast
-  amount as recorded spending or use a prototype-only route as the detail link.
+  estimated versus known amounts visible. Its link opens the Upcoming tab of Transactions
+  (`/transactions?tab=upcoming`), which lists every item the preview omits. Never label a forecast
+  amount as recorded spending.
+
+### Transactions
+
+- One workspace with two tabs, All and Upcoming. The tab, filters, sort, page, and selected record
+  live in the address, so reload, Back, and Forward restore them. Changing a filter, the sort, or
+  the tab restarts paging and clears the selection. `/bills` and `/bill-calendar` replace
+  themselves with `/transactions?tab=upcoming`; Transactions stays the current place.
+- All leads with compact search, Type, Category, Account, and Period filters. Status, Currency, and
+  the needs-attention reason sit under More filters and stay visible as removable chips while that
+  disclosure is closed. A custom period takes typed `YYYY-MM-DD` bounds, either of which may be
+  open; an invalid or reversed bound is explained and never written to the address.
+- Matching, Income, and Spending describe the whole filtered scope, never the current page, in
+  three equal-width modules aligned with the list below. Currencies are listed separately and never
+  added. Pending, transfer, excluded, and staged rows are listed but are not money. A scope that is
+  loading, unavailable, or incomplete says so instead of showing zero. A true empty ledger and a
+  filter with no match are different states.
+- The list pages by 25, 50, or 100 rows and sorts by date, amount, or description. It points to the
+  assistant for unclassified rows; it never classifies in bulk. Adding, editing, and deleting, bank
+  file import (OFX, QFX, and QIF; the account decides the currency when the file carries none), and
+  repeating rules are reached from the toolbar.
+- The selected record opens in a right sheet below 1920 px and docks beside the list from 1920 px
+  up, where the list scrolls on its own and the dock keeps its place. Exactly one inspector exists
+  at any width, and resizing changes its presentation, not the record. The inspector shows the
+  recorded facts, split parts, and transfer destination, offers quick category and account
+  corrections, and keeps protected records (splits, transfers, finalized rows) read-only with a
+  pointer to their own workflow. Edit, consumption classification, identity binding, and delete
+  start from it; delete states that the balance effect is reversed and that the assistant can undo.
+- Upcoming pairs the Due schedule with the Repeating rules in two equal-width panels from the
+  `xl` breakpoint, stacked below it. The schedule covers the next 30 days with overdue, next 7 day,
+  and 8–30 day counts, recorded card statements beside projected rule dates, and ten items per
+  page. Repeating rules can be added, edited, paused, and resumed in place. One on-demand monthly
+  cost estimate is a planning figure per currency from active repeating expenses, labeled as such
+  and never added to balances or recorded spending. There is no paid or remaining history.
 
 ### Accounts
 
@@ -148,10 +181,6 @@ working data and navigation. Keep existing URLs, contextual links, and browser b
 
 ### Retained workspaces
 
-- Transactions is one coherent record workspace, not a stack of technical dashboard cards: compact
-  search/actions, visible Timeline/Ledger/Review modes, clear filters, and a dense journal/table or
-  focused review inspector. Actual records lead. Review counts remain scoped worded counts with
-  overlap context, not a paginated money chart or an approval claim.
 - Planning and reporting tools are data-led. Budgets retain a full-width primary section and compact
   supporting analysis. Charts, mixes, and scenarios may only show recorded or explicitly
   calculated data. Do not fabricate series, sample balances, or decorative charts. Do not

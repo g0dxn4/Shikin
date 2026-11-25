@@ -1,5 +1,14 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import { mockTauri } from './fixtures/tauri-mock'
+import {
+  WORKSPACE_RULES,
+  WS,
+  cleanupWorkspace,
+  seedWorkspace,
+  seedWorkspaceRules,
+  transactionDetail,
+  workspaceRowsFor,
+} from './fixtures/transactions-workspace'
 
 test.beforeEach(async ({ page }) => {
   await mockTauri(page)
@@ -100,6 +109,143 @@ test.describe('desktop layout', () => {
     await expect(page.getByRole('navigation', { name: /Home section/ })).toHaveCount(0)
     await expect(page.getByRole('main')).toHaveAttribute('aria-labelledby', 'page-title')
   })
+
+  test.describe('Transactions workspace geometry', () => {
+    test.beforeEach(async () => {
+      await cleanupWorkspace()
+      await seedWorkspace()
+      await seedWorkspaceRules()
+    })
+
+    test.afterEach(async () => {
+      await cleanupWorkspace()
+    })
+
+    const allAddress = `/transactions?search=${encodeURIComponent(WS)}`
+    const listRegion = (page: Page) =>
+      page.getByRole('region', { name: 'Transactions', exact: true })
+    const aside = (page: Page) => transactionDetail(page)
+
+    for (const width of [1366, 1920, 3440]) {
+      test(`the three summary modules are equal and aligned at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 1000 })
+        await page.goto(allAddress)
+        await expect(page.locator('[data-totals-count]')).toHaveText('125 transactions')
+        const [matching, income, spending] = await Promise.all(
+          ['Matching', 'Income', 'Spending'].map(
+            async (name) => (await page.getByRole('group', { name, exact: true }).boundingBox())!
+          )
+        )
+        for (const box of [income!, spending!]) {
+          expect(box.width).toBeCloseTo(matching!.width, 0)
+          expect(box.y).toBeCloseTo(matching!.y, 0)
+          expect(box.y + box.height).toBeCloseTo(matching!.y + matching!.height, 0)
+        }
+        expect(income!.x).toBeGreaterThan(matching!.x + matching!.width)
+        expect(spending!.x).toBeGreaterThan(income!.x + income!.width)
+        // Together they span exactly the list beneath them.
+        const list = (await listRegion(page).boundingBox())!
+        expect(matching!.x).toBeCloseTo(list.x, 0)
+        expect(spending!.x + spending!.width).toBeCloseTo(list.x + list.width, 0)
+      })
+
+      test(`the two Upcoming panels are equal and aligned at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 1000 })
+        await page.goto('/transactions?tab=upcoming')
+        await expect(page.locator('#transactions-upcoming-panel dl')).toBeVisible()
+        await expect(page.locator('#repeating header p')).toBeVisible()
+        const due = (await page
+          .getByRole('region', { name: 'Due schedule', exact: true })
+          .boundingBox())!
+        const rules = (await page
+          .getByRole('region', { name: 'Repeating', exact: true })
+          .boundingBox())!
+        expect(rules.width).toBeCloseTo(due.width, 0)
+        expect(rules.y).toBeCloseTo(due.y, 0)
+        expect(rules.x).toBeGreaterThan(due.x + due.width)
+        expect(rules.height).toBeCloseTo(due.height, 0)
+      })
+    }
+
+    for (const width of [1920, 3440]) {
+      test(`the docked detail keeps its place while rows scroll at ${width}px`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 1080 })
+        await page.goto(allAddress)
+        const first = workspaceRowsFor()[0]!.id
+        await expect(page.locator(`[data-transaction-detail="${first}"]`)).toBeVisible()
+        await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
+        await expect(page.getByRole('dialog')).toHaveCount(0)
+        // The default record is shown without writing history.
+        expect(new URL(page.url()).searchParams.has('selected')).toBe(false)
+
+        const dock = (await aside(page).boundingBox())!
+        const list = (await listRegion(page).boundingBox())!
+        expect(list.width / dock.width).toBeGreaterThan(1.75)
+        expect(list.width / dock.width).toBeLessThan(1.85)
+        expect(dock.x).toBeGreaterThan(list.x + list.width)
+
+        const filters = page.getByRole('search', { name: 'Transaction filters' })
+        const filtersBefore = (await filters.boundingBox())!
+        const firstRow = page.locator(`[data-transaction-row="${first}"]`)
+        const rowBefore = (await firstRow.boundingBox())!
+        const rows = page.locator('[data-transaction-rows]')
+        await rows.hover()
+        await page.mouse.wheel(0, 600)
+        await expect.poll(() => rows.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+        expect(await aside(page).boundingBox()).toEqual(dock)
+        expect(await filters.boundingBox()).toEqual(filtersBefore)
+        expect((await firstRow.boundingBox())!.y).toBeLessThan(rowBefore.y)
+        await expect(page.locator(`[data-transaction-detail="${first}"]`)).toBeVisible()
+
+        // Choosing another record swaps the one inspector in place.
+        const third = workspaceRowsFor()[2]!.id
+        await page.locator(`[data-transaction-row="${third}"]`).click()
+        await expect(page.locator(`[data-transaction-detail="${third}"]`)).toBeVisible()
+        await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
+        await expect(page.getByRole('dialog')).toHaveCount(0)
+        expect(await aside(page).boundingBox()).toEqual(dock)
+      })
+    }
+
+    test('below 1920px the selected record is a sheet, never a second inspector', async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1366, height: 800 })
+      await page.goto(allAddress)
+      await expect(page.locator('[data-totals-count]')).toBeVisible()
+      await expect(page.locator('[data-transaction-detail]')).toHaveCount(0)
+      await page.locator('[data-transaction-row]').first().click()
+      await expect(page.getByRole('dialog', { name: 'Transaction', exact: true })).toBeVisible()
+      await expect(
+        page.getByRole('complementary', { name: 'Transaction', exact: true })
+      ).toHaveCount(0)
+      await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
+    })
+
+    test('resizing across 1920px changes the presentation, not the selected record', async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1366, height: 1000 })
+      await page.goto(`${allAddress}&selected=qa-txw-transfer`)
+      await expect(page.getByRole('dialog', { name: 'Transaction', exact: true })).toBeVisible()
+
+      await page.setViewportSize({ width: 1920, height: 1000 })
+      await expect(
+        page.getByRole('complementary', { name: 'Transaction', exact: true })
+      ).toBeVisible()
+      await expect(page.locator('[data-transaction-detail="qa-txw-transfer"]')).toBeVisible()
+      await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      expect(new URL(page.url()).searchParams.get('selected')).toBe('qa-txw-transfer')
+
+      await page.setViewportSize({ width: 1366, height: 1000 })
+      await expect(page.getByRole('dialog', { name: 'Transaction', exact: true })).toBeVisible()
+      await expect(page.locator('[data-transaction-detail="qa-txw-transfer"]')).toBeVisible()
+      await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
+    })
+  })
 })
 
 test.describe('mobile layout', () => {
@@ -134,5 +280,88 @@ test.describe('mobile layout', () => {
   test('omits the native topbar on mobile', async ({ page }) => {
     await expect(page.locator('.native-topbar')).toHaveCount(0)
     await expect(page.getByRole('heading', { level: 1 })).toHaveClass(/sr-only/)
+  })
+
+  test.describe('Transactions workspace at 320px', () => {
+    test.beforeEach(async ({ page }) => {
+      await cleanupWorkspace()
+      await seedWorkspace()
+      await seedWorkspaceRules()
+      await page.setViewportSize({ width: 320, height: 640 })
+    })
+
+    test.afterEach(async () => {
+      await cleanupWorkspace()
+    })
+
+    const horizontalOverflow = (page: Page) =>
+      page.evaluate(() => ({
+        page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        main:
+          (document.querySelector('main')?.scrollWidth ?? 0) -
+          (document.querySelector('main')?.clientWidth ?? 0),
+      }))
+
+    test('All and Upcoming do not scroll the page sideways', async ({ page }) => {
+      await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+      await expect(page.locator('[data-totals-count]')).toHaveText('125 transactions')
+      expect(await horizontalOverflow(page)).toEqual({ page: 0, main: 0 })
+
+      await page.goto('/transactions?tab=upcoming')
+      await expect(page.locator('#transactions-upcoming-panel dl')).toBeVisible()
+      await expect(page.locator('#repeating header p')).toBeVisible()
+      expect(await horizontalOverflow(page)).toEqual({ page: 0, main: 0 })
+    })
+
+    test('the editor and rule dialogs keep their footer reachable', async ({ page }) => {
+      const reachable = async (dialog: Locator) => {
+        const save = dialog.getByRole('button', { name: 'Save', exact: true })
+        await save.scrollIntoViewIfNeeded()
+        const box = (await save.boundingBox())!
+        const viewport = page.viewportSize()!
+        expect(box.x).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width).toBeLessThanOrEqual(viewport.width)
+        expect(box.y).toBeGreaterThanOrEqual(0)
+        expect(box.y + box.height).toBeLessThanOrEqual(viewport.height)
+        const overflow = await dialog.evaluate(
+          (element) => element.scrollWidth - element.clientWidth
+        )
+        expect(overflow).toBeLessThanOrEqual(1)
+      }
+
+      await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+      await expect(page.locator('[data-totals-count]')).toBeVisible()
+      await page.getByRole('button', { name: 'Add Transaction' }).first().click()
+      const editor = page.getByRole('dialog', { name: 'Add Transaction', exact: true })
+      await expect(editor).toBeVisible()
+      await reachable(editor)
+      await page.keyboard.press('Escape')
+      await expect(editor).toHaveCount(0)
+
+      await page.goto('/transactions?tab=upcoming')
+      await expect(page.locator('#repeating header p')).toBeVisible()
+      await page.getByRole('button', { name: `Edit ${WORKSPACE_RULES[0]!.name}` }).click()
+      const rule = page.getByRole('dialog', { name: 'Edit Rule', exact: true })
+      await expect(rule).toBeVisible()
+      await reachable(rule)
+    })
+
+    test('the selected record fills the narrow screen and can be closed', async ({ page }) => {
+      await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+      await expect(page.locator('[data-totals-count]')).toBeVisible()
+      await page.locator('[data-transaction-row]').first().click()
+      const sheet = transactionDetail(page)
+      await expect(sheet).toBeVisible()
+      const box = (await sheet.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(320)
+      expect(box.width).toBeGreaterThanOrEqual(300)
+      expect(
+        await sheet.evaluate((element) => element.scrollWidth - element.clientWidth)
+      ).toBeLessThanOrEqual(1)
+      await expect(sheet.getByRole('button', { name: 'Close' })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(sheet).toHaveCount(0)
+    })
   })
 })

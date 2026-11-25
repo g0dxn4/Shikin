@@ -7,8 +7,6 @@ const SECONDARY_ROUTES = [
   '/investments',
   '/receivables',
   '/goals',
-  '/bills',
-  '/bill-calendar',
   '/debt-payoff',
   '/forecast',
   '/net-worth',
@@ -23,6 +21,78 @@ test.beforeEach(async ({ page, routeReads }) => {
   await mockTauri(page)
   await page.goto('/')
   await routeReads.wait()
+})
+
+test.describe('Transactions and its Upcoming tab', () => {
+  for (const legacy of ['/bills', '/bill-calendar']) {
+    test(`${legacy} replaces itself with the Upcoming tab and keeps focus and history`, async ({
+      page,
+      routeReads,
+      isMobile,
+    }) => {
+      await page.goto('/accounts')
+      await routeReads.wait()
+
+      await page.goto(legacy)
+      await expect(page).toHaveURL('/transactions?tab=upcoming')
+      await expect(page.getByRole('tab', { name: 'Upcoming', exact: true })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      )
+      await expect(page.getByRole('heading', { level: 1, name: 'Transactions' })).toHaveClass(
+        /sr-only/
+      )
+      const places = isMobile
+        ? page.getByRole('navigation', { name: 'Mobile primary navigation' })
+        : page
+            .getByRole('complementary', { name: 'Primary navigation' })
+            .getByRole('navigation', { name: 'Main navigation' })
+      await expect(places.getByRole('link', { name: 'Transactions' })).toHaveAttribute(
+        'aria-current',
+        'page'
+      )
+      // Main takes focus on arrival, so the next tab stop is the selected workspace tab.
+      await expect(page.getByRole('main')).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(page.getByRole('tab', { name: 'Upcoming', exact: true })).toBeFocused()
+      await routeReads.wait()
+
+      // The alias was replaced, not stacked: Back leaves it entirely.
+      await page.goBack()
+      await expect(page).toHaveURL('/accounts')
+      await routeReads.wait()
+    })
+  }
+
+  test('the canonical Upcoming address needs no redirect and keeps Transactions current', async ({
+    page,
+    routeReads,
+    isMobile,
+  }) => {
+    await page.goto('/transactions?tab=upcoming')
+    await expect(page).toHaveURL('/transactions?tab=upcoming')
+    await expect(page.getByRole('tab', { name: 'Upcoming', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    const places = isMobile
+      ? page.getByRole('navigation', { name: 'Mobile primary navigation' })
+      : page
+          .getByRole('complementary', { name: 'Primary navigation' })
+          .getByRole('navigation', { name: 'Main navigation' })
+    await expect(places.getByRole('link', { name: 'Transactions' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    )
+    await routeReads.wait()
+
+    await page.goto('/transactions')
+    await expect(page.getByRole('tab', { name: 'All', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await routeReads.wait()
+  })
 })
 
 test.describe('desktop native navigation', () => {
@@ -86,7 +156,7 @@ test.describe('desktop native navigation', () => {
     await expect(page).toHaveURL(deepLink)
   })
 
-  test('all 18 visible routes expose the shell title and browser history remains functional', async ({
+  test('all 16 visible routes expose the shell title and browser history remains functional', async ({
     page,
     routeReads,
   }) => {
@@ -103,6 +173,13 @@ test.describe('desktop native navigation', () => {
       await expect(heading).toHaveClass(/sr-only/)
       await expect(page.locator('.native-topbar')).toHaveCount(0)
     }
+
+    // The Upcoming tab shares the Transactions title and shell, and settles on its own reads.
+    await page.goto('/transactions?tab=upcoming')
+    await expect(page.getByRole('heading', { level: 1, name: 'Transactions' })).toHaveClass(
+      /sr-only/
+    )
+    await routeReads.wait()
 
     await page.goto('/insights')
     await page.waitForURL('/reports')
@@ -127,7 +204,7 @@ test.describe('mobile native navigation', () => {
     for (const [path, place] of [
       ['/investments', 'Accounts'],
       ['/receivables', 'Accounts'],
-      ['/bill-calendar', 'Budgets'],
+      ['/goals', 'Budgets'],
       ['/spending-insights', 'Reports'],
     ]) {
       await page.goto(path)
@@ -140,7 +217,7 @@ test.describe('mobile native navigation', () => {
     }
   })
 
-  test('shows five places and reaches the 12 secondary pages outside the bottom bar', async ({
+  test('shows five places and reaches the 10 secondary pages outside the bottom bar', async ({
     page,
     routeReads,
   }) => {

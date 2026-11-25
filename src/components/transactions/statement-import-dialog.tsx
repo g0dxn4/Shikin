@@ -85,7 +85,7 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
 
   const activeAccounts = accounts.filter((a) => !a.is_archived)
   const selectedAccount = activeAccounts.find((account) => account.id === accountId)
-  const accountCurrency = selectedAccount?.currency || 'USD'
+  const denomination = selectedAccount?.currency?.trim() || previewCurrency?.trim() || null
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -266,11 +266,17 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                     {t('import.plannedPending', { count: plannedPending })}
                   </Badge>
                 </div>
-                <p className="text-muted-foreground text-xs">
-                  {t('import.balanceImpact', {
-                    amount: formatMoney(balanceImpactCentavos, previewCurrency ?? accountCurrency),
-                  })}
-                </p>
+                {denomination ? (
+                  <p className="text-muted-foreground text-xs">
+                    {t('import.balanceImpact', {
+                      amount: formatMoney(balanceImpactCentavos, denomination),
+                    })}
+                  </p>
+                ) : (
+                  <p role="alert" className="text-destructive text-xs">
+                    {t('import.denominationUnknown')}
+                  </p>
+                )}
                 {resolvedStagingBatchId ? (
                   <p className="text-muted-foreground font-mono text-[11px] break-all">
                     {t('import.resolvedBatch', {
@@ -429,7 +435,9 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                           tx.type === 'income' ? 'text-success' : 'text-destructive'
                         )}
                       >
-                        {signedMoney(tx.type, toCentavos(tx.amount), accountCurrency)}
+                        {denomination
+                          ? signedMoney(tx.type, toCentavos(tx.amount), denomination)
+                          : t('import.amountUnavailable')}
                       </span>
                       <Badge
                         variant="secondary"
@@ -496,7 +504,7 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                 <Button
                   className="min-h-11"
                   onClick={() => void handleImport()}
-                  disabled={!canImport}
+                  disabled={!canImport || !denomination}
                 >
                   <Upload size={14} />
                   {t('import.confirm')}

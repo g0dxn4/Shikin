@@ -31,13 +31,13 @@ describe('ExtensionsPage', () => {
     expect(screen.queryByText('description')).not.toBeInTheDocument()
     expect(screen.queryByText('capabilitiesDescription')).not.toBeInTheDocument()
     expect(screen.getByText('capabilitiesTitle')).toBeInTheDocument()
-    expect(screen.getByText('items.csvImport.title')).toBeInTheDocument()
+    expect(screen.getByText('items.statementImport.title')).toBeInTheDocument()
     expect(screen.getByText('items.mcp.title')).toBeInTheDocument()
-    const description = screen.getByText('items.csvImport.description')
+    const description = screen.getByText('items.statementImport.description')
     expect(description).toHaveClass('sr-only')
-    expect(screen.getByRole('link', { name: /items.csvImport.action/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /items.statementImport.action/ })).toHaveAttribute(
       'href',
-      '/transactions'
+      '/transactions?action=import'
     )
     expect(screen.getByRole('link', { name: /items.mcp.action/ })).toHaveAttribute(
       'href',

@@ -19,7 +19,12 @@ type ExtensionStatus = 'ready' | 'configure' | 'desktop'
  * Do not read keys, versions, or invented provider status.
  */
 const EXTENSIONS = [
-  { key: 'csvImport', icon: FileSpreadsheet, href: '/transactions', status: 'ready' },
+  {
+    key: 'statementImport',
+    icon: FileText,
+    href: '/transactions?action=import',
+    status: 'ready',
+  },
   {
     key: 'mcp',
     icon: TerminalSquare,

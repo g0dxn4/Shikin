@@ -84,6 +84,13 @@ vi.mock('@/stores/account-store', () => ({
         balance: 0,
         is_archived: 0,
       },
+      {
+        id: 'account-3',
+        name: 'Unlabeled',
+        currency: '',
+        balance: 0,
+        is_archived: 0,
+      },
     ],
     fetch: vi.fn(),
     fetchError: null,
@@ -426,6 +433,27 @@ describe('StatementImportDialog', () => {
     )
     expect(screen.getByRole('button', { name: 'import.preview' })).toBeEnabled()
     expect(screen.queryByText('import.resolvedBatch batch=first-batch')).not.toBeInTheDocument()
+  })
+
+  it('withholds every amount when the account has no known denomination', async () => {
+    const parsed = parsedTx({ description: 'Unlabeled row' })
+    mockParseStatement.mockReturnValue([parsed])
+    mockPreviewStatementFile.mockResolvedValue(
+      previewResult({ parsedTransactions: [parsed], accountCurrency: null })
+    )
+    const file = createStatementFile('unlabeled.ofx')
+    const { input, user } = await renderDialog()
+
+    await chooseAccount(user, 'Unlabeled')
+    await chooseFile(input, file)
+    await user.click(await screen.findByRole('button', { name: 'import.preview' }))
+
+    expect(await screen.findByText('Unlabeled row')).toBeVisible()
+    expect(screen.getByRole('alert')).toHaveTextContent('import.denominationUnknown')
+    expect(screen.getByText('import.amountUnavailable')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'import.confirm' })).toBeDisabled()
+    expect(screen.queryByText(/^import\.balanceImpact/)).not.toBeInTheDocument()
+    expect(mockFormatMoney).not.toHaveBeenCalled()
   })
 
   it('keeps file, account, and preview context after a resolved import failure', async () => {

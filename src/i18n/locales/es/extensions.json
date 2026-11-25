@@ -5,10 +5,10 @@
   "capabilitiesDescription": "Abre el flujo o ajuste existente para cada capacidad.",
   "status": { "ready": "Lista", "configure": "Configurar", "desktop": "Escritorio" },
   "items": {
-    "csvImport": {
-      "title": "Importar extractos",
-      "description": "Importa CSV bancarios, asigna campos y revisa filas antes de llevarlas a tu libro mayor.",
-      "action": "Abrir importaciones"
+    "statementImport": {
+      "title": "Importar archivo bancario",
+      "description": "Importa archivos bancarios OFX, QFX o QIF y revisa cada fila antes de llevarla a tu libro mayor. Los archivos CSV se importan con el asistente.",
+      "action": "Importar un archivo bancario"
     },
     "mcp": {
       "title": "CLI y servidor MCP",

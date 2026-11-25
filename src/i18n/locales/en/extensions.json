@@ -5,10 +5,10 @@
   "capabilitiesDescription": "Open the existing workflow or setting for each capability.",
   "status": { "ready": "Ready", "configure": "Configure", "desktop": "Desktop" },
   "items": {
-    "csvImport": {
-      "title": "Statement import",
-      "description": "Import bank CSV files, map fields, and review rows before they reach your ledger.",
-      "action": "Open imports"
+    "statementImport": {
+      "title": "Bank file import",
+      "description": "Import OFX, QFX, or QIF bank files and review every row before it reaches your ledger. CSV files are imported through the assistant.",
+      "action": "Import a bank file"
     },
     "mcp": {
       "title": "CLI and MCP server",

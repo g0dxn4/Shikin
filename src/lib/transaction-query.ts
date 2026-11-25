@@ -54,11 +54,17 @@ export interface TransactionPageRow extends TransactionWithDetails {
   is_consumption_unclassified?: number
 }
 
+export type NativeSum =
+  | { complete: true; amounts: { currency: string; centavos: number }[] }
+  | { complete: false; reason: 'currency' | 'allocation' | 'overflow' }
+
 export interface TransactionPageResult {
   rows: TransactionPageRow[]
   total: number
   currencies: string[]
   reviewCounts: TransactionReviewCounts
+  /** Gross recorded cash flow over the whole filtered result, per native currency. */
+  money: { income: NativeSum; spending: NativeSum }
 }
 
 const ACCOUNT_ACTIVITY_PAGE_SIZE = 25
@@ -94,6 +100,12 @@ export interface AccountActivityPage {
 
 type CountRow = { total: number }
 type CurrencyRow = { currency: string }
+type NativeSumRow = {
+  currency: string | null
+  bad_currency_count: number
+  bad_allocation_count: number
+  total: number
+}
 type ReviewCountRow = {
   all_count: number | null
   needs_category_count: number | null
@@ -183,70 +195,83 @@ function reviewReasonSql(reason: TransactionReviewReason | undefined): string | 
   }
 }
 
+/**
+ * Positional binder: every placeholder is `$n` in strictly increasing textual order and is
+ * used once, so the browser adapter's `$n` → `?` conversion stays aligned with the values.
+ */
+interface Binder {
+  readonly values: unknown[]
+  bind(value: unknown): string
+}
+
+function createBinder(): Binder {
+  const values: unknown[] = []
+  return {
+    values,
+    bind(value) {
+      values.push(value)
+      return `$${values.length}`
+    },
+  }
+}
+
 function buildBaseWhere(
   request: TransactionPageRequest,
+  binder: Binder,
   account = request.account === 'all' ? undefined : request.account
-): { sql: string; params: unknown[] } {
+): string {
+  const { bind } = binder
   const clauses = ['COALESCE(t.is_archived, 0) = 0']
-  const params: unknown[] = []
   const search = request.search?.trim()
 
   if (search) {
     const literal = `%${escapeLikeLiteral(search.toLocaleLowerCase())}%`
     clauses.push(`(
-      LOWER(t.description) LIKE ? ESCAPE '\\'
-      OR LOWER(COALESCE(t.notes, t.note, '')) LIKE ? ESCAPE '\\'
-      OR LOWER(COALESCE(a.name, '')) LIKE ? ESCAPE '\\'
-      OR LOWER(COALESCE(ta.name, '')) LIKE ? ESCAPE '\\'
-      OR LOWER(COALESCE(c.name, '')) LIKE ? ESCAPE '\\'
-      OR LOWER(COALESCE(t.source, t.import_source, 'manual')) LIKE ? ESCAPE '\\'
+      LOWER(t.description) LIKE ${bind(literal)} ESCAPE '\\'
+      OR LOWER(COALESCE(t.notes, t.note, '')) LIKE ${bind(literal)} ESCAPE '\\'
+      OR LOWER(COALESCE(a.name, '')) LIKE ${bind(literal)} ESCAPE '\\'
+      OR LOWER(COALESCE(ta.name, '')) LIKE ${bind(literal)} ESCAPE '\\'
+      OR LOWER(COALESCE(c.name, '')) LIKE ${bind(literal)} ESCAPE '\\'
+      OR LOWER(COALESCE(t.source, t.import_source, 'manual')) LIKE ${bind(literal)} ESCAPE '\\'
       OR EXISTS(
         SELECT 1
         FROM transaction_splits search_split
         JOIN categories search_category ON search_category.id = search_split.category_id
         WHERE search_split.transaction_id = t.id
-          AND LOWER(search_category.name) LIKE ? ESCAPE '\\'
+          AND LOWER(search_category.name) LIKE ${bind(literal)} ESCAPE '\\'
       )
     )`)
-    params.push(literal, literal, literal, literal, literal, literal, literal)
   }
 
   if (request.type && request.type !== 'all') {
-    clauses.push('t.type = ?')
-    params.push(request.type)
+    clauses.push(`t.type = ${bind(request.type)}`)
   }
   if (account) {
-    clauses.push('(t.account_id = ? OR t.transfer_to_account_id = ?)')
-    params.push(account, account)
+    clauses.push(`(t.account_id = ${bind(account)} OR t.transfer_to_account_id = ${bind(account)})`)
   }
   if (request.category && request.category !== 'all') {
     clauses.push(`(
       (${HAS_SPLITS_SQL} AND EXISTS(
         SELECT 1 FROM transaction_splits category_split
-        WHERE category_split.transaction_id = t.id AND category_split.category_id = ?
+        WHERE category_split.transaction_id = t.id AND category_split.category_id = ${bind(request.category)}
       ))
-      OR (NOT ${HAS_SPLITS_SQL} AND t.category_id = ?)
+      OR (NOT ${HAS_SPLITS_SQL} AND t.category_id = ${bind(request.category)})
     )`)
-    params.push(request.category, request.category)
   }
   if (request.dateFrom) {
-    clauses.push('t.date >= ?')
-    params.push(request.dateFrom)
+    clauses.push(`t.date >= ${bind(request.dateFrom)}`)
   }
   if (request.dateTo) {
-    clauses.push('t.date <= ?')
-    params.push(request.dateTo)
+    clauses.push(`t.date <= ${bind(request.dateTo)}`)
   }
   if (request.status && request.status !== 'all') {
-    clauses.push(`${NORMALIZED_STATUS_SQL} = ?`)
-    params.push(request.status)
+    clauses.push(`${NORMALIZED_STATUS_SQL} = ${bind(request.status)}`)
   }
   if (request.currency && request.currency !== 'all') {
-    clauses.push('t.currency = ?')
-    params.push(request.currency)
+    clauses.push(`t.currency = ${bind(request.currency)}`)
   }
 
-  return { sql: clauses.join('\n AND '), params }
+  return clauses.join('\n AND ')
 }
 
 const TRANSACTION_JOINS_SQL = `FROM transactions t
@@ -259,7 +284,8 @@ export async function queryAccountActivityPage(
   request: AccountActivityRequest
 ): Promise<AccountActivityPage> {
   if (!request.account) return { rows: [], hasNext: false }
-  const { sql, params } = buildBaseWhere(request, request.account)
+  const binder = createBinder()
+  const where = buildBaseWhere(request, binder, request.account)
   const page = normalizePositiveInteger(request.page, 1)
   const rows = await query<AccountActivityRow>(
     `SELECT t.id, t.date, t.description, t.type, t.amount, t.currency, t.account_id,
@@ -267,11 +293,11 @@ export async function queryAccountActivityPage(
             a.currency AS source_currency, ta.currency AS destination_currency,
             ${NORMALIZED_STATUS_SQL} AS status, t.ledger_treatment
      ${TRANSACTION_JOINS_SQL}
-     WHERE ${sql}
+     WHERE ${where}
        AND COALESCE(t.transaction_kind, 'standard') <> 'archived_transfer_mirror'
      ORDER BY t.date DESC, t.id ASC
-     LIMIT ? OFFSET ?`,
-    [...params, ACCOUNT_ACTIVITY_PAGE_SIZE + 1, (page - 1) * ACCOUNT_ACTIVITY_PAGE_SIZE]
+     LIMIT ${binder.bind(ACCOUNT_ACTIVITY_PAGE_SIZE + 1)} OFFSET ${binder.bind((page - 1) * ACCOUNT_ACTIVITY_PAGE_SIZE)}`,
+    binder.values
   )
   const hasNext = rows.length > ACCOUNT_ACTIVITY_PAGE_SIZE
   if (hasNext) rows.length = ACCOUNT_ACTIVITY_PAGE_SIZE
@@ -299,50 +325,149 @@ const JOINED_TRANSACTION_SELECT = `
 export async function getTransactionById(id: string): Promise<TransactionPageRow | null> {
   const rows = await query<TransactionPageRow>(
     `${JOINED_TRANSACTION_SELECT}
-     WHERE t.id = ? AND COALESCE(t.is_archived, 0) = 0
+     WHERE t.id = $1 AND COALESCE(t.is_archived, 0) = 0
      LIMIT 1`,
     [id]
   )
   return rows[0] ?? null
 }
 
+const MAX_SAFE_CENTAVOS_SQL = String(Number.MAX_SAFE_INTEGER)
+const NORMALIZED_CURRENCY_SQL = `UPPER(TRIM(t.currency, ${SQL_WHITESPACE}))`
+const VALID_CURRENCY_SQL = `${NORMALIZED_CURRENCY_SQL} GLOB '[A-Z][A-Z][A-Z]'`
+const VALID_SPLIT_AMOUNT_SQL = (alias: string) =>
+  `(typeof(${alias}.amount) = 'integer' AND ${alias}.amount BETWEEN 1 AND ${MAX_SAFE_CENTAVOS_SQL})`
+// Invalid split amounts count as zero so SUM can never overflow on corrupt stored values;
+// the same rows are rejected by the allocation check, so the clamped sum is never published.
+const SPLIT_SUM_SQL = (alias: string) =>
+  `SUM(CASE WHEN ${VALID_SPLIT_AMOUNT_SQL(alias)} THEN ${alias}.amount ELSE 0 END)`
+
 /**
- * Execute one bounded, deterministic transaction page read. All filters are applied before
- * LIMIT/OFFSET; review counts cover the complete filtered result rather than the visible page.
+ * Gross recorded cash flow for one direction over the entire filtered result, grouped by the
+ * stored native currency. Parents are validated whole (currency, safe centavos, split
+ * allocation) before any matching-category allocation is summed, and each parent is counted once.
+ */
+async function readNativeSum(
+  tx: TransactionClient,
+  request: TransactionPageRequest,
+  direction: 'income' | 'expense'
+): Promise<NativeSum> {
+  const binder = createBinder()
+  const categoryFilter = request.category && request.category !== 'all' ? request.category : null
+  // Placeholders must be bound in textual order: the select list precedes the WHERE clause.
+  const contribution = categoryFilter
+    ? `CASE WHEN ${HAS_SPLITS_SQL}
+        THEN (SELECT ${SPLIT_SUM_SQL('matching_split')} FROM transaction_splits matching_split
+              WHERE matching_split.transaction_id = t.id AND matching_split.category_id = ${binder.bind(categoryFilter)})
+        ELSE t.amount END`
+    : 't.amount'
+  const where = filteredWhere(request, binder)
+
+  let rows: NativeSumRow[]
+  try {
+    rows = await tx.query<NativeSumRow>(
+      `SELECT scoped.currency AS currency,
+              SUM(scoped.bad_currency) AS bad_currency_count,
+              SUM(scoped.bad_allocation) AS bad_allocation_count,
+              SUM(CASE WHEN scoped.bad_currency = 0 AND scoped.bad_allocation = 0 THEN scoped.contribution ELSE 0 END) AS total
+       FROM (
+         SELECT CASE WHEN ${VALID_CURRENCY_SQL} THEN ${NORMALIZED_CURRENCY_SQL} ELSE NULL END AS currency,
+                CASE WHEN ${VALID_CURRENCY_SQL} THEN 0 ELSE 1 END AS bad_currency,
+                CASE WHEN typeof(t.amount) = 'integer'
+                       AND t.amount BETWEEN 0 AND ${MAX_SAFE_CENTAVOS_SQL}
+                       AND (NOT ${HAS_SPLITS_SQL} OR (
+                         NOT EXISTS(
+                           SELECT 1 FROM transaction_splits invalid_split
+                           WHERE invalid_split.transaction_id = t.id AND NOT ${VALID_SPLIT_AMOUNT_SQL('invalid_split')}
+                         )
+                         AND (SELECT ${SPLIT_SUM_SQL('allocation')} FROM transaction_splits allocation
+                              WHERE allocation.transaction_id = t.id) = t.amount
+                       ))
+                     THEN 0 ELSE 1 END AS bad_allocation,
+                ${contribution} AS contribution
+         ${TRANSACTION_JOINS_SQL}
+         WHERE ${where}
+           AND ${CASH_FLOW_SQL}
+           AND NOT ${LINKED_REPAYMENT_SQL}
+           AND t.type = '${direction}'
+       ) scoped
+       GROUP BY scoped.currency
+       ORDER BY scoped.currency ASC`,
+      binder.values
+    )
+  } catch (error) {
+    if (error instanceof Error && /overflow/i.test(error.message)) {
+      return { complete: false, reason: 'overflow' }
+    }
+    throw error
+  }
+
+  if (rows.some((row) => Number(row.bad_currency_count) > 0)) {
+    return { complete: false, reason: 'currency' }
+  }
+  if (rows.some((row) => Number(row.bad_allocation_count) > 0)) {
+    return { complete: false, reason: 'allocation' }
+  }
+  const amounts: { currency: string; centavos: number }[] = []
+  for (const row of rows) {
+    const centavos = Number(row.total)
+    if (row.currency === null || !Number.isSafeInteger(centavos) || centavos < 0) {
+      return { complete: false, reason: 'overflow' }
+    }
+    amounts.push({ currency: row.currency, centavos })
+  }
+  return { complete: true, amounts }
+}
+
+/** Filters plus the optional review reason: the complete result that paging slices. */
+function filteredWhere(request: TransactionPageRequest, binder: Binder): string {
+  const base = buildBaseWhere(request, binder)
+  const reviewReason = reviewReasonSql(request.reviewReason)
+  return reviewReason ? `${base}\n AND ${reviewReason}` : base
+}
+
+/**
+ * Execute one bounded, deterministic transaction page read inside one read snapshot. All filters
+ * are applied before LIMIT/OFFSET; counts, review counts and money cover the complete filtered
+ * result rather than the visible page. A money failure never hides the rows.
  */
 export async function queryTransactionPage(
   request: TransactionPageRequest
 ): Promise<TransactionPageResult> {
-  const base = buildBaseWhere(request)
-  const reviewReason = reviewReasonSql(request.reviewReason)
-  const filteredSql = reviewReason ? `${base.sql}\n AND ${reviewReason}` : base.sql
   const page = normalizePositiveInteger(request.page, 1)
   const pageSize = normalizePageSize(request.pageSize)
   const sort = request.sort && request.sort in SORT_SQL ? request.sort : 'date'
   const direction = request.direction === 'asc' ? 'ASC' : 'DESC'
   const offset = (page - 1) * pageSize
 
-  const [rows, countRows, currencyRows, reviewRows] = await Promise.all([
-    query<TransactionPageRow>(
+  return withTransaction(async (tx) => {
+    const rowBinder = createBinder()
+    const rowWhere = filteredWhere(request, rowBinder)
+    const rows = await tx.query<TransactionPageRow>(
       `${JOINED_TRANSACTION_SELECT}
-       WHERE ${filteredSql}
+       WHERE ${rowWhere}
        ORDER BY ${SORT_SQL[sort]} ${direction}, t.id ASC
-       LIMIT ? OFFSET ?`,
-      [...base.params, pageSize, offset]
-    ),
-    query<CountRow>(
+       LIMIT ${rowBinder.bind(pageSize)} OFFSET ${rowBinder.bind(offset)}`,
+      rowBinder.values
+    )
+
+    const countBinder = createBinder()
+    const countRows = await tx.query<CountRow>(
       `SELECT COUNT(*) AS total
        ${TRANSACTION_JOINS_SQL}
-       WHERE ${filteredSql}`,
-      base.params
-    ),
-    query<CurrencyRow>(
+       WHERE ${filteredWhere(request, countBinder)}`,
+      countBinder.values
+    )
+
+    const currencyRows = await tx.query<CurrencyRow>(
       `SELECT DISTINCT t.currency AS currency
        FROM transactions t
        WHERE COALESCE(t.is_archived, 0) = 0 AND TRIM(COALESCE(t.currency, '')) != ''
        ORDER BY t.currency ASC`
-    ),
-    query<ReviewCountRow>(
+    )
+
+    const reviewBinder = createBinder()
+    const reviewRows = await tx.query<ReviewCountRow>(
       `SELECT
          SUM(CASE WHEN ${NEEDS_REVIEW_SQL} THEN 1 ELSE 0 END) AS all_count,
          SUM(CASE WHEN ${NEEDS_CATEGORY_SQL} THEN 1 ELSE 0 END) AS needs_category_count,
@@ -351,23 +476,29 @@ export async function queryTransactionPage(
          SUM(CASE WHEN ${STAGED_SQL} THEN 1 ELSE 0 END) AS staged_count,
          SUM(CASE WHEN ${UNCLASSIFIED_SQL} THEN 1 ELSE 0 END) AS unclassified_count
        ${TRANSACTION_JOINS_SQL}
-       WHERE ${base.sql}`,
-      base.params
-    ),
-  ])
+       WHERE ${buildBaseWhere(request, reviewBinder)}`,
+      reviewBinder.values
+    )
 
-  const review = reviewRows[0]
-  return {
-    rows,
-    total: Number(countRows[0]?.total ?? 0),
-    currencies: currencyRows.map((row) => row.currency),
-    reviewCounts: {
-      all: Number(review?.all_count ?? 0),
-      'needs-category': Number(review?.needs_category_count ?? 0),
-      pending: Number(review?.pending_count ?? 0),
-      placeholder: Number(review?.placeholder_count ?? 0),
-      staged: Number(review?.staged_count ?? 0),
-      unclassified: Number(review?.unclassified_count ?? 0),
-    },
-  }
+    const money = {
+      income: await readNativeSum(tx, request, 'income'),
+      spending: await readNativeSum(tx, request, 'expense'),
+    }
+
+    const review = reviewRows[0]
+    return {
+      rows,
+      total: Number(countRows[0]?.total ?? 0),
+      currencies: currencyRows.map((row) => row.currency),
+      reviewCounts: {
+        all: Number(review?.all_count ?? 0),
+        'needs-category': Number(review?.needs_category_count ?? 0),
+        pending: Number(review?.pending_count ?? 0),
+        placeholder: Number(review?.placeholder_count ?? 0),
+        staged: Number(review?.staged_count ?? 0),
+        unclassified: Number(review?.unclassified_count ?? 0),
+      },
+      money,
+    }
+  })
 }

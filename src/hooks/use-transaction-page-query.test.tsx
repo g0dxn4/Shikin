@@ -23,6 +23,10 @@ const emptyResult = {
     staged: 0,
     unclassified: 0,
   },
+  money: {
+    income: { complete: true as const, amounts: [] },
+    spending: { complete: true as const, amounts: [] },
+  },
 }
 
 describe('useTransactionPageQuery', () => {
@@ -167,5 +171,61 @@ describe('useTransactionPageQuery', () => {
     )
     expect(result.current.rows[0]?.id).toBe('newest')
     expect(result.current.total).toBe(1)
+  })
+
+  it('never presents another scope’s rows, totals or counts while a new scope loads', async () => {
+    let resolveSecond!: (value: typeof emptyResult) => void
+    mockQueryTransactionPage
+      .mockResolvedValueOnce({
+        ...emptyResult,
+        total: 40,
+        rows: [{ id: 'first-scope' }] as never,
+        money: {
+          income: { complete: true, amounts: [] },
+          spending: { complete: true, amounts: [{ currency: 'USD', centavos: 500 }] },
+        },
+      })
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveSecond = resolve)))
+
+    const { result, rerender } = renderHook(
+      ({ search }) => useTransactionPageQuery({ search, page: 1, pageSize: 25 }),
+      { initialProps: { search: 'rent' } }
+    )
+    await waitFor(() => expect(result.current.rows[0]?.id).toBe('first-scope'))
+    expect(result.current.isLoading).toBe(false)
+
+    rerender({ search: 'food' })
+
+    expect(result.current.isLoading).toBe(true)
+    expect(result.current.rows).toEqual([])
+    expect(result.current.total).toBe(0)
+    expect(result.current.money.spending).toEqual({ complete: true, amounts: [] })
+
+    await waitFor(() => expect(mockQueryTransactionPage).toHaveBeenCalledTimes(2))
+    await act(async () =>
+      resolveSecond({ ...emptyResult, total: 3, rows: [{ id: 'second-scope' }] as never })
+    )
+    await waitFor(() => expect(result.current.rows[0]?.id).toBe('second-scope'))
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.total).toBe(3)
+  })
+
+  it('reports a failed scope as an error with no rows from the previous scope', async () => {
+    mockQueryTransactionPage
+      .mockResolvedValueOnce({ ...emptyResult, total: 1, rows: [{ id: 'kept' }] as never })
+      .mockRejectedValueOnce(new Error('read failed'))
+
+    const { result, rerender } = renderHook(
+      ({ page }) => useTransactionPageQuery({ page, pageSize: 25 }),
+      { initialProps: { page: 1 } }
+    )
+    await waitFor(() => expect(result.current.rows[0]?.id).toBe('kept'))
+
+    rerender({ page: 2 })
+
+    await waitFor(() => expect(result.current.error).toBe('read failed'))
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.rows).toEqual([])
+    expect(result.current.total).toBe(0)
   })
 })

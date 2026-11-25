@@ -1,23 +1,13 @@
 import {
   classificationCatalog,
   currentClassificationTypeRevision,
-  materializeClassificationBatchPlan,
   normalizeClassificationTypeDraft,
-  planConsumptionClassificationBatch,
-  type ClassificationBatchPlan,
-  type ClassificationBatchTarget,
   type ClassificationType,
   type ClassificationTypeDraft,
   type ClassificationTypeRevision,
 } from '@shikin/finance-core'
-import { importPlanToken } from '@shikin/finance-core/imports'
 import { withTransaction, type TransactionClient } from '@/lib/database'
 import { generateId } from '@/lib/ulid'
-import {
-  assertFrontendActivePaymentCapacity,
-  auditFrontendCorrection,
-  readFrontendConsumptionEvidence,
-} from '@/lib/transaction-evidence'
 
 export interface ClassificationTypeCatalog {
   definitions: ReturnType<typeof classificationCatalog>
@@ -217,161 +207,5 @@ export function archiveClassificationType(input: {
       input.auditNote
     )
     return { type, changed: true }
-  })
-}
-
-type State = { database_id: string; data_revision: number }
-async function state(tx: TransactionClient): Promise<State> {
-  const value = (
-    await tx.query<State>('SELECT database_id, data_revision FROM app_data_state WHERE id = 1')
-  )[0]
-  if (!value?.database_id || !Number.isSafeInteger(value.data_revision))
-    throw new Error('Classification preview requires database lineage and revision.')
-  return value
-}
-
-async function protectedIds(tx: TransactionClient): Promise<string[]> {
-  const values = await tx.query<{ id: string }>(
-    `SELECT matched_transaction_id AS id FROM receivables WHERE matched_transaction_id IS NOT NULL
-     UNION SELECT adjustment_transaction_id AS id FROM account_reconciliations WHERE adjustment_transaction_id IS NOT NULL`
-  )
-  return values.map((row) => row.id)
-}
-
-async function buildBatch(tx: TransactionClient, targets: readonly ClassificationBatchTarget[]) {
-  const [evidence, catalogRows, protectedTransactionIds, currentState] = await Promise.all([
-    readFrontendConsumptionEvidence(tx),
-    rows(tx),
-    protectedIds(tx),
-    state(tx),
-  ])
-  const plan = planConsumptionClassificationBatch({
-    evidence,
-    types: catalogRows.types,
-    revisions: catalogRows.revisions,
-    targets,
-    protectedTransactionIds,
-  })
-  if (plan.applicable) {
-    for (const transactionId of new Set(
-      plan.items.filter((item) => item.changed).map((item) => item.target.transactionId)
-    )) {
-      try {
-        await assertFrontendActivePaymentCapacity(tx, transactionId, {
-          classifications: plan.classifications,
-        })
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error)
-        for (const item of plan.items.filter(
-          (entry) => entry.target.transactionId === transactionId
-        ))
-          item.errors.push(detail)
-      }
-    }
-    plan.errors = [...new Set(plan.items.flatMap((item) => item.errors))]
-    plan.applicable = plan.errors.length === 0
-    plan.changed = plan.applicable && plan.items.some((item) => item.changed)
-  }
-  const token = importPlanToken({
-    version: 1,
-    namespace: 'shikin-consumption-classification-batch',
-    databaseId: currentState.database_id,
-    revision: currentState.data_revision,
-    targets,
-    plan,
-  })
-  return { evidence, plan, state: currentState, token }
-}
-
-export interface ConsumptionClassificationBatchPreview {
-  revision: number
-  previewToken: string
-  applicable: boolean
-  changed: boolean
-  items: ClassificationBatchPlan['items']
-  errors: string[]
-  guidance: string
-}
-
-export function previewConsumptionClassifications(
-  targets: readonly ClassificationBatchTarget[]
-): Promise<ConsumptionClassificationBatchPreview> {
-  return withTransaction(async (tx) => {
-    const result = await buildBatch(tx, targets)
-    return {
-      revision: result.state.data_revision,
-      previewToken: result.token,
-      applicable: result.plan.applicable,
-      changed: result.plan.changed,
-      items: result.plan.items,
-      errors: result.plan.errors,
-      guidance: result.plan.guidance,
-    }
-  })
-}
-
-export function applyConsumptionClassifications(input: {
-  targets: readonly ClassificationBatchTarget[]
-  previewToken: string
-  auditNote?: string
-}): Promise<ConsumptionClassificationBatchPreview & { batchId: string | null }> {
-  return withTransaction(async (tx) => {
-    const result = await buildBatch(tx, input.targets)
-    if (!result.plan.applicable)
-      throw new Error(`Classification batch is invalid: ${result.plan.errors.join('; ')}`)
-    if (!input.previewToken || input.previewToken !== result.token)
-      throw new Error('Classification preview is stale. Refresh and review the complete batch.')
-    const response = {
-      revision: result.state.data_revision,
-      previewToken: result.token,
-      applicable: result.plan.applicable,
-      changed: result.plan.changed,
-      items: result.plan.items,
-      errors: result.plan.errors,
-      guidance: result.plan.guidance,
-    }
-    if (!result.plan.changed) return { ...response, batchId: null }
-    const batchId = generateId()
-    const materialized = materializeClassificationBatchPlan(result.plan, generateId)
-    const final = materialized.classifications
-    for (const transactionId of new Set(
-      result.plan.items.filter((item) => item.changed).map((item) => item.target.transactionId)
-    ))
-      await assertFrontendActivePaymentCapacity(tx, transactionId, { classifications: final })
-    const appliedItems = materialized.items
-    for (const item of result.plan.items.filter((entry) => entry.changed)) {
-      const after = final.find(
-        (entry) =>
-          entry.transaction_id === item.target.transactionId &&
-          entry.split_id === item.target.splitId
-      )!
-      await tx.execute(
-        `INSERT INTO transaction_consumption_classifications
-           (id, transaction_id, split_id, role, referenced_purchase_id, type_revision_id)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET role=excluded.role,
-           referenced_purchase_id=excluded.referenced_purchase_id,
-           type_revision_id=excluded.type_revision_id,
-           updated_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
-        [
-          after.id,
-          after.transaction_id,
-          after.split_id,
-          after.role,
-          after.referenced_purchase_id,
-          after.type_revision_id,
-        ]
-      )
-      await auditFrontendCorrection(
-        tx,
-        after.transaction_id,
-        'batch-classify-consumption',
-        { classification: item.before, batchId },
-        { classification: after, batchId },
-        'frontend-consumption-classification-batch',
-        input.auditNote
-      )
-    }
-    return { ...response, items: appliedItems, batchId }
   })
 }

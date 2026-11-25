@@ -222,4 +222,137 @@ describe('CLI classification catalog and batch services', () => {
         ?.effects
     ).toEqual({ readOnly: true, writesTo: [] })
   })
+
+  it('returns typed native source context and keeps no-op preview/apply write-free', async () => {
+    state.db!.exec(`
+      INSERT INTO transactions (id,account_id,category_id,type,amount,currency,description,date,status) VALUES
+        ('usd-income','a','income','income',100,' usd ','Synthetic usd-income','2026-03-01','posted'),
+        ('mxn-income','a','income','income',100,'mxn','Synthetic mxn-income','2026-03-02','posted');
+    `)
+    const allocations = [
+      { transactionId: 'usd-income', builtinRole: 'earned_income' as const },
+      { transactionId: 'mxn-income', builtinRole: 'other_income' as const },
+    ]
+    const preview = await run('preview-consumption-classifications', { allocations })
+    expect(preview.items.map((item: { amountCentavos: number }) => item.amountCentavos)).toEqual([
+      100, 100,
+    ])
+    expect(preview.items[0].source).toMatchObject({
+      transaction: {
+        id: 'usd-income',
+        amount: 100,
+        currency: ' usd ',
+        date: '2026-03-01',
+        description: 'Synthetic usd-income',
+        account_id: 'a',
+        category_id: 'income',
+      },
+      split: null,
+      currency: 'USD',
+    })
+    expect(preview.items[1].source).toMatchObject({
+      transaction: { id: 'mxn-income', currency: 'mxn', date: '2026-03-02' },
+      split: null,
+      currency: 'MXN',
+    })
+    await run('apply-consumption-classifications', {
+      allocations,
+      previewToken: preview.previewToken,
+    })
+
+    const beforeNoOp = snapshot()
+    const noOpPreview = await run('preview-consumption-classifications', { allocations })
+    const noOp = await run('apply-consumption-classifications', {
+      allocations,
+      previewToken: noOpPreview.previewToken,
+    })
+    expect(noOp.batchId).toBeNull()
+    expect(noOp.changed).toBe(false)
+    expect(
+      noOp.items.map((item: { source: { currency: string } }) => item.source.currency)
+    ).toEqual(['USD', 'MXN'])
+    expect(snapshot()).toEqual(beforeNoOp)
+  })
+
+  it('fingerprints selected source fields even when the database revision is held constant', async () => {
+    const allocations = [{ transactionId: 'purchase', builtinRole: 'purchase' as const }]
+    const preview = await run('preview-consumption-classifications', { allocations })
+    state.db!.prepare("UPDATE transactions SET date='2026-01-11' WHERE id='purchase'").run()
+    state
+      .db!.prepare('UPDATE app_data_state SET data_revision = ? WHERE id = 1')
+      .run(preview.revision)
+    const before = snapshot()
+
+    await expect(
+      run('apply-consumption-classifications', { allocations, previewToken: preview.previewToken })
+    ).rejects.toThrow(/stale/i)
+    expect(snapshot()).toEqual(before)
+  })
+
+  it('applies explicit partial split targets and records one batch identity in every audit row', async () => {
+    state.db!.exec(`
+      INSERT INTO transaction_splits (id,transaction_id,category_id,amount) VALUES
+        ('split-a','purchase','expense',40),
+        ('split-b','purchase','expense',60);
+    `)
+    const allocations = [
+      { transactionId: 'purchase', splitId: 'split-a', builtinRole: 'purchase' as const },
+    ]
+    const preview = await run('preview-consumption-classifications', { allocations })
+    expect(preview.items).toHaveLength(1)
+    expect(preview.items[0].amountCentavos).toBe(40)
+
+    const applied = await run('apply-consumption-classifications', {
+      allocations,
+      previewToken: preview.previewToken,
+      auditNote: 'reviewed',
+    })
+    expect(
+      state.db!.prepare('SELECT split_id, role FROM transaction_consumption_classifications').all()
+    ).toEqual([{ split_id: 'split-a', role: 'purchase' }])
+    const audits = state
+      .db!.prepare(
+        "SELECT after_json, note FROM audit_log WHERE action = 'batch-classify-consumption'"
+      )
+      .all() as { after_json: string; note: string }[]
+    expect(audits).toHaveLength(1)
+    expect(JSON.parse(audits[0].after_json).batchId).toBe(applied.batchId)
+    expect(audits[0].note).toBe('reviewed')
+  })
+
+  it('accepts exactly 100 explicit allocations atomically and rejects 0 or 101', async () => {
+    state.db!.exec(`
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 101)
+      INSERT INTO transactions (id,account_id,category_id,type,amount,currency,description,date,status)
+      SELECT 'bulk-' || i,'a','income','income',100,'USD','Bulk','2026-04-01','posted' FROM n;
+    `)
+    const tool = classificationTools.find(
+      (entry) => entry.name === 'apply-consumption-classifications'
+    )!
+    const target = (index: number) => ({
+      transactionId: `bulk-${index}`,
+      builtinRole: 'earned_income' as const,
+    })
+    const hundred = Array.from({ length: 100 }, (_, index) => target(index + 1))
+    expect(
+      tool.schema.safeParse({ allocations: [...hundred, target(101)], previewToken: 't' }).success
+    ).toBe(false)
+    expect(tool.schema.safeParse({ allocations: [], previewToken: 't' }).success).toBe(false)
+
+    const preview = await run('preview-consumption-classifications', { allocations: hundred })
+    expect(preview.items).toHaveLength(100)
+    const applied = await run('apply-consumption-classifications', {
+      allocations: hundred,
+      previewToken: preview.previewToken,
+    })
+    expect(applied.batchId).toBeTruthy()
+    expect(snapshot().assignments).toHaveLength(100)
+    expect(
+      state
+        .db!.prepare(
+          "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'batch-classify-consumption'"
+        )
+        .get()
+    ).toEqual({ n: 100 })
+  })
 })

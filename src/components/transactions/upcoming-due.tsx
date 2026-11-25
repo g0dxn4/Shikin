@@ -1,0 +1,275 @@
+import { useId, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import dayjs from 'dayjs'
+import { AlertTriangle, Check, CreditCard } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { NativePanel } from '@/components/ui/native-layout'
+import { Skeleton } from '@/components/ui/skeleton'
+import type { UpcomingItem, UpcomingSchedule } from '@/lib/upcoming-schedule'
+import { cn } from '@/lib/utils'
+import type { RecurringRuleWithDetails } from '@/stores/recurring-store'
+import { formatScheduleDate, UpcomingAmount } from './upcoming-amount'
+
+const PAGE_SIZE = 10
+
+function DueRow({
+  item,
+  today,
+  rule,
+  locale,
+}: {
+  item: UpcomingItem
+  today: string
+  rule: RecurringRuleWithDetails | undefined
+  locale: string
+}) {
+  const { t } = useTranslation('upcoming')
+  const days = dayjs(item.date).diff(dayjs(today), 'day')
+  const title =
+    item.kind === 'statement'
+      ? item.description
+        ? t('item.statement', { account: item.description })
+        : t('item.statementFallback')
+      : item.description
+  const status = item.settled
+    ? t(item.kind === 'income' ? 'item.received' : 'item.paid')
+    : t(
+        item.source === 'statement'
+          ? 'item.recordedStatement'
+          : item.source === 'transaction'
+            ? 'item.pending'
+            : 'item.projected'
+      )
+  const when = item.settled
+    ? null
+    : days < 0
+      ? t('item.overdueBy', { count: -days })
+      : days === 0
+        ? t('item.dueToday')
+        : t('item.dueIn', { count: days })
+  return (
+    <li
+      className="border-border grid grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-x-3 border-b py-2.5 last:border-b-0"
+      data-settled={item.settled || undefined}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'border-border bg-muted/60 grid size-11 place-content-center rounded-lg border text-center leading-none',
+          item.settled && 'opacity-60'
+        )}
+      >
+        <span className="text-[15px] font-semibold tabular-nums">{Number(item.date.slice(8))}</span>
+        <span className="text-muted-foreground mt-0.5 text-[10px] font-semibold tracking-wide uppercase">
+          {formatScheduleDate(item.date, locale, { month: 'short' })}
+        </span>
+      </span>
+      <div className="min-w-0">
+        <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+          {item.kind === 'statement' ? (
+            <CreditCard aria-hidden="true" className="text-muted-foreground size-3.5 shrink-0" />
+          ) : null}
+          <span className="min-w-0 wrap-anywhere">{title}</span>
+        </p>
+        <p className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-1 text-xs">
+          <time dateTime={item.date} className="sr-only">
+            {formatScheduleDate(item.date, locale, {
+              weekday: 'long',
+              month: 'long',
+              day: 'numeric',
+              year: 'numeric',
+            })}
+          </time>
+          {rule?.account_name ? (
+            <>
+              <span className="wrap-anywhere">{rule.account_name}</span>
+              <span aria-hidden="true">·</span>
+            </>
+          ) : null}
+          <span className={cn('inline-flex items-center gap-1', item.settled && 'text-success')}>
+            {item.settled ? <Check aria-hidden="true" className="size-3" /> : null}
+            {status}
+          </span>
+          {when ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className={cn(days < 0 && 'text-warning font-medium')}>{when}</span>
+            </>
+          ) : null}
+        </p>
+      </div>
+      <div className="max-w-[11rem] min-w-0 text-right wrap-anywhere">
+        <UpcomingAmount
+          item={item}
+          locale={locale}
+          unavailableLabel={t('item.amountUnavailable')}
+        />
+      </div>
+    </li>
+  )
+}
+
+export function UpcomingDue({
+  schedule,
+  loading,
+  error,
+  onRetry,
+  today,
+  end,
+  rulesById,
+}: {
+  schedule: UpcomingSchedule | null
+  loading: boolean
+  error: string | null
+  onRetry: () => void
+  today: string
+  end: string
+  rulesById: ReadonlyMap<string, RecurringRuleWithDetails>
+}) {
+  const { t, i18n } = useTranslation('upcoming')
+  const locale = i18n.resolvedLanguage ?? i18n.language
+  const headingId = useId()
+  const overdueHeadingId = useId()
+  const [visible, setVisible] = useState(PAGE_SIZE)
+  const items = schedule?.items ?? []
+  const overdue = items.filter((item) => !item.settled && item.date < today)
+  const windowItems = items.filter((item) => item.date >= today && item.date <= end)
+  const weekEnd = dayjs(today).add(6, 'day').format('YYYY-MM-DD')
+  const due = windowItems.filter((item) => !item.settled)
+  const counts = [
+    { key: 'overdue', value: overdue.length, warn: overdue.length > 0 },
+    { key: 'next7', value: due.filter((item) => item.date <= weekEnd).length, warn: false },
+    { key: 'later', value: due.filter((item) => item.date > weekEnd).length, warn: false },
+  ] as const
+  const shown = windowItems.slice(0, visible)
+  const remaining = windowItems.length - shown.length
+
+  return (
+    <NativePanel aria-labelledby={headingId} className="flex h-full min-w-0 flex-col p-4 sm:p-5">
+      <header className="border-border flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b pb-3">
+        <h2 id={headingId} className="text-base font-semibold">
+          {t('due.title')}
+        </h2>
+        <p className="text-muted-foreground text-xs tabular-nums">
+          {t('due.window', {
+            start: formatScheduleDate(today, locale),
+            end: formatScheduleDate(end, locale),
+          })}
+        </p>
+      </header>
+      {loading ? (
+        <div role="status" className="space-y-3 pt-4">
+          <span className="sr-only">{t('due.loading')}</span>
+          {Array.from({ length: 4 }, (_, index) => (
+            <div key={index} aria-hidden="true" className="flex items-center gap-3">
+              <Skeleton className="size-11 rounded-lg motion-reduce:animate-none" />
+              <div className="flex-1 space-y-2">
+                <Skeleton className="h-3.5 w-2/3 motion-reduce:animate-none" />
+                <Skeleton className="h-3 w-1/3 motion-reduce:animate-none" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : error ? (
+        <div role="alert" className="flex flex-col items-start gap-2 pt-4 text-sm">
+          <p className="text-foreground font-medium">{t('due.error')}</p>
+          <p className="text-muted-foreground text-xs wrap-anywhere">{error}</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-11 sm:min-h-9"
+            onClick={onRetry}
+          >
+            {t('due.retry')}
+          </Button>
+        </div>
+      ) : (
+        <>
+          <dl
+            aria-label={t('due.counts')}
+            className="border-border divide-border grid grid-cols-3 divide-x border-b py-3"
+          >
+            {counts.map((count) => (
+              <div key={count.key} className="min-w-0 px-3 first:pl-0">
+                <dt className="text-muted-foreground text-xs wrap-anywhere">
+                  {t(`due.${count.key}`)}
+                </dt>
+                <dd
+                  className={cn(
+                    'mt-0.5 text-xl font-semibold tabular-nums',
+                    count.warn && 'text-warning'
+                  )}
+                >
+                  {count.value.toLocaleString(locale)}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {schedule?.unresolved ? (
+            <p role="status" className="text-warning mt-3 flex gap-2 text-xs">
+              <AlertTriangle aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+              <span>{t('due.incomplete')}</span>
+            </p>
+          ) : null}
+          {overdue.length > 0 ? (
+            <section aria-labelledby={overdueHeadingId} className="mt-3">
+              <h3
+                id={overdueHeadingId}
+                className="text-warning flex items-center gap-1.5 text-xs font-semibold"
+              >
+                <AlertTriangle aria-hidden="true" className="size-3.5" />
+                {t('due.overdueTitle')}
+              </h3>
+              <ul className="border-warning/40 mt-1 border-l-2 pl-3">
+                {overdue.map((item) => (
+                  <DueRow
+                    key={item.id}
+                    item={item}
+                    today={today}
+                    rule={item.ruleId ? rulesById.get(item.ruleId) : undefined}
+                    locale={locale}
+                  />
+                ))}
+              </ul>
+            </section>
+          ) : null}
+          {windowItems.length > 0 ? (
+            <ul aria-label={t('due.list')} className="mt-1 min-w-0">
+              {shown.map((item) => (
+                <DueRow
+                  key={item.id}
+                  item={item}
+                  today={today}
+                  rule={item.ruleId ? rulesById.get(item.ruleId) : undefined}
+                  locale={locale}
+                />
+              ))}
+            </ul>
+          ) : (
+            <div className="py-8">
+              <p className="text-sm font-medium">{t('due.empty')}</p>
+              <p className="text-muted-foreground mt-1 max-w-prose text-xs">{t('due.emptyHint')}</p>
+            </div>
+          )}
+          {remaining > 0 ? (
+            <footer className="border-border mt-auto flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+              <p className="text-muted-foreground text-xs tabular-nums">
+                {t('due.shown', { shown: shown.length, total: windowItems.length })}
+              </p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-accent min-h-11 sm:min-h-9"
+                onClick={() => setVisible((count) => count + PAGE_SIZE)}
+              >
+                {t('due.showMore', { count: Math.min(PAGE_SIZE, remaining) })}
+              </Button>
+            </footer>
+          ) : null}
+        </>
+      )}
+    </NativePanel>
+  )
+}

@@ -1,0 +1,368 @@
+import { useId, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { ChevronDown, Pause, Pencil, Play, Plus, Repeat } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { NativePanel } from '@/components/ui/native-layout'
+import { Skeleton } from '@/components/ui/skeleton'
+import { getErrorMessage } from '@/lib/errors'
+import { formatNativeMoney } from '@/lib/money'
+import { estimateMonthlyCost, storedCurrency } from '@/lib/upcoming-schedule'
+import { cn } from '@/lib/utils'
+import { useRecurringStore, type RecurringRuleWithDetails } from '@/stores/recurring-store'
+import { useUIStore } from '@/stores/ui-store'
+import { formatScheduleDate, UpcomingAmount } from './upcoming-amount'
+
+const PAGE_SIZE = 10
+const FREQUENCY_KEYS: Record<string, string> = {
+  daily: 'frequency.daily',
+  weekly: 'frequency.weekly',
+  biweekly: 'frequency.biweekly',
+  monthly: 'frequency.monthly',
+  quarterly: 'frequency.quarterly',
+  yearly: 'frequency.yearly',
+}
+
+function RuleRow({
+  rule,
+  today,
+  locale,
+  busy,
+  onToggle,
+}: {
+  rule: RecurringRuleWithDetails
+  today: string
+  locale: string
+  busy: boolean
+  onToggle: () => void
+}) {
+  const { t } = useTranslation('upcoming')
+  const openRecurringDialog = useUIStore((state) => state.openRecurringDialog)
+  const paused = rule.active !== 1
+  const ended = Boolean(rule.end_date && (rule.next_date > rule.end_date || rule.end_date < today))
+  const accountState =
+    rule.account_is_archived === 1
+      ? t('rules.accountArchived')
+      : rule.account_is_archived === null || rule.account_is_archived === undefined
+        ? t('rules.accountMissing')
+        : null
+  const kind = rule.type === 'income' ? 'income' : 'expense'
+  const amount =
+    Number.isSafeInteger(rule.amount) && rule.amount >= 0 ? Math.abs(rule.amount) : null
+  const currency = storedCurrency(rule.currency)
+  const name = rule.description
+  return (
+    <li className="border-border grid grid-cols-[0.5rem_minmax(0,1fr)_auto] gap-x-3 border-b py-2.5 last:border-b-0">
+      <span
+        aria-hidden="true"
+        className="mt-1.5 size-2 rounded-full"
+        style={{ backgroundColor: rule.category_color || 'var(--color-muted-foreground)' }}
+      />
+      <div className={cn('min-w-0', paused && 'text-muted-foreground')}>
+        <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
+          <span className="min-w-0 wrap-anywhere">{name}</span>
+          {paused ? (
+            <span className="bg-muted text-muted-foreground rounded-full px-2 py-px text-[11px] font-medium">
+              {t('rules.paused')}
+            </span>
+          ) : null}
+          {ended ? (
+            <span className="bg-muted text-muted-foreground rounded-full px-2 py-px text-[11px] font-medium">
+              {t('rules.ended')}
+            </span>
+          ) : null}
+        </p>
+        <p className="text-muted-foreground flex min-w-0 flex-wrap gap-x-1 text-xs">
+          <span>
+            {t(
+              Object.prototype.hasOwnProperty.call(FREQUENCY_KEYS, rule.frequency)
+                ? FREQUENCY_KEYS[rule.frequency]
+                : 'frequency.unknown'
+            )}
+          </span>
+          {rule.account_name ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="wrap-anywhere">{rule.account_name}</span>
+            </>
+          ) : null}
+          {!paused && !ended ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{t('rules.next', { date: formatScheduleDate(rule.next_date, locale) })}</span>
+            </>
+          ) : null}
+          {rule.end_date && !ended ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>
+                {t('rules.ends', {
+                  date: formatScheduleDate(rule.end_date, locale, {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric',
+                  }),
+                })}
+              </span>
+            </>
+          ) : null}
+        </p>
+        {accountState || rule.type === 'transfer' ? (
+          <p className="text-warning mt-0.5 text-xs">{accountState ?? t('rules.transfer')}</p>
+        ) : null}
+      </div>
+      <div className="flex min-w-0 flex-col items-end gap-1">
+        <span className="max-w-[11rem] text-right wrap-anywhere">
+          <UpcomingAmount
+            item={{ amountCentavos: amount, currency, kind, settled: paused }}
+            locale={locale}
+            unavailableLabel={
+              amount !== null && currency === null
+                ? // Exact stored decimal without inventing a denomination.
+                  `${formatNativeMoney(amount, '—', locale, 'separate')} · ${t('item.currencyUnknown')}`
+                : t('item.amountUnavailable')
+            }
+          />
+        </span>
+        <span className="flex gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-11 sm:size-8"
+            aria-label={t('rules.edit', { name })}
+            onClick={() => openRecurringDialog(rule.id)}
+          >
+            <Pencil aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-11 sm:size-8"
+            aria-label={t(paused ? 'rules.resume' : 'rules.pause', { name })}
+            disabled={busy}
+            onClick={onToggle}
+          >
+            {paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+          </Button>
+        </span>
+      </div>
+    </li>
+  )
+}
+
+function MonthlyEstimate({
+  rules,
+  locale,
+}: {
+  rules: readonly RecurringRuleWithDetails[]
+  locale: string
+}) {
+  const { t } = useTranslation('upcoming')
+  const [open, setOpen] = useState(false)
+  const panelId = useId()
+  const estimate = open ? estimateMonthlyCost(rules) : null
+  return (
+    <div className="border-border mt-auto border-t pt-2">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="text-accent -ml-2 min-h-11 sm:min-h-9"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {t('estimate.toggle')}
+        <ChevronDown
+          aria-hidden="true"
+          className={cn('transition-transform motion-reduce:transition-none', open && 'rotate-180')}
+        />
+      </Button>
+      {estimate ? (
+        <div id={panelId} className="space-y-2 pt-1 pb-1">
+          {estimate.ruleCount === 0 ? (
+            <p className="text-muted-foreground text-sm">{t('estimate.none')}</p>
+          ) : (
+            <>
+              {estimate.totals.length > 0 ? (
+                <ul className="flex flex-wrap gap-x-6 gap-y-1">
+                  {estimate.totals.map((total) => (
+                    <li key={total.currency} className="text-lg font-semibold tabular-nums">
+                      {t('estimate.perMonth', {
+                        amount: formatNativeMoney(total.centavos, total.currency, locale),
+                      })}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <p className="text-muted-foreground max-w-prose text-xs">
+                {t('estimate.basis', { count: estimate.ruleCount })}
+              </p>
+              {estimate.withheldCurrencies.length > 0 ? (
+                <p role="status" className="text-warning text-xs">
+                  {t('estimate.withheld', {
+                    currencies: estimate.withheldCurrencies.join(', '),
+                  })}
+                </p>
+              ) : null}
+              {estimate.invalidRules.length > 0 ? (
+                <p className="text-warning text-xs wrap-anywhere">
+                  {t('estimate.invalidRules', { rules: estimate.invalidRules.join(', ') })}
+                </p>
+              ) : null}
+              {estimate.unknownCurrencyRules.length > 0 ? (
+                <p className="text-warning text-xs wrap-anywhere">
+                  {t('estimate.unknownCurrencyRules', {
+                    rules: estimate.unknownCurrencyRules.join(', '),
+                  })}
+                </p>
+              ) : null}
+            </>
+          )}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export function UpcomingRules({
+  rules,
+  loading,
+  error,
+  onRetry,
+  today,
+  headingId,
+}: {
+  rules: readonly RecurringRuleWithDetails[]
+  loading: boolean
+  error: string | null
+  onRetry: () => void
+  today: string
+  headingId: string
+}) {
+  const { t, i18n } = useTranslation('upcoming')
+  const locale = i18n.resolvedLanguage ?? i18n.language
+  const openRecurringDialog = useUIStore((state) => state.openRecurringDialog)
+  const toggleActive = useRecurringStore((state) => state.toggleActive)
+  const [visible, setVisible] = useState(PAGE_SIZE)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const activeCount = rules.filter((rule) => rule.active === 1).length
+  const shown = rules.slice(0, visible)
+  const remaining = rules.length - shown.length
+
+  const toggle = (id: string) => {
+    setBusyId(id)
+    setActionError(null)
+    toggleActive(id)
+      .catch((toggleError: unknown) => setActionError(getErrorMessage(toggleError)))
+      .finally(() => setBusyId(null))
+  }
+
+  return (
+    <NativePanel
+      id="repeating"
+      aria-labelledby={headingId}
+      className="flex h-full min-w-0 scroll-mt-4 flex-col p-4 sm:p-5"
+    >
+      <header className="border-border flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b pb-3">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+          <h2 id={headingId} tabIndex={-1} className="text-base font-semibold focus:outline-none">
+            {t('rules.title')}
+          </h2>
+          {!loading && !error ? (
+            <p className="text-muted-foreground text-xs tabular-nums">
+              {t('rules.summary', {
+                active: activeCount.toLocaleString(locale),
+                paused: (rules.length - activeCount).toLocaleString(locale),
+              })}
+            </p>
+          ) : null}
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="min-h-11 sm:min-h-9"
+          onClick={() => openRecurringDialog()}
+        >
+          <Plus aria-hidden="true" />
+          {t('rules.add')}
+        </Button>
+      </header>
+      {actionError ? (
+        <p role="alert" className="text-destructive mt-3 text-xs wrap-anywhere">
+          {t('rules.actionError', { message: actionError })}
+        </p>
+      ) : null}
+      {loading ? (
+        <div role="status" className="space-y-3 pt-4">
+          <span className="sr-only">{t('rules.loading')}</span>
+          {Array.from({ length: 4 }, (_, index) => (
+            <div key={index} aria-hidden="true" className="space-y-2">
+              <Skeleton className="h-3.5 w-1/2 motion-reduce:animate-none" />
+              <Skeleton className="h-3 w-1/3 motion-reduce:animate-none" />
+            </div>
+          ))}
+        </div>
+      ) : error ? (
+        <div role="alert" className="flex flex-col items-start gap-2 pt-4 text-sm">
+          <p className="text-foreground font-medium">{t('rules.error')}</p>
+          <p className="text-muted-foreground text-xs wrap-anywhere">{error}</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-11 sm:min-h-9"
+            onClick={onRetry}
+          >
+            {t('rules.retry')}
+          </Button>
+        </div>
+      ) : rules.length === 0 ? (
+        <div className="flex flex-col items-start gap-3 py-8">
+          <span className="bg-muted text-accent grid size-10 place-content-center rounded-lg">
+            <Repeat aria-hidden="true" className="size-5" />
+          </span>
+          <div>
+            <p className="text-sm font-medium">{t('rules.emptyTitle')}</p>
+            <p className="text-muted-foreground mt-1 max-w-prose text-xs">{t('rules.emptyHint')}</p>
+          </div>
+        </div>
+      ) : (
+        <>
+          <ul aria-label={t('rules.list')} className="mt-1 min-w-0">
+            {shown.map((rule) => (
+              <RuleRow
+                key={rule.id}
+                rule={rule}
+                today={today}
+                locale={locale}
+                busy={busyId === rule.id}
+                onToggle={() => toggle(rule.id)}
+              />
+            ))}
+          </ul>
+          {remaining > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <p className="text-muted-foreground text-xs tabular-nums">
+                {t('rules.shown', { shown: shown.length, total: rules.length })}
+              </p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-accent min-h-11 sm:min-h-9"
+                onClick={() => setVisible((count) => count + PAGE_SIZE)}
+              >
+                {t('rules.showMore', { count: Math.min(PAGE_SIZE, remaining) })}
+              </Button>
+            </div>
+          ) : null}
+        </>
+      )}
+      {!loading && !error ? <MonthlyEstimate rules={rules} locale={locale} /> : null}
+    </NativePanel>
+  )
+}

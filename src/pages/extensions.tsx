@@ -1,13 +1,6 @@
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import {
-  ArrowRight,
-  Database,
-  FileSpreadsheet,
-  KeyRound,
-  ShieldCheck,
-  TerminalSquare,
-} from 'lucide-react'
+import { ArrowRight, Database, FileText, KeyRound, ShieldCheck, TerminalSquare } from 'lucide-react'
 import { isTauri } from '@/lib/runtime'
 
 type ExtensionStatus = 'ready' | 'configure' | 'desktop'

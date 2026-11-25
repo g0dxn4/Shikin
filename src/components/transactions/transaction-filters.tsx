@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, Search, X } from 'lucide-react'
+import { ChevronDown, Search, SlidersHorizontal, X } from 'lucide-react'
 import { isRealCalendarDate } from '@shikin/finance-core'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -62,7 +62,12 @@ export function TransactionFilters({
     location.status !== 'all' || location.currency !== 'all' || location.reviewReason !== null
   const [moreOpen, setMoreOpen] = useState(hasMoreFilters)
   const [customRequested, setCustomRequested] = useState(false)
+  const [phoneOpen, setPhoneOpen] = useState(false)
+  const fieldsId = useId()
   const activeCount = countActiveTransactionFilters(location)
+  // Phones keep search visible and fold every other field behind one Filters button.
+  const phoneHidden = phoneOpen ? undefined : 'max-md:hidden'
+  const phoneCount = activeCount - Number(!!location.search)
   const moreCount =
     Number(location.status !== 'all') +
     Number(location.currency !== 'all') +
@@ -141,25 +146,48 @@ export function TransactionFilters({
 
   return (
     <div role="search" aria-label={t('filters.toolbar')} className="flex min-w-0 flex-col gap-2">
-      <div className="grid min-w-0 grid-cols-2 items-end gap-2 md:grid-cols-[minmax(12rem,1.6fr)_repeat(4,minmax(0,1fr))_auto]">
-        <label className="col-span-2 flex min-w-0 flex-col gap-1 md:col-span-1">
-          <span className="text-muted-foreground text-xs">{t('filters.search')}</span>
-          <span className="relative block min-w-0">
-            <Search
-              size={15}
-              aria-hidden="true"
-              className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2"
-            />
-            <Input
-              type="search"
-              value={searchDraft}
-              onChange={(event) => onSearchChange(event.target.value)}
-              placeholder={t('filters.searchPlaceholder')}
-              className={cn(CONTROL_CLASS, 'pl-8')}
-            />
-          </span>
-        </label>
-        <FilterField label={t('filters.type')}>
+      <div
+        id={fieldsId}
+        className="grid min-w-0 grid-cols-2 items-end gap-2 md:grid-cols-[minmax(12rem,1.6fr)_repeat(4,minmax(0,1fr))_auto]"
+      >
+        <div className="col-span-2 flex min-w-0 items-end gap-2 md:contents">
+          <label className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="text-muted-foreground text-xs max-md:sr-only">
+              {t('filters.search')}
+            </span>
+            <span className="relative block min-w-0">
+              <Search
+                size={15}
+                aria-hidden="true"
+                className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2"
+              />
+              <Input
+                type="search"
+                value={searchDraft}
+                onChange={(event) => onSearchChange(event.target.value)}
+                placeholder={t('filters.searchPlaceholder')}
+                className={cn(CONTROL_CLASS, 'pl-8')}
+              />
+            </span>
+          </label>
+          <Button
+            type="button"
+            variant="outline"
+            className="!h-11 !min-h-11 shrink-0 gap-1.5 px-3 md:hidden"
+            aria-expanded={phoneOpen}
+            aria-controls={fieldsId}
+            onClick={() => setPhoneOpen((open) => !open)}
+          >
+            <SlidersHorizontal size={15} aria-hidden="true" />
+            {t('filters.phoneToggle')}{' '}
+            {phoneCount > 0 ? (
+              <span className="bg-accent text-accent-foreground rounded-full px-1.5 text-xs tabular-nums">
+                {phoneCount}
+              </span>
+            ) : null}
+          </Button>
+        </div>
+        <FilterField label={t('filters.type')} className={phoneHidden}>
           <select
             className={SELECT_CLASS}
             value={location.type}
@@ -174,7 +202,7 @@ export function TransactionFilters({
             ))}
           </select>
         </FilterField>
-        <FilterField label={t('filters.category')}>
+        <FilterField label={t('filters.category')} className={phoneHidden}>
           <select
             className={SELECT_CLASS}
             value={location.category}
@@ -193,7 +221,7 @@ export function TransactionFilters({
             ))}
           </select>
         </FilterField>
-        <FilterField label={t('filters.account')}>
+        <FilterField label={t('filters.account')} className={phoneHidden}>
           <select
             className={SELECT_CLASS}
             value={location.account}
@@ -214,7 +242,7 @@ export function TransactionFilters({
             ))}
           </select>
         </FilterField>
-        <FilterField label={t('filters.period')}>
+        <FilterField label={t('filters.period')} className={phoneHidden}>
           <select
             className={SELECT_CLASS}
             value={periodValue}
@@ -227,7 +255,9 @@ export function TransactionFilters({
             ))}
           </select>
         </FilterField>
-        <div className="col-span-2 flex min-w-0 items-center gap-2 md:col-span-1">
+        <div
+          className={cn('col-span-2 flex min-w-0 items-center gap-2 md:col-span-1', phoneHidden)}
+        >
           <Button
             type="button"
             variant="outline"
@@ -261,19 +291,24 @@ export function TransactionFilters({
       </div>
 
       {showCustom ? (
-        <CustomDateRange
-          dateFrom={location.dateFrom}
-          dateTo={location.dateTo}
-          onCommit={(dateFrom, dateTo) =>
-            onScope({ dateFrom, dateTo, datePreset: null }, { replace: true })
-          }
-        />
+        <div className={phoneHidden}>
+          <CustomDateRange
+            dateFrom={location.dateFrom}
+            dateTo={location.dateTo}
+            onCommit={(dateFrom, dateTo) =>
+              onScope({ dateFrom, dateTo, datePreset: null }, { replace: true })
+            }
+          />
+        </div>
       ) : null}
 
       <div
         id={moreId}
         hidden={!moreOpen}
-        className="grid min-w-0 grid-cols-2 items-end gap-2 md:grid-cols-[repeat(3,minmax(0,14rem))]"
+        className={cn(
+          'grid min-w-0 grid-cols-2 items-end gap-2 md:grid-cols-[repeat(3,minmax(0,14rem))]',
+          phoneHidden
+        )}
       >
         <FilterField label={t('filters.status')}>
           <select
@@ -341,7 +376,10 @@ export function TransactionFilters({
       </div>
 
       {!moreOpen && moreChips.length > 0 ? (
-        <div className="flex min-w-0 flex-wrap gap-1.5" aria-label={t('filters.activeMore')}>
+        <div
+          className={cn('flex min-w-0 flex-wrap gap-1.5', phoneHidden)}
+          aria-label={t('filters.activeMore')}
+        >
           {moreChips.map((chip) => (
             <button
               key={chip.key}
@@ -360,9 +398,17 @@ export function TransactionFilters({
   )
 }
 
-function FilterField({ label, children }: { label: string; children: ReactNode }) {
+function FilterField({
+  label,
+  className,
+  children,
+}: {
+  label: string
+  className?: string
+  children: ReactNode
+}) {
   return (
-    <label className="flex min-w-0 flex-col gap-1">
+    <label className={cn('flex min-w-0 flex-col gap-1', className)}>
       <span className="text-muted-foreground truncate text-xs">{label}</span>
       {children}
     </label>

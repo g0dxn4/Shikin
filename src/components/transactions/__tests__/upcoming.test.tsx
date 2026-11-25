@@ -88,9 +88,15 @@ describe('Upcoming', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Repeating' })).toBeInTheDocument()
 
     const counts = within(screen.getByLabelText('Unsettled items by due date'))
+    const counter = (label: string) => counts.getByText(label).parentElement!
     expect(counts.getByText('Overdue').nextElementSibling).toHaveTextContent('1')
     expect(counts.getByText('Next 7 days').nextElementSibling).toHaveTextContent('1')
     expect(counts.getByText('8–30 days').nextElementSibling).toHaveTextContent('6')
+    // Native totals under each count: outflows plain, income green, never combined.
+    expect(within(counter('Overdue')).getByText('−$37.00')).toBeInTheDocument()
+    expect(within(counter('Next 7 days')).getByText('−$1,200.00')).toBeInTheDocument()
+    expect(within(counter('8–30 days')).getByText('−$448.00')).not.toHaveClass('text-success')
+    expect(within(counter('8–30 days')).getByText('+$5,000.00')).toHaveClass('text-success')
 
     const overdue = screen.getByRole('heading', { level: 3, name: 'Overdue' }).closest('section')!
     expect(within(overdue).getByText('Gym')).toBeInTheDocument()

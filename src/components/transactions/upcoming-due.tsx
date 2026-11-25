@@ -5,13 +5,47 @@ import { AlertTriangle, Check, CreditCard } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { NativePanel } from '@/components/ui/native-layout'
 import { Skeleton } from '@/components/ui/skeleton'
-import type { UpcomingItem, UpcomingSchedule } from '@/lib/upcoming-schedule'
+import {
+  sumUpcomingByCurrency,
+  type UpcomingCurrencyTotal,
+  type UpcomingItem,
+  type UpcomingSchedule,
+} from '@/lib/upcoming-schedule'
 import { cn } from '@/lib/utils'
 import type { RecurringRuleWithDetails } from '@/stores/recurring-store'
 import { UpcomingAmount } from './upcoming-amount'
 import { formatScheduleDate } from './upcoming-date'
 
 const PAGE_SIZE = 10
+
+function CounterTotals({ items, locale }: { items: readonly UpcomingItem[]; locale: string }) {
+  const { t } = useTranslation('upcoming')
+  const totals = sumUpcomingByCurrency(items)
+  const line = (total: UpcomingCurrencyTotal, kind: 'expense' | 'income') => (
+    <li key={`${kind}:${total.currency}`}>
+      <UpcomingAmount
+        item={{ amountCentavos: total.centavos, currency: total.currency, kind, settled: false }}
+        locale={locale}
+        unavailableLabel={t('due.totalUnavailable', { currency: total.currency })}
+        className="text-xs"
+      />
+    </li>
+  )
+  if (items.length === 0) return null
+  return (
+    <dd className="col-start-2 row-span-2 row-start-1 self-center text-right sm:mt-1 sm:text-left">
+      <ul className="space-y-0.5">
+        {totals.due.map((total) => line(total, 'expense'))}
+        {totals.expected.map((total) => line(total, 'income'))}
+        {totals.unknownCurrency > 0 ? (
+          <li className="text-warning text-xs">
+            {t('due.unknownCurrency', { count: totals.unknownCurrency })}
+          </li>
+        ) : null}
+      </ul>
+    </dd>
+  )
+}
 
 function DueRow({
   item,
@@ -50,7 +84,7 @@ function DueRow({
         : t('item.dueIn', { count: days })
   return (
     <li
-      className="border-border grid grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-x-3 border-b py-2.5 last:border-b-0"
+      className="border-border grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-x-3 border-b py-2.5 last:border-b-0"
       data-settled={item.settled || undefined}
     >
       <span
@@ -65,14 +99,22 @@ function DueRow({
           {formatScheduleDate(item.date, locale, { month: 'short' })}
         </span>
       </span>
-      <div className="min-w-0">
-        <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+      {/* Narrow: title on its own line, then meta and amount. Wider: amount beside both. */}
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3">
+        <p className="col-span-2 flex min-w-0 items-center gap-1.5 text-sm font-medium sm:col-span-1">
           {item.kind === 'statement' ? (
             <CreditCard aria-hidden="true" className="text-muted-foreground size-3.5 shrink-0" />
           ) : null}
-          <span className="min-w-0 wrap-anywhere">{title}</span>
+          <span className="min-w-0 break-words">{title}</span>
         </p>
-        <p className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-1 text-xs">
+        <div className="col-start-2 row-start-2 self-end text-right sm:row-span-2 sm:row-start-1 sm:self-center">
+          <UpcomingAmount
+            item={item}
+            locale={locale}
+            unavailableLabel={t('item.amountUnavailable')}
+          />
+        </div>
+        <p className="text-muted-foreground col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-1 text-xs">
           <time dateTime={item.date} className="sr-only">
             {formatScheduleDate(item.date, locale, {
               weekday: 'long',
@@ -83,7 +125,7 @@ function DueRow({
           </time>
           {rule?.account_name ? (
             <>
-              <span className="wrap-anywhere">{rule.account_name}</span>
+              <span className="break-words">{rule.account_name}</span>
               <span aria-hidden="true">·</span>
             </>
           ) : null}
@@ -98,13 +140,6 @@ function DueRow({
             </>
           ) : null}
         </p>
-      </div>
-      <div className="max-w-[11rem] min-w-0 text-right wrap-anywhere">
-        <UpcomingAmount
-          item={item}
-          locale={locale}
-          unavailableLabel={t('item.amountUnavailable')}
-        />
       </div>
     </li>
   )
@@ -138,9 +173,9 @@ export function UpcomingDue({
   const weekEnd = dayjs(today).add(6, 'day').format('YYYY-MM-DD')
   const due = windowItems.filter((item) => !item.settled)
   const counts = [
-    { key: 'overdue', value: overdue.length, warn: overdue.length > 0 },
-    { key: 'next7', value: due.filter((item) => item.date <= weekEnd).length, warn: false },
-    { key: 'later', value: due.filter((item) => item.date > weekEnd).length, warn: false },
+    { key: 'overdue', items: overdue, warn: overdue.length > 0 },
+    { key: 'next7', items: due.filter((item) => item.date <= weekEnd), warn: false },
+    { key: 'later', items: due.filter((item) => item.date > weekEnd), warn: false },
   ] as const
   const shown = windowItems.slice(0, visible)
   const remaining = windowItems.length - shown.length
@@ -189,21 +224,23 @@ export function UpcomingDue({
         <>
           <dl
             aria-label={t('due.counts')}
-            className="border-border divide-border grid grid-cols-3 divide-x border-b py-3"
+            className="border-border divide-border grid divide-y border-b py-1 sm:grid-cols-3 sm:divide-x sm:divide-y-0 sm:py-3"
           >
             {counts.map((count) => (
-              <div key={count.key} className="min-w-0 px-3 first:pl-0">
-                <dt className="text-muted-foreground text-xs wrap-anywhere">
-                  {t(`due.${count.key}`)}
-                </dt>
+              <div
+                key={count.key}
+                className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2 sm:block sm:px-3 sm:py-0 sm:first:pl-0"
+              >
+                <dt className="text-muted-foreground text-xs">{t(`due.${count.key}`)}</dt>
                 <dd
                   className={cn(
-                    'mt-0.5 text-xl font-semibold tabular-nums',
+                    'row-start-2 mt-0.5 text-xl font-semibold tabular-nums',
                     count.warn && 'text-warning'
                   )}
                 >
-                  {count.value.toLocaleString(locale)}
+                  {count.items.length.toLocaleString(locale)}
                 </dd>
+                <CounterTotals items={count.items} locale={locale} />
               </div>
             ))}
           </dl>

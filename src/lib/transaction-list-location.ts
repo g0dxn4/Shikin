@@ -90,10 +90,12 @@ function realDate(value: string | null): string {
 /**
  * Read the address, translating retired `view=` links. `view=review` becomes its reason
  * filter (the union when none was given); `view=timeline|ledger` becomes All. Invalid
- * values fall back to defaults so the writer can canonicalize them with a replace.
+ * values fall back to defaults so the writer can canonicalize them with a replace. A missing
+ * page size means the screen's default (narrow screens read fewer rows).
  */
 export function parseTransactionListLocation(
-  input: string | URLSearchParams
+  input: string | URLSearchParams,
+  defaultPageSize: TransactionPageSize = DEFAULT_TRANSACTION_LIST_LOCATION.pageSize
 ): TransactionListLocation {
   const params = typeof input === 'string' ? new URLSearchParams(input) : input
   const fallback = DEFAULT_TRANSACTION_LIST_LOCATION
@@ -118,7 +120,7 @@ export function parseTransactionListLocation(
     pageSize:
       (TRANSACTION_PAGE_SIZES.find((size) => String(size) === params.get('pageSize')) as
         | TransactionPageSize
-        | undefined) ?? fallback.pageSize,
+        | undefined) ?? defaultPageSize,
     selected: params.get('selected') || null,
   }
 }
@@ -126,7 +128,8 @@ export function parseTransactionListLocation(
 /** Write the canonical query string (without `?`); defaults are omitted. */
 export function serializeTransactionListLocation(
   location: TransactionListLocation,
-  passthrough?: URLSearchParams
+  passthrough?: URLSearchParams,
+  defaultPageSize: TransactionPageSize = DEFAULT_TRANSACTION_LIST_LOCATION.pageSize
 ): string {
   const params = new URLSearchParams()
   if (location.tab !== 'all') params.set('tab', location.tab)
@@ -143,7 +146,7 @@ export function serializeTransactionListLocation(
   if (location.sort !== 'date') params.set('sort', location.sort)
   if (location.direction !== 'desc') params.set('direction', location.direction)
   if (location.page !== 1) params.set('page', String(location.page))
-  if (location.pageSize !== 50) params.set('pageSize', String(location.pageSize))
+  if (location.pageSize !== defaultPageSize) params.set('pageSize', String(location.pageSize))
   if (location.selected) params.set('selected', location.selected)
   for (const key of PASSTHROUGH_PARAMS) {
     const value = passthrough?.get(key)
@@ -160,8 +163,15 @@ function sortedQuery(params: URLSearchParams): string {
 }
 
 /** The canonical replacement for an address, or null when it is already canonical. */
-export function canonicalTransactionListSearch(current: URLSearchParams): string | null {
-  const canonical = serializeTransactionListLocation(parseTransactionListLocation(current), current)
+export function canonicalTransactionListSearch(
+  current: URLSearchParams,
+  defaultPageSize: TransactionPageSize = DEFAULT_TRANSACTION_LIST_LOCATION.pageSize
+): string | null {
+  const canonical = serializeTransactionListLocation(
+    parseTransactionListLocation(current, defaultPageSize),
+    current,
+    defaultPageSize
+  )
   return sortedQuery(new URLSearchParams(canonical)) === sortedQuery(current) ? null : canonical
 }
 

@@ -13,7 +13,12 @@ import {
   tableCounts,
 } from '@/test/upcoming-fixture'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { estimateMonthlyCost, readUpcomingSchedule } from '@/lib/upcoming-schedule'
+import {
+  estimateMonthlyCost,
+  readUpcomingSchedule,
+  sumUpcomingByCurrency,
+  type UpcomingItem,
+} from '@/lib/upcoming-schedule'
 import { useRecurringStore } from '@/stores/recurring-store'
 
 vi.mock('@/lib/database', () => databaseAdapter)
@@ -276,6 +281,53 @@ describe('readUpcomingSchedule against real SQLite', () => {
         settled: false,
       }),
     ])
+  })
+})
+
+describe('sumUpcomingByCurrency', () => {
+  const item = (
+    id: string,
+    kind: UpcomingItem['kind'],
+    amountCentavos: number | null,
+    currency: string | null
+  ): UpcomingItem => ({
+    id,
+    ruleId: null,
+    accountId: 'checking',
+    description: id,
+    date: '2028-02-01',
+    kind,
+    source: 'projection',
+    settled: false,
+    amountCentavos,
+    currency,
+  })
+
+  it('keeps due and expected totals per native currency and withholds unknowns', () => {
+    expect(
+      sumUpcomingByCurrency([
+        item('rent', 'expense', 120000, 'MXN'),
+        item('card', 'statement', 30000, 'MXN'),
+        item('netflix', 'expense', 1599, 'USD'),
+        item('mystery', 'expense', null, 'EUR'),
+        item('gym', 'expense', 5000, 'EUR'),
+        item('salary', 'income', 500000, 'MXN'),
+        item('huge', 'income', Number.MAX_SAFE_INTEGER, 'USD'),
+        item('bonus', 'income', 1, 'USD'),
+        item('token', 'expense', 100, null),
+      ])
+    ).toEqual({
+      due: [
+        { currency: 'EUR', centavos: null },
+        { currency: 'MXN', centavos: 150000 },
+        { currency: 'USD', centavos: 1599 },
+      ],
+      expected: [
+        { currency: 'MXN', centavos: 500000 },
+        { currency: 'USD', centavos: null },
+      ],
+      unknownCurrency: 1,
+    })
   })
 })
 

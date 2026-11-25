@@ -50,6 +50,20 @@ describe('BottomNav', () => {
     expect(within(header).getByRole('button', { name: 'More pages' })).toBeInTheDocument()
   })
 
+  it('keeps every place label whole on one line', () => {
+    renderMobile()
+
+    const nav = screen.getByRole('navigation', { name: 'Mobile primary navigation' })
+    expect(nav).toHaveClass('!grid-cols-[repeat(5,minmax(max-content,1fr))]')
+    for (const link of within(nav).getAllByRole('link')) {
+      expect(link).toHaveClass(
+        '[&>span]:!whitespace-nowrap',
+        '[&>span]:![overflow-wrap:normal]',
+        '[&>span]:!hyphens-none'
+      )
+    }
+  })
+
   it.each([
     ['/investments', 'Accounts'],
     ['/receivables', 'Accounts'],

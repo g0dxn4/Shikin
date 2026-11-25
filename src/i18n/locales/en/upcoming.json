@@ -16,7 +16,10 @@
     "emptyHint": "Repeating rules and recorded card statements appear here when they come due.",
     "incomplete": "Some repeating dates could not be projected. Review the rule’s day of month to complete the schedule.",
     "showMore": "Show {{count}} more",
-    "shown": "{{shown}} of {{total}}"
+    "shown": "{{shown}} of {{total}}",
+    "totalUnavailable": "{{currency}} total unavailable",
+    "unknownCurrency_one": "{{count}} item without a currency",
+    "unknownCurrency_other": "{{count}} items without a currency"
   },
   "item": {
     "statement": "{{account}} statement",

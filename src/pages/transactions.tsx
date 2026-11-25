@@ -41,6 +41,7 @@ import { invalidateTransactionPage } from '@/lib/transaction-query-events'
 import { settledReviewCounts } from '@/lib/transaction-review-counts'
 import {
   CLEARED_TRANSACTION_FILTERS,
+  DEFAULT_TRANSACTION_LIST_LOCATION,
   canonicalTransactionListSearch,
   countActiveTransactionFilters,
   parseTransactionListLocation,
@@ -51,17 +52,22 @@ import {
   type TransactionsTab,
 } from '@/lib/transaction-list-location'
 
-function subscribeToDock(onChange: () => void) {
-  const media = window.matchMedia?.(TRANSACTION_DOCK_QUERY)
-  media?.addEventListener('change', onChange)
-  return () => media?.removeEventListener('change', onChange)
-}
+/** Phones (below the `md` screen) read fewer rows by default. */
+const NARROW_QUERY = '(max-width: 47.99rem)'
+const NARROW_PAGE_SIZE = 25
 
-/** At 1920 CSS px and wider the record is docked beside the list instead of in a sheet. */
-function useDockedDetail(): boolean {
+function useMediaQuery(query: string): boolean {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const media = window.matchMedia?.(query)
+      media?.addEventListener('change', onChange)
+      return () => media?.removeEventListener('change', onChange)
+    },
+    [query]
+  )
   return useSyncExternalStore(
-    subscribeToDock,
-    () => window.matchMedia?.(TRANSACTION_DOCK_QUERY).matches ?? false,
+    subscribe,
+    () => window.matchMedia?.(query).matches ?? false,
     () => false
   )
 }
@@ -72,23 +78,31 @@ export function Transactions() {
   const { t } = useTranslation('transactions')
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
-  const location = useMemo(() => parseTransactionListLocation(searchParams), [searchParams])
+  // An explicit page size in the address always wins; without one, phones read fewer rows.
+  const defaultPageSize = useMediaQuery(NARROW_QUERY)
+    ? NARROW_PAGE_SIZE
+    : DEFAULT_TRANSACTION_LIST_LOCATION.pageSize
+  const location = useMemo(
+    () => parseTransactionListLocation(searchParams, defaultPageSize),
+    [defaultPageSize, searchParams]
+  )
   const { openTransactionDialog } = useUIStore()
   const [importOpen, setImportOpen] = useState(false)
 
   // Legacy and malformed addresses are rewritten once, without a history entry.
   useEffect(() => {
-    const canonical = canonicalTransactionListSearch(searchParams)
+    const canonical = canonicalTransactionListSearch(searchParams, defaultPageSize)
     if (canonical !== null) setSearchParams(new URLSearchParams(canonical), { replace: true })
-  }, [searchParams, setSearchParams])
+  }, [defaultPageSize, searchParams, setSearchParams])
 
   const go = useCallback<GoToLocation>(
     (next, options = {}) => {
-      setSearchParams(new URLSearchParams(serializeTransactionListLocation(next, searchParams)), {
-        replace: options.replace ?? false,
-      })
+      setSearchParams(
+        new URLSearchParams(serializeTransactionListLocation(next, searchParams, defaultPageSize)),
+        { replace: options.replace ?? false }
+      )
     },
-    [searchParams, setSearchParams]
+    [defaultPageSize, searchParams, setSearchParams]
   )
 
   const importRequested = searchParams.get('action') === 'import'
@@ -109,14 +123,14 @@ export function Transactions() {
 
   return (
     <div className="page-content animate-fade-in-up flex min-w-0 flex-col gap-3 min-[1920px]:h-[calc(100dvh-6.5rem)]">
-      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <TransactionViewTabs
           label={t('tabs.label')}
           value={location.tab}
           labels={{ all: t('tabs.all'), upcoming: t('tabs.upcoming') }}
           onChange={selectTab}
         />
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <ActionDisclosure
             className="shrink-0"
             label={t('actions.more')}
@@ -134,11 +148,12 @@ export function Transactions() {
             ]}
           />
           <Button
-            className="!h-11 !min-h-11 flex-1 px-3 sm:flex-none md:!h-9 md:!min-h-9"
+            className="!h-11 !min-h-11 px-3 md:!h-9 md:!min-h-9"
+            aria-label={t('actions.newTransaction')}
             onClick={() => openTransactionDialog()}
           >
             <Plus size={15} aria-hidden="true" />
-            {t('addTransaction')}
+            {t('actions.new')}
           </Button>
         </div>
       </div>
@@ -172,7 +187,7 @@ function AllTransactions({
   onImport: () => void
 }) {
   const { t } = useTranslation('transactions')
-  const docked = useDockedDetail()
+  const docked = useMediaQuery(TRANSACTION_DOCK_QUERY)
   const { openTransactionDialog } = useUIStore()
   const { accounts, archivedAccounts, fetch: fetchAccounts } = useAccountStore()
   const { categories, fetch: fetchCategories } = useCategoryStore()
@@ -184,6 +199,14 @@ function AllTransactions({
 
   const scope = (patch: TransactionScopePatch, options?: { replace?: boolean }) =>
     go(withTransactionScope(location, patch), options)
+  const openRecord = (id: string) => go({ ...location, selected: id })
+  const showRelated = ({
+    description,
+    account_id: account,
+  }: {
+    description: string
+    account_id: string
+  }) => scope({ search: description, account })
 
   // The draft follows the address whenever it changes (typing, Back, Clear) so Back restores it.
   const [searchDraft, setSearchDraft] = useState(location.search)
@@ -336,7 +359,7 @@ function AllTransactions({
             selectedId={shownId}
             headingRef={listHeadingRef}
             emptyState={emptyState}
-            onSelect={(id) => go({ ...location, selected: id })}
+            onSelect={openRecord}
             onStep={
               docked ? (id) => go({ ...location, selected: id }, { replace: true }) : undefined
             }
@@ -350,7 +373,7 @@ function AllTransactions({
         {docked && shownId ? (
           <aside
             aria-labelledby="transaction-detail-heading"
-            className="native-panel min-h-0 min-w-0 overflow-y-auto overscroll-contain p-5"
+            className="native-panel max-h-full min-h-0 min-w-0 self-start overflow-y-auto overscroll-contain p-5"
           >
             <h2
               id="transaction-detail-heading"
@@ -358,7 +381,13 @@ function AllTransactions({
             >
               {t('detail.heading')}
             </h2>
-            <TransactionDetail key={shownId} id={shownId} onClose={endSelection} />
+            <TransactionDetail
+              key={shownId}
+              id={shownId}
+              onClose={endSelection}
+              onOpen={openRecord}
+              onShowRelated={showRelated}
+            />
           </aside>
         ) : null}
       </div>
@@ -389,7 +418,13 @@ function AllTransactions({
               <SheetDescription className="sr-only">{t('detail.description')}</SheetDescription>
             </SheetHeader>
             {sheetRecord ? (
-              <TransactionDetail key={sheetRecord} id={sheetRecord} onClose={endSelection} />
+              <TransactionDetail
+                key={sheetRecord}
+                id={sheetRecord}
+                onClose={endSelection}
+                onOpen={openRecord}
+                onShowRelated={showRelated}
+              />
             ) : null}
           </SheetContent>
         </Sheet>

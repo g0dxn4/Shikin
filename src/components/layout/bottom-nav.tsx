@@ -28,13 +28,25 @@ export function MobileHeader({ current }: { current: NavigationLocation }) {
   )
 }
 
+/**
+ * Each place keeps its whole label on one line: columns never shrink below their label, and
+ * the narrowest phones use a slightly smaller label instead of wrapping or truncating it.
+ */
 export function BottomNav({ current }: { current: NavigationLocation }) {
   const { t } = useTranslation('common')
 
   return (
-    <nav className="native-bottom-nav" aria-label={t('navigation.mobile')}>
+    <nav
+      className="native-bottom-nav !grid-cols-[repeat(5,minmax(max-content,1fr))]"
+      aria-label={t('navigation.mobile')}
+    >
       {PRIMARY_PLACES.map((item) => (
-        <PlaceLink key={item.path} item={item} current={current} className="bottom-nav-link" />
+        <PlaceLink
+          key={item.path}
+          item={item}
+          current={current}
+          className="bottom-nav-link max-[359px]:!text-[0.625rem] [&>span]:![overflow-wrap:normal] [&>span]:!hyphens-none [&>span]:!whitespace-nowrap"
+        />
       ))}
     </nav>
   )

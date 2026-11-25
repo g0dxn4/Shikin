@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { isRealCalendarDate } from '@shikin/finance-core'
 import { Button } from '@/components/ui/button'
 import { formatNativeMoney } from '@/lib/money'
+import { formatTransactionDate } from '@/lib/transaction-dates'
 import type { TransactionPageRow } from '@/lib/transaction-query'
+import { cn } from '@/lib/utils'
 import type { TransactionSplitWithCategory } from '@/types/database'
 import { TransactionFxEvidenceDetails } from './transaction-fx-evidence'
 import { LegacyImportIdentityAction } from './legacy-import-identity-dialog'
@@ -13,21 +14,21 @@ import {
   transactionProtection,
 } from './transaction-inspection-eligibility'
 
-function DetailItem({ label, children }: { label: string; children: ReactNode }) {
+/** One recorded fact: the label sits directly above its value in a compact grid cell. */
+function DetailItem({
+  label,
+  wide,
+  children,
+}: {
+  label: string
+  wide?: boolean
+  children: ReactNode
+}) {
   return (
-    <div className="grid grid-cols-[minmax(6rem,34%)_minmax(0,1fr)] gap-4 py-2">
-      <dt className="text-muted-foreground break-words">{label}</dt>
-      <dd className="min-w-0 text-right [overflow-wrap:anywhere]">{children}</dd>
+    <div className={cn('flex min-w-0 flex-col gap-0.5', wide && 'col-span-2')}>
+      <dt className="text-muted-foreground text-xs break-words">{label}</dt>
+      <dd className="min-w-0 [overflow-wrap:anywhere]">{children}</dd>
     </div>
-  )
-}
-
-/** Stored dates are civil calendar days; format them without a local-time shift. */
-function formatLongTransactionDate(date: string, locale: string): string {
-  const day = date.slice(0, 10)
-  if (!isRealCalendarDate(day)) return date
-  return new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeZone: 'UTC' }).format(
-    new Date(`${day}T00:00:00Z`)
   )
 }
 
@@ -52,55 +53,60 @@ export function TransactionFacts({
   splits?: TransactionSplitWithCategory[]
 }) {
   const { t, i18n } = useTranslation('transactions')
+  const locale = i18n.language || 'en'
   const status = transaction.status?.trim()
   const notes = (transaction.notes ?? transaction.note ?? '').trim()
   const tags = recordedTags(transaction.tags)
+  const parts = transaction.has_splits && splits ? splits : []
   return (
-    <dl className="border-border divide-border divide-y border-y text-sm">
-      <DetailItem label={t('filters.type')}>{t(`types.${transaction.type}`)}</DetailItem>
+    <dl className="grid min-w-0 grid-cols-2 gap-x-6 gap-y-3 text-sm">
       <DetailItem label={t('ledger.date')}>
-        {formatLongTransactionDate(transaction.date, i18n.language || 'en')}
+        {formatTransactionDate(transaction.date, locale, 'long')}
       </DetailItem>
+      <DetailItem label={t('filters.type')}>{t(`types.${transaction.type}`)}</DetailItem>
       <DetailItem label={t('ledger.account')}>
         {transaction.type === 'transfer'
           ? `${transaction.account_name ?? '—'} → ${transaction.transfer_to_account_name ?? '—'}`
           : (transaction.account_name ?? '—')}
       </DetailItem>
       <DetailItem label={t('ledger.category')}>
-        {transaction.has_splits && splits && splits.length > 0 ? (
-          <ul data-transaction-split-parts="" className="flex flex-col items-end gap-1">
-            {splits.map((split) => (
-              <li key={split.id} className="flex flex-wrap justify-end gap-x-2">
-                <span>
-                  {split.subcategory_name
-                    ? `${split.category_name} · ${split.subcategory_name}`
-                    : split.category_name}
-                </span>
-                <span className="tabular-nums">
-                  {formatNativeMoney(split.amount, transaction.currency)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : transaction.has_splits ? (
-          t('split.badge')
-        ) : (
-          (transaction.category_name ?? '—')
-        )}
+        {transaction.has_splits ? t('split.badge') : (transaction.category_name ?? '—')}
       </DetailItem>
       <DetailItem label={t('ledger.status')}>
         {t(`status.${status === 'pending' || status === 'cleared' ? status : 'posted'}`)}
       </DetailItem>
       <DetailItem label={t('ledger.source')}>
-        {transaction.source ?? transaction.import_source ?? 'manual'}
+        {transaction.source ?? transaction.import_source ?? t('source.manual')}
       </DetailItem>
+      {parts.length > 0 ? (
+        <DetailItem label={t('detail.splitParts')} wide>
+          <ul data-transaction-split-parts="" className="flex flex-col gap-1">
+            {parts.map((split) => (
+              <li key={split.id} className="flex min-w-0 justify-between gap-3">
+                <span className="min-w-0">
+                  {split.subcategory_name
+                    ? `${split.category_name} · ${split.subcategory_name}`
+                    : split.category_name}
+                </span>
+                <span className="shrink-0 tabular-nums">
+                  {formatNativeMoney(split.amount, transaction.currency, locale)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </DetailItem>
+      ) : null}
       {notes ? (
-        <DetailItem label={t('detail.notes')}>
+        <DetailItem label={t('detail.notes')} wide>
           <span className="whitespace-pre-wrap">{notes}</span>
         </DetailItem>
       ) : null}
-      {tags.length > 0 ? <DetailItem label={t('detail.tags')}>{tags.join(', ')}</DetailItem> : null}
-      <DetailItem label={t('detail.reference')}>
+      {tags.length > 0 ? (
+        <DetailItem label={t('detail.tags')} wide>
+          {tags.join(', ')}
+        </DetailItem>
+      ) : null}
+      <DetailItem label={t('detail.reference')} wide>
         <span className="font-mono text-xs">{transaction.id}</span>
       </DetailItem>
     </dl>
@@ -126,7 +132,7 @@ export function TransactionInspection({
   actionsDisabled: boolean
   dirty: boolean
 }) {
-  const { t } = useTranslation('transactions')
+  const { t, i18n } = useTranslation('transactions')
   const { t: tConsumption } = useTranslation('consumption')
   const protection = transactionProtection(transaction)
   const content = (
@@ -135,7 +141,9 @@ export function TransactionInspection({
         <p className="mt-3 font-medium break-words">{transaction.description || '—'}</p>
       )}
       <p className="mt-3 mb-3 font-semibold tabular-nums">
-        {transaction.amount < 0 ? '—' : formatNativeMoney(transaction.amount, transaction.currency)}
+        {transaction.amount < 0
+          ? '—'
+          : formatNativeMoney(transaction.amount, transaction.currency, i18n.language || 'en')}
       </p>
       <TransactionFacts transaction={transaction} />
       <TransactionFxEvidenceDetails transactionId={transaction.id} />

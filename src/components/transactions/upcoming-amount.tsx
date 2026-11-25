@@ -21,7 +21,7 @@ export function UpcomingAmount({
   return (
     <span
       className={cn(
-        'text-sm font-medium tabular-nums',
+        'text-sm font-medium whitespace-nowrap tabular-nums',
         income && 'text-success',
         item.settled && 'text-muted-foreground',
         className

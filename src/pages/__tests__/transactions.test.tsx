@@ -8,8 +8,10 @@ import { transactionDateBounds } from '@/lib/transaction-date-presets'
 import { formatNativeMoney } from '@/lib/money'
 import type { TransactionPageResult, TransactionPageRow } from '@/lib/transaction-query'
 
+let uiLanguage = 'en'
+
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: uiLanguage } }),
 }))
 
 vi.mock('@/components/transactions/statement-import-dialog', () => ({
@@ -32,10 +34,29 @@ vi.mock('@/components/transactions/upcoming', () => ({
   Upcoming: () => <div data-testid="upcoming" />,
 }))
 vi.mock('@/components/transactions/transaction-detail', () => ({
-  TransactionDetail: ({ id, onClose }: { id: string; onClose: () => void }) => (
+  TransactionDetail: ({
+    id,
+    onClose,
+    onOpen,
+    onShowRelated,
+  }: {
+    id: string
+    onClose: () => void
+    onOpen: (id: string) => void
+    onShowRelated: (transaction: { description: string; account_id: string }) => void
+  }) => (
     <div data-testid="transaction-detail" data-id={id}>
       <button type="button" onClick={onClose}>
         detail done
+      </button>
+      <button type="button" onClick={() => onOpen('related-1')}>
+        open related
+      </button>
+      <button
+        type="button"
+        onClick={() => onShowRelated({ description: 'Coffee', account_id: 'account-1' })}
+      >
+        show all related
       </button>
     </div>
   ),
@@ -132,12 +153,12 @@ function params(): URLSearchParams {
 const native = (centavos: number, currency: string) =>
   formatNativeMoney(centavos, currency, undefined, 'separate')
 
-function dock(matches: boolean) {
+function matchScreens(...queries: string[]) {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
     writable: true,
     value: vi.fn((query: string) => ({
-      matches: matches && query === '(min-width: 1920px)',
+      matches: queries.includes(query),
       media: query,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
@@ -145,10 +166,15 @@ function dock(matches: boolean) {
   })
 }
 
+function dock(matches: boolean) {
+  matchScreens(...(matches ? ['(min-width: 1920px)'] : []))
+}
+
 describe('Transactions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     window.localStorage.clear()
+    uiLanguage = 'en'
     accounts = []
     archivedAccounts = []
     categories = []
@@ -175,7 +201,10 @@ describe('Transactions', () => {
       'false'
     )
     expect(screen.queryByRole('tab', { name: /timeline|ledger|review/i })).not.toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: 'addTransaction' })[0]).toBeVisible()
+    const create = screen.getByRole('button', { name: 'actions.newTransaction' })
+    expect(create).toBeVisible()
+    expect(create).toHaveTextContent('actions.new')
+    expect(screen.getByRole('button', { name: 'addTransaction' })).toBeVisible()
     expect(screen.getByText('empty.title')).toBeVisible()
   })
 
@@ -402,7 +431,7 @@ describe('Transactions', () => {
       'totals.income',
       'totals.spending',
     ])
-    expect(totals).toHaveClass('sm:grid-cols-3')
+    expect(totals).toHaveClass('grid-cols-3')
     expect(within(modules[0]).getByText('totals.count')).toBeInTheDocument()
     const income = within(modules[1]).getByText(`+${native(500000, 'MXN')}`)
     expect(income).toHaveClass('text-success')
@@ -584,17 +613,12 @@ describe('Transactions', () => {
     const flagged = row('flagged')
     expect(flagged).not.toHaveTextContent('T00:00:00Z')
     expect(flagged.textContent).toContain('Checking → Savings')
-    for (const flag of ['status-pending', 'staged', 'placeholder', 'unclassified', 'excluded'])
+    for (const flag of ['status-pending', 'staged', 'placeholder', 'excluded'])
       expect(flagged.querySelector(`[data-transaction-flag="${flag}"]`)).not.toBeNull()
-    expect(flagged.querySelector('[data-transaction-flag="unclassified"]')).toHaveAttribute(
-      'title',
-      'review.reason'
-    )
-    expect(flagged.querySelector('[data-transaction-flag="source"]')).toHaveAttribute(
-      'title',
-      'bank_import'
-    )
-    expect(within(flagged).getByText('bank import')).toBeInTheDocument()
+    // Classification work and import-source labels are not row chips.
+    expect(flagged.querySelector('[data-transaction-flag="unclassified"]')).toBeNull()
+    expect(flagged.querySelector('[data-transaction-flag="source"]')).toBeNull()
+    expect(within(flagged).queryByText('bank import')).not.toBeInTheDocument()
     expect(within(flagged).queryByText('Parent Category')).not.toBeInTheDocument()
     const transferFigure = flagged.querySelector('[data-transaction-figure]')
     expect(transferFigure).toHaveClass('text-muted-foreground')
@@ -603,7 +627,8 @@ describe('Transactions', () => {
     expect(flagged.querySelector('[data-transaction-money]')).toHaveTextContent('EUR')
     const payee = within(flagged).getByTitle('Flagged payee')
     expect(payee.tagName).toBe('BUTTON')
-    expect(payee).toHaveClass('min-h-11', 'focus-visible:ring-2')
+    // The stretched title button makes the whole two-line row its target.
+    expect(payee).toHaveClass('after:inset-0', 'focus-visible:ring-2', 'col-span-2')
     expect(payee.querySelector('span')).toHaveClass('line-clamp-2')
 
     const cleared = row('cleared')
@@ -611,27 +636,40 @@ describe('Transactions', () => {
     expect(cleared.querySelector('[data-transaction-figure]')).toHaveTextContent(
       `+${native(5000, 'MXN')}`
     )
-    expect(cleared.querySelector('[data-transaction-flag="source"]')).toHaveTextContent('ofx')
+    expect(cleared.querySelector('[data-transaction-flag="status-cleared"]')).not.toBeNull()
+    expect(cleared.querySelector('[data-transaction-flag="source"]')).toBeNull()
+    expect(within(cleared).queryByText('ofx')).not.toBeInTheDocument()
     expect(within(cleared).getByRole('button', { name: 'list.edit' })).toHaveClass('!h-11')
   })
 
   it('groups by day only for date order and shows the date in each row otherwise', async () => {
-    setRows([
-      makeRow({ id: 'a', description: 'A', date: '2026-04-02' }),
-      makeRow({ id: 'b', description: 'B', date: '2026-04-02' }),
-      makeRow({ id: 'c', description: 'C', date: '2026-04-01' }),
-    ])
-    const user = userEvent.setup()
-    renderPage()
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
-      '2026-04-02',
-      '2026-04-01',
-    ])
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 3, 2, 12))
+    try {
+      setRows([
+        makeRow({ id: 'a', description: 'A', date: '2026-04-02' }),
+        makeRow({ id: 'b', description: 'B', date: '2026-04-02' }),
+        makeRow({ id: 'c', description: 'C', date: '2026-04-01' }),
+        makeRow({ id: 'd', description: 'D', date: '2026-03-30' }),
+        makeRow({ id: 'e', description: 'E', date: '2026-02-30' }),
+      ])
+      const user = userEvent.setup()
+      renderPage()
+      expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+        'dateHeaders.today',
+        'dateHeaders.yesterday',
+        'Monday, March 30, 2026',
+        '2026-02-30',
+      ])
 
-    await user.selectOptions(screen.getByLabelText('list.sort'), 'amount:desc')
-    expect(params().get('sort')).toBe('amount')
-    expect(screen.queryAllByRole('heading', { level: 3 })).toHaveLength(0)
-    expect(row('a')).toHaveTextContent('2026-04-02')
+      await user.selectOptions(screen.getByLabelText('list.sort'), 'amount:desc')
+      expect(params().get('sort')).toBe('amount')
+      expect(screen.queryAllByRole('heading', { level: 3 })).toHaveLength(0)
+      expect(row('a')).toHaveTextContent('Apr 2, 2026')
+      expect(row('e')).toHaveTextContent('2026-02-30')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('opens the editor from the row pencil only for editable rows', async () => {
@@ -793,6 +831,98 @@ describe('Transactions', () => {
     expect(mockUseQuery).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 1, pageSize: 25 })
     )
+  })
+
+  it('reads 25 rows by default on phones unless the address names a page size', async () => {
+    matchScreens('(max-width: 47.99rem)')
+    setRows([makeRow()], 150)
+    const user = userEvent.setup()
+    const view = renderPage()
+    expect(mockUseQuery).toHaveBeenLastCalledWith(expect.objectContaining({ pageSize: 25 }))
+    expect(params().get('pageSize')).toBeNull()
+
+    await user.selectOptions(screen.getByLabelText('pagination.rows'), '50')
+    expect(params().get('pageSize')).toBe('50')
+    expect(mockUseQuery).toHaveBeenLastCalledWith(expect.objectContaining({ pageSize: 50 }))
+
+    await user.selectOptions(screen.getByLabelText('pagination.rows'), '25')
+    expect(params().get('pageSize')).toBeNull()
+    view.unmount()
+
+    renderPage('/transactions?pageSize=50')
+    expect(mockUseQuery).toHaveBeenLastCalledWith(expect.objectContaining({ pageSize: 50 }))
+    expect(params().get('pageSize')).toBe('50')
+  })
+
+  it('folds the filter fields behind one Filters button with an active count on phones', async () => {
+    setRows([makeRow()])
+    const user = userEvent.setup()
+    renderPage('/transactions?type=expense&account=account-1&search=coffee')
+
+    const toggle = screen.getByRole('button', { name: /^filters\.phoneToggle/ })
+    expect(toggle).toHaveClass('md:hidden')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    // Search stays visible; it is not counted behind the button.
+    expect(toggle).toHaveTextContent('2')
+    const typeField = screen.getByLabelText('filters.type').closest('label')
+    expect(typeField).toHaveClass('max-md:hidden')
+    expect(screen.getByRole('searchbox').closest('label')).not.toHaveClass('max-md:hidden')
+
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(typeField).not.toHaveClass('max-md:hidden')
+    expect(document.getElementById(toggle.getAttribute('aria-controls') ?? '')).toContainElement(
+      typeField
+    )
+  })
+
+  it('keeps the pager reachable above the phone bottom bar', () => {
+    setRows([makeRow()], 150)
+    renderPage()
+    const pager = screen.getByRole('navigation', { name: 'pagination.label' })
+    expect(pager.closest('.max-md\\:sticky')).toHaveClass('max-md:bottom-0', 'bg-surface')
+  })
+
+  it('formats amounts and totals in the UI language while keeping native codes', () => {
+    uiLanguage = 'es'
+    setRows([makeRow({ id: 'es-row', amount: 123456, currency: 'MXN' })])
+    pageResult.money = {
+      income: { complete: true, amounts: [] },
+      spending: { complete: true, amounts: [{ currency: 'MXN', centavos: 123456 }] },
+    }
+    renderPage()
+
+    // Spanish separators may use no-break spaces; text matchers collapse whitespace.
+    const spanish = formatNativeMoney(123456, 'MXN', 'es', 'separate').replace(/\s+/g, ' ')
+    expect(spanish).not.toBe(native(123456, 'MXN'))
+    expect(row('es-row').querySelector('[data-transaction-figure]')).toHaveTextContent(
+      `−${spanish}`
+    )
+    expect(row('es-row').querySelector('[data-transaction-money]')).toHaveTextContent('MXN')
+    const spending = within(screen.getByRole('region', { name: 'totals.label' })).getByRole(
+      'group',
+      { name: 'totals.spending' }
+    )
+    expect(within(spending).getByText(`−${spanish}`)).toBeInTheDocument()
+  })
+
+  it('opens a related record and shows all related records through the list filters', async () => {
+    setRows([makeRow()])
+    const user = userEvent.setup()
+    renderPage('/transactions?selected=tx-1')
+    const sheet = await screen.findByRole('dialog', { name: 'detail.heading' })
+
+    await user.click(within(sheet).getByRole('button', { name: 'open related' }))
+    expect(params().get('selected')).toBe('related-1')
+
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'detail.heading' })).getByRole('button', {
+        name: 'show all related',
+      })
+    )
+    expect(params().get('search')).toBe('Coffee')
+    expect(params().get('account')).toBe('account-1')
+    expect(params().get('selected')).toBeNull()
   })
 
   it('clamps to the last real page once the current result settles', async () => {

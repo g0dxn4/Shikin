@@ -16,7 +16,10 @@
     "emptyHint": "Las reglas recurrentes y los estados de cuenta registrados aparecen aquí cuando vencen.",
     "incomplete": "No se pudieron proyectar algunas fechas recurrentes. Revisa el día del mes de la regla para completar el calendario.",
     "showMore": "Mostrar {{count}} más",
-    "shown": "{{shown}} de {{total}}"
+    "shown": "{{shown}} de {{total}}",
+    "totalUnavailable": "Total en {{currency}} no disponible",
+    "unknownCurrency_one": "{{count}} elemento sin moneda",
+    "unknownCurrency_other": "{{count}} elementos sin moneda"
   },
   "item": {
     "statement": "Estado de cuenta de {{account}}",

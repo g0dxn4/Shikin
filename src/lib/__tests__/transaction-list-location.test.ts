@@ -74,6 +74,28 @@ describe('transaction list location', () => {
     expect(canonicalTransactionListSearch(new URLSearchParams('page=2&type=income'))).toBeNull()
   })
 
+  it('omits only the active screen default page size', () => {
+    expect(parseTransactionListLocation('', 25).pageSize).toBe(25)
+    expect(parseTransactionListLocation('pageSize=50', 25).pageSize).toBe(50)
+    expect(
+      serializeTransactionListLocation(
+        { ...DEFAULT_TRANSACTION_LIST_LOCATION, pageSize: 25 },
+        undefined,
+        25
+      )
+    ).toBe('')
+    expect(
+      serializeTransactionListLocation(
+        { ...DEFAULT_TRANSACTION_LIST_LOCATION, pageSize: 50 },
+        undefined,
+        25
+      )
+    ).toBe('pageSize=50')
+    expect(canonicalTransactionListSearch(new URLSearchParams('pageSize=25'), 25)).toBe('')
+    expect(canonicalTransactionListSearch(new URLSearchParams('pageSize=50'), 25)).toBeNull()
+    expect(canonicalTransactionListSearch(new URLSearchParams('pageSize=25'))).toBeNull()
+  })
+
   it('restarts paging and selection when the scope changes', () => {
     const location = { ...DEFAULT_TRANSACTION_LIST_LOCATION, page: 4, selected: 'tx-1' }
     expect(withTransactionScope(location, { type: 'expense' })).toMatchObject({

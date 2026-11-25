@@ -7,6 +7,11 @@ import { Button } from '@/components/ui/button'
 import { NativePanel } from '@/components/ui/native-layout'
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatNativeMoney } from '@/lib/money'
+import {
+  formatTransactionDate,
+  storedTransactionDate,
+  transactionDayHeading,
+} from '@/lib/transaction-dates'
 import { cn } from '@/lib/utils'
 import {
   TRANSACTION_PAGE_SIZES,
@@ -22,8 +27,10 @@ import { transactionProtection } from './transaction-inspection-eligibility'
 /** The docking breakpoint is a CSS-pixel width, deliberately not a Tailwind screen. */
 export const TRANSACTION_DOCK_QUERY = '(min-width: 1920px)'
 
-function storedTransactionDate(date: string): string {
-  return /^(\d{4}-\d{2}-\d{2})(?:$|T)/.exec(date)?.[1] ?? date
+/** The UI language drives separators; the denomination stays the record's own code. */
+function useMoneyLocale(): string {
+  const { i18n } = useTranslation()
+  return i18n.language || 'en'
 }
 
 /** Income is a green `+`, spending an ordinary `−`, transfers stay neutral and unsigned. */
@@ -34,6 +41,7 @@ export function TransactionAmount({
   transaction: Pick<TransactionPageRow, 'type' | 'amount' | 'currency'>
   className?: string
 }) {
+  const locale = useMoneyLocale()
   const sign = transaction.type === 'income' ? '+' : transaction.type === 'expense' ? '−' : ''
   const known = Number.isSafeInteger(transaction.amount) && transaction.amount >= 0
   return (
@@ -56,7 +64,7 @@ export function TransactionAmount({
         )}
       >
         {known
-          ? `${sign}${formatNativeMoney(transaction.amount, transaction.currency, undefined, 'separate')}`
+          ? `${sign}${formatNativeMoney(transaction.amount, transaction.currency, locale, 'separate')}`
           : '—'}
       </span>
       <span className="text-muted-foreground text-xs font-medium">{transaction.currency}</span>
@@ -78,19 +86,23 @@ function isUnresolvedPlaceholder(transaction: TransactionPageRow): boolean {
   )
 }
 
-/** Recorded exception flags, shown only when true. Technical import fingerprints never are. */
+/**
+ * Recorded exception flags, shown only when true. Rows keep them sparse: classification work
+ * is covered by the pointer and the reason filter, so its flag appears only in the detail.
+ * Import-source labels and technical fingerprints are never flags.
+ */
 export function TransactionFlags({
   transaction,
+  showUnclassified = false,
   className,
 }: {
   transaction: TransactionPageRow
+  showUnclassified?: boolean
   className?: string
 }) {
   const { t } = useTranslation('transactions')
   const { t: tConsumption } = useTranslation('consumption')
   const status = transaction.status?.trim()
-  const source = transaction.source ?? transaction.import_source ?? 'manual'
-  const sourceLabel = source === 'manual' ? '' : source.replace(/[_-]+/g, ' ').trim()
   const flags: { id: string; label: string; title?: string; srLabel?: string; tone: string }[] = []
   if (status === 'pending' || status === 'cleared')
     flags.push({
@@ -107,7 +119,7 @@ export function TransactionFlags({
       label: t('review.reasons.placeholder'),
       tone: 'border-warning/50',
     })
-  if (transaction.is_consumption_unclassified)
+  if (showUnclassified && transaction.is_consumption_unclassified)
     flags.push({
       id: 'unclassified',
       label: t('flags.unclassified'),
@@ -117,8 +129,6 @@ export function TransactionFlags({
     })
   if (transaction.reporting_treatment === 'exclude_from_cashflow')
     flags.push({ id: 'excluded', label: t('correction.excluded'), tone: 'text-muted-foreground' })
-  if (sourceLabel)
-    flags.push({ id: 'source', label: sourceLabel, title: source, tone: 'text-muted-foreground' })
   if (flags.length === 0) return null
   return (
     <span className={cn('flex max-w-full min-w-0 flex-wrap items-center gap-1', className)}>
@@ -168,15 +178,16 @@ function CategoryCell({ transaction }: { transaction: TransactionPageRow }) {
 
 /* ------------------------------------------------------------------ totals */
 
+/** One of three equal modules; on phones the three fold into one compact strip. */
 function SummaryModule({ label, children }: { label: string; children: ReactNode }) {
   return (
     <NativePanel
       as="div"
-      className="flex min-w-0 flex-col gap-1 px-4 py-3"
+      className="flex min-w-0 flex-col gap-1 px-4 py-3 max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:px-2.5 max-sm:py-2 max-sm:shadow-none"
       role="group"
       aria-label={label}
     >
-      <span className="text-muted-foreground text-xs font-medium">{label}</span>
+      <span className="text-muted-foreground truncate text-xs font-medium">{label}</span>
       <div className="min-w-0">{children}</div>
     </NativePanel>
   )
@@ -190,6 +201,7 @@ function NativeSumFigures({
   direction: 'income' | 'spending'
 }) {
   const { t } = useTranslation('transactions')
+  const locale = useMoneyLocale()
   if (!sum.complete)
     return (
       <p className="text-sm" data-totals-incomplete={sum.reason}>
@@ -200,7 +212,11 @@ function NativeSumFigures({
       </p>
     )
   if (sum.amounts.length === 0)
-    return <p className="text-muted-foreground text-xl font-semibold">{t('totals.none')}</p>
+    return (
+      <p className="text-muted-foreground text-xl font-semibold max-sm:text-sm">
+        {t('totals.none')}
+      </p>
+    )
   return (
     <ul className="flex flex-col gap-0.5">
       {sum.amounts.map((amount) => (
@@ -208,7 +224,7 @@ function NativeSumFigures({
           key={amount.currency}
           className={cn(
             'flex min-w-0 flex-wrap items-baseline gap-x-1.5 tabular-nums',
-            sum.amounts.length === 1 ? 'text-xl' : 'text-base'
+            sum.amounts.length === 1 ? 'text-xl max-sm:text-sm' : 'text-base max-sm:text-xs'
           )}
         >
           <span
@@ -217,7 +233,7 @@ function NativeSumFigures({
               direction === 'income' ? 'text-success' : 'text-foreground'
             )}
           >
-            {`${direction === 'income' ? '+' : '−'}${formatNativeMoney(amount.centavos, amount.currency, undefined, 'separate')}`}
+            {`${direction === 'income' ? '+' : '−'}${formatNativeMoney(amount.centavos, amount.currency, locale, 'separate')}`}
           </span>
           <span className="text-muted-foreground text-xs font-medium">{amount.currency}</span>
         </li>
@@ -242,7 +258,7 @@ export function TransactionTotals({
     state === 'loading' ? (
       <Skeleton className="mt-1 h-6 w-24" />
     ) : (
-      <p className="text-muted-foreground text-xl font-semibold">
+      <p className="text-muted-foreground text-xl font-semibold max-sm:text-sm">
         <span aria-hidden="true">—</span>
         <span className="sr-only">{t('totals.unavailable')}</span>
       </p>
@@ -251,11 +267,11 @@ export function TransactionTotals({
     <section
       aria-label={t('totals.label')}
       aria-busy={state === 'loading' || undefined}
-      className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3"
+      className="border-border bg-surface max-sm:divide-border grid min-w-0 grid-cols-3 gap-0 max-sm:divide-x max-sm:overflow-hidden max-sm:rounded-lg max-sm:border sm:gap-3 sm:border-0 sm:bg-transparent"
     >
       <SummaryModule label={t('totals.matching')}>
         {state === 'ready' ? (
-          <p className="text-xl font-semibold tabular-nums" data-totals-count="">
+          <p className="text-xl font-semibold tabular-nums max-sm:text-sm" data-totals-count="">
             {t('totals.count', { count: result.total })}
           </p>
         ) : (
@@ -354,13 +370,6 @@ function pageNumbers(current: number, total: number): Array<number | 'ellipsis'>
   return result
 }
 
-function dayLabel(date: string, labels: { today: string; yesterday: string }): string {
-  const iso = storedTransactionDate(date)
-  if (iso === dayjs().format('YYYY-MM-DD')) return `${iso} · ${labels.today}`
-  if (iso === dayjs().subtract(1, 'day').format('YYYY-MM-DD')) return `${iso} · ${labels.yesterday}`
-  return iso
-}
-
 /** One focusable record button per row; J/K move between them, never from inside a control. */
 function moveRowFocus(event: KeyboardEvent<HTMLElement>, onStep?: (id: string) => void) {
   if (event.metaKey || event.ctrlKey || event.altKey) return
@@ -415,7 +424,9 @@ export function TransactionList({
   onPage,
   onPageSize,
 }: TransactionListProps) {
-  const { t } = useTranslation('transactions')
+  const { t, i18n } = useTranslation('transactions')
+  const locale = i18n.language || 'en'
+  const today = dayjs().format('YYYY-MM-DD')
   const headingId = useId()
   const scrollRef = useRef<HTMLDivElement>(null)
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
@@ -434,11 +445,11 @@ export function TransactionList({
   }, [page, firstRowId])
 
   const pager = (
-    <div className="flex min-w-0 flex-col items-stretch gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+    <div className="flex min-w-0 flex-row flex-wrap items-center justify-between gap-2">
       <p className="text-muted-foreground text-xs tabular-nums" aria-live="polite">
         {t('pagination.range', { from: firstVisible, to: lastVisible, total })}
       </p>
-      <nav className="flex flex-wrap items-center gap-1" aria-label={t('pagination.label')}>
+      <nav className="flex items-center gap-1" aria-label={t('pagination.label')}>
         <Button
           variant="ghost"
           size="icon"
@@ -451,7 +462,11 @@ export function TransactionList({
         </Button>
         {pageNumbers(page, totalPages).map((value, index) =>
           value === 'ellipsis' ? (
-            <span key={`gap-${index}`} className="text-muted-foreground px-1" aria-hidden="true">
+            <span
+              key={`gap-${index}`}
+              className="text-muted-foreground px-1 max-sm:hidden"
+              aria-hidden="true"
+            >
               …
             </span>
           ) : (
@@ -459,7 +474,7 @@ export function TransactionList({
               key={value}
               variant={value === page ? 'secondary' : 'ghost'}
               size="icon"
-              className="!h-11 !w-11 tabular-nums md:!h-8 md:!w-8"
+              className="!h-11 !w-11 tabular-nums max-sm:hidden md:!h-8 md:!w-8"
               aria-current={value === page ? 'page' : undefined}
               aria-label={t('pagination.page', { page: value })}
               onClick={() => onPage(value)}
@@ -480,7 +495,7 @@ export function TransactionList({
         </Button>
       </nav>
       <label className="text-muted-foreground flex items-center gap-2 text-xs">
-        {t('pagination.rows')}
+        <span className="max-sm:sr-only">{t('pagination.rows')}</span>
         <select
           value={pageSize}
           onChange={(event) => onPageSize(Number(event.target.value) as TransactionPageSize)}
@@ -499,7 +514,7 @@ export function TransactionList({
   return (
     <NativePanel
       aria-labelledby={headingId}
-      className="flex min-w-0 flex-col overflow-hidden min-[1920px]:min-h-0 min-[1920px]:flex-1"
+      className="flex min-w-0 flex-col overflow-clip min-[1920px]:min-h-0 min-[1920px]:flex-1"
     >
       <div className="border-border flex min-w-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
         <h2
@@ -540,9 +555,13 @@ export function TransactionList({
               <section key={day || 'records'}>
                 {day ? (
                   <h3 className="bg-surface text-muted-foreground border-border sticky top-0 z-[1] border-b px-3 py-1.5 text-xs font-medium tabular-nums">
-                    {dayLabel(day, {
-                      today: t('dateHeaders.today'),
-                      yesterday: t('dateHeaders.yesterday'),
+                    {transactionDayHeading(day, {
+                      locale,
+                      today,
+                      labels: {
+                        today: t('dateHeaders.today'),
+                        yesterday: t('dateHeaders.yesterday'),
+                      },
                     })}
                   </h3>
                 ) : null}
@@ -562,7 +581,7 @@ export function TransactionList({
             ))}
       </div>
       {rows.length > 0 ? (
-        <div className="border-border border-t px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:pb-2">
+        <div className="border-border bg-surface z-[2] border-t px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] max-md:sticky max-md:bottom-0 md:pb-2">
           {pager}
         </div>
       ) : null}
@@ -583,71 +602,80 @@ function TransactionListRow({
   onSelect: (id: string) => void
   onEdit: (id: string) => void
 }) {
-  const { t } = useTranslation('transactions')
+  const { t, i18n } = useTranslation('transactions')
   const metaId = useId()
   const accountLabel = transactionAccountLabel(transaction)
   const canEdit = !transactionProtection(transaction)
+  // Narrow: the title takes the full first line; account · category and the amount share the
+  // second. Wide (@3xl): one line of columns. The stretched title button makes the whole row
+  // the target.
   return (
     <li
       data-transaction-item={transaction.id}
       className={cn(
-        'group/row relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-1 px-3 py-2.5 transition-colors',
-        '@3xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,0.9fr)_minmax(8rem,auto)_2.75rem] @3xl:gap-x-3',
+        'group/row relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 px-3 py-2 transition-colors',
+        '@3xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,0.9fr)_minmax(8rem,auto)_2.75rem] @3xl:gap-x-3 @3xl:py-2.5',
         selected ? 'bg-muted' : 'hover:bg-muted/45 focus-within:bg-muted/40'
       )}
     >
-      <div className="min-w-0">
-        <button
-          type="button"
-          data-transaction-row={transaction.id}
-          aria-current={selected ? 'true' : undefined}
-          aria-describedby={metaId}
-          title={transaction.description}
-          onClick={() => onSelect(transaction.id)}
-          className="focus-visible:ring-ring flex min-h-11 w-full min-w-0 items-center rounded-sm text-left outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-2 md:min-h-8"
-        >
-          <span className="line-clamp-2 text-sm leading-5 font-medium break-words">
-            {transaction.description}
+      <button
+        type="button"
+        data-transaction-row={transaction.id}
+        aria-current={selected ? 'true' : undefined}
+        aria-describedby={metaId}
+        title={transaction.description}
+        onClick={() => onSelect(transaction.id)}
+        className="focus-visible:ring-ring col-span-2 flex w-full min-w-0 items-center rounded-sm pt-0.5 text-left outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-2 @3xl:col-span-1 @3xl:min-h-8"
+      >
+        <span className="line-clamp-2 text-sm leading-5 font-medium break-words">
+          {transaction.description}
+        </span>
+      </button>
+      <div
+        id={metaId}
+        className="text-muted-foreground col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs leading-4"
+      >
+        {showDate ? (
+          <span className="tabular-nums">
+            {formatTransactionDate(transaction.date, i18n.language || 'en', 'medium')}
           </span>
-        </button>
-        <div
-          id={metaId}
-          className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs leading-4"
-        >
-          {showDate ? (
-            <span className="tabular-nums">{storedTransactionDate(transaction.date)}</span>
-          ) : null}
-          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 @3xl:hidden">
-            {showDate ? <span aria-hidden="true">·</span> : null}
-            <span className="min-w-0 break-words">{accountLabel}</span>
-            <span aria-hidden="true">·</span>
-            <CategoryCell transaction={transaction} />
-          </span>
-          <TransactionFlags transaction={transaction} />
-        </div>
+        ) : null}
+        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 @3xl:hidden">
+          {showDate ? <span aria-hidden="true">·</span> : null}
+          <span className="min-w-0 break-words">{accountLabel}</span>
+          <span aria-hidden="true">·</span>
+          <CategoryCell transaction={transaction} />
+        </span>
+        <TransactionFlags transaction={transaction} />
       </div>
-      <span className="hidden min-w-0 text-sm break-words @3xl:block" title={accountLabel}>
+      <span
+        className="hidden min-w-0 text-sm break-words @3xl:col-start-2 @3xl:row-span-2 @3xl:row-start-1 @3xl:block"
+        title={accountLabel}
+      >
         {accountLabel}
       </span>
-      <span className="hidden min-w-0 text-sm @3xl:block">
+      <span className="hidden min-w-0 text-sm @3xl:col-start-3 @3xl:row-span-2 @3xl:row-start-1 @3xl:block">
         <CategoryCell transaction={transaction} />
       </span>
-      <div className="flex min-w-0 justify-end">
-        <TransactionAmount transaction={transaction} className="text-sm" />
-      </div>
-      <div className="flex justify-end">
-        {canEdit ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="relative z-[2] !h-11 !w-11 opacity-100 md:!h-8 md:!w-8 md:opacity-0 md:group-focus-within/row:opacity-100 md:group-hover/row:opacity-100"
-            aria-label={t('list.edit', { description: transaction.description })}
-            onClick={() => onEdit(transaction.id)}
-          >
-            <Pencil size={14} aria-hidden="true" />
-          </Button>
-        ) : null}
+      <div className="col-start-2 row-start-2 flex min-w-0 items-center justify-end gap-1 @3xl:contents">
+        <TransactionAmount
+          transaction={transaction}
+          className="text-sm @3xl:col-start-4 @3xl:row-span-2 @3xl:row-start-1 @3xl:justify-self-end"
+        />
+        <div className="flex justify-end @3xl:col-start-5 @3xl:row-span-2 @3xl:row-start-1">
+          {canEdit ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="relative z-[2] !h-11 !w-11 opacity-100 md:!h-8 md:!w-8 md:opacity-0 md:group-focus-within/row:opacity-100 md:group-hover/row:opacity-100"
+              aria-label={t('list.edit', { description: transaction.description })}
+              onClick={() => onEdit(transaction.id)}
+            >
+              <Pencil size={14} aria-hidden="true" />
+            </Button>
+          ) : null}
+        </div>
       </div>
     </li>
   )

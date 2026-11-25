@@ -63,15 +63,21 @@ function RuleRow({
   const currency = storedCurrency(rule.currency)
   const name = rule.description
   return (
-    <li className="border-border grid grid-cols-[0.5rem_minmax(0,1fr)_auto] gap-x-3 border-b py-2.5 last:border-b-0">
+    <li className="border-border grid grid-cols-[0.5rem_minmax(0,1fr)] gap-x-3 border-b py-2 last:border-b-0">
       <span
         aria-hidden="true"
         className="mt-1.5 size-2 rounded-full"
         style={{ backgroundColor: rule.category_color || 'var(--color-muted-foreground)' }}
       />
-      <div className={cn('min-w-0', paused && 'text-muted-foreground')}>
+      {/* Narrow: name and actions, then meta and amount. Wider: amount and actions inline. */}
+      <div
+        className={cn(
+          'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]',
+          paused && 'text-muted-foreground'
+        )}
+      >
         <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
-          <span className="min-w-0 wrap-anywhere">{name}</span>
+          <span className="min-w-0 break-words">{name}</span>
           {paused ? (
             <span className="bg-muted text-muted-foreground rounded-full px-2 py-px text-[11px] font-medium">
               {t('rules.paused')}
@@ -83,12 +89,12 @@ function RuleRow({
             </span>
           ) : null}
         </p>
-        <p className="text-muted-foreground flex min-w-0 flex-wrap gap-x-1 text-xs">
+        <p className="text-muted-foreground col-start-1 row-start-2 flex min-w-0 flex-wrap gap-x-1 text-xs">
           <span>{t(frequencyKey(rule.frequency))}</span>
           {rule.account_name ? (
             <>
               <span aria-hidden="true">·</span>
-              <span className="wrap-anywhere">{rule.account_name}</span>
+              <span className="break-words">{rule.account_name}</span>
             </>
           ) : null}
           {!paused && !ended ? (
@@ -111,13 +117,14 @@ function RuleRow({
               </span>
             </>
           ) : null}
+          {accountState || rule.type === 'transfer' ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-warning">{accountState ?? t('rules.transfer')}</span>
+            </>
+          ) : null}
         </p>
-        {accountState || rule.type === 'transfer' ? (
-          <p className="text-warning mt-0.5 text-xs">{accountState ?? t('rules.transfer')}</p>
-        ) : null}
-      </div>
-      <div className="flex min-w-0 flex-col items-end gap-1">
-        <span className="max-w-[11rem] text-right wrap-anywhere">
+        <span className="col-start-2 row-start-2 text-right sm:row-span-2 sm:row-start-1">
           <UpcomingAmount
             item={{ amountCentavos: amount, currency, kind, settled: paused }}
             locale={locale}
@@ -129,7 +136,7 @@ function RuleRow({
             }
           />
         </span>
-        <span className="flex gap-1">
+        <span className="col-start-2 row-start-1 flex justify-end gap-1 sm:col-start-3 sm:row-span-2">
           <Button
             type="button"
             variant="ghost"
@@ -165,7 +172,10 @@ function MonthlyEstimate({
   locale: string
 }) {
   const { t } = useTranslation('upcoming')
-  const [open, setOpen] = useState(false)
+  // Wide windows have room for the estimate, so it opens as the panel's footer section there.
+  const [open, setOpen] = useState(
+    () => typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 80rem)').matches
+  )
   const panelId = useId()
   const estimate = open ? estimateMonthlyCost(rules) : null
   return (
@@ -213,12 +223,12 @@ function MonthlyEstimate({
                 </p>
               ) : null}
               {estimate.invalidRules.length > 0 ? (
-                <p className="text-warning text-xs wrap-anywhere">
+                <p className="text-warning text-xs break-words">
                   {t('estimate.invalidRules', { rules: estimate.invalidRules.join(', ') })}
                 </p>
               ) : null}
               {estimate.unknownCurrencyRules.length > 0 ? (
-                <p className="text-warning text-xs wrap-anywhere">
+                <p className="text-warning text-xs break-words">
                   {t('estimate.unknownCurrencyRules', {
                     rules: estimate.unknownCurrencyRules.join(', '),
                   })}

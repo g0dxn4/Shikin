@@ -8,7 +8,9 @@
     "more": "More actions",
     "importFile": "Import a bank file",
     "repeatingRules": "Repeating rules",
-    "categories": "Categories"
+    "categories": "Categories",
+    "new": "New",
+    "newTransaction": "New transaction"
   },
   "form": {
     "amount": "Amount",
@@ -153,6 +155,7 @@
     "archivedAccount": "{{name}} (archived)",
     "period": "Period",
     "more": "More filters",
+    "phoneToggle": "Filters",
     "anyStatus": "Any status",
     "anyCurrency": "Any currency",
     "reason": "Needs attention",
@@ -390,7 +393,11 @@
     "loadFailed": "Couldn’t load this transaction.",
     "retry": "Try again",
     "corrections": "Quick corrections",
-    "tags": "Tags"
+    "tags": "Tags",
+    "splitParts": "Split parts",
+    "related": "Same description in this account",
+    "showAllRelated": "Show all",
+    "relatedFailed": "Couldn’t read related transactions."
   },
   "correction": {
     "financialLocked": "Metadata correction only. Financial history is protected; clear classifications or unlink evidence before replacing allocations.",

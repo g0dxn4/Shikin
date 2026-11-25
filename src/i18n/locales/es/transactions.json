@@ -1,6 +1,6 @@
 {
   "title": "Transacciones",
-  "addTransaction": "Agregar Transaccion",
+  "addTransaction": "Agregar transacción",
   "editTransaction": "Editar Transaccion",
   "deleteTransaction": "Eliminar Transaccion",
   "deleteConfirm": "¿Eliminar esta transacción? Se revertirá su efecto registrado en el saldo. Puedes deshacer la eliminación con el asistente.",
@@ -8,7 +8,9 @@
     "more": "Más acciones",
     "importFile": "Importar un archivo bancario",
     "repeatingRules": "Reglas repetitivas",
-    "categories": "Categorías"
+    "categories": "Categorías",
+    "new": "Nueva",
+    "newTransaction": "Nueva transacción"
   },
   "form": {
     "amount": "Monto",
@@ -153,6 +155,7 @@
     "archivedAccount": "{{name}} (archivada)",
     "period": "Periodo",
     "more": "Más filtros",
+    "phoneToggle": "Filtros",
     "anyStatus": "Cualquier estado",
     "anyCurrency": "Cualquier moneda",
     "reason": "Requiere atención",
@@ -390,7 +393,11 @@
     "loadFailed": "No se pudo cargar esta transacción.",
     "retry": "Reintentar",
     "corrections": "Correcciones rápidas",
-    "tags": "Etiquetas"
+    "tags": "Etiquetas",
+    "splitParts": "Partes de la división",
+    "related": "Misma descripción en esta cuenta",
+    "showAllRelated": "Ver todas",
+    "relatedFailed": "No se pudieron leer las transacciones relacionadas."
   },
   "correction": {
     "financialLocked": "Solo corrección de metadatos. El historial financiero está protegido; borra las clasificaciones o desvincula la evidencia antes de reemplazar las asignaciones.",

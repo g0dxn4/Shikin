@@ -540,7 +540,8 @@ describe('TransactionDialog', () => {
     expect(value).toBeVisible()
     const track = value.closest('dd')
     expect(track).toHaveClass('min-w-0', '[overflow-wrap:anywhere]')
-    expect(track?.parentElement).toHaveClass('grid-cols-[minmax(6rem,34%)_minmax(0,1fr)]')
+    expect(track?.parentElement).toHaveClass('min-w-0', 'col-span-2')
+    expect(track?.closest('dl')).toHaveClass('grid-cols-2')
     expect(screen.getByText('a-very-long-unbroken-source-reference-with-no-spaces')).toBeVisible()
   })
 

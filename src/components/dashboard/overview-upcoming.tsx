@@ -59,7 +59,7 @@ export function OverviewUpcoming({ today }: { today: string }) {
                   className="border-border flex min-w-0 items-baseline justify-between gap-2 border-b py-0.5"
                 >
                   <div className="min-w-0">
-                    <p className="text-sm leading-4 font-medium wrap-anywhere">
+                    <p className="text-sm leading-4 font-medium break-words">
                       {item.kind === 'statement'
                         ? t('summarySupport.upcoming.statementName', { account: item.description })
                         : item.description}
@@ -78,7 +78,7 @@ export function OverviewUpcoming({ today }: { today: string }) {
                       </span>
                     </div>
                   </div>
-                  <div className="max-w-[55%] min-w-0 text-right wrap-anywhere">
+                  <div className="shrink-0 text-right">
                     <UpcomingAmount
                       item={item}
                       locale={locale}

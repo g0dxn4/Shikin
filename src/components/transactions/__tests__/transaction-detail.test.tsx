@@ -50,9 +50,11 @@ const mocks = vi.hoisted(() => ({
   refreshError: null as string | null,
   accounts: [] as unknown[],
   categories: [] as unknown[],
+  related: vi.fn(),
 }))
 
 vi.mock('@/lib/transaction-query', () => ({ getTransactionById: mocks.get }))
+vi.mock('@/lib/transaction-related', () => ({ readRelatedTransactions: mocks.related }))
 vi.mock('@/lib/transaction-query-events', () => ({
   TRANSACTION_PAGE_INVALIDATION_EVENT: 'test:invalidate',
   invalidateTransactionPage: mocks.invalidate,
@@ -105,9 +107,13 @@ function makeRow(overrides: Partial<TransactionPageRow> = {}): TransactionPageRo
   }
 }
 
-async function renderDetail(row: TransactionPageRow | null = makeRow(), onClose = vi.fn()) {
+async function renderDetail(
+  row: TransactionPageRow | null = makeRow(),
+  onClose = vi.fn(),
+  extra: { onOpen?: (id: string) => void; onShowRelated?: (value: object) => void } = {}
+) {
   mocks.get.mockResolvedValue(row)
-  render(<TransactionDetail id={row?.id ?? 'missing'} onClose={onClose} />)
+  render(<TransactionDetail id={row?.id ?? 'missing'} onClose={onClose} {...extra} />)
   if (row) await screen.findByRole('heading', { level: 3, name: row.description })
   return onClose
 }
@@ -139,6 +145,7 @@ describe('TransactionDetail', () => {
       { id: 'salary', name: 'Salary', type: 'income' },
     ]
     mocks.getSplits.mockResolvedValue([])
+    mocks.related.mockResolvedValue([])
     mocks.update.mockResolvedValue(undefined)
     mocks.remove.mockResolvedValue(undefined)
   })
@@ -151,6 +158,7 @@ describe('TransactionDetail', () => {
         source: 'bank_import',
         status: 'pending',
         date: '2026-03-01',
+        is_consumption_unclassified: 1,
       })
     )
 
@@ -163,6 +171,50 @@ describe('TransactionDetail', () => {
     expect(screen.getByText('work')).toBeInTheDocument()
     expect(screen.getByText('tx-1')).toBeInTheDocument()
     expect(screen.getAllByText('status.pending').length).toBeGreaterThan(0)
+    // Classification work is flagged here, not on list rows.
+    expect(document.querySelector('[data-transaction-flag="unclassified"]')).not.toBeNull()
+    // Facts sit in a compact two-column grid: each label directly above its value.
+    const date = screen.getByText('March 1, 2026').closest('dd')
+    expect(date?.previousElementSibling).toHaveTextContent('ledger.date')
+    expect(date?.closest('dl')).toHaveClass('grid-cols-2')
+    expect(screen.queryByRole('region', { name: 'detail.related' })).not.toBeInTheDocument()
+  })
+
+  it('lists the latest related records with date and native amount, and shows them all', async () => {
+    mocks.related.mockResolvedValue([
+      { id: 'r1', date: '2026-02-01', amount: 999, currency: 'USD', type: 'expense' },
+      { id: 'r2', date: '2026-01-01', amount: 1500, currency: 'USD', type: 'expense' },
+    ])
+    const onOpen = vi.fn()
+    const onShowRelated = vi.fn()
+    const user = userEvent.setup()
+    await renderDetail(makeRow(), vi.fn(), { onOpen, onShowRelated })
+
+    const related = await screen.findByRole('region', { name: 'detail.related' })
+    expect(mocks.related).toHaveBeenCalledWith({
+      id: 'tx-1',
+      account_id: 'account-1',
+      description: 'Coffee',
+    })
+    const first = related.querySelector('[data-related-transaction="r1"]') as HTMLElement
+    expect(first).toHaveTextContent('Feb 1, 2026')
+    expect(first).toHaveTextContent('−$9.99')
+    expect(related.querySelectorAll('[data-related-transaction]')).toHaveLength(2)
+
+    await user.click(first)
+    expect(onOpen).toHaveBeenCalledWith('r1')
+    await user.click(within(related).getByRole('button', { name: 'detail.showAllRelated' }))
+    expect(onShowRelated).toHaveBeenCalledWith({ description: 'Coffee', account_id: 'account-1' })
+  })
+
+  it('reports a failed related read instead of showing an empty section', async () => {
+    mocks.related.mockRejectedValue(new Error('related read failed'))
+    await renderDetail()
+    const related = await screen.findByRole('region', { name: 'detail.related' })
+    expect(within(related).getByRole('status')).toHaveTextContent('related read failed')
+    expect(
+      within(related).queryByRole('button', { name: 'detail.showAllRelated' })
+    ).not.toBeInTheDocument()
   })
 
   it('omits notes and tags when none are recorded and shows income as a green plus', async () => {

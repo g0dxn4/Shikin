@@ -294,6 +294,46 @@ export async function readUpcomingSchedule(
   return { items, unresolved }
 }
 
+/** A native total; `null` when an item's amount is unknown or the sum is unsafe. */
+export interface UpcomingCurrencyTotal {
+  currency: string
+  centavos: number | null
+}
+
+interface UpcomingTotals {
+  /** Expenses and card statements due, per native currency. */
+  due: UpcomingCurrencyTotal[]
+  /** Income expected, per native currency. */
+  expected: UpcomingCurrencyTotal[]
+  /** Items with no recorded currency; they cannot be attributed to any total. */
+  unknownCurrency: number
+}
+
+/** Native per-currency sums of schedule items; never converted, never combined across currencies. */
+export function sumUpcomingByCurrency(items: readonly UpcomingItem[]): UpcomingTotals {
+  const due = new Map<string, number | null>()
+  const expected = new Map<string, number | null>()
+  let unknownCurrency = 0
+  for (const item of items) {
+    if (item.currency === null) {
+      unknownCurrency += 1
+      continue
+    }
+    const totals = item.kind === 'income' ? expected : due
+    const previous = totals.has(item.currency) ? totals.get(item.currency) : 0
+    const sum =
+      previous === null || previous === undefined || item.amountCentavos === null
+        ? null
+        : previous + item.amountCentavos
+    totals.set(item.currency, sum !== null && Number.isSafeInteger(sum) ? sum : null)
+  }
+  const list = (totals: Map<string, number | null>) =>
+    [...totals]
+      .map(([currency, centavos]) => ({ currency, centavos }))
+      .sort((a, b) => a.currency.localeCompare(b.currency))
+  return { due: list(due), expected: list(expected), unknownCurrency }
+}
+
 export interface MonthlyCostEstimate {
   /** Exact monthly equivalents per stored currency; never converted or combined. */
   totals: { currency: string; centavos: number }[]

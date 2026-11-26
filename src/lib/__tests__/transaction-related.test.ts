@@ -9,7 +9,7 @@ describe('readRelatedTransactions', () => {
     mocks.query.mockReset()
   })
 
-  it('reads at most five other records with the same description and account, newest first', async () => {
+  it('reads at most twenty other records with the same description and account, newest first', async () => {
     const rows = [{ id: 'r1', date: '2026-02-01', amount: 999, currency: 'USD', type: 'expense' }]
     mocks.query.mockResolvedValue(rows)
 
@@ -25,7 +25,7 @@ describe('readRelatedTransactions', () => {
     expect(sql).toMatch(/archived_transfer_mirror/)
     expect(sql).toMatch(/ORDER BY t\.date DESC/)
     expect(sql).not.toContain('Café')
-    expect(values).toEqual(['acct', "Joe's Café", 'tx-1', 5])
+    expect(values).toEqual(['acct', "Joe's Café", 'tx-1', 20])
   })
 
   it('does not read anything for a blank description', async () => {

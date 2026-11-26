@@ -39,13 +39,21 @@ vi.mock('@/components/transactions/transaction-detail', () => ({
     onClose,
     onOpen,
     onShowRelated,
+    editing,
+    onEditingChange,
+    onEditEscape,
+    onDirtyChange,
   }: {
     id: string
     onClose: () => void
     onOpen: (id: string) => void
     onShowRelated: (transaction: { description: string; account_id: string }) => void
+    editing?: boolean
+    onEditingChange?: (editing: boolean) => void
+    onEditEscape?: () => void
+    onDirtyChange?: (dirty: boolean) => void
   }) => (
-    <div data-testid="transaction-detail" data-id={id}>
+    <div data-testid="transaction-detail" data-id={id} data-editing={String(!!editing)}>
       <button type="button" onClick={onClose}>
         detail done
       </button>
@@ -58,6 +66,23 @@ vi.mock('@/components/transactions/transaction-detail', () => ({
       >
         show all related
       </button>
+      {editing ? (
+        <>
+          <button type="button" onClick={() => onDirtyChange?.(true)}>
+            detail change
+          </button>
+          <button type="button" onClick={() => onEditingChange?.(false)}>
+            detail cancel
+          </button>
+          <button type="button" onClick={() => onEditEscape?.()}>
+            detail escape
+          </button>
+        </>
+      ) : (
+        <button type="button" onClick={() => onEditingChange?.(true)}>
+          detail edit
+        </button>
+      )}
     </div>
   ),
 }))
@@ -685,13 +710,177 @@ describe('Transactions', () => {
     }
   })
 
-  it('opens the editor from the row pencil only for editable rows', async () => {
-    setRows([makeRow({ id: 'page-2-row', description: 'Page two record' })], 75)
-    const user = userEvent.setup()
-    renderPage()
-    await user.click(screen.getByRole('button', { name: 'list.edit' }))
-    expect(mockOpenTransactionDialog).toHaveBeenCalledExactlyOnceWith('page-2-row')
-    expect(params().get('selected')).toBeNull()
+  describe('editing in place', () => {
+    const twoRows = () =>
+      setRows([
+        makeRow({ id: 'first', description: 'First' }),
+        makeRow({ id: 'second', description: 'Second' }),
+      ])
+    const detail = () => screen.getByTestId('transaction-detail')
+    const discardQuestion = () => screen.queryByRole('dialog', { name: 'dialog.discardTitle' })
+
+    it('opens the row pencil record in the sheet in edit mode below 1920px, not in a modal', async () => {
+      setRows([makeRow({ id: 'page-2-row', description: 'Page two record' })], 75)
+      const user = userEvent.setup()
+      renderPage()
+      await user.click(screen.getByRole('button', { name: 'list.edit' }))
+      expect(params().get('selected')).toBe('page-2-row')
+      const sheet = await screen.findByRole('dialog', { name: 'detail.heading' })
+      expect(within(sheet).getByTestId('transaction-detail')).toHaveAttribute(
+        'data-editing',
+        'true'
+      )
+      expect(mockOpenTransactionDialog).not.toHaveBeenCalled()
+    })
+
+    it('switches the docked record to edit mode from its pencil and pins that record', async () => {
+      dock(true)
+      twoRows()
+      const user = userEvent.setup()
+      renderPage()
+      await user.click(screen.getAllByRole('button', { name: 'list.edit' })[1])
+      expect(detail()).toHaveAttribute('data-id', 'second')
+      expect(detail()).toHaveAttribute('data-editing', 'true')
+      expect(params().get('selected')).toBe('second')
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(mockOpenTransactionDialog).not.toHaveBeenCalled()
+
+      await user.click(screen.getByRole('button', { name: 'detail cancel' }))
+      expect(detail()).toHaveAttribute('data-editing', 'false')
+      expect(detail()).toHaveAttribute('data-id', 'second')
+    })
+
+    it('asks before discarding unsaved edits when another row is selected', async () => {
+      dock(true)
+      twoRows()
+      const user = userEvent.setup()
+      renderPage()
+      await user.click(screen.getByRole('button', { name: 'detail edit' }))
+      // The docked default record is pinned so a list refresh cannot swap it mid-edit.
+      expect(params().get('selected')).toBe('first')
+
+      // A clean editor gives way at once.
+      await user.click(screen.getByRole('button', { name: 'Second' }))
+      expect(discardQuestion()).not.toBeInTheDocument()
+      expect(detail()).toHaveAttribute('data-id', 'second')
+      expect(detail()).toHaveAttribute('data-editing', 'false')
+
+      await user.click(screen.getByRole('button', { name: 'detail edit' }))
+      await user.click(screen.getByRole('button', { name: 'detail change' }))
+      await user.click(screen.getByRole('button', { name: 'First' }))
+      const question = await screen.findByRole('dialog', { name: 'dialog.discardTitle' })
+
+      // Keep editing: nothing moves.
+      await user.click(within(question).getByRole('button', { name: 'actions.cancel' }))
+      await waitFor(() => expect(discardQuestion()).not.toBeInTheDocument())
+      expect(detail()).toHaveAttribute('data-id', 'second')
+      expect(detail()).toHaveAttribute('data-editing', 'true')
+      expect(params().get('selected')).toBe('second')
+
+      // Discard: the other record opens in view mode.
+      await user.click(screen.getByRole('button', { name: 'First' }))
+      await user.click(
+        within(await screen.findByRole('dialog', { name: 'dialog.discardTitle' })).getByRole(
+          'button',
+          { name: 'dialog.discard' }
+        )
+      )
+      await waitFor(() => expect(discardQuestion()).not.toBeInTheDocument())
+      expect(params().get('selected')).toBe('first')
+      expect(detail()).toHaveAttribute('data-id', 'first')
+      expect(detail()).toHaveAttribute('data-editing', 'false')
+    })
+
+    it('leaves a clean edit on Escape at once and asks first when there are unsaved changes', async () => {
+      dock(true)
+      twoRows()
+      const user = userEvent.setup()
+      renderPage()
+      await user.click(screen.getByRole('button', { name: 'detail edit' }))
+      await user.click(screen.getByRole('button', { name: 'detail escape' }))
+      expect(discardQuestion()).not.toBeInTheDocument()
+      expect(detail()).toHaveAttribute('data-editing', 'false')
+
+      await user.click(screen.getByRole('button', { name: 'detail edit' }))
+      await user.click(screen.getByRole('button', { name: 'detail change' }))
+      await user.click(screen.getByRole('button', { name: 'detail escape' }))
+      const question = await screen.findByRole('dialog', { name: 'dialog.discardTitle' })
+      expect(detail()).toHaveAttribute('data-editing', 'true')
+      await user.click(within(question).getByRole('button', { name: 'dialog.discard' }))
+      await waitFor(() => expect(detail()).toHaveAttribute('data-editing', 'false'))
+      expect(detail()).toHaveAttribute('data-id', 'first')
+    })
+
+    it('edits in the sheet: Escape leaves edit mode first, and closing asks while changes are unsaved', async () => {
+      twoRows()
+      const user = userEvent.setup()
+      renderPage()
+      await user.click(screen.getByRole('button', { name: 'Second' }))
+      const sheet = await screen.findByRole('dialog', { name: 'detail.heading' })
+      await user.click(within(sheet).getByRole('button', { name: 'detail edit' }))
+      expect(detail()).toHaveAttribute('data-editing', 'true')
+
+      await user.keyboard('{Escape}')
+      expect(detail()).toHaveAttribute('data-editing', 'false')
+      expect(screen.getByRole('dialog', { name: 'detail.heading' })).toBeInTheDocument()
+
+      await user.click(within(sheet).getByRole('button', { name: 'detail edit' }))
+      await user.click(within(sheet).getByRole('button', { name: 'detail change' }))
+      await user.click(within(sheet).getByRole('button', { name: 'actions.close' }))
+      const question = await screen.findByRole('dialog', { name: 'dialog.discardTitle' })
+      await user.click(within(question).getByRole('button', { name: 'actions.cancel' }))
+      await waitFor(() => expect(discardQuestion()).not.toBeInTheDocument())
+      expect(screen.getByRole('dialog', { name: 'detail.heading' })).toBeInTheDocument()
+      expect(detail()).toHaveAttribute('data-editing', 'true')
+      expect(params().get('selected')).toBe('second')
+
+      await user.click(within(sheet).getByRole('button', { name: 'actions.close' }))
+      await user.click(
+        within(await screen.findByRole('dialog', { name: 'dialog.discardTitle' })).getByRole(
+          'button',
+          { name: 'dialog.discard' }
+        )
+      )
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'detail.heading' })).not.toBeInTheDocument()
+      )
+      expect(params().get('selected')).toBeNull()
+    })
+
+    it('asks before a tab switch or filter change and before leaving the page', async () => {
+      dock(true)
+      twoRows()
+      const user = userEvent.setup()
+      renderPage()
+      await user.click(screen.getByRole('button', { name: 'detail edit' }))
+      await user.click(screen.getByRole('button', { name: 'detail change' }))
+
+      await user.click(screen.getByRole('tab', { name: 'tabs.upcoming' }))
+      let question = await screen.findByRole('dialog', { name: 'dialog.discardTitle' })
+      await user.click(within(question).getByRole('button', { name: 'actions.cancel' }))
+      await waitFor(() => expect(discardQuestion()).not.toBeInTheDocument())
+      expect(params().get('tab')).toBeNull()
+
+      await user.selectOptions(screen.getByLabelText('filters.type'), 'income')
+      question = await screen.findByRole('dialog', { name: 'dialog.discardTitle' })
+      await user.click(within(question).getByRole('button', { name: 'actions.cancel' }))
+      await waitFor(() => expect(discardQuestion()).not.toBeInTheDocument())
+      expect(params().get('type')).toBeNull()
+
+      const elsewhere = document.createElement('a')
+      elsewhere.href = '/accounts'
+      elsewhere.textContent = 'Accounts'
+      document.body.append(elsewhere)
+      try {
+        await user.click(elsewhere)
+        question = await screen.findByRole('dialog', { name: 'dialog.discardTitle' })
+        expect(window.location.pathname).toBe('/transactions')
+        await user.click(within(question).getByRole('button', { name: 'dialog.discard' }))
+        await waitFor(() => expect(window.location.pathname).toBe('/accounts'))
+      } finally {
+        elsewhere.remove()
+      }
+    })
   })
 
   it('shows the selected record in a sheet below 1920px and returns focus to its row', async () => {

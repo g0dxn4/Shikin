@@ -401,7 +401,12 @@
     "splitParts": "Split parts",
     "related": "Same description in this account",
     "showAllRelated": "Show all",
-    "relatedFailed": "Couldn’t read related transactions."
+    "relatedFailed": "Couldn’t read related transactions.",
+    "relatedNone": "No other transactions with this description in this account.",
+    "relatedShown_one": "{{count}} shown",
+    "relatedShown_other": "{{count}} shown",
+    "relatedTotal": "Total",
+    "discardEditDescription": "Your changes to this transaction aren’t saved. Discard them?"
   },
   "correction": {
     "financialLocked": "Metadata correction only. Financial history is protected; clear classifications or unlink evidence before replacing allocations.",

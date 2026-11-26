@@ -1,9 +1,18 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
+import { formatNativeMoney } from '@/lib/money'
 import { getTransactionById, type TransactionPageRow } from '@/lib/transaction-query'
 import { readRelatedTransactions, type RelatedTransaction } from '@/lib/transaction-related'
 import { formatTransactionDate } from '@/lib/transaction-dates'
@@ -12,7 +21,7 @@ import {
   invalidateTransactionPage,
 } from '@/lib/transaction-query-events'
 import { getErrorMessage } from '@/lib/errors'
-import { useUIStore } from '@/stores/ui-store'
+import { cn } from '@/lib/utils'
 import { useAccountStore } from '@/stores/account-store'
 import { useCategoryStore } from '@/stores/category-store'
 import { useTransactionStore, type ReviewFieldUpdate } from '@/stores/transaction-store'
@@ -24,10 +33,14 @@ import { TransactionFacts } from './transaction-inspection'
 import {
   canDeleteTransaction,
   isEligibleLegacyImportIdentityRow,
+  isSplitDateEditable,
+  isTransactionMetadataOnly,
   transactionProtection,
   transactionReviewProtection,
 } from './transaction-inspection-eligibility'
 import { transactionErrorMessage } from './transaction-error-message'
+import { saveTransactionEdit, toSplitRows } from './transaction-edit'
+import { TransactionForm, type SplitRowData, type TransactionFormValues } from './transaction-form'
 import { TransactionAmount, TransactionFlags } from './transaction-list'
 
 type DetailState =
@@ -38,6 +51,15 @@ type DetailState =
 
 const EMPTY_CATEGORY_VALUE = '__none__'
 const ACTION_CLASS = '!h-11 !min-h-11 md:!h-9 md:!min-h-9'
+/** The pane's side inset; the inline editor's body and footer use the same one. */
+const INSET = 'px-4 sm:px-5'
+/** The first field a person can change; locked and read-only fields are skipped. */
+const FIRST_EDITABLE_FIELD = [
+  'input:not([type="hidden"]):not([disabled]):not([readonly])',
+  'textarea:not([disabled]):not([readonly])',
+  'select:not([disabled])',
+  '[role="combobox"]:not([disabled])',
+].join(', ')
 
 interface TransactionDetailProps {
   id: string
@@ -46,18 +68,43 @@ interface TransactionDetailProps {
   onOpen?: (id: string) => void
   /** Apply the list filters that show every record related to this one. */
   onShowRelated?: (transaction: Pick<TransactionPageRow, 'description' | 'account_id'>) => void
+  /** Edit in place: the editor replaces the recorded facts and actions while true. */
+  editing?: boolean
+  /** Asks to enter (true) or leave (false) edit mode. Leaving this way never asks first. */
+  onEditingChange?: (editing: boolean) => void
+  /** Escape in edit mode; the owner asks before discarding. Without one, Escape just leaves. */
+  onEditEscape?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 /**
- * The selected record, read fresh by id so it never shows another scope's row. Recorded facts
- * come first; quick corrections and actions follow the same gates the editor enforces.
+ * The selected record, read fresh by id so it never shows another scope's row. The header stays
+ * on top and the actions at the bottom; recorded facts, corrections and related records scroll
+ * between them. Edit mode swaps that middle and the actions for the editor.
  */
-export function TransactionDetail({ id, onClose, onOpen, onShowRelated }: TransactionDetailProps) {
+export function TransactionDetail({
+  id,
+  onClose,
+  onOpen,
+  onShowRelated,
+  editing = false,
+  onEditingChange,
+  onEditEscape,
+  onDirtyChange,
+}: TransactionDetailProps) {
   const { t } = useTranslation('transactions')
   const getSplits = useTransactionStore((state) => state.getSplits)
   const [state, setState] = useState<DetailState>({ status: 'loading' })
   const [reloadToken, setReloadToken] = useState(0)
   const sequence = useRef(0)
+  // A saved edit stays on screen until the record is read back, so the view never shows the
+  // values from before the save.
+  const leaveEditAfterRead = useRef(false)
+  const settleSavedEdit = useEffectEvent(() => {
+    if (!leaveEditAfterRead.current) return
+    leaveEditAfterRead.current = false
+    onEditingChange?.(false)
+  })
 
   useEffect(() => {
     const handleInvalidation = () => setReloadToken((value) => value + 1)
@@ -80,14 +127,17 @@ export function TransactionDetail({ id, onClose, onOpen, onShowRelated }: Transa
         if (current !== sequence.current) return
         if (!transaction) {
           setState({ status: 'missing' })
+          settleSavedEdit()
           return
         }
         const splits = transaction.has_splits ? await getSplits(id) : []
         if (current !== sequence.current) return
         setState({ status: 'ready', transaction, splits })
+        settleSavedEdit()
       } catch (error) {
         if (current !== sequence.current) return
         setState({ status: 'error', message: getErrorMessage(error) })
+        settleSavedEdit()
       }
     })()
     return () => {
@@ -95,9 +145,15 @@ export function TransactionDetail({ id, onClose, onOpen, onShowRelated }: Transa
     }
   }, [getSplits, id, reloadToken])
 
+  const handleSaved = useCallback(() => {
+    leaveEditAfterRead.current = true
+    setReloadToken((value) => value + 1)
+    invalidateTransactionPage('edit')
+  }, [])
+
   if (state.status === 'loading')
     return (
-      <div className="flex flex-col gap-3" aria-busy="true">
+      <div className={cn('flex flex-col gap-3 pb-4', INSET)} aria-busy="true">
         <span className="sr-only" role="status">
           {t('detail.loading')}
         </span>
@@ -108,7 +164,7 @@ export function TransactionDetail({ id, onClose, onOpen, onShowRelated }: Transa
     )
   if (state.status === 'missing')
     return (
-      <div className="flex flex-col items-start gap-3 text-sm">
+      <div className={cn('flex flex-col items-start gap-3 pb-4 text-sm', INSET)}>
         <p className="text-muted-foreground">{t('detail.missing')}</p>
         <Button type="button" variant="outline" className={ACTION_CLASS} onClick={onClose}>
           {t('detail.close')}
@@ -117,7 +173,7 @@ export function TransactionDetail({ id, onClose, onOpen, onShowRelated }: Transa
     )
   if (state.status === 'error')
     return (
-      <div className="flex flex-col items-start gap-3 text-sm" role="alert">
+      <div className={cn('flex flex-col items-start gap-3 pb-4 text-sm', INSET)} role="alert">
         <p className="text-destructive">{t('detail.loadFailed')}</p>
         <p className="text-muted-foreground [overflow-wrap:anywhere]">{state.message}</p>
         <Button
@@ -139,6 +195,11 @@ export function TransactionDetail({ id, onClose, onOpen, onShowRelated }: Transa
       onClose={onClose}
       onOpen={onOpen}
       onShowRelated={onShowRelated}
+      editing={editing}
+      onEditingChange={onEditingChange}
+      onEditEscape={onEditEscape}
+      onDirtyChange={onDirtyChange}
+      onSaved={handleSaved}
     />
   )
 }
@@ -150,14 +211,20 @@ function ReadyDetail({
   onClose,
   onOpen,
   onShowRelated,
+  editing,
+  onEditingChange,
+  onEditEscape,
+  onDirtyChange,
+  onSaved,
 }: {
   transaction: TransactionPageRow
   splits: TransactionSplitWithCategory[]
   reloadToken: number
-} & Omit<TransactionDetailProps, 'id'>) {
+  editing: boolean
+  onSaved: () => void
+} & Omit<TransactionDetailProps, 'id' | 'editing'>) {
   const { t } = useTranslation('transactions')
   const { t: tConsumption } = useTranslation('consumption')
-  const openTransactionDialog = useUIStore((state) => state.openTransactionDialog)
   const updateReviewFields = useTransactionStore((state) => state.updateReviewFields)
   const remove = useTransactionStore((state) => state.remove)
   const accounts = useAccountStore((state) => state.accounts)
@@ -169,9 +236,13 @@ function ReadyDetail({
   const [deleting, setDeleting] = useState(false)
   const categoryId = useId()
   const accountId = useId()
+  const editButtonRef = useRef<HTMLButtonElement>(null)
 
   const protection = transactionProtection(transaction)
   const reviewProtection = transactionReviewProtection(transaction)
+  // The editor offers every change the store accepts; protected records are inspected only.
+  const canEdit = !protection
+  const isEditing = editing && canEdit
   const compatibleAccounts = accounts.filter(
     (account) =>
       account.is_archived === 0 &&
@@ -179,6 +250,18 @@ function ReadyDetail({
       account.currency === transaction.currency
   )
   const categoryOptions = categories.filter((category) => category.type === transaction.type)
+
+  // A record that became protected while edit mode was requested leaves it.
+  useEffect(() => {
+    if (editing && !canEdit) onEditingChange?.(false)
+  }, [canEdit, editing, onEditingChange])
+
+  // Leaving edit mode returns focus to the button that entered it.
+  const wasEditing = useRef(isEditing)
+  useEffect(() => {
+    if (wasEditing.current && !isEditing) editButtonRef.current?.focus()
+    wasEditing.current = isEditing
+  }, [isEditing])
 
   const correct = useCallback(
     async (fields: ReviewFieldUpdate) => {
@@ -219,141 +302,171 @@ function ReadyDetail({
 
   const canClassify =
     (transaction.type === 'expense' || transaction.type === 'income') && !protection
+  const canBindIdentity = isEligibleLegacyImportIdentityRow(transaction)
+  const canDelete = canDeleteTransaction(transaction)
 
   return (
-    <article className="flex min-w-0 flex-col gap-4" data-transaction-detail={transaction.id}>
-      <header className="flex min-w-0 flex-col gap-1.5">
+    <article
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      data-transaction-detail={transaction.id}
+    >
+      <header className={cn('flex min-w-0 shrink-0 flex-col gap-1.5 pb-4', INSET)}>
         <h3 className="text-base font-semibold break-words">{transaction.description || '—'}</h3>
         <TransactionAmount transaction={transaction} className="text-2xl" />
         <TransactionFlags transaction={transaction} showUnclassified />
       </header>
 
-      <TransactionFacts transaction={transaction} splits={splits} />
-      <TransactionFxEvidenceDetails transactionId={transaction.id} />
-      <RelatedTransactions
-        transaction={transaction}
-        reloadToken={reloadToken}
-        onOpen={onOpen}
-        onShowRelated={onShowRelated}
-      />
-
-      <p className="sr-only" role="status" aria-live="polite">
-        {announcement}
-      </p>
-
-      {reviewProtection ? (
-        <div className="border-warning/30 bg-warning/10 flex flex-col items-start gap-2 rounded-lg border p-3">
-          <p className="text-foreground text-xs">{t(reviewProtection)}</p>
-          <Button
-            type="button"
-            variant="outline"
-            className={ACTION_CLASS}
-            onClick={() => openTransactionDialog(transaction.id)}
-          >
-            {transaction.has_splits ? t('review.reviewSplit') : t('editTransaction')}
-          </Button>
-        </div>
+      {isEditing ? (
+        <InlineEditor
+          transaction={transaction}
+          splits={splits}
+          onSaved={onSaved}
+          onCancel={() => onEditingChange?.(false)}
+          onEscape={onEditEscape ?? (() => onEditingChange?.(false))}
+          onDirtyChange={onDirtyChange}
+        />
       ) : (
-        <section aria-label={t('detail.corrections')} className="grid gap-3 sm:grid-cols-2">
-          <div className="flex min-w-0 flex-col gap-1">
-            <label htmlFor={categoryId} className="text-muted-foreground text-xs">
-              {t('review.category')}
-            </label>
-            <select
-              id={categoryId}
-              className="native-select text-foreground !h-11 w-full min-w-0 md:!h-9"
-              value={transaction.category_id ?? EMPTY_CATEGORY_VALUE}
-              disabled={saving}
-              onChange={(event) =>
-                void correct({
-                  categoryId:
-                    event.target.value === EMPTY_CATEGORY_VALUE ? null : event.target.value,
-                })
-              }
-            >
-              <option value={EMPTY_CATEGORY_VALUE}>{t('form.categoryNone')}</option>
-              {transaction.category_id &&
-              !categoryOptions.some((category) => category.id === transaction.category_id) ? (
-                <option value={transaction.category_id}>
-                  {transaction.category_name ?? transaction.category_id}
-                </option>
-              ) : null}
-              {categoryOptions.map((category) => (
-                <option key={category.id} value={category.id}>
-                  {category.name}
-                </option>
-              ))}
-            </select>
+        <>
+          <div
+            data-detail-body=""
+            className={cn(
+              'border-border flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain border-t py-4',
+              INSET
+            )}
+          >
+            <TransactionFacts transaction={transaction} splits={splits} />
+
+            {reviewProtection ? (
+              <p className="border-warning/30 bg-warning/10 text-foreground rounded-lg border p-3 text-xs">
+                {t(reviewProtection)}
+              </p>
+            ) : (
+              <section aria-label={t('detail.corrections')} className="grid gap-3 sm:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label htmlFor={categoryId} className="text-muted-foreground text-xs">
+                    {t('review.category')}
+                  </label>
+                  <select
+                    id={categoryId}
+                    className="native-select text-foreground !h-11 w-full min-w-0 md:!h-9"
+                    value={transaction.category_id ?? EMPTY_CATEGORY_VALUE}
+                    disabled={saving}
+                    onChange={(event) =>
+                      void correct({
+                        categoryId:
+                          event.target.value === EMPTY_CATEGORY_VALUE ? null : event.target.value,
+                      })
+                    }
+                  >
+                    <option value={EMPTY_CATEGORY_VALUE}>{t('form.categoryNone')}</option>
+                    {transaction.category_id &&
+                    !categoryOptions.some((category) => category.id === transaction.category_id) ? (
+                      <option value={transaction.category_id}>
+                        {transaction.category_name ?? transaction.category_id}
+                      </option>
+                    ) : null}
+                    {categoryOptions.map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {category.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label htmlFor={accountId} className="text-muted-foreground text-xs">
+                    {t('review.account')}
+                  </label>
+                  <select
+                    id={accountId}
+                    className="native-select text-foreground !h-11 w-full min-w-0 md:!h-9"
+                    value={transaction.account_id}
+                    disabled={saving || compatibleAccounts.length === 0}
+                    onChange={(event) => void correct({ accountId: event.target.value })}
+                  >
+                    {!compatibleAccounts.some(
+                      (account) => account.id === transaction.account_id
+                    ) ? (
+                      <option value={transaction.account_id}>
+                        {transaction.account_name ?? transaction.account_id}
+                      </option>
+                    ) : null}
+                    {compatibleAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </section>
+            )}
+
+            {protection && protection !== reviewProtection ? (
+              <p className="border-warning/30 bg-warning/10 rounded-lg border p-3 text-xs">
+                {t(protection)}
+              </p>
+            ) : null}
+
+            <TransactionFxEvidenceDetails transactionId={transaction.id} />
+            <RelatedTransactions
+              transaction={transaction}
+              reloadToken={reloadToken}
+              onOpen={onOpen}
+              onShowRelated={onShowRelated}
+            />
+
+            <p className="sr-only" role="status" aria-live="polite">
+              {announcement}
+            </p>
           </div>
-          <div className="flex min-w-0 flex-col gap-1">
-            <label htmlFor={accountId} className="text-muted-foreground text-xs">
-              {t('review.account')}
-            </label>
-            <select
-              id={accountId}
-              className="native-select text-foreground !h-11 w-full min-w-0 md:!h-9"
-              value={transaction.account_id}
-              disabled={saving || compatibleAccounts.length === 0}
-              onChange={(event) => void correct({ accountId: event.target.value })}
+
+          {canEdit || canClassify || canBindIdentity || canDelete ? (
+            <footer
+              data-detail-actions=""
+              className={cn(
+                'border-border flex shrink-0 flex-wrap gap-2 border-t pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]',
+                INSET
+              )}
             >
-              {!compatibleAccounts.some((account) => account.id === transaction.account_id) ? (
-                <option value={transaction.account_id}>
-                  {transaction.account_name ?? transaction.account_id}
-                </option>
+              {canEdit ? (
+                <Button
+                  ref={editButtonRef}
+                  type="button"
+                  className={ACTION_CLASS}
+                  onClick={() => onEditingChange?.(true)}
+                >
+                  {transaction.has_splits ? t('review.reviewSplit') : t('editTransaction')}
+                </Button>
               ) : null}
-              {compatibleAccounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </section>
+              {canClassify ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className={ACTION_CLASS}
+                  onClick={() => setClassifyOpen(true)}
+                >
+                  {tConsumption('actions.classify')}
+                </Button>
+              ) : null}
+              {canBindIdentity ? (
+                <LegacyImportIdentityAction
+                  transactionId={transaction.id}
+                  onChanged={() => invalidateTransactionPage('review')}
+                />
+              ) : null}
+              {canDelete ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className={`text-destructive ${ACTION_CLASS}`}
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  {t('deleteTransaction')}
+                </Button>
+              ) : null}
+            </footer>
+          ) : null}
+        </>
       )}
-
-      {protection && protection !== reviewProtection ? (
-        <p className="border-warning/30 bg-warning/10 rounded-lg border p-3 text-xs">
-          {t(protection)}
-        </p>
-      ) : null}
-
-      <div className="flex flex-wrap gap-2">
-        {!protection && !reviewProtection ? (
-          <Button
-            type="button"
-            className={ACTION_CLASS}
-            onClick={() => openTransactionDialog(transaction.id)}
-          >
-            {t('editTransaction')}
-          </Button>
-        ) : null}
-        {canClassify ? (
-          <Button
-            type="button"
-            variant="outline"
-            className={ACTION_CLASS}
-            onClick={() => setClassifyOpen(true)}
-          >
-            {tConsumption('actions.classify')}
-          </Button>
-        ) : null}
-        {isEligibleLegacyImportIdentityRow(transaction) ? (
-          <LegacyImportIdentityAction
-            transactionId={transaction.id}
-            onChanged={() => invalidateTransactionPage('review')}
-          />
-        ) : null}
-        {canDeleteTransaction(transaction) ? (
-          <Button
-            type="button"
-            variant="outline"
-            className={`text-destructive ${ACTION_CLASS}`}
-            onClick={() => setConfirmDelete(true)}
-          >
-            {t('deleteTransaction')}
-          </Button>
-        ) : null}
-      </div>
 
       {canClassify ? (
         <ConsumptionClassificationDialog
@@ -377,12 +490,108 @@ function ReadyDetail({
   )
 }
 
+/**
+ * The shared editor in place of the recorded view. It edits the record as it was when editing
+ * began, even if the list refreshes meanwhile, and saves through the one existing-record path.
+ */
+function InlineEditor({
+  transaction,
+  splits,
+  onSaved,
+  onCancel,
+  onEscape,
+  onDirtyChange,
+}: {
+  transaction: TransactionPageRow
+  splits: TransactionSplitWithCategory[]
+  onSaved: () => void
+  onCancel: () => void
+  onEscape: () => void
+  onDirtyChange?: (dirty: boolean) => void
+}) {
+  const { t } = useTranslation('transactions')
+  const update = useTransactionStore((state) => state.update)
+  const correctMetadata = useTransactionStore((state) => state.correctMetadata)
+  const [loaded] = useState(transaction)
+  const [initialSplits] = useState(() => toSplitRows(splits))
+  const [submitting, setSubmitting] = useState(false)
+  const regionRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    regionRef.current?.querySelector<HTMLElement>(FIRST_EDITABLE_FIELD)?.focus()
+  }, [])
+
+  const save = async (data: TransactionFormValues, editedSplits?: SplitRowData[]) => {
+    setSubmitting(true)
+    try {
+      await saveTransactionEdit(
+        { update, correctMetadata },
+        { transaction: loaded, initialSplits, data, splits: editedSplits },
+        t
+      )
+      toast.success(t('toast.updated'))
+      if (useTransactionStore.getState().fetchError) toast.warning(t('toast.savedRefreshFailed'))
+      // Stays busy until the saved record is read back and the view replaces the editor.
+      onSaved()
+    } catch (error) {
+      toast.error(transactionErrorMessage(error, t))
+      setSubmitting(false)
+    }
+  }
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    // Open menus and dialogs claim Escape first and mark it handled.
+    if (event.key !== 'Escape' || event.defaultPrevented) return
+    event.preventDefault()
+    onEscape()
+  }
+
+  return (
+    <section
+      ref={regionRef}
+      aria-label={t('editTransaction')}
+      className="border-border flex min-h-0 flex-1 flex-col border-t"
+      onKeyDown={handleKeyDown}
+    >
+      <TransactionForm
+        key={loaded.id}
+        transaction={loaded}
+        initialSplits={initialSplits}
+        metadataOnly={isTransactionMetadataOnly(loaded)}
+        dateEditable={isSplitDateEditable(loaded)}
+        onSubmit={(data, editedSplits) => void save(data, editedSplits)}
+        isLoading={submitting}
+        onDirtyChange={onDirtyChange}
+        onCancel={onCancel}
+      />
+    </section>
+  )
+}
+
 type RelatedState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
   | { status: 'ready'; rows: RelatedTransaction[] }
 
-/** Earlier records with this description in this account; absent when there are none. */
+/**
+ * Net effect on this account per native currency: income adds, spending and transfers out take
+ * away. An unreadable amount withholds its currency's total rather than understating it.
+ */
+function relatedTotals(rows: RelatedTransaction[]): { currency: string; net: number | null }[] {
+  const totals = new Map<string, number | null>()
+  for (const row of rows) {
+    const total = totals.has(row.currency) ? (totals.get(row.currency) ?? null) : 0
+    const readable = Number.isSafeInteger(row.amount) && row.amount >= 0
+    const next =
+      total === null || !readable
+        ? null
+        : total + (row.type === 'income' ? row.amount : -row.amount)
+    totals.set(row.currency, next !== null && Number.isSafeInteger(next) ? next : null)
+  }
+  return [...totals].map(([currency, net]) => ({ currency, net }))
+}
+
+/** Earlier records with this description in this account, or one quiet line when there are none. */
 function RelatedTransactions({
   transaction,
   reloadToken,
@@ -395,6 +604,7 @@ function RelatedTransactions({
   onShowRelated?: TransactionDetailProps['onShowRelated']
 }) {
   const { t, i18n } = useTranslation('transactions')
+  const locale = i18n.language || 'en'
   const headingId = useId()
   const [state, setState] = useState<RelatedState>({ status: 'loading' })
   const { id, account_id: accountId, description } = transaction
@@ -415,7 +625,8 @@ function RelatedTransactions({
   }, [accountId, description, id, reloadToken])
 
   if (state.status === 'loading') return null
-  if (state.status === 'ready' && state.rows.length === 0) return null
+  if (state.status === 'ready' && state.rows.length === 0)
+    return <p className="text-muted-foreground text-xs">{t('detail.relatedNone')}</p>
   return (
     <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2">
       <div className="flex min-w-0 items-center justify-between gap-2">
@@ -438,39 +649,63 @@ function RelatedTransactions({
           {t('detail.relatedFailed')} {state.message}
         </p>
       ) : (
-        <ul className="border-border divide-border divide-y rounded-lg border">
-          {state.rows.map((row) => {
-            const content = (
-              <>
-                <span className="text-muted-foreground text-sm tabular-nums">
-                  {formatTransactionDate(row.date, i18n.language || 'en', 'medium')}
+        <>
+          <ul className="border-border divide-border divide-y rounded-lg border">
+            {state.rows.map((row) => {
+              const content = (
+                <>
+                  <span className="text-muted-foreground text-sm tabular-nums">
+                    {formatTransactionDate(row.date, locale, 'medium')}
+                  </span>
+                  <TransactionAmount transaction={row} className="text-sm" />
+                </>
+              )
+              return (
+                <li key={row.id}>
+                  {onOpen ? (
+                    <button
+                      type="button"
+                      data-related-transaction={row.id}
+                      onClick={() => onOpen(row.id)}
+                      className="hover:bg-muted/45 focus-visible:ring-ring flex min-h-11 w-full min-w-0 items-center justify-between gap-3 px-3 py-1.5 text-left outline-none focus-visible:ring-2 md:min-h-9"
+                    >
+                      {content}
+                    </button>
+                  ) : (
+                    <div
+                      data-related-transaction={row.id}
+                      className="flex min-w-0 items-center justify-between gap-3 px-3 py-1.5"
+                    >
+                      {content}
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+          <p
+            data-related-summary=""
+            className="text-muted-foreground flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs tabular-nums"
+          >
+            <span>{t('detail.relatedShown', { count: state.rows.length })}</span>
+            <span aria-hidden="true">·</span>
+            <span>{t('detail.relatedTotal')}</span>
+            {relatedTotals(state.rows).map(({ currency, net }, index) => {
+              const formatted =
+                net === null ? '—' : formatNativeMoney(Math.abs(net), currency, locale)
+              const sign = net === null || net === 0 ? '' : net > 0 ? '+' : '−'
+              return (
+                <span key={currency} className="inline-flex items-baseline gap-1.5">
+                  {index > 0 ? <span aria-hidden="true">·</span> : null}
+                  <span data-related-total={currency} className="text-foreground font-medium">
+                    {`${sign}${formatted}`}
+                    {formatted.includes(currency) ? null : ` ${currency}`}
+                  </span>
                 </span>
-                <TransactionAmount transaction={row} className="text-sm" />
-              </>
-            )
-            return (
-              <li key={row.id}>
-                {onOpen ? (
-                  <button
-                    type="button"
-                    data-related-transaction={row.id}
-                    onClick={() => onOpen(row.id)}
-                    className="hover:bg-muted/45 focus-visible:ring-ring flex min-h-11 w-full min-w-0 items-center justify-between gap-3 px-3 py-1.5 text-left outline-none focus-visible:ring-2 md:min-h-9"
-                  >
-                    {content}
-                  </button>
-                ) : (
-                  <div
-                    data-related-transaction={row.id}
-                    className="flex min-w-0 items-center justify-between gap-3 px-3 py-1.5"
-                  >
-                    {content}
-                  </div>
-                )}
-              </li>
-            )
-          })}
-        </ul>
+              )
+            })}
+          </p>
+        </>
       )}
     </section>
   )

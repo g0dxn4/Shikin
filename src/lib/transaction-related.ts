@@ -1,7 +1,7 @@
 import { query } from '@/lib/database'
 import type { TransactionPageRow } from '@/lib/transaction-query'
 
-const RELATED_TRANSACTION_LIMIT = 5
+const RELATED_TRANSACTION_LIMIT = 20
 
 export type RelatedTransaction = Pick<
   TransactionPageRow,
@@ -10,7 +10,7 @@ export type RelatedTransaction = Pick<
 
 /**
  * The latest other records with the same description in the same account, newest first.
- * Bounded to a few rows; archived records and archived transfer mirrors are not listed.
+ * Bounded to twenty rows; archived records and archived transfer mirrors are not listed.
  */
 export async function readRelatedTransactions(
   transaction: Pick<TransactionPageRow, 'id' | 'account_id' | 'description'>

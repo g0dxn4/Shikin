@@ -100,6 +100,8 @@ interface TransactionFormProps {
   onSubmit: (data: TransactionFormValues, splits?: SplitRowData[]) => void
   isLoading?: boolean
   onDirtyChange?: (isDirty: boolean) => void
+  /** Edit in place: Cancel sits beside Save, both pinned below the scrolling fields. */
+  onCancel?: () => void
 }
 
 export function TransactionForm({
@@ -110,6 +112,7 @@ export function TransactionForm({
   onSubmit,
   isLoading,
   onDirtyChange,
+  onCancel,
 }: TransactionFormProps) {
   const { t } = useTranslation('transactions')
   const { t: tCommon } = useTranslation('common')
@@ -494,8 +497,8 @@ export function TransactionForm({
     </div>
   )
 
-  return (
-    <form onSubmit={handleSubmit(handleFormSubmit)} className="space-y-5" noValidate>
+  const fields = (
+    <>
       <ErrorBanner
         title="Prerequisite data couldn’t be loaded"
         messages={[
@@ -1011,11 +1014,41 @@ export function TransactionForm({
           </div>
         )}
       </div>
+    </>
+  )
+  const submit = handleSubmit(handleFormSubmit)
+  const save = (
+    <Button type="submit" className="h-11 w-full md:h-9" disabled={isSubmitDisabled}>
+      {isLoading ? '...' : tCommon('actions.save')}
+    </Button>
+  )
 
-      <div className="bg-surface border-border sticky bottom-0 z-10 -mx-1 border-t px-1 pt-3 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
-        <Button type="submit" className="h-11 w-full md:h-9" disabled={isSubmitDisabled}>
-          {isLoading ? '...' : tCommon('actions.save')}
+  return onCancel ? (
+    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col" noValidate>
+      <div
+        data-transaction-edit-body=""
+        className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5"
+      >
+        {fields}
+      </div>
+      <div className="border-border grid shrink-0 grid-cols-2 gap-2 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11 w-full md:h-9"
+          disabled={isLoading}
+          onClick={onCancel}
+        >
+          {tCommon('actions.cancel')}
         </Button>
+        {save}
+      </div>
+    </form>
+  ) : (
+    <form onSubmit={submit} className="space-y-5" noValidate>
+      {fields}
+      <div className="bg-surface border-border sticky bottom-0 z-10 -mx-1 border-t px-1 pt-3 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+        {save}
       </div>
     </form>
   )

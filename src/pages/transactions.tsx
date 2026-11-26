@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router'
 import { ArrowLeftRight, MoreHorizontal, Plus, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { ActionDisclosure } from '@/components/ui/action-disclosure'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { ErrorState } from '@/components/ui/error-state'
@@ -38,6 +39,7 @@ import { useAccountStore } from '@/stores/account-store'
 import { useCategoryStore } from '@/stores/category-store'
 import { useTransactionPageQuery } from '@/hooks/use-transaction-page-query'
 import { invalidateTransactionPage } from '@/lib/transaction-query-events'
+import { isTauri } from '@/lib/runtime'
 import { settledReviewCounts } from '@/lib/transaction-review-counts'
 import {
   CLEARED_TRANSACTION_FILTERS,
@@ -55,6 +57,22 @@ import {
 /** Phones (below the `md` screen) read fewer rows by default. */
 const NARROW_QUERY = '(max-width: 47.99rem)'
 const NARROW_PAGE_SIZE = 25
+/**
+ * Docked, the page fills the viewport down to the shell's bottom padding (1.75rem + 2rem), below
+ * the desktop title bar (2.5rem) when there is one, so the list and the detail end together.
+ */
+const DOCKED_PAGE_HEIGHT = isTauri
+  ? 'min-[1920px]:h-[calc(100dvh-6.25rem)]'
+  : 'min-[1920px]:h-[calc(100dvh-3.75rem)]'
+
+/** The record edited in place, and whether it has changes not yet saved. */
+interface EditSession {
+  id: string
+  dirty: boolean
+}
+
+/** Asks before `proceed` discards unsaved edits; runs it at once when there are none. */
+type ConfirmDiscard = (proceed: () => void) => void
 
 function useMediaQuery(query: string): boolean {
   const subscribe = useCallback(
@@ -80,6 +98,7 @@ type GoToLocation = (
 
 export function Transactions() {
   const { t } = useTranslation('transactions')
+  const { t: tCommon } = useTranslation('common')
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   // An explicit page size in the address always wins; without one, phones read fewer rows.
@@ -92,6 +111,48 @@ export function Transactions() {
   )
   const { openTransactionDialog } = useUIStore()
   const [importOpen, setImportOpen] = useState(false)
+  const [editDirty, setEditDirty] = useState(false)
+  const [pendingDiscard, setPendingDiscard] = useState<{ proceed: () => void } | null>(null)
+  const askToDiscard = useCallback<ConfirmDiscard>((proceed) => setPendingDiscard({ proceed }), [])
+  const leaveAfterAsking: ConfirmDiscard = (proceed) =>
+    editDirty ? askToDiscard(proceed) : proceed()
+
+  // Unsaved edits are not lost to a link elsewhere in the app or to closing the window. Back,
+  // Forward and app-initiated navigation are outside what a BrowserRouter page can hold.
+  useEffect(() => {
+    if (!editDirty) return
+    const holdLink = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.target instanceof Element)
+      )
+        return
+      const link = event.target.closest<HTMLAnchorElement>('a[href]')
+      if (
+        !link ||
+        link.getAttribute('href')?.startsWith('#') ||
+        (link.target !== '' && link.target !== '_self') ||
+        link.hasAttribute('download')
+      )
+        return
+      const url = new URL(link.href)
+      if (url.origin !== window.location.origin) return
+      event.preventDefault()
+      askToDiscard(() => navigate(`${url.pathname}${url.search}${url.hash}`))
+    }
+    const holdUnload = (event: BeforeUnloadEvent) => event.preventDefault()
+    document.addEventListener('click', holdLink, true)
+    window.addEventListener('beforeunload', holdUnload)
+    return () => {
+      document.removeEventListener('click', holdLink, true)
+      window.removeEventListener('beforeunload', holdUnload)
+    }
+  }, [askToDiscard, editDirty, navigate])
 
   // Legacy and malformed addresses are rewritten once, without a history entry.
   useEffect(() => {
@@ -145,11 +206,13 @@ export function Transactions() {
 
   const selectTab = (tab: TransactionsTab) => {
     if (tab === location.tab) return
-    go((current) => ({ ...current, tab, selected: null }))
+    leaveAfterAsking(() => go((current) => ({ ...current, tab, selected: null })))
   }
 
   return (
-    <div className="page-content animate-fade-in-up flex min-w-0 flex-col gap-2 min-[1920px]:h-[calc(100dvh-6.5rem)] sm:gap-3">
+    <div
+      className={`page-content animate-fade-in-up flex min-w-0 flex-col gap-2 sm:gap-3 ${DOCKED_PAGE_HEIGHT}`}
+    >
       <div className="flex min-w-0 items-center justify-between gap-1.5 sm:gap-2">
         <TransactionViewTabs
           label={t('tabs.label')}
@@ -169,9 +232,13 @@ export function Transactions() {
               { label: t('actions.importFile'), onSelect: () => setImportOpen(true) },
               {
                 label: t('actions.repeatingRules'),
-                onSelect: () => navigate('/transactions?tab=upcoming#repeating'),
+                onSelect: () =>
+                  leaveAfterAsking(() => navigate('/transactions?tab=upcoming#repeating')),
               },
-              { label: t('actions.categories'), onSelect: () => navigate('/categories') },
+              {
+                label: t('actions.categories'),
+                onSelect: () => leaveAfterAsking(() => navigate('/categories')),
+              },
             ]}
           />
           <Button
@@ -196,10 +263,32 @@ export function Transactions() {
         </div>
       ) : (
         // The All workspace (and its page query) exists only while its tab is shown.
-        <AllTransactions location={location} go={go} onImport={() => setImportOpen(true)} />
+        <AllTransactions
+          location={location}
+          go={go}
+          onImport={() => setImportOpen(true)}
+          confirmDiscard={askToDiscard}
+          onEditDirtyChange={setEditDirty}
+        />
       )}
 
       <StatementImportDialog open={importOpen || importRequested} onOpenChange={closeImport} />
+      <ConfirmDialog
+        open={pendingDiscard !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingDiscard(null)
+        }}
+        title={t('dialog.discardTitle')}
+        description={t('detail.discardEditDescription')}
+        confirmLabel={t('dialog.discard')}
+        cancelLabel={tCommon('actions.cancel')}
+        variant="destructive"
+        onConfirm={() => {
+          const proceed = pendingDiscard?.proceed
+          setPendingDiscard(null)
+          proceed?.()
+        }}
+      />
     </div>
   )
 }
@@ -208,10 +297,14 @@ function AllTransactions({
   location,
   go,
   onImport,
+  confirmDiscard,
+  onEditDirtyChange,
 }: {
   location: TransactionListLocation
   go: GoToLocation
   onImport: () => void
+  confirmDiscard: ConfirmDiscard
+  onEditDirtyChange: (dirty: boolean) => void
 }) {
   const { t } = useTranslation('transactions')
   const docked = useMediaQuery(TRANSACTION_DOCK_QUERY)
@@ -224,9 +317,38 @@ function AllTransactions({
     void Promise.allSettled([fetchAccounts(), fetchCategories()])
   }, [fetchAccounts, fetchCategories])
 
-  const scope = (patch: TransactionScopePatch, options?: { replace?: boolean }) =>
+  // Edit mode is local: it never enters the address, so Back and shared links show records only.
+  const [edit, setEdit] = useState<EditSession | null>(null)
+  const editDirty = edit?.dirty ?? false
+  useEffect(() => {
+    onEditDirtyChange(editDirty)
+    return () => onEditDirtyChange(false)
+  }, [editDirty, onEditDirtyChange])
+  const markDirty = useCallback(
+    (dirty: boolean) =>
+      setEdit((current) => (current && current.dirty !== dirty ? { ...current, dirty } : current)),
+    []
+  )
+  /** Every change that would end edit mode goes through here, so unsaved edits are asked about. */
+  const leaveEdit: ConfirmDiscard = (proceed) => {
+    const discard = () => {
+      setEdit(null)
+      proceed()
+    }
+    if (editDirty) confirmDiscard(discard)
+    else discard()
+  }
+
+  const applyScope = (patch: TransactionScopePatch, options?: { replace?: boolean }) =>
     go((current) => withTransactionScope(current, patch), options)
-  const openRecord = (id: string) => go((current) => ({ ...current, selected: id }))
+  const scope = (patch: TransactionScopePatch, options?: { replace?: boolean }) =>
+    leaveEdit(() => applyScope(patch, options))
+  const select = (id: string, options?: { replace?: boolean }) =>
+    go((current) => ({ ...current, selected: id }), options)
+  const openRecord = (id: string) => {
+    if (id === edit?.id) select(id)
+    else leaveEdit(() => select(id))
+  }
   const showRelated = ({
     description,
     account_id: account,
@@ -283,11 +405,38 @@ function AllTransactions({
   // Leaving a record by choice is navigation; a record that ended (deleted, missing) is not,
   // so Back never reopens it.
   const leaveSelection = () => go((current) => ({ ...current, selected: null }))
-  const endSelection = () => go((current) => ({ ...current, selected: null }), { replace: true })
+  const endSelection = () => {
+    setEdit(null)
+    go((current) => ({ ...current, selected: null }), { replace: true })
+  }
   // The sheet keeps its last record through the closing animation and for focus return.
   const [sheetRecord, setSheetRecord] = useState(location.selected)
   if (location.selected !== null && location.selected !== sheetRecord) {
     setSheetRecord(location.selected)
+  }
+  // When the shown record changes some other way (Back, Forward), its edit ends with it. The
+  // check waits for the shown record to change, because the address can update after the edit
+  // that asked for it.
+  const [editShownId, setEditShownId] = useState(shownId)
+  if (editShownId !== shownId) {
+    setEditShownId(shownId)
+    if (edit && edit.id !== shownId) setEdit(null)
+  }
+  const editing = edit !== null && edit.id === shownId
+
+  /** Edit mode for a record, shown in the pane or sheet; the record is pinned in the address. */
+  const startEdit = (id: string) => {
+    if (id === edit?.id) return
+    leaveEdit(() => {
+      setEdit({ id, dirty: false })
+      if (location.selected !== id) select(id, { replace: shownId === id })
+    })
+  }
+  const detailEditProps = {
+    editing,
+    onEditingChange: (next: boolean) => (next && shownId ? startEdit(shownId) : setEdit(null)),
+    onEditEscape: () => leaveEdit(() => {}),
+    onDirtyChange: markDirty,
   }
 
   const emptyState =
@@ -345,7 +494,7 @@ function AllTransactions({
         aria-labelledby="transactions-all-tab"
         className={
           docked && shownId
-            ? 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(420px,26vw,600px)] gap-4'
+            ? 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(420px,26vw,600px)] grid-rows-[minmax(0,1fr)] gap-4'
             : 'flex min-w-0 flex-col min-[1920px]:min-h-0 min-[1920px]:flex-1'
         }
       >
@@ -357,10 +506,12 @@ function AllTransactions({
             categories={categories}
             currencies={pageQuery.currencies}
             reviewCounts={reviewCounts}
-            onSearchChange={(search) => {
-              setSearchDraft(search)
-              scope({ search }, { replace: true })
-            }}
+            onSearchChange={(search) =>
+              leaveEdit(() => {
+                setSearchDraft(search)
+                applyScope({ search }, { replace: true })
+              })
+            }
             onScope={scope}
             onClear={() => scope(CLEARED_TRANSACTION_FILTERS)}
           />
@@ -387,14 +538,10 @@ function AllTransactions({
             headingRef={listHeadingRef}
             emptyState={emptyState}
             onSelect={openRecord}
-            onStep={
-              docked
-                ? (id) => go((current) => ({ ...current, selected: id }), { replace: true })
-                : undefined
-            }
-            onEdit={(id) => openTransactionDialog(id)}
+            onStep={docked ? (id) => leaveEdit(() => select(id, { replace: true })) : undefined}
+            onEdit={startEdit}
             onSort={(sort, direction) => scope({ sort, direction })}
-            onPage={(page) => go((current) => ({ ...current, page }))}
+            onPage={(page) => leaveEdit(() => go((current) => ({ ...current, page })))}
             onPageSize={(pageSize) => scope({ pageSize })}
           />
         </div>
@@ -402,11 +549,11 @@ function AllTransactions({
         {docked && shownId ? (
           <aside
             aria-labelledby="transaction-detail-heading"
-            className="native-panel max-h-full min-h-0 min-w-0 self-start overflow-y-auto overscroll-contain p-5"
+            className="native-panel flex min-h-0 min-w-0 flex-col overflow-hidden"
           >
             <h2
               id="transaction-detail-heading"
-              className="text-muted-foreground mb-3 text-xs font-medium tracking-wide uppercase"
+              className="text-muted-foreground shrink-0 px-5 pt-5 pb-2 text-xs font-medium tracking-wide uppercase"
             >
               {t('detail.heading')}
             </h2>
@@ -416,6 +563,7 @@ function AllTransactions({
               onClose={endSelection}
               onOpen={openRecord}
               onShowRelated={showRelated}
+              {...detailEditProps}
             />
           </aside>
         ) : null}
@@ -425,12 +573,19 @@ function AllTransactions({
         <Sheet
           open={location.selected !== null}
           onOpenChange={(open) => {
-            if (!open) leaveSelection()
+            if (!open) leaveEdit(leaveSelection)
           }}
         >
           <SheetContent
             side="right"
-            className="flex w-[calc(100vw-1rem)] flex-col gap-0 overflow-y-auto p-4 sm:max-w-xl sm:p-6"
+            className="flex w-[calc(100vw-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl"
+            onEscapeKeyDown={(event) => {
+              // Escape leaves edit mode first (asking when there are unsaved changes); the next
+              // one closes the sheet.
+              if (!editing) return
+              event.preventDefault()
+              leaveEdit(() => {})
+            }}
             onCloseAutoFocus={(event) => {
               // Return to the record's row when it is still listed, else to the list itself.
               const row = Array.from(
@@ -442,7 +597,7 @@ function AllTransactions({
               target.focus()
             }}
           >
-            <SheetHeader className="mb-3 pr-8">
+            <SheetHeader className="shrink-0 px-4 pt-4 pr-12 pb-2 sm:px-5 sm:pt-5">
               <SheetTitle className="text-base">{t('detail.heading')}</SheetTitle>
               <SheetDescription className="sr-only">{t('detail.description')}</SheetDescription>
             </SheetHeader>
@@ -453,6 +608,7 @@ function AllTransactions({
                 onClose={endSelection}
                 onOpen={openRecord}
                 onShowRelated={showRelated}
+                {...detailEditProps}
               />
             ) : null}
           </SheetContent>

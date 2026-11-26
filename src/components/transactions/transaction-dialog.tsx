@@ -22,6 +22,7 @@ import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { ConsumptionClassificationDialog } from './consumption-classification-dialog'
 import { TransactionInspection } from './transaction-inspection'
 import { transactionErrorMessage } from './transaction-error-message'
+import { saveTransactionEdit, toSplitRows } from './transaction-edit'
 import {
   isSplitDateEditable,
   isTransactionMetadataOnly,
@@ -146,14 +147,7 @@ export function TransactionDialog() {
       }
       const splits = transaction.has_splits ? await getSplits(id) : []
       if (!isCurrent()) return
-      setLoadedSplits(
-        splits.map((split) => ({
-          categoryId: split.category_id ?? '',
-          subcategoryId: split.subcategory_id,
-          amount: (split.amount / 100).toFixed(2),
-          notes: split.notes ?? '',
-        }))
-      )
+      setLoadedSplits(toSplitRows(splits))
       setLoadedTransaction(transaction)
       setEditLoadState('ready')
       if (focusAfterIdentity.current) {
@@ -195,50 +189,12 @@ export function TransactionDialog() {
 
     setIsLoading(true)
     try {
-      if (isEditing && activeEditingId) {
-        const replacement = splits?.map((split) => ({
-          categoryId: split.categoryId,
-          subcategoryId: split.subcategoryId,
-          amount: toCentavos(Number(split.amount)),
-          notes: split.notes || null,
-        }))
-        const splitsChanged =
-          splits !== undefined && JSON.stringify(splits) !== JSON.stringify(loadedSplits)
-        // A split's date moves through the ordinary edit; the store refuses any money change.
-        const splitDateChanged =
-          !!loadedTransaction &&
-          isSplitDateEditable(loadedTransaction) &&
-          data.date !== loadedTransaction.date
-        if (splitDateChanged && splitsChanged)
-          throw new Error(t('writeRefusal.dateAndSplitsSeparately'))
-        if (
-          !splitDateChanged &&
-          (splitsChanged || (loadedTransaction && isTransactionMetadataOnly(loadedTransaction)))
-        ) {
-          if (
-            !loadedTransaction ||
-            toCentavos(data.amount) !== loadedTransaction.amount ||
-            data.type !== loadedTransaction.type ||
-            data.accountId !== loadedTransaction.account_id ||
-            data.currency !== loadedTransaction.currency ||
-            data.date !== loadedTransaction.date ||
-            data.transferToAccountId !== loadedTransaction.transfer_to_account_id
-          )
-            throw new Error(t('correction.financialLocked'))
-          await correctMetadata(
-            activeEditingId,
-            {
-              description: data.description,
-              category_id: data.categoryId,
-              subcategory_id: data.subcategoryId,
-              notes: data.notes,
-              reporting_treatment: data.reportingTreatment,
-            },
-            splitsChanged ? replacement : undefined
-          )
-        } else {
-          await update(activeEditingId, data)
-        }
+      if (isEditing && loadedTransaction) {
+        await saveTransactionEdit(
+          { update, correctMetadata },
+          { transaction: loadedTransaction, initialSplits: loadedSplits, data, splits },
+          t
+        )
         invalidateTransactionPage('edit')
         toast.success(t('toast.updated'))
       } else if (splits && splits.length >= 2) {

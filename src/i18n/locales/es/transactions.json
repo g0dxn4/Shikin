@@ -401,7 +401,12 @@
     "splitParts": "Partes de la división",
     "related": "Misma descripción en esta cuenta",
     "showAllRelated": "Ver todas",
-    "relatedFailed": "No se pudieron leer las transacciones relacionadas."
+    "relatedFailed": "No se pudieron leer las transacciones relacionadas.",
+    "relatedNone": "No hay otras transacciones con esta descripción en esta cuenta.",
+    "relatedShown_one": "{{count}} mostrada",
+    "relatedShown_other": "{{count}} mostradas",
+    "relatedTotal": "Total",
+    "discardEditDescription": "Los cambios de esta transacción no están guardados. ¿Descartarlos?"
   },
   "correction": {
     "financialLocked": "Solo corrección de metadatos. El historial financiero está protegido; borra las clasificaciones o desvincula la evidencia antes de reemplazar las asignaciones.",

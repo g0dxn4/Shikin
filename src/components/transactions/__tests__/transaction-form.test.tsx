@@ -125,6 +125,23 @@ describe('TransactionForm', () => {
     )
   })
 
+  it('pins Cancel and Save below a scrolling body when edited in place', async () => {
+    const onCancel = vi.fn()
+    render(<TransactionForm transaction={editable} onSubmit={vi.fn()} onCancel={onCancel} />)
+    const save = screen.getByRole('button', { name: 'actions.save' })
+    const cancel = screen.getByRole('button', { name: 'actions.cancel' })
+    const footer = save.parentElement as HTMLElement
+    expect(cancel.parentElement).toBe(footer)
+    expect(footer).not.toHaveClass('sticky')
+    const body = document.querySelector('[data-transaction-edit-body]') as HTMLElement
+    expect(body).toHaveClass('overflow-y-auto', 'min-h-0', 'flex-1')
+    expect(body).toContainElement(screen.getByLabelText('form.amount'))
+    expect(body).not.toContainElement(footer)
+    expect(footer.parentElement?.tagName).toBe('FORM')
+    await userEvent.setup().click(cancel)
+    expect(onCancel).toHaveBeenCalledOnce()
+  })
+
   it('does not assume a currency before an account is chosen', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()

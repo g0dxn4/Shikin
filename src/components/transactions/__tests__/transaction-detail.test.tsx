@@ -1,12 +1,19 @@
+import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { TransactionDetail } from '../transaction-detail'
+import { formatNativeMoney } from '@/lib/money'
 import type { TransactionPageRow } from '@/lib/transaction-query'
+import type { TransactionFormValues } from '../transaction-form'
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+  useTranslation: () => ({
+    t: (key: string, options?: { count?: number }) =>
+      options?.count === undefined ? key : `${key}:${options.count}`,
+    i18n: { language: 'en' },
+  }),
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
 vi.mock('@/components/shared/confirm-dialog', () => ({
@@ -39,14 +46,79 @@ vi.mock('../consumption-classification-dialog', () => ({
 vi.mock('../transaction-fx-evidence', () => ({
   TransactionFxEvidenceDetails: () => null,
 }))
+/** The real form is covered on its own; this stand-in reports what the pane hands it. */
+vi.mock('../transaction-form', () => ({
+  TransactionForm: ({
+    transaction,
+    metadataOnly,
+    initialSplits,
+    isLoading,
+    onSubmit,
+    onCancel,
+    onDirtyChange,
+  }: {
+    transaction: TransactionPageRow
+    metadataOnly?: boolean
+    initialSplits?: unknown[]
+    isLoading?: boolean
+    onSubmit: (data: TransactionFormValues) => void
+    onCancel?: () => void
+    onDirtyChange?: (dirty: boolean) => void
+  }) => (
+    <form
+      data-testid="transaction-form"
+      data-metadata-only={String(!!metadataOnly)}
+      data-initial-splits={initialSplits?.length ?? 0}
+      onSubmit={(event) => {
+        event.preventDefault()
+        const description = String(new FormData(event.currentTarget).get('description'))
+        onSubmit({
+          amount: transaction.amount / 100,
+          inputCurrency: transaction.currency,
+          fxAcceptanceGuard: null,
+          fxFinancialEdit: false,
+          type: transaction.type,
+          description,
+          categoryId: transaction.category_id,
+          subcategoryId: transaction.subcategory_id,
+          reportingTreatment: 'normal',
+          accountId: transaction.account_id,
+          transferToAccountId: transaction.transfer_to_account_id,
+          currency: transaction.currency,
+          date: transaction.date,
+          notes: transaction.notes,
+        })
+      }}
+    >
+      <div data-transaction-edit-body="">
+        <input aria-label="form.amount" readOnly={metadataOnly} defaultValue="12.34" />
+        <input
+          aria-label="form.description"
+          name="description"
+          defaultValue={transaction.description}
+          onChange={() => onDirtyChange?.(true)}
+        />
+      </div>
+      <div>
+        <button type="button" onClick={onCancel}>
+          actions.cancel
+        </button>
+        <button type="submit" disabled={isLoading}>
+          actions.save
+        </button>
+      </div>
+    </form>
+  ),
+}))
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   getSplits: vi.fn(),
   update: vi.fn(),
+  edit: vi.fn(),
+  correctMetadata: vi.fn(),
   remove: vi.fn(),
   invalidate: vi.fn(),
-  openTransactionDialog: vi.fn(),
   refreshError: null as string | null,
   accounts: [] as unknown[],
   categories: [] as unknown[],
@@ -67,12 +139,15 @@ function selectorStore<T extends object>(state: () => T, extra: object = {}) {
   )
 }
 
-vi.mock('@/stores/ui-store', () => ({
-  useUIStore: selectorStore(() => ({ openTransactionDialog: mocks.openTransactionDialog })),
-}))
 vi.mock('@/stores/transaction-store', () => ({
   useTransactionStore: selectorStore(
-    () => ({ getSplits: mocks.getSplits, updateReviewFields: mocks.update, remove: mocks.remove }),
+    () => ({
+      getSplits: mocks.getSplits,
+      updateReviewFields: mocks.update,
+      update: mocks.edit,
+      correctMetadata: mocks.correctMetadata,
+      remove: mocks.remove,
+    }),
     { getState: () => ({ fetchError: mocks.refreshError }) }
   ),
 }))
@@ -107,15 +182,65 @@ function makeRow(overrides: Partial<TransactionPageRow> = {}): TransactionPageRo
   }
 }
 
+interface DetailExtras {
+  onOpen?: (id: string) => void
+  onShowRelated?: (value: object) => void
+  onEditingChange?: (editing: boolean) => void
+}
+
 async function renderDetail(
   row: TransactionPageRow | null = makeRow(),
   onClose = vi.fn(),
-  extra: { onOpen?: (id: string) => void; onShowRelated?: (value: object) => void } = {}
+  extra: DetailExtras = {}
 ) {
   mocks.get.mockResolvedValue(row)
   render(<TransactionDetail id={row?.id ?? 'missing'} onClose={onClose} {...extra} />)
   if (row) await screen.findByRole('heading', { level: 3, name: row.description })
   return onClose
+}
+
+/** The page owns edit mode; this owner enters and leaves it exactly as asked. */
+function EditableDetail({
+  id,
+  onEditEscape,
+  onDirtyChange,
+}: {
+  id: string
+  onEditEscape?: () => void
+  onDirtyChange?: (dirty: boolean) => void
+}) {
+  const [editing, setEditing] = useState(false)
+  return (
+    <TransactionDetail
+      id={id}
+      onClose={vi.fn()}
+      editing={editing}
+      onEditingChange={setEditing}
+      onEditEscape={onEditEscape}
+      onDirtyChange={onDirtyChange}
+    />
+  )
+}
+
+async function renderEditable(
+  row: TransactionPageRow = makeRow(),
+  props: { onEditEscape?: () => void; onDirtyChange?: (dirty: boolean) => void } = {}
+) {
+  mocks.get.mockResolvedValue(row)
+  render(<EditableDetail id={row.id} {...props} />)
+  await screen.findByRole('heading', { level: 3, name: row.description })
+}
+
+function relatedRow(index: number, overrides: Record<string, unknown> = {}) {
+  return {
+    id: `r${index}`,
+    date: `2026-01-${String(index + 1).padStart(2, '0')}`,
+    amount: 1000,
+    currency: 'MXN',
+    type: 'expense',
+    description: 'Coffee',
+    ...overrides,
+  }
 }
 
 describe('TransactionDetail', () => {
@@ -147,6 +272,8 @@ describe('TransactionDetail', () => {
     mocks.getSplits.mockResolvedValue([])
     mocks.related.mockResolvedValue([])
     mocks.update.mockResolvedValue(undefined)
+    mocks.edit.mockResolvedValue(undefined)
+    mocks.correctMetadata.mockResolvedValue(undefined)
     mocks.remove.mockResolvedValue(undefined)
   })
 
@@ -178,6 +305,9 @@ describe('TransactionDetail', () => {
     expect(date?.previousElementSibling).toHaveTextContent('ledger.date')
     expect(date?.closest('dl')).toHaveClass('grid-cols-2')
     expect(screen.queryByRole('region', { name: 'detail.related' })).not.toBeInTheDocument()
+    // No related records: one quiet line, never an empty box.
+    expect(await screen.findByText('detail.relatedNone')).toBeInTheDocument()
+    expect(document.querySelector('[data-related-transaction]')).toBeNull()
   })
 
   it('lists the latest related records with date and native amount, and shows them all', async () => {
@@ -482,17 +612,21 @@ describe('TransactionDetail', () => {
     },
   ])('applies operation-specific actions for $name', async ({ patch, edit, remove, review }) => {
     const user = userEvent.setup()
-    await renderDetail(makeRow(patch))
+    const onEditingChange = vi.fn()
+    await renderDetail(makeRow(patch), vi.fn(), { onEditingChange })
 
     expect(screen.queryByRole('button', { name: 'deleteTransaction' }) !== null).toBe(remove)
     if (review) {
       expect(screen.getByText(review)).toBeVisible()
       expect(screen.queryByRole('combobox', { name: 'review.category' })).not.toBeInTheDocument()
       expect(screen.queryByRole('combobox', { name: 'review.account' })).not.toBeInTheDocument()
+      // Records the editor cannot change are inspected here, not offered an editor.
       const label = patch.has_splits ? 'review.reviewSplit' : 'editTransaction'
-      expect(screen.getAllByRole('button', { name: label })).toHaveLength(1)
-      await user.click(screen.getByRole('button', { name: label }))
-      expect(mocks.openTransactionDialog).toHaveBeenCalledExactlyOnceWith('tx-1')
+      expect(screen.queryAllByRole('button', { name: label })).toHaveLength(edit ? 1 : 0)
+      if (edit) {
+        await user.click(screen.getByRole('button', { name: label }))
+        expect(onEditingChange).toHaveBeenCalledExactlyOnceWith(true)
+      }
       expect(mocks.update).not.toHaveBeenCalled()
     } else {
       expect(screen.getByRole('combobox', { name: 'review.category' })).toBeEnabled()
@@ -500,7 +634,7 @@ describe('TransactionDetail', () => {
       expect(screen.queryByRole('button', { name: 'editTransaction' }) !== null).toBe(edit)
       if (edit) {
         await user.click(screen.getByRole('button', { name: 'editTransaction' }))
-        expect(mocks.openTransactionDialog).toHaveBeenCalledExactlyOnceWith('tx-1')
+        expect(onEditingChange).toHaveBeenCalledExactlyOnceWith(true)
       }
     }
     expect(mocks.remove).not.toHaveBeenCalled()
@@ -551,7 +685,185 @@ describe('TransactionDetail', () => {
       if (incomplete) expect(toast.warning).toHaveBeenCalledWith('toast.savedRefreshFailed')
       else expect(toast.warning).not.toHaveBeenCalled()
       expect(onClose).toHaveBeenCalledOnce()
-      expect(mocks.openTransactionDialog).not.toHaveBeenCalled()
     }
   )
+
+  describe('pane structure', () => {
+    it('keeps the header on top, scrolls the middle, and pins the actions at the bottom', async () => {
+      mocks.related.mockResolvedValue([relatedRow(1)])
+      await renderDetail(makeRow({ notes: 'Shared with Ana', status: 'pending' }))
+      const article = document.querySelector('[data-transaction-detail="tx-1"]') as HTMLElement
+      expect(article).toHaveClass('flex', 'min-h-0', 'flex-1', 'flex-col')
+      const [header, body, actions] = Array.from(article.children) as HTMLElement[]
+      expect(header.tagName).toBe('HEADER')
+      expect(within(header).getByRole('heading', { level: 3, name: 'Coffee' })).toBeVisible()
+      expect(header).toContainElement(document.querySelector('[data-transaction-money]'))
+      expect(header.querySelector('[data-transaction-flag="status-pending"]')).not.toBeNull()
+      expect(body).toHaveAttribute('data-detail-body')
+      expect(body).toHaveClass('min-h-0', 'flex-1', 'overflow-y-auto')
+      expect(body).toContainElement(screen.getByText('Shared with Ana'))
+      expect(body).toContainElement(await screen.findByRole('region', { name: 'detail.related' }))
+      expect(actions).toHaveAttribute('data-detail-actions')
+      expect(actions).toHaveClass('shrink-0')
+      expect(within(actions).getByRole('button', { name: 'editTransaction' })).toBeVisible()
+      expect(within(actions).getByRole('button', { name: 'deleteTransaction' })).toBeVisible()
+    })
+  })
+
+  describe('related records', () => {
+    it('lists up to twenty with how many are shown and a total per native currency', async () => {
+      const rows = [
+        ...Array.from({ length: 15 }, (_, index) => relatedRow(index)),
+        ...Array.from({ length: 3 }, (_, index) =>
+          relatedRow(15 + index, { type: 'income', amount: 500 })
+        ),
+        relatedRow(18, { currency: 'USD', amount: 999 }),
+        relatedRow(19, { currency: 'USD', amount: 999 }),
+      ]
+      mocks.related.mockResolvedValue(rows)
+      await renderDetail()
+      const related = await screen.findByRole('region', { name: 'detail.related' })
+      expect(related.querySelectorAll('[data-related-transaction]')).toHaveLength(20)
+      const summary = related.querySelector('[data-related-summary]') as HTMLElement
+      expect(summary).toHaveTextContent('detail.relatedShown:20')
+      // Unlike currencies are never added together.
+      expect(summary.querySelector('[data-related-total="MXN"]')).toHaveTextContent(
+        `−${formatNativeMoney(13500, 'MXN', 'en')}`
+      )
+      expect(summary.querySelector('[data-related-total="USD"]')).toHaveTextContent(
+        `−${formatNativeMoney(1998, 'USD', 'en')}`
+      )
+      expect(summary.querySelectorAll('[data-related-total]')).toHaveLength(2)
+    })
+
+    it('withholds a currency total that includes an unreadable amount', async () => {
+      mocks.related.mockResolvedValue([
+        relatedRow(1, { currency: 'USD', amount: -5 }),
+        relatedRow(2, { currency: 'USD' }),
+        relatedRow(3),
+      ])
+      await renderDetail()
+      const summary = (await screen.findByRole('region', { name: 'detail.related' })).querySelector(
+        '[data-related-summary]'
+      ) as HTMLElement
+      expect(summary.querySelector('[data-related-total="USD"]')).toHaveTextContent('—')
+      expect(summary.querySelector('[data-related-total="USD"]')).not.toHaveTextContent('0.00')
+      expect(summary.querySelector('[data-related-total="MXN"]')).toHaveTextContent(
+        `−${formatNativeMoney(1000, 'MXN', 'en')}`
+      )
+    })
+  })
+
+  describe('editing in place', () => {
+    it('saves through the shared save path and returns to view mode with the new values', async () => {
+      const user = userEvent.setup()
+      const onDirtyChange = vi.fn()
+      await renderEditable(makeRow(), { onDirtyChange })
+
+      await user.click(screen.getByRole('button', { name: 'editTransaction' }))
+      const editor = screen.getByRole('region', { name: 'editTransaction' })
+      // The header stays; the editor replaces the facts and the view actions.
+      expect(screen.getByRole('heading', { level: 3, name: 'Coffee' })).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'deleteTransaction' })).not.toBeInTheDocument()
+      await waitFor(() => expect(within(editor).getByLabelText('form.amount')).toHaveFocus())
+
+      const description = within(editor).getByLabelText('form.description')
+      await user.clear(description)
+      await user.type(description, 'Coffee beans')
+      expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+      mocks.get.mockResolvedValue(makeRow({ description: 'Coffee beans' }))
+      await user.click(within(editor).getByRole('button', { name: 'actions.save' }))
+
+      await waitFor(() =>
+        expect(mocks.edit).toHaveBeenCalledExactlyOnceWith(
+          'tx-1',
+          expect.objectContaining({ description: 'Coffee beans' })
+        )
+      )
+      expect(mocks.invalidate).toHaveBeenCalledWith('edit')
+      expect(toast.success).toHaveBeenCalledWith('toast.updated')
+      expect(await screen.findByRole('heading', { level: 3, name: 'Coffee beans' })).toBeVisible()
+      expect(screen.queryByRole('region', { name: 'editTransaction' })).not.toBeInTheDocument()
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'editTransaction' })).toHaveFocus()
+      )
+    })
+
+    it('Cancel returns to view mode unchanged', async () => {
+      const user = userEvent.setup()
+      await renderEditable()
+      await user.click(screen.getByRole('button', { name: 'editTransaction' }))
+      const editor = screen.getByRole('region', { name: 'editTransaction' })
+      await user.type(within(editor).getByLabelText('form.description'), ' to go')
+      await user.click(within(editor).getByRole('button', { name: 'actions.cancel' }))
+
+      expect(screen.queryByRole('region', { name: 'editTransaction' })).not.toBeInTheDocument()
+      expect(screen.getByRole('heading', { level: 3, name: 'Coffee' })).toBeVisible()
+      expect(mocks.edit).not.toHaveBeenCalled()
+      expect(mocks.correctMetadata).not.toHaveBeenCalled()
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'editTransaction' })).toHaveFocus()
+      )
+    })
+
+    it('keeps a refused save in edit mode and says why', async () => {
+      const user = userEvent.setup()
+      mocks.edit.mockRejectedValueOnce(new Error('refused'))
+      await renderEditable()
+      await user.click(screen.getByRole('button', { name: 'editTransaction' }))
+      await user.click(screen.getByRole('button', { name: 'actions.save' }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('refused'))
+      expect(screen.getByRole('region', { name: 'editTransaction' })).toBeVisible()
+      expect(screen.getByRole('button', { name: 'actions.save' })).toBeEnabled()
+      expect(mocks.invalidate).not.toHaveBeenCalled()
+    })
+
+    it('edits a split as metadata with its recorded parts and focuses the first editable field', async () => {
+      const user = userEvent.setup()
+      mocks.getSplits.mockResolvedValue([
+        {
+          id: 's1',
+          transaction_id: 'tx-1',
+          category_id: 'food',
+          subcategory_id: null,
+          amount: 600,
+          notes: null,
+          created_at: '',
+          category_name: 'Food',
+          category_color: null,
+          subcategory_name: null,
+        },
+        {
+          id: 's2',
+          transaction_id: 'tx-1',
+          category_id: 'other',
+          subcategory_id: null,
+          amount: 634,
+          notes: null,
+          created_at: '',
+          category_name: 'Other',
+          category_color: null,
+          subcategory_name: null,
+        },
+      ])
+      await renderEditable(makeRow({ has_splits: 1 }))
+      await user.click(screen.getByRole('button', { name: 'review.reviewSplit' }))
+      const form = screen.getByTestId('transaction-form')
+      expect(form).toHaveAttribute('data-metadata-only', 'true')
+      expect(form).toHaveAttribute('data-initial-splits', '2')
+      // The locked amount is skipped; focus lands on the first field that can change.
+      await waitFor(() => expect(screen.getByLabelText('form.description')).toHaveFocus())
+    })
+
+    it('hands Escape to the owner, which decides whether unsaved changes need a question', async () => {
+      const user = userEvent.setup()
+      const onEditEscape = vi.fn()
+      await renderEditable(makeRow(), { onEditEscape })
+      await user.click(screen.getByRole('button', { name: 'editTransaction' }))
+      await user.keyboard('{Escape}')
+      expect(onEditEscape).toHaveBeenCalledOnce()
+      expect(screen.getByRole('region', { name: 'editTransaction' })).toBeVisible()
+    })
+  })
 })

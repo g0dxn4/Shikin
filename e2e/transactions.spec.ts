@@ -711,6 +711,79 @@ test.describe('Transactions', () => {
       await routeReads.wait()
     })
 
+    readTest('Back preserves or discards a dirty dock edit', async ({ page, routeReads }) => {
+      await page.setViewportSize({ width: 1920, height: 1080 })
+      await openTransactions(page, `${euroScope}&selected=${income.id}`)
+      const dock = transactionDetail(page)
+      const priorHeading = dock.getByRole('heading', { name: income.description, exact: true })
+      await expect(priorHeading).toBeVisible()
+      const priorUrl = page.url()
+
+      await row(page, expense.id).click()
+      const editor = await openTransactionEditor(dock)
+      const description = editor.getByLabel('Description', { exact: true })
+      const amount = editor.getByLabel('Amount', { exact: true })
+      await expect(description).toHaveValue(expense.description)
+      const editUrl = page.url()
+      const draft = `${WS} Back draft`
+      await description.fill(draft)
+      await amount.fill('99.99')
+
+      const confirm = page.getByRole('dialog', { name: 'Discard changes?', exact: true })
+      await page.goBack()
+      await expect(confirm).toBeVisible()
+      await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(confirm).toHaveCount(0)
+      await expect(page).toHaveURL(editUrl)
+      await expect(description).toHaveValue(draft)
+      await expect(amount).toHaveValue('99.99')
+
+      await page.goBack()
+      await expect(confirm).toBeVisible()
+      await confirm.getByRole('button', { name: 'Discard', exact: true }).click()
+      await expect(page).toHaveURL(priorUrl)
+      await expect(priorHeading).toBeVisible()
+      await expect(editor).toHaveCount(0)
+      await expect(row(page, expense.id)).toHaveText(expense.description)
+      await expectWorkspaceTotals(page, workspaceFigures(euroAccount))
+      await routeReads.wait()
+      expect(
+        await queryE2eSql('SELECT description, amount FROM transactions WHERE id = ?', [expense.id])
+      ).toEqual([{ description: expense.description, amount: expense.amount }])
+    })
+
+    readTest('a sidebar link asks before discarding a dirty edit', async ({ page, routeReads }) => {
+      await page.setViewportSize({ width: 1920, height: 1080 })
+      await openTransactions(page, euroScope)
+      await row(page, expense.id).click()
+      const editor = await openTransactionEditor(transactionDetail(page))
+      const description = editor.getByLabel('Description', { exact: true })
+      await expect(description).toHaveValue(expense.description)
+      const editUrl = page.url()
+      const draft = `${WS} Sidebar draft`
+      await description.fill(draft)
+
+      const accounts = page
+        .getByRole('complementary', { name: 'Primary navigation', exact: true })
+        .getByRole('link', { name: 'Accounts', exact: true })
+      const confirm = page.getByRole('dialog', { name: 'Discard changes?', exact: true })
+      await accounts.click()
+      await expect(confirm).toBeVisible()
+      await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(confirm).toHaveCount(0)
+      await expect(page).toHaveURL(editUrl)
+      await expect(description).toHaveValue(draft)
+
+      await accounts.click()
+      await expect(confirm).toBeVisible()
+      await confirm.getByRole('button', { name: 'Discard', exact: true }).click()
+      await expect(page).toHaveURL('/accounts')
+      await expect(
+        page.getByRole('main').getByRole('link', { name: WS_ACCOUNT.checking.name, exact: true })
+      ).toBeVisible()
+      await routeReads.wait()
+    })
+
     for (const viewport of [
       { width: 1366, height: 800 },
       { width: 320, height: 700 },

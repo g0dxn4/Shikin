@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { executeE2eSql, queryE2eSql } from './fixtures/e2e-db'
 import { mockTauri } from './fixtures/tauri-mock'
+import { test as readTest } from './fixtures/route-read-settlement'
 import {
   WORKSPACE_RULES,
   WORKSPACE_SPLIT,
@@ -14,6 +15,7 @@ import {
   showFilters,
   localDay,
   seedWorkspace,
+  seedWorkspaceRelatedRecords,
   seedWorkspaceRules,
   transactionDetail,
   visibleRowIds,
@@ -71,6 +73,11 @@ async function openTransactions(page: Page, address = '/transactions') {
   await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
   // Published only once the current scope has settled: retained rows cannot satisfy it.
   await expect(page.locator('[data-totals-count]')).toBeVisible()
+}
+
+async function openTransactionEditor(detail: Locator) {
+  await detail.getByRole('button', { name: 'Edit Transaction', exact: true }).click()
+  return detail.getByRole('region', { name: 'Edit Transaction', exact: true })
 }
 
 function param(page: Page, name: string) {
@@ -457,9 +464,7 @@ test.describe('Transactions', () => {
     })
   })
 
-  test('creates, edits and deletes an expense through the detail with exact balances', async ({
-    page,
-  }) => {
+  readTest('creates, edits and deletes with exact balances', async ({ page, routeReads }) => {
     const accountId = 'qa-e2e-crud-account'
     await executeE2eSql(
       'INSERT INTO accounts (id, name, type, currency, balance) VALUES (?, ?, ?, ?, ?)',
@@ -501,13 +506,12 @@ test.describe('Transactions', () => {
     await expect(detail).toContainText(`${MINUS}$12.34`)
     await expect(detail.getByText(id, { exact: true })).toBeVisible()
 
-    await detail.getByRole('button', { name: 'Edit Transaction' }).click()
-    const editDialog = page.getByRole('dialog', { name: 'Edit Transaction', exact: true })
-    await expect(editDialog.getByLabel('Description', { exact: true })).toHaveValue(qaName('Lunch'))
-    await editDialog.getByLabel('Description', { exact: true }).fill(qaName('Lunch Edited'))
-    await editDialog.getByLabel('Amount', { exact: true }).fill('45.67')
-    await editDialog.getByRole('button', { name: 'Save', exact: true }).click()
-    await expect(editDialog).toHaveCount(0)
+    const editor = await openTransactionEditor(detail)
+    await expect(editor.getByLabel('Description', { exact: true })).toHaveValue(qaName('Lunch'))
+    await editor.getByLabel('Description', { exact: true }).fill(qaName('Lunch Edited'))
+    await editor.getByLabel('Amount', { exact: true }).fill('45.67')
+    await editor.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(editor).toHaveCount(0)
 
     await expect(detail.getByRole('heading', { name: qaName('Lunch Edited') })).toBeVisible()
     await expect(detail).toContainText(`${MINUS}$45.67`)
@@ -515,6 +519,13 @@ test.describe('Transactions', () => {
       { id, amount: 4567, currency: 'USD', account_id: accountId },
     ])
     await expect.poll(balance).toBe(5433)
+    await expect(row).toContainText(`${MINUS}$45.67`)
+    await expect(
+      detail.getByText('No other transactions with this description in this account.', {
+        exact: true,
+      })
+    ).toBeVisible()
+    await routeReads.wait()
 
     await page.reload()
     await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
@@ -535,6 +546,205 @@ test.describe('Transactions', () => {
     await expect.poll(param(page, 'selected')).toBeNull()
     expect(await stored(qaName('Lunch Edited'))).toEqual([])
     await expect.poll(balance).toBe(10000)
+    await routeReads.wait()
+  })
+
+  readTest.describe('in-place transaction detail', () => {
+    readTest.beforeEach(async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await seedWorkspace()
+    })
+
+    const euroScope = `${searchFor(WS)}&account=${WS_ACCOUNT.euro.id}`
+    const euroAccount = { accountId: WS_ACCOUNT.euro.id }
+    const [income, expense] = workspaceRowsFor(euroAccount)
+    const row = (page: Page, id: string) => page.locator(`[data-transaction-row="${id}"]`)
+
+    for (const viewport of [
+      { width: 1920, height: 1080 },
+      { width: 3440, height: 1440 },
+    ]) {
+      readTest(
+        `the dock fills the page and pins actions at ${viewport.width}×${viewport.height}`,
+        async ({ page, routeReads }) => {
+          await page.setViewportSize(viewport)
+          const { id, description } = await seedWorkspaceRelatedRecords()
+          await openTransactions(page, `${searchFor(description)}&selected=${id}`)
+          await expect(page.locator('[data-totals-count]')).toHaveText('23 transactions')
+
+          const dock = transactionDetail(page)
+          const heading = dock.getByRole('heading', { name: description, exact: true })
+          const body = dock.locator('[data-detail-body]')
+          const actions = dock.locator('[data-detail-actions]')
+          const related = body.getByRole('region', { name: 'Same description in this account' })
+          const shown = related.getByText('20 shown', { exact: true })
+          await expect(heading).toBeVisible()
+          await expect(related.getByRole('listitem')).toHaveCount(20)
+          await expect(shown).toBeVisible()
+          await expect(related.locator('[data-related-total="USD"]')).toHaveText(
+            `${MINUS}$25.00 USD`
+          )
+
+          const filters = page.getByRole('search', { name: 'Transaction filters' })
+          const list = page.getByRole('region', { name: 'Transactions', exact: true })
+          const [dockBox, filterBox, listBox, footerBox, headingBox, padding] = await Promise.all([
+            dock.boundingBox(),
+            filters.boundingBox(),
+            list.boundingBox(),
+            actions.boundingBox(),
+            heading.boundingBox(),
+            page
+              .locator('.page-content')
+              .locator('..')
+              .evaluate((shell) => Number.parseFloat(getComputedStyle(shell).paddingBottom)),
+          ])
+          const listBottom = listBox!.y + listBox!.height
+          const dockBottom = dockBox!.y + dockBox!.height
+          expect(Math.abs(dockBox!.y - filterBox!.y)).toBeLessThanOrEqual(1)
+          expect(Math.abs(dockBottom - listBottom)).toBeLessThanOrEqual(1)
+          expect(viewport.height - listBottom).toBeGreaterThanOrEqual(0)
+          expect(viewport.height - listBottom).toBeLessThanOrEqual(padding + 1)
+          expect(Math.abs(dockBottom - (footerBox!.y + footerBox!.height))).toBeLessThanOrEqual(1)
+          await expect(actions).toBeInViewport({ ratio: 1 })
+          await expect(shown).not.toBeInViewport()
+
+          await body.hover()
+          await page.mouse.wheel(0, 1600)
+          await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBeGreaterThan(0)
+          await expect(shown).toBeInViewport({ ratio: 1 })
+          await expect(actions).toBeInViewport({ ratio: 1 })
+          expect(Math.abs((await actions.boundingBox())!.y - footerBox!.y)).toBeLessThanOrEqual(1)
+          expect(Math.abs((await heading.boundingBox())!.y - headingBox!.y)).toBeLessThanOrEqual(1)
+          await routeReads.wait()
+        }
+      )
+    }
+
+    readTest(
+      'dock Save updates the list and Cancel keeps saved values',
+      async ({ page, routeReads }) => {
+        await page.setViewportSize({ width: 1920, height: 1080 })
+        await openTransactions(page, euroScope)
+        await expectWorkspaceTotals(page, workspaceFigures(euroAccount))
+        await row(page, expense.id).click()
+        const dock = transactionDetail(page)
+        const editor = await openTransactionEditor(dock)
+        const description = editor.getByLabel('Description', { exact: true })
+        const amount = editor.getByLabel('Amount', { exact: true })
+        const savedDescription = `${expense.description} edited`
+        const expenseItem = page.locator(`[data-transaction-item="${expense.id}"]`)
+        await expect(page.getByRole('dialog')).toHaveCount(0)
+        await expect(description).toHaveValue(expense.description)
+        await description.fill(savedDescription)
+        await amount.fill('31.25')
+        const save = editor.getByRole('button', { name: 'Save', exact: true })
+        await expect(save).toBeInViewport({ ratio: 1 })
+        await save.click()
+        await expect(editor).toHaveCount(0)
+        await expect(
+          dock.getByRole('heading', { name: savedDescription, exact: true })
+        ).toBeVisible()
+        await expect(row(page, expense.id)).toHaveText(savedDescription)
+        await expect(expenseItem).toContainText(`${MINUS}€31.25`)
+        const updatedTotals = {
+          count: 3,
+          unclassified: 3,
+          income: { EUR: 4000 },
+          spending: { EUR: 5124 },
+        }
+        await expectWorkspaceTotals(page, updatedTotals)
+
+        await openTransactionEditor(dock)
+        await description.fill(`${WS} Cancelled draft`)
+        await amount.fill('99.99')
+        await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
+        await expect(editor).toHaveCount(0)
+        await expect(
+          dock.getByRole('heading', { name: savedDescription, exact: true })
+        ).toBeVisible()
+        await expect(row(page, expense.id)).toHaveText(savedDescription)
+        await expect(expenseItem).toContainText(`${MINUS}€31.25`)
+        await expectWorkspaceTotals(page, updatedTotals)
+        await routeReads.wait()
+        expect(
+          await queryE2eSql('SELECT description, amount FROM transactions WHERE id = ?', [
+            expense.id,
+          ])
+        ).toEqual([{ description: savedDescription, amount: 3125 }])
+      }
+    )
+
+    readTest('switching rows honors both discard answers', async ({ page, routeReads }) => {
+      await page.setViewportSize({ width: 1920, height: 1080 })
+      await openTransactions(page, euroScope)
+      await row(page, expense.id).click()
+      const dock = transactionDetail(page)
+      const editor = await openTransactionEditor(dock)
+      const description = editor.getByLabel('Description', { exact: true })
+      const draft = `${WS} Unsaved draft`
+      await description.fill(draft)
+
+      const confirm = page.getByRole('dialog', { name: 'Discard changes?', exact: true })
+      await row(page, income.id).click()
+      await expect(confirm).toBeVisible()
+      await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(confirm).toHaveCount(0)
+      await expect(description).toHaveValue(draft)
+      expect(param(page, 'selected')()).toBe(expense.id)
+
+      await row(page, income.id).click()
+      await expect(confirm).toBeVisible()
+      await confirm.getByRole('button', { name: 'Discard', exact: true }).click()
+      await expect(
+        dock.getByRole('heading', { name: income.description, exact: true })
+      ).toBeVisible()
+      await expect(editor).toHaveCount(0)
+      expect(param(page, 'selected')()).toBe(income.id)
+
+      await row(page, expense.id).click()
+      const reopened = await openTransactionEditor(dock)
+      await expect(reopened.getByLabel('Description', { exact: true })).toHaveValue(
+        expense.description
+      )
+      await expect(row(page, expense.id)).toHaveText(expense.description)
+      await expectWorkspaceTotals(page, workspaceFigures(euroAccount))
+      await routeReads.wait()
+    })
+
+    for (const viewport of [
+      { width: 1366, height: 800 },
+      { width: 320, height: 700 },
+    ]) {
+      readTest(
+        `the Sheet keeps Save reachable at ${viewport.width}×${viewport.height}`,
+        async ({ page, routeReads }) => {
+          await page.setViewportSize(viewport)
+          await openTransactions(page, euroScope)
+          await row(page, expense.id).click()
+          const sheet = transactionDetail(page)
+          const editor = await openTransactionEditor(sheet)
+          const save = editor.getByRole('button', { name: 'Save', exact: true })
+          const description = editor.getByLabel('Description', { exact: true })
+          const savedDescription = `${expense.description} edited`
+          await expect(page.getByRole('dialog')).toHaveCount(1)
+          await expect(description).toHaveValue(expense.description)
+          await expect(save).toBeInViewport({ ratio: 1 })
+          await description.fill(savedDescription)
+          await expect(save).toBeInViewport({ ratio: 1 })
+          await save.click()
+          await expect(editor).toHaveCount(0)
+          await expect(
+            sheet.getByRole('heading', { name: savedDescription, exact: true })
+          ).toBeVisible()
+
+          await sheet.getByRole('button', { name: 'Close', exact: true }).click()
+          await expect(sheet).toHaveCount(0)
+          await expect(row(page, expense.id)).toHaveText(savedDescription)
+          await expectWorkspaceTotals(page, workspaceFigures(euroAccount))
+          await routeReads.wait()
+        }
+      )
+    }
   })
 
   for (const closeDuringRefresh of [false, true]) {

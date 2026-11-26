@@ -304,6 +304,31 @@ export async function seedWorkspace(): Promise<void> {
   )
 }
 
+/** A record with more history than the preview limit and enough notes to scroll the dock. */
+export async function seedWorkspaceRelatedRecords(): Promise<{ id: string; description: string }> {
+  const id = `${ID}-related-selected`
+  const description = `${WS} Related`
+  const rows = Array.from({ length: 23 }, (_, index) => {
+    const day = String(index + 1).padStart(2, '0')
+    const last = index === 22
+    return [
+      last ? id : `${ID}-related-${day}`,
+      WS_ACCOUNT.checking.id,
+      CATEGORY.expense.id,
+      description,
+      last ? Array.from({ length: 36 }, (_, line) => `Receipt note ${line + 1}`).join('\n') : null,
+      `2025-06-${day}`,
+    ]
+  })
+  await executeE2eSql(
+    `INSERT INTO transactions (
+       id, account_id, category_id, type, amount, currency, description, notes, status, source, date
+     ) VALUES ${rows.map(() => "(?, ?, ?, 'expense', 125, 'USD', ?, ?, 'posted', 'manual', ?)").join(', ')}`,
+    rows.flat()
+  )
+  return { id, description }
+}
+
 /** Weekly rules; their first due dates are relative to the day the test runs. */
 export async function seedWorkspaceRules(): Promise<void> {
   const now = '2025-06-01T12:00:00.000Z'

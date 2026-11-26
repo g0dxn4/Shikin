@@ -444,6 +444,11 @@ test.describe('Transactions workspace at 320px', () => {
     await page.locator('[data-transaction-row]').first().click()
     const sheet = transactionDetail(page)
     await expect(sheet).toBeVisible()
+    await expect(sheet).toHaveAttribute('data-state', 'open')
+    // Visibility does not mean the Sheet has finished sliding into the viewport.
+    await sheet.evaluate(async (element) => {
+      await Promise.all(element.getAnimations().map((animation) => animation.finished))
+    })
     const box = (await sheet.boundingBox())!
     expect(box.x).toBeGreaterThanOrEqual(0)
     expect(box.x + box.width).toBeLessThanOrEqual(320)

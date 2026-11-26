@@ -444,6 +444,8 @@ test.describe('Transactions workspace at 320px', () => {
     await page.locator('[data-transaction-row]').first().click()
     const sheet = transactionDetail(page)
     await expect(sheet).toBeVisible()
+    const first = workspaceRowsFor()[0]!.id
+    await expect(sheet.locator(`[data-transaction-detail="${first}"]`)).toBeVisible()
     await expect(sheet).toHaveAttribute('data-state', 'open')
     // Visibility does not mean the Sheet has finished sliding into the viewport.
     await sheet.evaluate(async (element) => {

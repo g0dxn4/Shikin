@@ -75,9 +75,12 @@ async function openTransactions(page: Page, address = '/transactions') {
   await expect(page.locator('[data-totals-count]')).toBeVisible()
 }
 
-async function openTransactionEditor(detail: Locator) {
-  await detail.getByRole('button', { name: 'Edit Transaction', exact: true }).click()
-  return detail.getByRole('region', { name: 'Edit Transaction', exact: true })
+async function openTransactionEditor(detail: Locator, id: string) {
+  const record = detail.locator(`[data-transaction-detail="${id}"]`)
+  // The previous record can still be rendered after the row click changes the URL.
+  await expect(record).toBeVisible()
+  await record.getByRole('button', { name: 'Edit Transaction', exact: true }).click()
+  return record.getByRole('region', { name: 'Edit Transaction', exact: true })
 }
 
 function param(page: Page, name: string) {
@@ -453,6 +456,7 @@ test.describe('Transactions', () => {
 
       await page.locator('[data-transaction-row="qa-txw-transfer"]').click()
       await expect.poll(param(page, 'selected')).toBe('qa-txw-transfer')
+      await expect(detail.locator('[data-transaction-detail="qa-txw-transfer"]')).toBeVisible()
       await expect(detail).toContainText(`${WS_ACCOUNT.checking.name} → ${WS_ACCOUNT.savings.name}`)
       await expect(detail).toContainText('Transfers require their dedicated edit workflow.')
       await expect(detail.getByRole('region', { name: 'Quick corrections' })).toHaveCount(0)
@@ -506,7 +510,7 @@ test.describe('Transactions', () => {
     await expect(detail).toContainText(`${MINUS}$12.34`)
     await expect(detail.getByText(id, { exact: true })).toBeVisible()
 
-    const editor = await openTransactionEditor(detail)
+    const editor = await openTransactionEditor(detail, id)
     await expect(editor.getByLabel('Description', { exact: true })).toHaveValue(qaName('Lunch'))
     await editor.getByLabel('Description', { exact: true }).fill(qaName('Lunch Edited'))
     await editor.getByLabel('Amount', { exact: true }).fill('45.67')
@@ -533,7 +537,9 @@ test.describe('Transactions', () => {
     await expect(detail.getByRole('heading', { name: qaName('Lunch Edited') })).toBeVisible()
     await expect(page.locator(`[data-transaction-item="${id}"]`)).toContainText(`${MINUS}$45.67`)
 
-    await detail.getByRole('button', { name: 'Delete Transaction' }).click()
+    const record = detail.locator(`[data-transaction-detail="${id}"]`)
+    await expect(record).toBeVisible()
+    await record.getByRole('button', { name: 'Delete Transaction', exact: true }).click()
     const confirm = page.getByRole('dialog', { name: 'Delete Transaction', exact: true })
     await expect(confirm).toContainText(
       'Delete this transaction? Its recorded balance effect will be reversed. You can undo the deletion with the assistant.'
@@ -628,7 +634,7 @@ test.describe('Transactions', () => {
         await expectWorkspaceTotals(page, workspaceFigures(euroAccount))
         await row(page, expense.id).click()
         const dock = transactionDetail(page)
-        const editor = await openTransactionEditor(dock)
+        const editor = await openTransactionEditor(dock, expense.id)
         const description = editor.getByLabel('Description', { exact: true })
         const amount = editor.getByLabel('Amount', { exact: true })
         const savedDescription = `${expense.description} edited`
@@ -654,7 +660,7 @@ test.describe('Transactions', () => {
         }
         await expectWorkspaceTotals(page, updatedTotals)
 
-        await openTransactionEditor(dock)
+        await openTransactionEditor(dock, expense.id)
         await description.fill(`${WS} Cancelled draft`)
         await amount.fill('99.99')
         await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -679,7 +685,7 @@ test.describe('Transactions', () => {
       await openTransactions(page, euroScope)
       await row(page, expense.id).click()
       const dock = transactionDetail(page)
-      const editor = await openTransactionEditor(dock)
+      const editor = await openTransactionEditor(dock, expense.id)
       const description = editor.getByLabel('Description', { exact: true })
       const draft = `${WS} Unsaved draft`
       await description.fill(draft)
@@ -702,7 +708,7 @@ test.describe('Transactions', () => {
       expect(param(page, 'selected')()).toBe(income.id)
 
       await row(page, expense.id).click()
-      const reopened = await openTransactionEditor(dock)
+      const reopened = await openTransactionEditor(dock, expense.id)
       await expect(reopened.getByLabel('Description', { exact: true })).toHaveValue(
         expense.description
       )
@@ -720,7 +726,7 @@ test.describe('Transactions', () => {
       const priorUrl = page.url()
 
       await row(page, expense.id).click()
-      const editor = await openTransactionEditor(dock)
+      const editor = await openTransactionEditor(dock, expense.id)
       const description = editor.getByLabel('Description', { exact: true })
       const amount = editor.getByLabel('Amount', { exact: true })
       await expect(description).toHaveValue(expense.description)
@@ -756,7 +762,7 @@ test.describe('Transactions', () => {
       await page.setViewportSize({ width: 1920, height: 1080 })
       await openTransactions(page, euroScope)
       await row(page, expense.id).click()
-      const editor = await openTransactionEditor(transactionDetail(page))
+      const editor = await openTransactionEditor(transactionDetail(page), expense.id)
       const description = editor.getByLabel('Description', { exact: true })
       await expect(description).toHaveValue(expense.description)
       const editUrl = page.url()
@@ -795,7 +801,7 @@ test.describe('Transactions', () => {
           await openTransactions(page, euroScope)
           await row(page, expense.id).click()
           const sheet = transactionDetail(page)
-          const editor = await openTransactionEditor(sheet)
+          const editor = await openTransactionEditor(sheet, expense.id)
           const save = editor.getByRole('button', { name: 'Save', exact: true })
           const description = editor.getByLabel('Description', { exact: true })
           const savedDescription = `${expense.description} edited`
@@ -1062,7 +1068,9 @@ P${name} Salary
     await openTransactions(page, `${searchFor(coffee)}&selected=qa-e2e-rel-a3`)
     const detail = transactionDetail(page)
     await expect(detail.getByRole('heading', { name: coffee })).toBeVisible()
-    const related = detail.getByRole('region', { name: 'Same description in this account' })
+    const initial = detail.locator('[data-transaction-detail="qa-e2e-rel-a3"]')
+    await expect(initial).toBeVisible()
+    const related = initial.getByRole('region', { name: 'Same description in this account' })
     // Newest first, never the record itself and never another account's.
     await expect
       .poll(() =>
@@ -1077,12 +1085,13 @@ P${name} Salary
 
     await related.locator('[data-related-transaction="qa-e2e-rel-a2"]').click()
     await expect.poll(param(page, 'selected')).toBe('qa-e2e-rel-a2')
-    await expect(page.locator('[data-transaction-detail="qa-e2e-rel-a2"]')).toBeVisible()
+    const selected = detail.locator('[data-transaction-detail="qa-e2e-rel-a2"]')
+    await expect(selected).toBeVisible()
     await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
-    await expect(detail.locator('[data-related-transaction="qa-e2e-rel-a3"]')).toBeVisible()
-    await expect(detail.locator('[data-related-transaction="qa-e2e-rel-a2"]')).toHaveCount(0)
+    await expect(selected.locator('[data-related-transaction="qa-e2e-rel-a3"]')).toBeVisible()
+    await expect(selected.locator('[data-related-transaction="qa-e2e-rel-a2"]')).toHaveCount(0)
 
-    await detail.getByRole('button', { name: 'Show all', exact: true }).click()
+    await selected.getByRole('button', { name: 'Show all', exact: true }).click()
     await expect.poll(param(page, 'account')).toBe('qa-e2e-rel-a')
     await expect.poll(param(page, 'search')).toBe(coffee)
     await expect.poll(param(page, 'selected')).toBeNull()

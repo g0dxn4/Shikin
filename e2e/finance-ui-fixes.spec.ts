@@ -198,9 +198,10 @@ test.describe('finance nested dialog wrapping', () => {
       await expect(page.locator('[data-totals-count]')).toHaveText('1 transaction')
 
       await page.locator(`[data-transaction-row="${FUI_TRANSACTION}"]`).click()
-      const record = transactionDetail(page)
+      const detail = transactionDetail(page)
+      const record = detail.locator(`[data-transaction-detail="${FUI_TRANSACTION}"]`)
       await expect(record.getByRole('heading', { name: FUI_DESCRIPTION })).toBeVisible()
-      await expectNoHorizontalOverflow(record)
+      await expectNoHorizontalOverflow(detail)
 
       await record.getByRole('button', { name: 'Classify consumption' }).click()
       const classification = page.getByRole('dialog', { name: 'Classify consumption' })

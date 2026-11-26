@@ -262,6 +262,9 @@ test.describe('read-only app data preservation', () => {
     await page.keyboard.press('Escape')
     await expect(detail).toHaveCount(0)
     await page.locator(`[data-transaction-row="${PREFIX}-transaction-transfer"]`).click()
+    await expect(
+      detail.locator(`[data-transaction-detail="${PREFIX}-transaction-transfer"]`)
+    ).toBeVisible()
     await expect(detail).toContainText(`${PREFIX} Checking → ${PREFIX} Savings`)
     await page.keyboard.press('Escape')
     await expect(detail).toHaveCount(0)

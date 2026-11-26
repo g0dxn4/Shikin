@@ -107,10 +107,14 @@ function useMediaQuery(query: string): boolean {
   )
 }
 
-/** Every address change is derived from the latest location, never from a captured render. */
+/**
+ * Every address change is derived from the latest location, never from a captured render.
+ * `flushSync` renders the change at once instead of as a transition, so a new selection never
+ * leaves the previous record's actions on screen to be clicked.
+ */
 type GoToLocation = (
   update: (current: TransactionListLocation) => TransactionListLocation,
-  options?: { replace?: boolean }
+  options?: { replace?: boolean; flushSync?: boolean }
 ) => void
 
 export function Transactions() {
@@ -192,9 +196,9 @@ export function Transactions() {
       : searchParams
   }, [searchParams])
   const writeParams = useCallback(
-    (next: URLSearchParams, replace: boolean) => {
+    (next: URLSearchParams, replace: boolean, flushSync = false) => {
       writtenRef.current = { from: searchParams.toString(), to: next.toString() }
-      navigateOwn(() => setSearchParams(next, { replace }))
+      navigateOwn(() => setSearchParams(next, { replace, flushSync }))
     },
     [navigateOwn, searchParams, setSearchParams]
   )
@@ -206,9 +210,14 @@ export function Transactions() {
         latest,
         defaultPageSize
       )
-      writeParams(new URLSearchParams(next), options.replace ?? false)
+      writeParams(new URLSearchParams(next), options.replace ?? false, options.flushSync)
     },
     [defaultPageSize, latestParams, writeParams]
+  )
+  /** The selection most recently asked for, even before the address change has rendered. */
+  const latestSelected = useCallback(
+    () => parseTransactionListLocation(latestParams(), defaultPageSize).selected,
+    [defaultPageSize, latestParams]
   )
 
   const importRequested = searchParams.get('action') === 'import'
@@ -290,6 +299,7 @@ export function Transactions() {
           confirmDiscard={askToDiscard}
           onEditHoldChange={setEditHold}
           discardSignal={discardSignal}
+          latestSelected={latestSelected}
         />
       )}
 
@@ -329,6 +339,7 @@ function AllTransactions({
   confirmDiscard,
   onEditHoldChange,
   discardSignal,
+  latestSelected,
 }: {
   location: TransactionListLocation
   go: GoToLocation
@@ -337,6 +348,7 @@ function AllTransactions({
   onEditHoldChange: (hold: EditHold) => void
   /** Bumped when unsaved edits were discarded to leave by Back, Forward or a link. */
   discardSignal: number
+  latestSelected: () => string | null
 }) {
   const { t } = useTranslation('transactions')
   const liveDocked = useMediaQuery(TRANSACTION_DOCK_QUERY)
@@ -394,8 +406,9 @@ function AllTransactions({
     go((current) => withTransactionScope(current, patch), options)
   const scope = (patch: TransactionScopePatch, options?: { replace?: boolean }) =>
     leaveEdit(() => applyScope(patch, options))
+  /** A chosen record renders at once, so the previous one's actions never stay clickable. */
   const select = (id: string, options?: { replace?: boolean }) =>
-    go((current) => ({ ...current, selected: id }), options)
+    go((current) => ({ ...current, selected: id }), { ...options, flushSync: true })
   const openRecord = (id: string) => {
     if (id === edit?.id) select(id)
     else leaveEdit(() => select(id))
@@ -455,10 +468,11 @@ function AllTransactions({
 
   // Leaving a record by choice is navigation; a record that ended (deleted, missing) is not,
   // so Back never reopens it.
-  const leaveSelection = () => go((current) => ({ ...current, selected: null }))
+  const leaveSelection = () =>
+    go((current) => ({ ...current, selected: null }), { flushSync: true })
   const endSelection = () => {
     setEdit(null)
-    go((current) => ({ ...current, selected: null }), { replace: true })
+    go((current) => ({ ...current, selected: null }), { replace: true, flushSync: true })
   }
   // The sheet keeps its last record through the closing animation and for focus return.
   const [sheetRecord, setSheetRecord] = useState(location.selected)
@@ -475,9 +489,13 @@ function AllTransactions({
   }
   const editing = edit !== null && edit.id === shownId
 
-  /** Edit mode for a record, shown in the pane or sheet; the record is pinned in the address. */
+  /**
+   * Edit mode for a record, shown in the pane or sheet; the record is pinned in the address.
+   * Only the record on screen can be edited: while a newer selection has not rendered yet, an
+   * Edit click on the outgoing record is ignored rather than editing it and reselecting it.
+   */
   const startEdit = (id: string) => {
-    if (id === edit?.id) return
+    if (id === edit?.id || latestSelected() !== location.selected) return
     leaveEdit(() => {
       setEdit({ id, docked: liveDocked, dirty: false, saving: false })
       if (location.selected !== id) select(id, { replace: shownId === id })

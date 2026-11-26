@@ -751,6 +751,40 @@ describe('Transactions', () => {
     const detail = () => screen.getByTestId('transaction-detail')
     const discardQuestion = () => screen.queryByRole('dialog', { name: 'dialog.discardTitle' })
 
+    it('never edits the record a newer selection is replacing in the dock', async () => {
+      dock(true)
+      twoRows()
+      renderPage()
+      const staleEdit = screen.getByRole('button', { name: 'detail edit' })
+      // The second click lands before the new selection has rendered, on the old record's Edit.
+      act(() => {
+        screen.getByRole('button', { name: 'Second' }).click()
+        staleEdit.click()
+      })
+      await waitFor(() => expect(detail()).toHaveAttribute('data-id', 'second'))
+      expect(params().get('selected')).toBe('second')
+      expect(detail()).toHaveAttribute('data-editing', 'false')
+
+      await userEvent.setup().click(screen.getByRole('button', { name: 'detail edit' }))
+      expect(detail()).toHaveAttribute('data-id', 'second')
+      expect(detail()).toHaveAttribute('data-editing', 'true')
+      expect(params().get('selected')).toBe('second')
+    })
+
+    it('never edits the record a newer selection is replacing in the sheet', async () => {
+      twoRows()
+      renderPage('/transactions?selected=first')
+      const sheet = await screen.findByRole('dialog', { name: 'detail.heading' })
+      const staleEdit = within(sheet).getByRole('button', { name: 'detail edit' })
+      act(() => {
+        within(sheet).getByRole('button', { name: 'open related' }).click()
+        staleEdit.click()
+      })
+      await waitFor(() => expect(detail()).toHaveAttribute('data-id', 'related-1'))
+      expect(params().get('selected')).toBe('related-1')
+      expect(detail()).toHaveAttribute('data-editing', 'false')
+    })
+
     it('opens the row pencil record in the sheet in edit mode below 1920px, not in a modal', async () => {
       setRows([makeRow({ id: 'page-2-row', description: 'Page two record' })], 75)
       const user = userEvent.setup()

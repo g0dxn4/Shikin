@@ -989,13 +989,33 @@ describe('Transactions', () => {
       const user = userEvent.setup()
       renderPage()
       await user.click(screen.getByRole('button', { name: 'detail edit' }))
+      const pane = () => screen.getByRole('complementary', { name: 'detail.heading' })
+      // Live docked, the page itself is bounded at 1920px; the pane just fills its row.
+      expect(pane()).not.toHaveAttribute('data-dock-frozen')
+      expect(pane()).not.toHaveClass('sticky')
       dock(false)
       // Any re-render reads the new width; the draft's editor stays where it is.
       await user.click(screen.getByRole('button', { name: 'detail change' }))
-      expect(screen.getByRole('complementary', { name: 'detail.heading' })).toContainElement(
-        detail()
-      )
+      expect(pane()).toContainElement(detail())
       expect(detail()).toHaveAttribute('data-editing', 'true')
+      // Below 1920px the page is no longer bounded, so the pane bounds itself by the viewport
+      // and sticks while the page scrolls: its middle scrolls and its actions stay in view.
+      expect(pane()).toHaveAttribute('data-dock-frozen')
+      expect(pane()).toHaveClass(
+        'sticky',
+        'top-0',
+        'self-start',
+        'flex-col',
+        'overflow-hidden',
+        'lg:h-[calc(100dvh-3.75rem)]'
+      )
+      // The list squeezes; the pane never makes the page wider than the window.
+      const panel = screen.getByRole('tabpanel')
+      expect(panel).toHaveClass(
+        'min-w-0',
+        'grid-cols-[minmax(0,1fr)_min(clamp(420px,26vw,600px),60%)]'
+      )
+      expect(panel).not.toHaveClass('flex-1')
       expect(screen.queryByRole('dialog', { name: 'detail.heading' })).not.toBeInTheDocument()
 
       await user.click(screen.getByRole('button', { name: 'detail cancel' }))

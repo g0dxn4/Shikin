@@ -66,6 +66,15 @@ const DOCKED_PAGE_HEIGHT = isTauri
   : 'min-[1920px]:h-[calc(100dvh-3.75rem)]'
 
 /**
+ * A pane kept docked by an edit that outlived a resize below 1920px: it sticks to the top of the
+ * scrolling page, bounded by the viewport less the shell's chrome and padding (phone header and
+ * bottom bar, then wider padding, plus the desktop title bar), so its actions stay in view.
+ */
+const FROZEN_DOCK_HEIGHT = isTauri
+  ? 'h-[calc(100dvh-11.75rem-env(safe-area-inset-bottom))] md:h-[calc(100dvh-5rem)] lg:h-[calc(100dvh-6.25rem)]'
+  : 'h-[calc(100dvh-9.25rem-env(safe-area-inset-bottom))] md:h-[calc(100dvh-2.5rem)] lg:h-[calc(100dvh-3.75rem)]'
+
+/**
  * The record edited in place. The layout (docked pane or sheet) is fixed for the whole edit so
  * a resize never remounts the editor and loses the draft.
  */
@@ -343,6 +352,8 @@ function AllTransactions({
   // Edit mode is local: it never enters the address, so Back and shared links show records only.
   const [edit, setEdit] = useState<EditSession | null>(null)
   const docked = edit?.docked ?? liveDocked
+  /** Docked only because an edit began at 1920px or wider and the window has since narrowed. */
+  const frozenDock = docked && !liveDocked
   const editHold: EditHold = edit?.saving ? 'saving' : edit?.dirty ? 'dirty' : 'none'
   useEffect(() => {
     onEditHoldChange(editHold)
@@ -534,9 +545,12 @@ function AllTransactions({
         role="tabpanel"
         aria-labelledby="transactions-all-tab"
         className={
-          docked && shownId
-            ? 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(420px,26vw,600px)] grid-rows-[minmax(0,1fr)] gap-4'
-            : 'flex min-w-0 flex-col min-[1920px]:min-h-0 min-[1920px]:flex-1'
+          !(docked && shownId)
+            ? 'flex min-w-0 flex-col min-[1920px]:min-h-0 min-[1920px]:flex-1'
+            : frozenDock
+              ? // The list squeezes; the pane never pushes the page wider than the window.
+                'grid min-w-0 grid-cols-[minmax(0,1fr)_min(clamp(420px,26vw,600px),60%)] gap-4'
+              : 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(420px,26vw,600px)] grid-rows-[minmax(0,1fr)] gap-4'
         }
       >
         <div className="flex min-w-0 flex-col gap-2 min-[1920px]:min-h-0 min-[1920px]:flex-1 sm:gap-3">
@@ -590,7 +604,10 @@ function AllTransactions({
         {docked && shownId ? (
           <aside
             aria-labelledby="transaction-detail-heading"
-            className="native-panel flex min-h-0 min-w-0 flex-col overflow-hidden"
+            data-dock-frozen={frozenDock ? '' : undefined}
+            className={`native-panel flex min-h-0 min-w-0 flex-col overflow-hidden ${
+              frozenDock ? `sticky top-0 self-start ${FROZEN_DOCK_HEIGHT}` : ''
+            }`}
           >
             <h2
               id="transaction-detail-heading"

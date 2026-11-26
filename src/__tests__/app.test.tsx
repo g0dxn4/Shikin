@@ -33,9 +33,14 @@ const {
   mockRelaunchToApplyUpdate: vi.fn(),
 }))
 
+// Only the DOM provider renders `flushSync` navigations at once. The core `react-router` mock has
+// no provider, so App rendering through the core one fails every test here.
+vi.mock('react-router/dom', () => ({
+  RouterProvider: ({ router }: { router: { element: ReactNode }[] }) => <>{router[0].element}</>,
+}))
+
 vi.mock('react-router', () => ({
   createBrowserRouter: (routes: { element: ReactNode }[]) => routes,
-  RouterProvider: ({ router }: { router: { element: ReactNode }[] }) => <>{router[0].element}</>,
   Navigate: ({ to }: { to: string }) => <div>Navigate to {to}</div>,
   Routes: ({ children }: { children: ReactNode }) => <>{children}</>,
   Route: ({ element }: { element?: ReactNode }) => <>{element ?? null}</>,

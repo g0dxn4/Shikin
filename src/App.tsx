@@ -1,5 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { Link, Navigate, Route, RouterProvider, Routes, createBrowserRouter } from 'react-router'
+import { Link, Navigate, Route, Routes, createBrowserRouter } from 'react-router'
+// The DOM provider injects ReactDOM.flushSync, so `navigate(…, { flushSync: true })` renders at
+// once; the core provider would fall back to a transition.
+import { RouterProvider } from 'react-router/dom'
 import { useTranslation } from 'react-i18next'
 import { Toaster } from 'sonner'
 import { ErrorBoundary } from '@/components/error-boundary'

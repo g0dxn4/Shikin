@@ -2,6 +2,7 @@ import { StrictMode, useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { flushSync } from 'react-dom'
 import { RouterProvider, createBrowserRouter } from 'react-router'
 import { Transactions } from '../transactions'
 import { transactionDateBounds } from '@/lib/transaction-date-presets'
@@ -197,7 +198,16 @@ function renderPage(url = '/transactions', { strict = false } = {}) {
   window.history.replaceState(null, '', url)
   router?.dispose()
   router = createBrowserRouter([{ path: '*', element: <PageHost /> }])
-  const page = <RouterProvider router={router} />
+  // As `react-router/dom`'s provider does in the app. Vitest loads that entry as a separate
+  // CommonJS copy of the router, so the test injects ReactDOM.flushSync into the same provider.
+  const page = (
+    <RouterProvider
+      router={router}
+      flushSync={(update) => {
+        flushSync(update)
+      }}
+    />
+  )
   return render(strict ? <StrictMode>{page}</StrictMode> : page)
 }
 
@@ -783,6 +793,25 @@ describe('Transactions', () => {
       await waitFor(() => expect(detail()).toHaveAttribute('data-id', 'related-1'))
       expect(params().get('selected')).toBe('related-1')
       expect(detail()).toHaveAttribute('data-editing', 'false')
+    })
+
+    it('shows the newly chosen record before the browser can paint, not the previous one', async () => {
+      dock(true)
+      twoRows()
+      renderPage()
+      expect(detail()).toHaveAttribute('data-id', 'first')
+      // Outside act, as in the browser: a transition would wait for a scheduler task, while a
+      // flushSync navigation renders within the click's microtasks, before the next paint.
+      const actEnvironment = Reflect.get(globalThis, 'IS_REACT_ACT_ENVIRONMENT')
+      Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', false)
+      try {
+        screen.getByRole('button', { name: 'Second' }).click()
+        for (let tick = 0; tick < 50; tick += 1) await Promise.resolve()
+        expect(detail()).toHaveAttribute('data-id', 'second')
+      } finally {
+        Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', actEnvironment)
+      }
+      expect(params().get('selected')).toBe('second')
     })
 
     it('opens the row pencil record in the sheet in edit mode below 1920px, not in a modal', async () => {

@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useBlocker, useNavigate, useSearchParams, type BlockerFunction } from 'react-router'
 import { ArrowLeftRight, MoreHorizontal, Plus, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
@@ -65,11 +65,19 @@ const DOCKED_PAGE_HEIGHT = isTauri
   ? 'min-[1920px]:h-[calc(100dvh-6.25rem)]'
   : 'min-[1920px]:h-[calc(100dvh-3.75rem)]'
 
-/** The record edited in place, and whether it has changes not yet saved. */
+/**
+ * The record edited in place. The layout (docked pane or sheet) is fixed for the whole edit so
+ * a resize never remounts the editor and loses the draft.
+ */
 interface EditSession {
   id: string
+  docked: boolean
   dirty: boolean
+  saving: boolean
 }
+
+/** What an edit asks of anything that would end it: nothing, a question, or to wait. */
+type EditHold = 'none' | 'dirty' | 'saving'
 
 /** Asks before `proceed` discards unsaved edits; runs it at once when there are none. */
 type ConfirmDiscard = (proceed: () => void) => void
@@ -111,54 +119,55 @@ export function Transactions() {
   )
   const { openTransactionDialog } = useUIStore()
   const [importOpen, setImportOpen] = useState(false)
-  const [editDirty, setEditDirty] = useState(false)
+  const [editHold, setEditHold] = useState<EditHold>('none')
   const [pendingDiscard, setPendingDiscard] = useState<{ proceed: () => void } | null>(null)
+  const [discardSignal, setDiscardSignal] = useState(0)
   const askToDiscard = useCallback<ConfirmDiscard>((proceed) => setPendingDiscard({ proceed }), [])
-  const leaveAfterAsking: ConfirmDiscard = (proceed) =>
-    editDirty ? askToDiscard(proceed) : proceed()
+  /** For changes that leave the All tab: a save in flight holds them, unsaved edits ask first. */
+  const leaveAfterAsking: ConfirmDiscard = (proceed) => {
+    if (editHold === 'saving') return
+    if (editHold === 'dirty') askToDiscard(proceed)
+    else proceed()
+  }
 
-  // Unsaved edits are not lost to a link elsewhere in the app or to closing the window. Back,
-  // Forward and app-initiated navigation are outside what a BrowserRouter page can hold.
+  // This page's own address changes already asked (or keep the edit); anything else (Back,
+  // Forward, a link, the command palette) is held while an edit has unsaved changes.
+  const ownNavigation = useRef(false)
+  const navigateOwn = useCallback((run: () => void) => {
+    ownNavigation.current = true
+    try {
+      run()
+    } finally {
+      ownNavigation.current = false
+    }
+  }, [])
+  const shouldBlock = useCallback<BlockerFunction>(
+    ({ currentLocation, nextLocation }) =>
+      editHold !== 'none' &&
+      !ownNavigation.current &&
+      (currentLocation.pathname !== nextLocation.pathname ||
+        currentLocation.search !== nextLocation.search),
+    [editHold]
+  )
+  const blocker = useBlocker(shouldBlock)
+  // A save in flight cannot be abandoned; the held navigation is simply refused.
   useEffect(() => {
-    if (!editDirty) return
-    const holdLink = (event: MouseEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.altKey ||
-        !(event.target instanceof Element)
-      )
-        return
-      const link = event.target.closest<HTMLAnchorElement>('a[href]')
-      if (
-        !link ||
-        link.getAttribute('href')?.startsWith('#') ||
-        (link.target !== '' && link.target !== '_self') ||
-        link.hasAttribute('download')
-      )
-        return
-      const url = new URL(link.href)
-      if (url.origin !== window.location.origin) return
-      event.preventDefault()
-      askToDiscard(() => navigate(`${url.pathname}${url.search}${url.hash}`))
-    }
+    if (blocker.state === 'blocked' && editHold === 'saving') blocker.reset()
+  }, [blocker, editHold])
+  const blockedLeave = blocker.state === 'blocked' && editHold !== 'saving'
+  useEffect(() => {
+    if (editHold === 'none') return
     const holdUnload = (event: BeforeUnloadEvent) => event.preventDefault()
-    document.addEventListener('click', holdLink, true)
     window.addEventListener('beforeunload', holdUnload)
-    return () => {
-      document.removeEventListener('click', holdLink, true)
-      window.removeEventListener('beforeunload', holdUnload)
-    }
-  }, [askToDiscard, editDirty, navigate])
+    return () => window.removeEventListener('beforeunload', holdUnload)
+  }, [editHold])
 
   // Legacy and malformed addresses are rewritten once, without a history entry.
   useEffect(() => {
     const canonical = canonicalTransactionListSearch(searchParams, defaultPageSize)
-    if (canonical !== null) setSearchParams(new URLSearchParams(canonical), { replace: true })
-  }, [defaultPageSize, searchParams, setSearchParams])
+    if (canonical !== null)
+      navigateOwn(() => setSearchParams(new URLSearchParams(canonical), { replace: true }))
+  }, [defaultPageSize, navigateOwn, searchParams, setSearchParams])
 
   // The router exposes a new address only after a re-render, so two changes in one batch (a
   // filter, then sort) would both start from the rendered address and the first would be
@@ -176,9 +185,9 @@ export function Transactions() {
   const writeParams = useCallback(
     (next: URLSearchParams, replace: boolean) => {
       writtenRef.current = { from: searchParams.toString(), to: next.toString() }
-      setSearchParams(next, { replace })
+      navigateOwn(() => setSearchParams(next, { replace }))
     },
-    [searchParams, setSearchParams]
+    [navigateOwn, searchParams, setSearchParams]
   )
   const go = useCallback<GoToLocation>(
     (update, options = {}) => {
@@ -233,11 +242,13 @@ export function Transactions() {
               {
                 label: t('actions.repeatingRules'),
                 onSelect: () =>
-                  leaveAfterAsking(() => navigate('/transactions?tab=upcoming#repeating')),
+                  leaveAfterAsking(() =>
+                    navigateOwn(() => navigate('/transactions?tab=upcoming#repeating'))
+                  ),
               },
               {
                 label: t('actions.categories'),
-                onSelect: () => leaveAfterAsking(() => navigate('/categories')),
+                onSelect: () => leaveAfterAsking(() => navigateOwn(() => navigate('/categories'))),
               },
             ]}
           />
@@ -268,15 +279,18 @@ export function Transactions() {
           go={go}
           onImport={() => setImportOpen(true)}
           confirmDiscard={askToDiscard}
-          onEditDirtyChange={setEditDirty}
+          onEditHoldChange={setEditHold}
+          discardSignal={discardSignal}
         />
       )}
 
       <StatementImportDialog open={importOpen || importRequested} onOpenChange={closeImport} />
       <ConfirmDialog
-        open={pendingDiscard !== null}
+        open={pendingDiscard !== null || blockedLeave}
         onOpenChange={(open) => {
-          if (!open) setPendingDiscard(null)
+          if (open) return
+          setPendingDiscard(null)
+          if (blocker.state === 'blocked') blocker.reset()
         }}
         title={t('dialog.discardTitle')}
         description={t('detail.discardEditDescription')}
@@ -286,7 +300,13 @@ export function Transactions() {
         onConfirm={() => {
           const proceed = pendingDiscard?.proceed
           setPendingDiscard(null)
-          proceed?.()
+          if (proceed) {
+            proceed()
+            return
+          }
+          // Leaving by Back, Forward or a link: the edit ends even when the page stays mounted.
+          setDiscardSignal((value) => value + 1)
+          if (blocker.state === 'blocked') blocker.proceed()
         }}
       />
     </div>
@@ -298,16 +318,19 @@ function AllTransactions({
   go,
   onImport,
   confirmDiscard,
-  onEditDirtyChange,
+  onEditHoldChange,
+  discardSignal,
 }: {
   location: TransactionListLocation
   go: GoToLocation
   onImport: () => void
   confirmDiscard: ConfirmDiscard
-  onEditDirtyChange: (dirty: boolean) => void
+  onEditHoldChange: (hold: EditHold) => void
+  /** Bumped when unsaved edits were discarded to leave by Back, Forward or a link. */
+  discardSignal: number
 }) {
   const { t } = useTranslation('transactions')
-  const docked = useMediaQuery(TRANSACTION_DOCK_QUERY)
+  const liveDocked = useMediaQuery(TRANSACTION_DOCK_QUERY)
   const { openTransactionDialog } = useUIStore()
   const { accounts, archivedAccounts, fetch: fetchAccounts } = useAccountStore()
   const { categories, fetch: fetchCategories } = useCategoryStore()
@@ -319,23 +342,40 @@ function AllTransactions({
 
   // Edit mode is local: it never enters the address, so Back and shared links show records only.
   const [edit, setEdit] = useState<EditSession | null>(null)
-  const editDirty = edit?.dirty ?? false
+  const docked = edit?.docked ?? liveDocked
+  const editHold: EditHold = edit?.saving ? 'saving' : edit?.dirty ? 'dirty' : 'none'
   useEffect(() => {
-    onEditDirtyChange(editDirty)
-    return () => onEditDirtyChange(false)
-  }, [editDirty, onEditDirtyChange])
+    onEditHoldChange(editHold)
+    return () => onEditHoldChange('none')
+  }, [editHold, onEditHoldChange])
   const markDirty = useCallback(
     (dirty: boolean) =>
       setEdit((current) => (current && current.dirty !== dirty ? { ...current, dirty } : current)),
     []
   )
-  /** Every change that would end edit mode goes through here, so unsaved edits are asked about. */
+  const markSaving = useCallback(
+    (saving: boolean) =>
+      setEdit((current) =>
+        current && current.saving !== saving ? { ...current, saving } : current
+      ),
+    []
+  )
+  const [seenDiscardSignal, setSeenDiscardSignal] = useState(discardSignal)
+  if (seenDiscardSignal !== discardSignal) {
+    setSeenDiscardSignal(discardSignal)
+    setEdit(null)
+  }
+  /**
+   * Every change that would end edit mode goes through here: a save in flight holds it (as the
+   * old modal did), and unsaved edits are asked about first.
+   */
   const leaveEdit: ConfirmDiscard = (proceed) => {
+    if (edit?.saving) return
     const discard = () => {
       setEdit(null)
       proceed()
     }
-    if (editDirty) confirmDiscard(discard)
+    if (edit?.dirty) confirmDiscard(discard)
     else discard()
   }
 
@@ -414,13 +454,13 @@ function AllTransactions({
   if (location.selected !== null && location.selected !== sheetRecord) {
     setSheetRecord(location.selected)
   }
-  // When the shown record changes some other way (Back, Forward), its edit ends with it. The
-  // check waits for the shown record to change, because the address can update after the edit
-  // that asked for it.
-  const [editShownId, setEditShownId] = useState(shownId)
-  if (editShownId !== shownId) {
-    setEditShownId(shownId)
-    if (edit && edit.id !== shownId) setEdit(null)
+  // When the selected record changes some other way (Back, Forward, a link), its edit ends with
+  // it. The check waits for the address to change, because it can update after the edit that
+  // asked for it.
+  const [editSelectedId, setEditSelectedId] = useState(location.selected)
+  if (editSelectedId !== location.selected) {
+    setEditSelectedId(location.selected)
+    if (edit && edit.id !== location.selected) setEdit(null)
   }
   const editing = edit !== null && edit.id === shownId
 
@@ -428,7 +468,7 @@ function AllTransactions({
   const startEdit = (id: string) => {
     if (id === edit?.id) return
     leaveEdit(() => {
-      setEdit({ id, dirty: false })
+      setEdit({ id, docked: liveDocked, dirty: false, saving: false })
       if (location.selected !== id) select(id, { replace: shownId === id })
     })
   }
@@ -437,6 +477,7 @@ function AllTransactions({
     onEditingChange: (next: boolean) => (next && shownId ? startEdit(shownId) : setEdit(null)),
     onEditEscape: () => leaveEdit(() => {}),
     onDirtyChange: markDirty,
+    onSavingChange: markSaving,
   }
 
   const emptyState =

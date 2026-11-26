@@ -142,6 +142,38 @@ describe('TransactionForm', () => {
     expect(onCancel).toHaveBeenCalledOnce()
   })
 
+  it('fills the height under the fields with trailing context in the scrolling body', () => {
+    render(
+      <TransactionForm
+        transaction={editable}
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+        trailing={<section data-testid="trailing">Related</section>}
+      />
+    )
+    const body = document.querySelector('[data-transaction-edit-body]') as HTMLElement
+    expect(body).toHaveClass('flex', 'flex-col')
+    const [fields, trailing] = Array.from(body.children)
+    expect(fields).toHaveClass('shrink-0', '@container')
+    expect(fields).toContainElement(screen.getByLabelText('form.amount'))
+    expect(trailing).toBe(screen.getByTestId('trailing'))
+  })
+
+  it.each([
+    ['inline', { onCancel: vi.fn() }],
+    ['dialog', {}],
+  ])('stacks paired fields one per row when the %s form is narrower than 25rem', (_, props) => {
+    render(<TransactionForm transaction={editable} onSubmit={vi.fn()} {...props} />)
+    for (const label of ['form.account', 'form.date']) {
+      const row = screen.getByText(label).closest('.grid') as HTMLElement
+      expect(row).toHaveClass('@min-[25rem]:grid-cols-2')
+      expect(row).not.toHaveClass('grid-cols-2')
+      expect(row).not.toHaveClass('sm:grid-cols-2')
+      // The query reads the form's own width, not the window's.
+      expect(row.parentElement?.closest('.\\@container')).not.toBeNull()
+    }
+  })
+
   it('does not assume a currency before an account is chosen', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -56,6 +56,7 @@ vi.mock('../transaction-form', () => ({
     onSubmit,
     onCancel,
     onDirtyChange,
+    trailing,
   }: {
     transaction: TransactionPageRow
     metadataOnly?: boolean
@@ -64,6 +65,7 @@ vi.mock('../transaction-form', () => ({
     onSubmit: (data: TransactionFormValues) => void
     onCancel?: () => void
     onDirtyChange?: (dirty: boolean) => void
+    trailing?: ReactNode
   }) => (
     <form
       data-testid="transaction-form"
@@ -98,6 +100,7 @@ vi.mock('../transaction-form', () => ({
           defaultValue={transaction.description}
           onChange={() => onDirtyChange?.(true)}
         />
+        {trailing}
       </div>
       <div>
         <button type="button" onClick={onCancel}>
@@ -204,10 +207,12 @@ function EditableDetail({
   id,
   onEditEscape,
   onDirtyChange,
+  onSavingChange,
 }: {
   id: string
   onEditEscape?: () => void
   onDirtyChange?: (dirty: boolean) => void
+  onSavingChange?: (saving: boolean) => void
 }) {
   const [editing, setEditing] = useState(false)
   return (
@@ -218,13 +223,18 @@ function EditableDetail({
       onEditingChange={setEditing}
       onEditEscape={onEditEscape}
       onDirtyChange={onDirtyChange}
+      onSavingChange={onSavingChange}
     />
   )
 }
 
 async function renderEditable(
   row: TransactionPageRow = makeRow(),
-  props: { onEditEscape?: () => void; onDirtyChange?: (dirty: boolean) => void } = {}
+  props: {
+    onEditEscape?: () => void
+    onDirtyChange?: (dirty: boolean) => void
+    onSavingChange?: (saving: boolean) => void
+  } = {}
 ) {
   mocks.get.mockResolvedValue(row)
   render(<EditableDetail id={row.id} {...props} />)
@@ -864,6 +874,73 @@ describe('TransactionDetail', () => {
       await user.keyboard('{Escape}')
       expect(onEditEscape).toHaveBeenCalledOnce()
       expect(screen.getByRole('region', { name: 'editTransaction' })).toBeVisible()
+    })
+
+    it('keeps the related records under the fields, read-only, filling the height left', async () => {
+      const user = userEvent.setup()
+      mocks.related.mockResolvedValue([relatedRow(1), relatedRow(2), relatedRow(3)])
+      await renderEditable(makeRow(), { onDirtyChange: vi.fn() })
+      await user.click(screen.getByRole('button', { name: 'editTransaction' }))
+      const editor = screen.getByRole('region', { name: 'editTransaction' })
+      const body = editor.querySelector('[data-transaction-edit-body]') as HTMLElement
+      const related = await within(body).findByRole('region', { name: 'detail.related' })
+      expect(related).toHaveAttribute('data-related-fill')
+      expect(related).toHaveClass('flex-1')
+      expect(related.querySelector('ul')).toHaveClass('min-h-24', 'overflow-y-auto')
+      expect(related.querySelectorAll('[data-related-transaction]')).toHaveLength(3)
+      // Context only: opening another record or changing filters would end the edit.
+      expect(within(related).queryAllByRole('button')).toHaveLength(0)
+      expect(related.querySelector('[data-related-summary]')).toHaveTextContent(
+        'detail.relatedShown:3'
+      )
+    })
+
+    it('reports a save in flight until it settles', async () => {
+      const user = userEvent.setup()
+      const onSavingChange = vi.fn()
+      // The project targets ES2020, before Promise.withResolvers.
+      let refuse: (error: Error) => void = () => {}
+      mocks.edit.mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            refuse = reject
+          })
+      )
+      await renderEditable(makeRow(), { onSavingChange })
+      await user.click(screen.getByRole('button', { name: 'editTransaction' }))
+      await user.click(screen.getByRole('button', { name: 'actions.save' }))
+      await waitFor(() => expect(onSavingChange).toHaveBeenLastCalledWith(true))
+      expect(screen.getByRole('button', { name: 'actions.save' })).toBeDisabled()
+      await act(async () => refuse(new Error('refused')))
+      await waitFor(() => expect(onSavingChange).toHaveBeenLastCalledWith(false))
+      expect(screen.getByRole('region', { name: 'editTransaction' })).toBeVisible()
+    })
+
+    it('keeps the editor and the draft when a refresh fails during the edit', async () => {
+      const user = userEvent.setup()
+      await renderEditable()
+      await user.click(screen.getByRole('button', { name: 'editTransaction' }))
+      const description = screen.getByLabelText('form.description')
+      await user.type(description, ' to go')
+
+      mocks.get.mockRejectedValueOnce(new Error('disk gone'))
+      act(() => {
+        window.dispatchEvent(new Event('test:invalidate'))
+      })
+      const editor = screen.getByRole('region', { name: 'editTransaction' })
+      expect(await within(editor).findByRole('alert')).toHaveTextContent(
+        'detail.loadFailed disk gone'
+      )
+      expect(screen.getByLabelText('form.description')).toBe(description)
+      expect(description).toHaveValue('Coffee to go')
+
+      // Leaving the edit reads the record again instead of showing it stale.
+      mocks.get.mockResolvedValue(makeRow({ description: 'Coffee (renamed)' }))
+      await user.click(within(editor).getByRole('button', { name: 'actions.cancel' }))
+      expect(
+        await screen.findByRole('heading', { level: 3, name: 'Coffee (renamed)' })
+      ).toBeVisible()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     })
   })
 })

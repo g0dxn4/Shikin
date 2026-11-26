@@ -34,7 +34,8 @@ const {
 }))
 
 vi.mock('react-router', () => ({
-  BrowserRouter: ({ children }: { children: ReactNode }) => <>{children}</>,
+  createBrowserRouter: (routes: { element: ReactNode }[]) => routes,
+  RouterProvider: ({ router }: { router: { element: ReactNode }[] }) => <>{router[0].element}</>,
   Navigate: ({ to }: { to: string }) => <div>Navigate to {to}</div>,
   Routes: ({ children }: { children: ReactNode }) => <>{children}</>,
   Route: ({ element }: { element?: ReactNode }) => <>{element ?? null}</>,

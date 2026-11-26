@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -102,6 +102,8 @@ interface TransactionFormProps {
   onDirtyChange?: (isDirty: boolean) => void
   /** Edit in place: Cancel sits beside Save, both pinned below the scrolling fields. */
   onCancel?: () => void
+  /** Edit in place: read-only context under the fields, filling the height they leave. */
+  trailing?: ReactNode
 }
 
 export function TransactionForm({
@@ -113,6 +115,7 @@ export function TransactionForm({
   isLoading,
   onDirtyChange,
   onCancel,
+  trailing,
 }: TransactionFormProps) {
   const { t } = useTranslation('transactions')
   const { t: tCommon } = useTranslation('common')
@@ -626,7 +629,7 @@ export function TransactionForm({
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid gap-4 @min-[25rem]:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="tx-account">{t('form.account')}</Label>
           <Select
@@ -980,7 +983,7 @@ export function TransactionForm({
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 @min-[25rem]:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="tx-date">{t('form.date')}</Label>
           <Input
@@ -1027,9 +1030,11 @@ export function TransactionForm({
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col" noValidate>
       <div
         data-transaction-edit-body=""
-        className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5"
+        className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5"
       >
-        {fields}
+        {/* Rows that pair fields stack once the form is narrower than 25rem. */}
+        <div className="@container shrink-0 space-y-5">{fields}</div>
+        {trailing}
       </div>
       <div className="border-border grid shrink-0 grid-cols-2 gap-2 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
         <Button
@@ -1045,7 +1050,7 @@ export function TransactionForm({
       </div>
     </form>
   ) : (
-    <form onSubmit={submit} className="space-y-5" noValidate>
+    <form onSubmit={submit} className="@container space-y-5" noValidate>
       {fields}
       <div className="bg-surface border-border sticky bottom-0 z-10 -mx-1 border-t px-1 pt-3 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
         {save}

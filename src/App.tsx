@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { BrowserRouter, Link, Navigate, Routes, Route } from 'react-router'
+import { Link, Navigate, Route, RouterProvider, Routes, createBrowserRouter } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { Toaster } from 'sonner'
 import { ErrorBoundary } from '@/components/error-boundary'
@@ -94,7 +94,8 @@ export function AppRoutes() {
   )
 }
 
-export default function App() {
+/** Startup work, app-wide banners and the routes, inside the router so they can link. */
+function AppFrame() {
   const { t } = useTranslation('common')
   const [startupErrors, setStartupErrors] = useState<Record<string, string>>({})
   const [startupInProgress, setStartupInProgress] = useState(false)
@@ -292,88 +293,107 @@ export default function App() {
         : 'ready'
 
   return (
-    <ErrorBoundary>
-      <BrowserRouter>
+    <div
+      className="relative flex h-full min-h-0 flex-col overflow-hidden"
+      data-startup-state={startupState}
+    >
+      {startupCompleted && mainCurrency === null && (
         <div
-          className="relative flex h-full min-h-0 flex-col overflow-hidden"
-          data-startup-state={startupState}
+          className="border-warning/30 bg-warning/10 shrink-0 border-b px-4 py-3"
+          data-currency-setup-banner
         >
-          {startupCompleted && mainCurrency === null && (
-            <div
-              className="border-warning/30 bg-warning/10 shrink-0 border-b px-4 py-3"
-              data-currency-setup-banner
-            >
-              <div className="mx-auto flex max-w-5xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold">{t('currencySetup.title')}</p>
-                  <p className="text-muted-foreground mt-0.5 text-xs">
-                    {t('currencySetup.description')}
-                  </p>
-                </div>
-                <Link
-                  to="/settings?section=money#main-currency"
-                  className="border-warning/40 bg-background hover:bg-muted focus-visible:ring-ring inline-flex min-h-9 shrink-0 items-center justify-center rounded-lg border px-3 text-xs font-semibold focus-visible:ring-2 focus-visible:outline-none"
-                >
-                  {t('currencySetup.action')}
-                </Link>
-              </div>
+          <div className="mx-auto flex max-w-5xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold">{t('currencySetup.title')}</p>
+              <p className="text-muted-foreground mt-0.5 text-xs">
+                {t('currencySetup.description')}
+              </p>
             </div>
-          )}
-
-          {startupCompleted && recurringRefreshWarning && (
-            <div
-              role="status"
-              className="border-warning/30 bg-warning/10 shrink-0 border-b px-4 py-3"
-              data-recurring-refresh-warning
+            <Link
+              to="/settings?section=money#main-currency"
+              className="border-warning/40 bg-background hover:bg-muted focus-visible:ring-ring inline-flex min-h-9 shrink-0 items-center justify-center rounded-lg border px-3 text-xs font-semibold focus-visible:ring-2 focus-visible:outline-none"
             >
-              <div className="mx-auto max-w-5xl break-words">
-                <p className="text-sm font-semibold">{t('recurringRefreshWarning.title')}</p>
-                <p className="mt-0.5 text-xs">
-                  {t('recurringRefreshWarning.description', { error: recurringRefreshWarning })}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {startupMessages.length > 0 && (
-            <div
-              className="pointer-events-none sticky top-0 z-50 shrink-0 px-4 pt-4 sm:fixed sm:inset-x-0 sm:top-4 sm:pt-0"
-              data-startup-error-banner
-            >
-              <div className="pointer-events-auto mx-auto max-w-3xl">
-                <ErrorBanner
-                  title="Startup tasks need attention"
-                  messages={startupMessages}
-                  retryLabel={startupInProgress ? 'Retrying...' : 'Retry startup'}
-                  onRetry={startupInProgress ? undefined : runStartupTasks}
-                />
-              </div>
-            </div>
-          )}
-
-          {startupUpdate &&
-            (!updatePromptDismissed ||
-              updatePhase === 'downloading' ||
-              updatePhase === 'restarting') && (
-              <OneClickUpdateCard
-                version={readyUpdateVersion ?? startupUpdate.version}
-                phase={updatePhase}
-                error={updateError}
-                downloadedBytes={downloadedBytes}
-                totalBytes={downloadTotalBytes}
-                readyToRestart={Boolean(readyUpdateVersion)}
-                onUpdateAndRestart={() => {
-                  void installAndRestartStartupUpdate()
-                }}
-                onDismiss={() => setUpdatePromptDismissed(true)}
-              />
-            )}
-
-          <Suspense fallback={<LoadingSpinner />}>
-            <AppRoutes />
-          </Suspense>
+              {t('currencySetup.action')}
+            </Link>
+          </div>
         </div>
-      </BrowserRouter>
+      )}
+
+      {startupCompleted && recurringRefreshWarning && (
+        <div
+          role="status"
+          className="border-warning/30 bg-warning/10 shrink-0 border-b px-4 py-3"
+          data-recurring-refresh-warning
+        >
+          <div className="mx-auto max-w-5xl break-words">
+            <p className="text-sm font-semibold">{t('recurringRefreshWarning.title')}</p>
+            <p className="mt-0.5 text-xs">
+              {t('recurringRefreshWarning.description', { error: recurringRefreshWarning })}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {startupMessages.length > 0 && (
+        <div
+          className="pointer-events-none sticky top-0 z-50 shrink-0 px-4 pt-4 sm:fixed sm:inset-x-0 sm:top-4 sm:pt-0"
+          data-startup-error-banner
+        >
+          <div className="pointer-events-auto mx-auto max-w-3xl">
+            <ErrorBanner
+              title="Startup tasks need attention"
+              messages={startupMessages}
+              retryLabel={startupInProgress ? 'Retrying...' : 'Retry startup'}
+              onRetry={startupInProgress ? undefined : runStartupTasks}
+            />
+          </div>
+        </div>
+      )}
+
+      {startupUpdate &&
+        (!updatePromptDismissed ||
+          updatePhase === 'downloading' ||
+          updatePhase === 'restarting') && (
+          <OneClickUpdateCard
+            version={readyUpdateVersion ?? startupUpdate.version}
+            phase={updatePhase}
+            error={updateError}
+            downloadedBytes={downloadedBytes}
+            totalBytes={downloadTotalBytes}
+            readyToRestart={Boolean(readyUpdateVersion)}
+            onUpdateAndRestart={() => {
+              void installAndRestartStartupUpdate()
+            }}
+            onDismiss={() => setUpdatePromptDismissed(true)}
+          />
+        )}
+
+      <Suspense fallback={<LoadingSpinner />}>
+        <AppRoutes />
+      </Suspense>
+    </div>
+  )
+}
+
+/**
+ * A data router keeps the existing `<Routes>` and lets a screen hold navigation (Back, Forward,
+ * links) while it has unsaved work.
+ */
+const router = createBrowserRouter([
+  {
+    path: '*',
+    element: (
+      <ErrorBoundary>
+        <AppFrame />
+      </ErrorBoundary>
+    ),
+  },
+])
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <RouterProvider router={router} />
       <Toaster
         position="bottom-right"
         theme="system"

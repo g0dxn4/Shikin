@@ -1,8 +1,8 @@
-import { StrictMode } from 'react'
+import { StrictMode, useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { BrowserRouter } from 'react-router'
+import { RouterProvider, createBrowserRouter } from 'react-router'
 import { Transactions } from '../transactions'
 import { transactionDateBounds } from '@/lib/transaction-date-presets'
 import { formatNativeMoney } from '@/lib/money'
@@ -43,6 +43,7 @@ vi.mock('@/components/transactions/transaction-detail', () => ({
     onEditingChange,
     onEditEscape,
     onDirtyChange,
+    onSavingChange,
   }: {
     id: string
     onClose: () => void
@@ -52,6 +53,7 @@ vi.mock('@/components/transactions/transaction-detail', () => ({
     onEditingChange?: (editing: boolean) => void
     onEditEscape?: () => void
     onDirtyChange?: (dirty: boolean) => void
+    onSavingChange?: (saving: boolean) => void
   }) => (
     <div data-testid="transaction-detail" data-id={id} data-editing={String(!!editing)}>
       <button type="button" onClick={onClose}>
@@ -76,6 +78,12 @@ vi.mock('@/components/transactions/transaction-detail', () => ({
           </button>
           <button type="button" onClick={() => onEditEscape?.()}>
             detail escape
+          </button>
+          <button type="button" onClick={() => onSavingChange?.(true)}>
+            detail saving
+          </button>
+          <button type="button" onClick={() => onSavingChange?.(false)}>
+            detail save settled
           </button>
         </>
       ) : (
@@ -161,14 +169,46 @@ function setRows(rows: TransactionPageRow[], total = rows.length) {
   }
 }
 
+// The page holds navigation with `useBlocker`, which needs a data router, as in the app.
+let router: ReturnType<typeof createBrowserRouter> | null = null
+let pageRevision = 0
+const pageListeners = new Set<() => void>()
+
+/** Re-renders the page as a store update would, keeping its state and the router. */
+function rerenderPage() {
+  act(() => {
+    pageRevision += 1
+    pageListeners.forEach((listener) => listener())
+  })
+}
+
+function PageHost() {
+  useSyncExternalStore(
+    (listener) => {
+      pageListeners.add(listener)
+      return () => pageListeners.delete(listener)
+    },
+    () => pageRevision
+  )
+  return <Transactions />
+}
+
 function renderPage(url = '/transactions', { strict = false } = {}) {
   window.history.replaceState(null, '', url)
-  const page = (
-    <BrowserRouter>
-      <Transactions />
-    </BrowserRouter>
-  )
+  router?.dispose()
+  router = createBrowserRouter([{ path: '*', element: <PageHost /> }])
+  const page = <RouterProvider router={router} />
   return render(strict ? <StrictMode>{page}</StrictMode> : page)
+}
+
+/**
+ * Navigates as a link elsewhere in the app, the command palette, Back or Forward would. A held
+ * navigation never settles, so callers wait on what the page shows instead.
+ */
+function navigateFromOutside(to: string | number) {
+  act(() => {
+    void (typeof to === 'number' ? router?.navigate(to) : router?.navigate(to))
+  })
 }
 
 function params(): URLSearchParams {
@@ -474,7 +514,7 @@ describe('Transactions', () => {
       income: { complete: false, reason: 'currency' },
       spending: { complete: true, amounts: [] },
     }
-    const view = renderPage()
+    renderPage()
     const income = screen.getByRole('group', { name: 'totals.income' })
     expect(income).toHaveTextContent('totals.incomplete')
     expect(income).toHaveTextContent('totals.incompleteReason.currency')
@@ -482,11 +522,7 @@ describe('Transactions', () => {
     expect(screen.getByRole('group', { name: 'totals.spending' })).toHaveTextContent('totals.none')
 
     pageResult = { ...pageResult, isLoading: true }
-    view.rerender(
-      <BrowserRouter>
-        <Transactions />
-      </BrowserRouter>
-    )
+    rerenderPage()
     expect(screen.getByRole('region', { name: 'totals.label' })).toHaveAttribute(
       'aria-busy',
       'true'
@@ -494,11 +530,7 @@ describe('Transactions', () => {
     expect(screen.queryByText('totals.count')).not.toBeInTheDocument()
 
     pageResult = { ...pageResult, isLoading: false, error: 'read failed' }
-    view.rerender(
-      <BrowserRouter>
-        <Transactions />
-      </BrowserRouter>
-    )
+    rerenderPage()
     expect(screen.getAllByText('totals.unavailable')).toHaveLength(3)
     expect(screen.queryByText('totals.count')).not.toBeInTheDocument()
   })
@@ -867,19 +899,112 @@ describe('Transactions', () => {
       await waitFor(() => expect(discardQuestion()).not.toBeInTheDocument())
       expect(params().get('type')).toBeNull()
 
-      const elsewhere = document.createElement('a')
-      elsewhere.href = '/accounts'
-      elsewhere.textContent = 'Accounts'
-      document.body.append(elsewhere)
-      try {
-        await user.click(elsewhere)
-        question = await screen.findByRole('dialog', { name: 'dialog.discardTitle' })
-        expect(window.location.pathname).toBe('/transactions')
-        await user.click(within(question).getByRole('button', { name: 'dialog.discard' }))
-        await waitFor(() => expect(window.location.pathname).toBe('/accounts'))
-      } finally {
-        elsewhere.remove()
-      }
+      // A sidebar link or the command palette navigates through the router.
+      navigateFromOutside('/accounts')
+      question = await screen.findByRole('dialog', { name: 'dialog.discardTitle' })
+      expect(window.location.pathname).toBe('/transactions')
+      await user.click(within(question).getByRole('button', { name: 'dialog.discard' }))
+      await waitFor(() => expect(window.location.pathname).toBe('/accounts'))
+    })
+
+    it('holds Back with unsaved edits: Cancel stays on the record, Discard goes back', async () => {
+      dock(true)
+      twoRows()
+      const user = userEvent.setup()
+      renderPage()
+      await user.click(screen.getByRole('button', { name: 'Second' }))
+      await user.click(screen.getByRole('button', { name: 'detail edit' }))
+      await user.click(screen.getByRole('button', { name: 'detail change' }))
+
+      navigateFromOutside(-1)
+      let question = await screen.findByRole('dialog', { name: 'dialog.discardTitle' })
+      await user.click(within(question).getByRole('button', { name: 'actions.cancel' }))
+      await waitFor(() => expect(discardQuestion()).not.toBeInTheDocument())
+      await waitFor(() => expect(params().get('selected')).toBe('second'))
+      expect(detail()).toHaveAttribute('data-id', 'second')
+      expect(detail()).toHaveAttribute('data-editing', 'true')
+
+      navigateFromOutside(-1)
+      question = await screen.findByRole('dialog', { name: 'dialog.discardTitle' })
+      await user.click(within(question).getByRole('button', { name: 'dialog.discard' }))
+      await waitFor(() => expect(params().get('selected')).toBeNull())
+      await waitFor(() => expect(detail()).toHaveAttribute('data-id', 'first'))
+      expect(detail()).toHaveAttribute('data-editing', 'false')
+    })
+
+    it('ends the edit when the Transactions link clears a docked default record', async () => {
+      dock(true)
+      twoRows()
+      const user = userEvent.setup()
+      renderPage()
+      // Clean: nothing to ask; the edit still ends with the selection.
+      await user.click(screen.getByRole('button', { name: 'detail edit' }))
+      expect(params().get('selected')).toBe('first')
+      navigateFromOutside('/transactions')
+      await waitFor(() => expect(params().get('selected')).toBeNull())
+      expect(discardQuestion()).not.toBeInTheDocument()
+      expect(detail()).toHaveAttribute('data-id', 'first')
+      expect(detail()).toHaveAttribute('data-editing', 'false')
+
+      // Unsaved: asked first, and Discard ends the edit although the same record stays shown.
+      await user.click(screen.getByRole('button', { name: 'detail edit' }))
+      await user.click(screen.getByRole('button', { name: 'detail change' }))
+      navigateFromOutside('/transactions')
+      const question = await screen.findByRole('dialog', { name: 'dialog.discardTitle' })
+      await user.click(within(question).getByRole('button', { name: 'dialog.discard' }))
+      await waitFor(() => expect(params().get('selected')).toBeNull())
+      expect(detail()).toHaveAttribute('data-id', 'first')
+      expect(detail()).toHaveAttribute('data-editing', 'false')
+    })
+
+    it('holds every way out of the edit while a save is in flight', async () => {
+      dock(true)
+      twoRows()
+      const user = userEvent.setup()
+      renderPage()
+      await user.click(screen.getByRole('button', { name: 'detail edit' }))
+      await user.click(screen.getByRole('button', { name: 'detail change' }))
+      await user.click(screen.getByRole('button', { name: 'detail saving' }))
+
+      await user.click(screen.getByRole('button', { name: 'Second' }))
+      await user.click(screen.getByRole('tab', { name: 'tabs.upcoming' }))
+      await user.click(screen.getByRole('button', { name: 'detail escape' }))
+      navigateFromOutside('/accounts')
+      await waitFor(() => expect(window.location.pathname).toBe('/transactions'))
+      expect(discardQuestion()).not.toBeInTheDocument()
+      expect(params().get('selected')).toBe('first')
+      expect(params().get('tab')).toBeNull()
+      expect(detail()).toHaveAttribute('data-id', 'first')
+      expect(detail()).toHaveAttribute('data-editing', 'true')
+
+      // A refused save leaves the edit open with its changes, and the guards ask again.
+      await user.click(screen.getByRole('button', { name: 'detail save settled' }))
+      await user.click(screen.getByRole('button', { name: 'Second' }))
+      expect(await screen.findByRole('dialog', { name: 'dialog.discardTitle' })).toBeVisible()
+    })
+
+    it('keeps the docked editor through a resize below 1920px until the edit ends', async () => {
+      dock(true)
+      twoRows()
+      const user = userEvent.setup()
+      renderPage()
+      await user.click(screen.getByRole('button', { name: 'detail edit' }))
+      dock(false)
+      // Any re-render reads the new width; the draft's editor stays where it is.
+      await user.click(screen.getByRole('button', { name: 'detail change' }))
+      expect(screen.getByRole('complementary', { name: 'detail.heading' })).toContainElement(
+        detail()
+      )
+      expect(detail()).toHaveAttribute('data-editing', 'true')
+      expect(screen.queryByRole('dialog', { name: 'detail.heading' })).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'detail cancel' }))
+      // Once the edit ends, the narrow layout takes over with the same record in a sheet.
+      const sheet = await screen.findByRole('dialog', { name: 'detail.heading' })
+      expect(within(sheet).getByTestId('transaction-detail')).toHaveAttribute('data-id', 'first')
+      expect(
+        screen.queryByRole('complementary', { name: 'detail.heading' })
+      ).not.toBeInTheDocument()
     })
   })
 
@@ -1148,13 +1273,9 @@ describe('Transactions', () => {
 
   it('clamps to the last real page once the current result settles', async () => {
     setRows([makeRow({ id: 'last-row' })], 26)
-    const view = renderPage('/transactions?page=2&pageSize=25')
+    renderPage('/transactions?page=2&pageSize=25')
     setRows([], 25)
-    view.rerender(
-      <BrowserRouter>
-        <Transactions />
-      </BrowserRouter>
-    )
+    rerenderPage()
     await waitFor(() => expect(params().get('page')).toBeNull())
     expect(mockUseQuery).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }))
   })
@@ -1278,15 +1399,11 @@ describe('Transactions', () => {
 
   it('shows a retryable error when the first read fails and a no-match state with Clear', async () => {
     pageResult.error = 'read failed'
-    const view = renderPage('/transactions?type=income')
+    renderPage('/transactions?type=income')
     expect(screen.getByRole('alert')).toHaveTextContent('read failed')
 
     setRows([])
-    view.rerender(
-      <BrowserRouter>
-        <Transactions />
-      </BrowserRouter>
-    )
+    rerenderPage()
     expect(screen.getByText('noMatching')).toBeInTheDocument()
     await userEvent.setup().click(
       within(screen.getByRole('region', { name: 'list.heading' })).getByRole('button', {

@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -47,7 +48,13 @@ type DetailState =
   | { status: 'loading' }
   | { status: 'missing' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; transaction: TransactionPageRow; splits: TransactionSplitWithCategory[] }
+  | {
+      status: 'ready'
+      transaction: TransactionPageRow
+      splits: TransactionSplitWithCategory[]
+      /** A re-read that failed during an edit; the editor and its draft stay. */
+      refreshError?: string
+    }
 
 const EMPTY_CATEGORY_VALUE = '__none__'
 const ACTION_CLASS = '!h-11 !min-h-11 md:!h-9 md:!min-h-9'
@@ -75,6 +82,8 @@ interface TransactionDetailProps {
   /** Escape in edit mode; the owner asks before discarding. Without one, Escape just leaves. */
   onEditEscape?: () => void
   onDirtyChange?: (dirty: boolean) => void
+  /** True while an edit is being written; the owner holds anything that would end it. */
+  onSavingChange?: (saving: boolean) => void
 }
 
 /**
@@ -91,6 +100,7 @@ export function TransactionDetail({
   onEditingChange,
   onEditEscape,
   onDirtyChange,
+  onSavingChange,
 }: TransactionDetailProps) {
   const { t } = useTranslation('transactions')
   const getSplits = useTransactionStore((state) => state.getSplits)
@@ -105,6 +115,18 @@ export function TransactionDetail({
     leaveEditAfterRead.current = false
     onEditingChange?.(false)
   })
+  // A failed re-read during an edit keeps the record and the draft, and says why above it.
+  const settleFailedRead = useEffectEvent(
+    (failed: Extract<DetailState, { status: 'missing' | 'error' }>) => {
+      const refreshError =
+        failed.status === 'missing'
+          ? t('detail.missing')
+          : `${t('detail.loadFailed')} ${failed.message}`
+      setState((previous) =>
+        editing && previous.status === 'ready' ? { ...previous, refreshError } : failed
+      )
+    }
+  )
 
   useEffect(() => {
     const handleInvalidation = () => setReloadToken((value) => value + 1)
@@ -126,7 +148,7 @@ export function TransactionDetail({
         const transaction = await getTransactionById(id)
         if (current !== sequence.current) return
         if (!transaction) {
-          setState({ status: 'missing' })
+          settleFailedRead({ status: 'missing' })
           settleSavedEdit()
           return
         }
@@ -136,7 +158,7 @@ export function TransactionDetail({
         settleSavedEdit()
       } catch (error) {
         if (current !== sequence.current) return
-        setState({ status: 'error', message: getErrorMessage(error) })
+        settleFailedRead({ status: 'error', message: getErrorMessage(error) })
         settleSavedEdit()
       }
     })()
@@ -150,6 +172,12 @@ export function TransactionDetail({
     setReloadToken((value) => value + 1)
     invalidateTransactionPage('edit')
   }, [])
+
+  // Once the edit ends, a record whose re-read failed is read again rather than shown stale.
+  if (!editing && state.status === 'ready' && state.refreshError) {
+    setState({ ...state, refreshError: undefined })
+    setReloadToken((value) => value + 1)
+  }
 
   if (state.status === 'loading')
     return (
@@ -199,6 +227,8 @@ export function TransactionDetail({
       onEditingChange={onEditingChange}
       onEditEscape={onEditEscape}
       onDirtyChange={onDirtyChange}
+      onSavingChange={onSavingChange}
+      refreshError={state.refreshError}
       onSaved={handleSaved}
     />
   )
@@ -215,12 +245,15 @@ function ReadyDetail({
   onEditingChange,
   onEditEscape,
   onDirtyChange,
+  onSavingChange,
+  refreshError,
   onSaved,
 }: {
   transaction: TransactionPageRow
   splits: TransactionSplitWithCategory[]
   reloadToken: number
   editing: boolean
+  refreshError?: string
   onSaved: () => void
 } & Omit<TransactionDetailProps, 'id' | 'editing'>) {
   const { t } = useTranslation('transactions')
@@ -324,6 +357,9 @@ function ReadyDetail({
           onCancel={() => onEditingChange?.(false)}
           onEscape={onEditEscape ?? (() => onEditingChange?.(false))}
           onDirtyChange={onDirtyChange}
+          onSavingChange={onSavingChange}
+          refreshError={refreshError}
+          related={<RelatedTransactions transaction={transaction} reloadToken={reloadToken} fill />}
         />
       ) : (
         <>
@@ -501,6 +537,9 @@ function InlineEditor({
   onCancel,
   onEscape,
   onDirtyChange,
+  onSavingChange,
+  refreshError,
+  related,
 }: {
   transaction: TransactionPageRow
   splits: TransactionSplitWithCategory[]
@@ -508,6 +547,10 @@ function InlineEditor({
   onCancel: () => void
   onEscape: () => void
   onDirtyChange?: (dirty: boolean) => void
+  onSavingChange?: (saving: boolean) => void
+  refreshError?: string
+  /** Read-only context under the fields, filling the height the fields leave. */
+  related: ReactNode
 }) {
   const { t } = useTranslation('transactions')
   const update = useTransactionStore((state) => state.update)
@@ -520,6 +563,10 @@ function InlineEditor({
   useEffect(() => {
     regionRef.current?.querySelector<HTMLElement>(FIRST_EDITABLE_FIELD)?.focus()
   }, [])
+
+  useEffect(() => {
+    onSavingChange?.(submitting)
+  }, [onSavingChange, submitting])
 
   const save = async (data: TransactionFormValues, editedSplits?: SplitRowData[]) => {
     setSubmitting(true)
@@ -553,6 +600,17 @@ function InlineEditor({
       className="border-border flex min-h-0 flex-1 flex-col border-t"
       onKeyDown={handleKeyDown}
     >
+      {refreshError ? (
+        <p
+          role="alert"
+          className={cn(
+            'text-destructive border-border shrink-0 border-b py-2 text-xs [overflow-wrap:anywhere]',
+            INSET
+          )}
+        >
+          {refreshError}
+        </p>
+      ) : null}
       <TransactionForm
         key={loaded.id}
         transaction={loaded}
@@ -563,6 +621,7 @@ function InlineEditor({
         isLoading={submitting}
         onDirtyChange={onDirtyChange}
         onCancel={onCancel}
+        trailing={related}
       />
     </section>
   )
@@ -597,11 +656,14 @@ function RelatedTransactions({
   reloadToken,
   onOpen,
   onShowRelated,
+  fill = false,
 }: {
   transaction: TransactionPageRow
   reloadToken: number
   onOpen?: (id: string) => void
   onShowRelated?: TransactionDetailProps['onShowRelated']
+  /** Takes the height left in a column and scrolls its rows inside it. */
+  fill?: boolean
 }) {
   const { t, i18n } = useTranslation('transactions')
   const locale = i18n.language || 'en'
@@ -628,7 +690,11 @@ function RelatedTransactions({
   if (state.status === 'ready' && state.rows.length === 0)
     return <p className="text-muted-foreground text-xs">{t('detail.relatedNone')}</p>
   return (
-    <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2">
+    <section
+      aria-labelledby={headingId}
+      data-related-fill={fill ? '' : undefined}
+      className={cn('flex min-w-0 flex-col gap-2', fill && 'flex-1')}
+    >
       <div className="flex min-w-0 items-center justify-between gap-2">
         <h4 id={headingId} className="text-muted-foreground text-xs font-medium">
           {t('detail.related')}
@@ -650,7 +716,15 @@ function RelatedTransactions({
         </p>
       ) : (
         <>
-          <ul className="border-border divide-border divide-y rounded-lg border">
+          <ul
+            className={cn(
+              'border-border divide-border divide-y rounded-lg border',
+              // Filling a column, the rows scroll inside, never below about two rows; one or
+              // two rows keep their own height.
+              fill && 'overflow-y-auto overscroll-contain',
+              fill && (state.rows.length > 2 ? 'min-h-24' : 'min-h-0')
+            )}
+          >
             {state.rows.map((row) => {
               const content = (
                 <>

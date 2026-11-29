@@ -312,6 +312,20 @@ describe('budget monthly spending read', () => {
     ])
   })
 
+  it('marks every month unknown when unresolved usage sits on a malformed date', async () => {
+    const snapshot = snapshotWith([
+      { id: 'slashed', date: '2026/02/03', amount: 1000, currency: 'USD' },
+    ])
+    snapshotRead.mockResolvedValue(snapshot)
+
+    const result = await readBudgetMonthlySpending(snapshot.budgets[0], {
+      through: '2026-02-28',
+      months: 2,
+    })
+
+    expect(result.months.map((month) => month.spentCentavos)).toEqual([null, null])
+  })
+
   it('marks every month unknown when the stored scope is malformed', async () => {
     const snapshot = snapshotWith([])
     snapshot.budgets[0].scope_json = '{not json'

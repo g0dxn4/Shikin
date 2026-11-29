@@ -162,6 +162,18 @@ function monthStart(date: string, monthsBack: number): string {
   return new Date(Date.UTC(year, month - 1 - monthsBack, 1)).toISOString().slice(0, 10)
 }
 
+/** The `YYYY-MM` of a valid calendar date in one of the requested months, else null. */
+function requestedMonthOf(
+  date: string | null | undefined,
+  requested: ReadonlySet<string>
+): string | null {
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null
+  const parsed = new Date(`${date}T00:00:00Z`)
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return null
+  const key = date.slice(0, 7)
+  return requested.has(key) ? key : null
+}
+
 /**
  * The plan's own usage per calendar month: its stored scope, measure, currency and dated FX, the
  * same projection as its status, so the current month matches a monthly plan's usage. A month with
@@ -190,17 +202,22 @@ export async function readBudgetMonthlySpending(
     groupBy: 'month',
   })
   const { measure, issues } = result.budgetUsage
+  const monthStarts = Array.from({ length: input.months }, (_, index) =>
+    monthStart(input.through, input.months - 1 - index)
+  )
+  const requestedMonths = new Set(monthStarts.map((month) => month.slice(0, 7)))
   const usageIssues = new Set(issues)
   const datedIssues = new Set(result.contributors.flatMap((contributor) => contributor.issues))
+  // An issue is dated only by a real calendar date inside a requested month; anything else
+  // (missing, malformed, outside the window) leaves every month unresolved.
   const unresolvedMonths = new Set(
     result.contributors
       .filter((contributor) => contributor.issues.some((issue) => usageIssues.has(issue)))
-      .map((contributor) => contributor.date?.slice(0, 7) ?? null)
+      .map((contributor) => requestedMonthOf(contributor.date, requestedMonths))
   )
   const undated = unresolvedMonths.has(null) || issues.some((issue) => !datedIssues.has(issue))
   const known = new Map(result.groups.map((group) => [group.key, group.known[measure]]))
-  const months = Array.from({ length: input.months }, (_, index) => {
-    const month = monthStart(input.through, input.months - 1 - index)
+  const months = monthStarts.map((month) => {
     const key = month.slice(0, 7)
     // A month with no allocations is a settled zero; a recorded month keeps its own value.
     const value = known.has(key) ? (known.get(key) ?? null) : 0

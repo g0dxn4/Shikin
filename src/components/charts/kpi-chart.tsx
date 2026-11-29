@@ -43,12 +43,21 @@ export interface KpiTab {
   /** As-of date, count or a `KpiDeltaChip`. Phrasing content only: it sits inside the tab. */
   readonly detail?: ReactNode
   readonly series: KpiSeries
+  /** Range control for this tab only; overrides the module `range`. */
+  readonly range?: KpiRange
 }
 
 export interface KpiRange<T extends string = string> {
-  readonly options: readonly { readonly value: T; readonly label: string }[]
+  readonly options: readonly {
+    readonly value: T
+    /** Visible, possibly compact ("3M"). */
+    readonly label: string
+    /** Screen-reader name when `label` is an abbreviation ("3 months"). */
+    readonly accessibleLabel?: string
+  }[]
   readonly value: T
-  readonly onChange: (value: T) => void
+  // Method syntax keeps a narrow `KpiRange<'3m' | '6m'>` assignable to `KpiTab.range`.
+  onChange(value: T): void
   /** Accessible name of the control. Defaults to "Chart range". */
   readonly label?: string
 }
@@ -62,7 +71,10 @@ export interface KpiChartProps<T extends string = string> {
   readonly initialTab?: string
   /** Main currency: listed first and plotted first. Otherwise the first ISO code. */
   readonly preferredCurrency: string | null
+  /** Range for every tab without its own `KpiTab.range`. Tabs with neither show no range. */
   readonly range?: KpiRange<T>
+  /** Called with the tab id when the selection changes. */
+  readonly onTabChange?: (id: string) => void
 }
 
 const PLOT_HEIGHT = 'h-[clamp(150px,15vh,220px)]'
@@ -509,16 +521,19 @@ function Swatch({ dash }: { dash?: string }) {
 function SegmentButton({
   pressed,
   onClick,
+  ariaLabel,
   children,
 }: {
   pressed: boolean
   onClick: () => void
+  ariaLabel?: string
   children: ReactNode
 }) {
   return (
     <button
       type="button"
       aria-pressed={pressed}
+      aria-label={ariaLabel}
       onClick={onClick}
       className={cn(
         CONTROL,
@@ -568,7 +583,8 @@ export function KpiChart<T extends string = string>({
   tabs,
   initialTab,
   preferredCurrency,
-  range,
+  range: moduleRange,
+  onTabChange,
 }: KpiChartProps<T>) {
   const { t, i18n } = useTranslation('common')
   // Same locale as the overview charts beside it; a blank or padded language never reaches Intl.
@@ -586,6 +602,7 @@ export function KpiChart<T extends string = string>({
   )
   const selected = tabs[selectedIndex]
   if (!selected) return null
+  const range: KpiRange | undefined = selected.range ?? moduleRange
 
   const currencies = kpiSeriesCurrencies(selected.series)
   const currency =
@@ -607,8 +624,14 @@ export function KpiChart<T extends string = string>({
       ? t('kpi.caption', { caption: selected.series.caption, currency })
       : selected.series.caption
 
+  const select = (index: number) => {
+    const id = tabs[index].id
+    if (id === selected.id) return
+    setSelectedId(id)
+    onTabChange?.(id)
+  }
   const selectIndex = (index: number) => {
-    setSelectedId(tabs[index].id)
+    select(index)
     tabRefs.current[index]?.focus()
   }
   const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -701,7 +724,7 @@ export function KpiChart<T extends string = string>({
               aria-labelledby={labelId}
               aria-describedby={tab.detail ? `${figureId} ${detailId}` : figureId}
               tabIndex={isSelected ? 0 : -1}
-              onClick={() => setSelectedId(tab.id)}
+              onClick={() => select(index)}
               onKeyDown={(event) => onTabKey(event, index)}
               data-kpi-tab={tab.id}
               className={cn(
@@ -825,6 +848,7 @@ export function KpiChart<T extends string = string>({
                       key={option.value}
                       pressed={option.value === range.value}
                       onClick={() => range.onChange(option.value)}
+                      ariaLabel={option.accessibleLabel}
                     >
                       {option.label}
                     </SegmentButton>

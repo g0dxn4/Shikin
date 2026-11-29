@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from '@/i18n'
-import { KpiChart, KpiDeltaChip, type KpiTab } from './kpi-chart'
+import { KpiChart, KpiDeltaChip, type KpiRange, type KpiTab } from './kpi-chart'
 import type { KpiSeries } from './kpi-chart-model'
 
 vi.mock('@/components/ui/safe-chart', () => ({
@@ -397,6 +397,81 @@ describe('KpiChart plot', () => {
     )
     await user.click(within(range).getByRole('button', { name: '3M' }))
     expect(onChange).toHaveBeenCalledWith('3m')
+  })
+
+  it('names compact range options for screen readers', () => {
+    renderChart({
+      range: {
+        options: [
+          { value: 'mtd', label: 'MTD', accessibleLabel: 'Month to date' },
+          { value: '3m', label: '3M', accessibleLabel: '3 months' },
+          { value: 'max', label: 'Max' },
+        ],
+        value: 'mtd',
+        onChange: vi.fn(),
+      },
+    })
+    const range = screen.getByRole('group', { name: 'Chart range' })
+    expect(within(range).getByRole('button', { name: 'Month to date' })).toHaveTextContent('MTD')
+    expect(within(range).getByRole('button', { name: '3 months' })).toHaveTextContent('3M')
+    expect(within(range).getByRole('button', { name: 'Max' })).toBeInTheDocument()
+  })
+
+  it('shows a tab range only on its tab and lets it override the module range', async () => {
+    const user = userEvent.setup()
+    const tabRange = vi.fn<(value: '6m' | '1y') => void>()
+    // A narrowly typed range is accepted as a tab range.
+    const netWorthRange: KpiRange<'6m' | '1y'> = {
+      label: 'Net worth range',
+      options: [{ value: '6m', label: '6M', accessibleLabel: '6 months' }],
+      value: '6m',
+      onChange: tabRange,
+    }
+    const base = tabs()
+    renderChart({
+      tabs: [{ ...base[0], range: netWorthRange }, base[1], base[2]],
+    })
+    await user.click(
+      within(screen.getByRole('group', { name: 'Net worth range' })).getByRole('button', {
+        name: '6 months',
+      })
+    )
+    expect(tabRange).toHaveBeenCalledWith('6m')
+
+    await user.click(screen.getByRole('tab', { name: 'Income' }))
+    expect(screen.queryByRole('group', { name: 'Net worth range' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Chart range' })).not.toBeInTheDocument()
+  })
+
+  it('falls back to the module range on tabs without their own', async () => {
+    const user = userEvent.setup()
+    const base = tabs()
+    renderChart({
+      tabs: [
+        {
+          ...base[0],
+          range: { label: 'Own range', options: [], value: 'a', onChange: vi.fn() },
+        },
+        base[1],
+        base[2],
+      ],
+      range: { options: [{ value: '3m', label: '3M' }], value: '3m', onChange: vi.fn() },
+    })
+    expect(screen.getByRole('group', { name: 'Own range' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Chart range' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Income' }))
+    expect(screen.getByRole('group', { name: 'Chart range' })).toBeInTheDocument()
+  })
+
+  it('reports tab changes from clicks and keys, not from reselecting the current tab', async () => {
+    const user = userEvent.setup()
+    const onTabChange = vi.fn()
+    renderChart({ onTabChange })
+    await user.click(screen.getByRole('tab', { name: 'Spending' }))
+    expect(onTabChange).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('tab', { name: 'Income' }))
+    await user.keyboard('{End}')
+    expect(onTabChange.mock.calls).toEqual([['income'], ['matching']])
   })
 })
 

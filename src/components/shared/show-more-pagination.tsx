@@ -23,11 +23,11 @@ export function ShowMorePagination({
   return (
     <div
       className={cn(
-        'native-panel flex flex-col items-center gap-3 p-4 text-center sm:flex-row sm:justify-between sm:text-left',
+        'flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2',
         className
       )}
     >
-      <p className="text-muted-foreground text-xs font-medium">{summaryLabel}</p>
+      <p className="text-muted-foreground text-xs">{summaryLabel}</p>
       <Button variant="outline" size="sm" onClick={onShowMore}>
         {showMoreLabel}
       </Button>

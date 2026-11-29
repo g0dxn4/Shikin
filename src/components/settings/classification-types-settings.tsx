@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ConsumptionRole } from '@shikin/finance-core/corrections'
-import { Archive, Check, Loader2, Pencil, Plus, RefreshCw, X } from 'lucide-react'
+import {
+  AlertCircle,
+  AlertTriangle,
+  Archive,
+  Check,
+  Loader2,
+  Pencil,
+  Plus,
+  RefreshCw,
+  X,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -185,31 +195,37 @@ export function ClassificationTypesSettings() {
 
   return (
     <div className="min-w-0 space-y-5">
-      <div className="border-warning/25 bg-warning/10 text-foreground space-y-1 rounded-lg border p-3 text-xs leading-relaxed">
-        <p>{t('classificationTypes.revisionWarning')}</p>
-        <p>{t('classificationTypes.archiveWarning')}</p>
+      <div className="native-callout max-w-3xl" data-tone="warning">
+        <AlertTriangle aria-hidden="true" />
+        <div className="min-w-0 space-y-1">
+          <p>{t('classificationTypes.revisionWarning')}</p>
+          <p>{t('classificationTypes.archiveWarning')}</p>
+        </div>
       </div>
 
       {error ? (
-        <div className="border-destructive/30 bg-destructive/10 rounded-lg border p-3" role="alert">
-          <p className="text-sm">{error}</p>
-          {!catalogLoadFailed ? (
-            <p className="text-muted-foreground mt-1 text-xs">
-              {t('classificationTypes.draftPreserved')}
-            </p>
-          ) : null}
+        <div className="native-callout max-w-3xl" data-tone="destructive" role="alert">
+          <AlertCircle aria-hidden="true" />
+          <div className="min-w-0">
+            <p className="break-words">{error}</p>
+            {!catalogLoadFailed ? (
+              <p className="text-muted-foreground mt-0.5 text-xs">
+                {t('classificationTypes.draftPreserved')}
+              </p>
+            ) : null}
+          </div>
         </div>
       ) : null}
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {notice}
       </div>
 
-      <section className="border-border min-w-0 rounded-xl border p-4">
+      <section className="min-w-0">
         <h3 className="text-sm font-semibold">{t('classificationTypes.createTitle')}</h3>
-        <p className="text-muted-foreground mt-1 text-xs">
+        <p className="text-muted-foreground mt-0.5 text-xs">
           {t('classificationTypes.createDescription')}
         </p>
-        <div className="mt-4 grid min-w-0 gap-3 md:grid-cols-2">
+        <div className="mt-4 grid max-w-5xl min-w-0 gap-3 md:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="classification-type-name">{t('classificationTypes.name')}</Label>
             <Input
@@ -266,18 +282,19 @@ export function ClassificationTypesSettings() {
         </Button>
       </section>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="border-border flex flex-wrap items-center justify-between gap-3 border-t pt-5">
         <div>
           <h3 className="text-sm font-semibold">{t('classificationTypes.catalogTitle')}</h3>
-          <p className="text-muted-foreground mt-1 text-xs">
+          <p className="text-muted-foreground mt-0.5 text-xs">
             {t('classificationTypes.catalogDescription')}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="text-muted-foreground flex min-h-11 items-center gap-2 text-xs">
+          <label className="text-muted-foreground flex min-h-11 items-center gap-2 text-sm">
             <input
               type="checkbox"
               checked={includeArchived}
+              className="accent-primary size-4"
               disabled={loading || mutation !== null}
               onChange={(event) => setIncludeArchived(event.target.checked)}
             />
@@ -305,7 +322,7 @@ export function ClassificationTypesSettings() {
           {t('classificationTypes.loading')}
         </div>
       ) : (
-        <div className="grid min-w-0 gap-3 lg:grid-cols-2">
+        <div className="grid min-w-0 lg:grid-cols-2 lg:gap-x-10">
           {definitions.map((entry) => {
             const isEditing = entry.kind === 'custom' && editDraft?.typeId === entry.id
             const customRevisionId = entry.kind === 'custom' ? entry.revisionId : null
@@ -316,7 +333,7 @@ export function ClassificationTypesSettings() {
             return (
               <article
                 key={`${entry.kind}:${entry.id}`}
-                className="border-border bg-muted/20 min-w-0 rounded-xl border p-4"
+                className="border-border min-w-0 border-t py-4"
               >
                 {isEditing && editDraft ? (
                   <div className="space-y-3">
@@ -403,7 +420,7 @@ export function ClassificationTypesSettings() {
                             ? tConsumption(`roles.${entry.role}`)
                             : entry.name}
                         </h4>
-                        <p className="text-muted-foreground mt-1 text-[11px] font-semibold tracking-wide uppercase">
+                        <p className="text-muted-foreground mt-0.5 text-xs">
                           {entry.kind === 'builtin'
                             ? t('classificationTypes.builtin')
                             : t('classificationTypes.version', { version: entry.version })}
@@ -411,7 +428,7 @@ export function ClassificationTypesSettings() {
                         </p>
                       </div>
                     </div>
-                    <dl className="mt-3 space-y-2 text-xs">
+                    <dl className="mt-2 space-y-1 text-xs">
                       <div className="flex flex-wrap justify-between gap-2">
                         <dt className="text-muted-foreground">
                           {t('classificationTypes.treatment')}
@@ -432,13 +449,13 @@ export function ClassificationTypesSettings() {
                         </dd>
                       </div>
                     </dl>
-                    <p className="text-muted-foreground mt-3 text-xs leading-relaxed break-words">
+                    <p className="text-muted-foreground mt-2 text-xs break-words">
                       {tConsumption(`guidance.${entry.role}`, {
                         defaultValue: entry.guidance,
                       })}
                     </p>
                     {entry.kind === 'custom' && !entry.archived && customRevisionId ? (
-                      <div className="mt-3 space-y-2">
+                      <div className="mt-3 max-w-xl space-y-2">
                         <div className="space-y-1.5">
                           <Label htmlFor={`classification-archive-note-${entry.id}`}>
                             {t('classificationTypes.archiveAuditNote')}

@@ -357,7 +357,6 @@
     "languageTitle": "Idioma",
     "mainCurrencyTitle": "Moneda principal",
     "mainCurrencyDescription": "Tu destino de informes guardado. Los importes y registros mantienen sus monedas originales.",
-    "mainCurrencyStatus": "Estado actual",
     "notConfigured": "Sin configurar",
     "suggestedCurrency": "Sugerencia inicial: {{currency}} (sin guardar)",
     "manageCurrency": "Gestionar moneda",

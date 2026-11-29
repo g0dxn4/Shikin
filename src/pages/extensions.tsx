@@ -45,9 +45,9 @@ const EXTENSIONS = [
 ] as const
 
 const STATUS_CLASS: Record<ExtensionStatus, string> = {
-  ready: 'border-success/30 text-success',
-  configure: 'border-accent/40 text-accent',
-  desktop: 'border-border text-muted-foreground',
+  ready: 'text-success',
+  configure: 'bg-accent/10 text-accent rounded-md px-2 py-0.5',
+  desktop: 'text-muted-foreground',
 }
 
 function extensionStatus(status: (typeof EXTENSIONS)[number]['status']): ExtensionStatus {
@@ -64,7 +64,7 @@ export function ExtensionsPage() {
         <h2 id="extensions-capabilities" className="text-sm font-semibold">
           {t('capabilitiesTitle')}
         </h2>
-        <ul className="grid list-none grid-cols-1 gap-2 p-0 sm:grid-cols-2">
+        <ul className="native-panel bg-border grid list-none grid-cols-1 gap-px overflow-hidden p-0 sm:grid-cols-2">
           {EXTENSIONS.map(({ key, icon: Icon, href, status: statusKey }, index) => {
             const status = extensionStatus(statusKey)
             const description = t(`items.${key}.description`)
@@ -75,10 +75,10 @@ export function ExtensionsPage() {
                   to={href}
                   title={description}
                   aria-describedby={`extension-${key}-description`}
-                  className="border-border bg-surface hover:bg-muted focus-visible:ring-ring flex h-full min-h-11 min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border p-3 transition-colors focus-visible:ring-2 focus-visible:outline-none"
+                  className="bg-surface hover:bg-row-selected focus-visible:ring-ring flex h-full min-h-[var(--row-height)] min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                 >
-                  <span className="bg-muted text-accent grid size-11 shrink-0 place-items-center rounded-xl">
-                    <Icon size={20} aria-hidden="true" />
+                  <span className="bg-surface-recessed text-foreground grid size-10 shrink-0 place-items-center rounded-lg">
+                    <Icon size={18} aria-hidden="true" />
                   </span>
                   <span className="min-w-0 flex-1 basis-32">
                     <span className="block text-sm font-semibold break-words">
@@ -87,12 +87,12 @@ export function ExtensionsPage() {
                   </span>
                   <span
                     data-status={status}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${STATUS_CLASS[status]}`}
+                    className={`inline-flex shrink-0 items-center gap-1.5 text-xs font-medium ${STATUS_CLASS[status]}`}
                   >
                     <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
                     {t(`status.${status}`)}
                   </span>
-                  <span className="text-accent inline-flex min-h-11 items-center gap-1 text-xs font-semibold break-words">
+                  <span className="text-accent inline-flex min-h-11 items-center gap-1 text-sm font-medium break-words">
                     {t(`items.${key}.action`)}
                     <ArrowRight size={14} aria-hidden="true" />
                   </span>

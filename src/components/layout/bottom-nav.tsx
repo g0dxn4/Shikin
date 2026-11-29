@@ -29,8 +29,8 @@ export function MobileHeader({ current }: { current: NavigationLocation }) {
 }
 
 /**
- * Each place keeps its whole label on one line: columns never shrink below their label, and
- * the narrowest phones use a slightly smaller label instead of wrapping or truncating it.
+ * Each place keeps its whole label on one line: columns never shrink below their label. Label
+ * size comes from the dock type tokens (`--text-dock`, `--text-dock-narrow` under 360px).
  */
 export function BottomNav({ current }: { current: NavigationLocation }) {
   const { t } = useTranslation('common')
@@ -45,7 +45,7 @@ export function BottomNav({ current }: { current: NavigationLocation }) {
           key={item.path}
           item={item}
           current={current}
-          className="bottom-nav-link max-[359px]:!text-[0.625rem] [&>span]:![overflow-wrap:normal] [&>span]:!hyphens-none [&>span]:!whitespace-nowrap"
+          className="bottom-nav-link [&>span]:![overflow-wrap:normal] [&>span]:!hyphens-none [&>span]:!whitespace-nowrap"
         />
       ))}
     </nav>

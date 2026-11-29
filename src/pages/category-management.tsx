@@ -407,78 +407,76 @@ export function CategoryManagement() {
           </Button>
         </NativePanel>
       ) : (
-        <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
           {TYPE_OPTIONS.map((type) => {
             const typedCategories = categories.filter((cat) => cat.type === type)
             const visibleCount = visibleCategoryCounts[type] ?? CATEGORIES_PAGE_SIZE
             const visibleCategories = typedCategories.slice(0, visibleCount)
             return (
-              <NativePanel key={type} className="p-3" aria-label={t(`types.${type}`)}>
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <h2 className="font-heading text-sm font-semibold break-words">
-                    {t(`types.${type}`)}
-                  </h2>
-                  <span className="border-border text-foreground rounded-md border px-2 py-0.5 text-xs font-semibold tabular-nums">
+              <NativePanel
+                key={type}
+                className="flex min-w-0 flex-col overflow-hidden"
+                aria-label={t(`types.${type}`)}
+              >
+                <div className="border-border-hover flex items-baseline justify-between gap-2 border-b px-4 pt-3 pb-2">
+                  <h2 className="text-sm font-semibold break-words">{t(`types.${type}`)}</h2>
+                  <span className="text-muted-foreground text-xs tabular-nums">
                     {typedCategories.length}
                   </span>
                 </div>
-                <div className="space-y-2" role="list" aria-label={t(`types.${type}`)}>
+                <div
+                  className="divide-border flex-1 divide-y"
+                  role="list"
+                  aria-label={t(`types.${type}`)}
+                >
                   {visibleCategories.map((cat) => {
                     const color = cat.color || '#7C5CFF'
                     return (
                       <div
                         key={cat.id}
                         role="listitem"
-                        className="group border-border bg-surface hover:bg-muted/45 rounded-lg border p-2 transition-colors"
+                        className="hover:bg-row-selected flex min-h-[var(--row-height)] items-center gap-3 py-1 pr-2 pl-4 transition-colors"
                       >
-                        <div className="flex items-start gap-2">
-                          <span
-                            className="grid size-11 shrink-0 place-items-center rounded-xl"
-                            style={{
-                              backgroundColor: `${color}20`,
-                              color,
-                            }}
-                            aria-hidden="true"
-                          >
-                            <CategoryIcon name={cat.icon} size={18} />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <button
-                              type="button"
-                              onClick={() => startEdit(cat.id)}
-                              className="focus-visible:ring-ring/50 w-full min-w-0 rounded-md text-left text-sm font-semibold break-words focus-visible:ring-2 focus-visible:outline-none"
-                            >
-                              {cat.name}
-                            </button>
-                            <div className="mt-1 flex gap-1">
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="text-muted-foreground hover:text-foreground size-11"
-                                aria-label={t('actions.edit', { name: cat.name })}
-                                onClick={() => startEdit(cat.id)}
-                              >
-                                <Pencil size={16} />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="text-destructive/80 hover:text-destructive size-11"
-                                aria-label={t('actions.delete', { name: cat.name })}
-                                onClick={() => setDeleteId(cat.id)}
-                              >
-                                <Trash2 size={16} />
-                              </Button>
-                            </div>
-                          </div>
-                        </div>
+                        <span
+                          className="grid size-8 shrink-0 place-items-center rounded-lg"
+                          style={{
+                            backgroundColor: `${color}20`,
+                            color,
+                          }}
+                          aria-hidden="true"
+                        >
+                          <CategoryIcon name={cat.icon} size={16} />
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => startEdit(cat.id)}
+                          className="focus-visible:ring-ring min-h-11 min-w-0 flex-1 rounded-md text-left text-sm font-medium break-words focus-visible:ring-2 focus-visible:outline-none"
+                        >
+                          {cat.name}
+                        </button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="text-muted-foreground hover:text-foreground size-11 shrink-0"
+                          aria-label={t('actions.edit', { name: cat.name })}
+                          onClick={() => startEdit(cat.id)}
+                        >
+                          <Pencil size={16} />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="text-muted-foreground hover:text-destructive size-11 shrink-0"
+                          aria-label={t('actions.delete', { name: cat.name })}
+                          onClick={() => setDeleteId(cat.id)}
+                        >
+                          <Trash2 size={16} />
+                        </Button>
                       </div>
                     )
                   })}
                   {typedCategories.length === 0 && (
-                    <p className="border-border text-muted-foreground rounded-lg border border-dashed px-3 py-2 text-xs">
-                      {t('empty.group')}
-                    </p>
+                    <p className="text-muted-foreground px-4 py-3 text-sm">{t('empty.group')}</p>
                   )}
                 </div>
                 <ShowMorePagination
@@ -500,7 +498,7 @@ export function CategoryManagement() {
                       [type]: (current[type] ?? CATEGORIES_PAGE_SIZE) + CATEGORIES_PAGE_SIZE,
                     }))
                   }
-                  className="mt-4"
+                  className="border-border border-t px-4 py-2"
                 />
               </NativePanel>
             )
@@ -509,7 +507,7 @@ export function CategoryManagement() {
       )}
 
       <Dialog open={showForm} onOpenChange={(open) => !open && closeForm()}>
-        <DialogContent className="border-border bg-surface max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <div className="mb-2 flex items-center gap-3">
               <div
@@ -532,10 +530,7 @@ export function CategoryManagement() {
 
           <div className="space-y-5">
             <div className="space-y-2">
-              <label
-                htmlFor="category-name"
-                className="text-muted-foreground font-mono text-[10px] tracking-wider uppercase"
-              >
+              <label htmlFor="category-name" className="text-sm font-medium">
                 {t('form.name')}
               </label>
               <Input
@@ -560,10 +555,7 @@ export function CategoryManagement() {
             </div>
 
             <div className="space-y-2">
-              <label
-                htmlFor="category-type"
-                className="text-muted-foreground font-mono text-[10px] tracking-wider uppercase"
-              >
+              <label htmlFor="category-type" className="text-sm font-medium">
                 {t('form.type')}
               </label>
               <Select
@@ -585,10 +577,7 @@ export function CategoryManagement() {
 
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label
-                  id="category-color-label"
-                  className="text-muted-foreground font-mono text-[10px] tracking-wider uppercase"
-                >
+                <label id="category-color-label" className="text-sm font-medium">
                   {t('form.color')}
                 </label>
                 <span
@@ -630,21 +619,18 @@ export function CategoryManagement() {
             </div>
 
             <div className="space-y-2">
-              <label
-                id="category-icon-label"
-                className="text-muted-foreground font-mono text-[10px] tracking-wider uppercase"
-              >
+              <label id="category-icon-label" className="text-sm font-medium">
                 {t('form.icon')}
               </label>
               <button
                 type="button"
                 aria-labelledby="category-icon-label category-icon-current"
                 onClick={() => setIsIconPickerOpen(true)}
-                className="focus-visible:ring-ring border-border bg-surface hover:bg-muted/45 flex w-full items-center justify-between gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
+                className="focus-visible:ring-ring border-input hover:bg-row-selected flex w-full items-center justify-between gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
               >
                 <span className="flex min-w-0 items-center gap-3">
                   <span
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-lg"
                     style={{ backgroundColor: `${formColor}20`, color: formColor }}
                   >
                     <CategoryIcon name={formIcon} size={18} />
@@ -656,7 +642,7 @@ export function CategoryManagement() {
                     <span className="text-muted-foreground block truncate text-xs">{formIcon}</span>
                   </span>
                 </span>
-                <span className="text-accent text-xs font-bold">{t('form.chooseIcon')}</span>
+                <span className="text-accent text-sm font-medium">{t('form.chooseIcon')}</span>
               </button>
             </div>
           </div>
@@ -677,7 +663,7 @@ export function CategoryManagement() {
       </Dialog>
 
       <Dialog open={isIconPickerOpen} onOpenChange={setIsIconPickerOpen}>
-        <DialogContent className="border-border bg-surface max-h-[82vh] overflow-hidden sm:max-w-xl">
+        <DialogContent className="max-h-[82vh] overflow-hidden sm:max-w-xl">
           <DialogHeader>
             <DialogTitle className="font-heading text-xl">{t('iconPicker.title')}</DialogTitle>
             <DialogDescription>{t('iconPicker.description')}</DialogDescription>
@@ -713,20 +699,20 @@ export function CategoryManagement() {
                       setIsIconPickerOpen(false)
                       setIconSearch('')
                     }}
-                    className={`focus-visible:ring-ring flex items-center gap-3 rounded-2xl border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none ${
+                    className={`focus-visible:ring-ring flex items-center gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none ${
                       isSelected
-                        ? 'border-primary/50 bg-primary/10 text-foreground'
-                        : 'text-muted-foreground hover:text-foreground border-border bg-surface hover:bg-muted/45'
+                        ? 'border-accent bg-row-selected text-foreground'
+                        : 'text-muted-foreground hover:text-foreground hover:bg-row-selected border-transparent'
                     }`}
                   >
-                    <span className="bg-muted flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
+                    <span className="bg-surface-recessed flex size-9 shrink-0 items-center justify-center rounded-lg">
                       <CategoryIcon name={iconName} size={16} />
                     </span>
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-semibold">
                         {ICON_LABELS[iconName] ?? iconName}
                       </span>
-                      <span className="text-muted-foreground block truncate text-[11px]">
+                      <span className="text-muted-foreground block truncate text-xs">
                         {iconName}
                       </span>
                     </span>
@@ -736,9 +722,9 @@ export function CategoryManagement() {
             </div>
 
             {filteredIcons.length === 0 && (
-              <div className="border-border rounded-lg border border-dashed p-6 text-center">
-                <p className="text-muted-foreground text-sm">{t('iconPicker.noResults')}</p>
-              </div>
+              <p className="text-muted-foreground py-6 text-center text-sm">
+                {t('iconPicker.noResults')}
+              </p>
             )}
           </div>
         </DialogContent>

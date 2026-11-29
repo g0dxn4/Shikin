@@ -70,6 +70,22 @@ async function expectFocusInside(container: Locator) {
     .toBe(true)
 }
 
+/** Overlays share one raised surface: the popover fill and the dialog shadow. */
+async function expectRaisedSurface(container: Locator) {
+  await expect(container).toHaveClass(/(^|\s)native-raised(\s|$)/)
+  const surface = await container.evaluate((el) => {
+    const style = getComputedStyle(el)
+    const probe = document.createElement('div')
+    probe.style.backgroundColor = 'var(--color-popover)'
+    document.body.append(probe)
+    const popover = getComputedStyle(probe).backgroundColor
+    probe.remove()
+    return { background: style.backgroundColor, popover, shadow: style.boxShadow }
+  })
+  expect(surface.background).toBe(surface.popover)
+  expect(surface.shadow).not.toBe('none')
+}
+
 test.describe('dialog overlay', () => {
   test.skip(({ isMobile }) => isMobile, 'Add Account dialog is exercised on desktop')
 
@@ -85,6 +101,7 @@ test.describe('dialog overlay', () => {
       await expect(dialog).toBeVisible()
       await expect(dialog.getByRole('heading', { name: /Add Account/i })).toBeVisible()
       await expectFocusInside(dialog)
+      await expectRaisedSurface(dialog)
 
       const overlay = overlayLocator(page)
       await expectTranslucentScrim(page, overlay)
@@ -122,6 +139,7 @@ test.describe('sheet overlay', () => {
       await expect(sheet).toBeVisible()
       await expect(sheet.getByRole('heading', { name: 'More pages' })).toBeVisible()
       await expectFocusInside(sheet)
+      await expectRaisedSurface(sheet)
 
       const overlay = overlayLocator(page)
       await expectTranslucentScrim(page, overlay)

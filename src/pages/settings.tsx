@@ -4,20 +4,13 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
   AlertTriangle,
-  BadgeDollarSign,
   CheckCircle2,
   ChevronRight,
-  Database,
   Download,
-  Globe2,
   Info,
-  KeyRound,
-  Layers3,
   Loader2,
-  MonitorUp,
   RefreshCw,
   RotateCcw,
-  Settings2,
   Tags,
   Trash2,
 } from 'lucide-react'
@@ -34,6 +27,11 @@ import { ThemeSettings } from '@/components/ThemeSettings'
 import { RuntimeDiagnosticsPanel } from '@/components/settings/runtime-diagnostics-panel'
 import { CurrencySettings } from '@/components/settings/currency-settings'
 import { ClassificationTypesSettings } from '@/components/settings/classification-types-settings'
+import {
+  SettingsDisclosureRow,
+  SettingsRow,
+  SettingsSection,
+} from '@/components/settings/settings-rows'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { ErrorBanner } from '@/components/ui/error-banner'
@@ -45,6 +43,7 @@ import {
   relaunchToApplyUpdate,
 } from '@/lib/updater'
 import { isTauri } from '@/lib/runtime'
+import { cn } from '@/lib/utils'
 import { applyWebServerSettings, getWebServerStatus } from '@/lib/web-server'
 import type { AvailableUpdate } from '@/lib/updater'
 import type { WebServerStatus } from '@/lib/web-server'
@@ -59,7 +58,7 @@ const MIN_WEB_SERVER_PORT = 1024
 const MAX_WEB_SERVER_PORT = 65535
 
 const SETTINGS_SECTIONS = ['general', 'money', 'data', 'integrations'] as const
-type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
+type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]
 type SettingsTask =
   | 'manual-rates'
   | 'classification-types'
@@ -68,7 +67,7 @@ type SettingsTask =
   | 'hosted-access'
   | 'data-identity'
 
-const HASH_SECTIONS: Record<string, SettingsSection> = {
+const HASH_SECTIONS: Record<string, SettingsSectionId> = {
   'main-currency': 'money',
   'manual-rates': 'money',
   'classification-types': 'money',
@@ -432,147 +431,129 @@ export function SettingsPage() {
       <div className="flex justify-end">
         <Link
           to="/categories"
-          className="border-border text-foreground hover:bg-muted focus-visible:ring-ring inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-xs font-medium focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
+          className="border-border text-foreground hover:bg-muted focus-visible:ring-ring inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
         >
-          <Tags size={15} aria-hidden="true" />
+          <Tags size={16} aria-hidden="true" />
           {tCommon('navigation.manageCategories')}
         </Link>
       </div>
 
-      <section
-        id="settings-general"
-        tabIndex={-1}
-        aria-labelledby="settings-general-title"
-        className="scroll-mt-4 space-y-3"
-      >
-        <SettingsGroupTitle id="settings-general-title" title={t('navigation.general')} />
-        <section className="native-panel p-3 sm:p-4">
+      <SettingsSection id="settings-general" title={t('navigation.general')}>
+        <SettingsRow title={t('theme.appearance')}>
           <ThemeSettings />
-        </section>
-        <section className="native-panel grid gap-4 p-4 lg:grid-cols-2 lg:items-end">
-          <div className="min-w-0 space-y-1">
-            <Label
-              htmlFor="language-select"
-              className="text-muted-foreground font-mono text-xs tracking-wider uppercase"
-            >
-              {t('language.label')}
-            </Label>
-            <select
-              id="language-select"
-              value={i18n.resolvedLanguage ?? i18n.language}
-              onChange={(e) => i18n.changeLanguage(e.target.value)}
-              className="native-select mt-2 w-full"
-            >
-              {SUPPORTED_LANGUAGES.map((lang) => (
-                <option key={lang.code} value={lang.code}>
-                  {lang.name}
-                </option>
-              ))}
-            </select>
-          </div>
+        </SettingsRow>
+        <SettingsRow title={t('language.label')} titleFor="language-select">
+          <select
+            id="language-select"
+            value={i18n.resolvedLanguage ?? i18n.language}
+            onChange={(e) => i18n.changeLanguage(e.target.value)}
+            className="native-select w-full max-w-xs"
+          >
+            {SUPPORTED_LANGUAGES.map((lang) => (
+              <option key={lang.code} value={lang.code}>
+                {lang.name}
+              </option>
+            ))}
+          </select>
+        </SettingsRow>
+        <SettingsRow title={t('general.mainCurrencyTitle')}>
           <SavedCurrencyStatus
             mainCurrency={mainCurrency}
             suggestion={t('general.suggestedCurrency', { currency: preferredCurrency })}
-            statusLabel={t('general.mainCurrencyStatus')}
             notConfiguredLabel={t('general.notConfigured')}
             manageLabel={t('general.manageCurrency')}
           />
-        </section>
-      </section>
+        </SettingsRow>
+      </SettingsSection>
 
-      <section
-        id="settings-money"
-        tabIndex={-1}
-        aria-labelledby="settings-money-title"
-        className="scroll-mt-4 space-y-3"
-      >
-        <SettingsGroupTitle id="settings-money-title" title={t('navigation.money')} />
-        <section className="native-panel min-w-0 space-y-5 p-5 sm:p-6">
-          <SectionTitle icon={<BadgeDollarSign size={18} />} title={t('sections.currency')} />
-          <CurrencySettings
-            manualRatesOpen={openTasks.has('manual-rates')}
-            onManualRatesOpenChange={(open) => setTaskOpen('manual-rates', open)}
-          />
-        </section>
-
-        <TaskDisclosure
+      <SettingsSection id="settings-money" title={t('navigation.money')}>
+        <CurrencySettings
+          manualRatesOpen={openTasks.has('manual-rates')}
+          onManualRatesOpenChange={(open) => setTaskOpen('manual-rates', open)}
+        />
+        <SettingsDisclosureRow
           id="classification-types"
-          icon={<Layers3 size={18} />}
           title={t('sections.classificationTypes')}
-          description={t('classificationTypes.sectionDescription')}
           summary={t('classificationTypes.summary')}
           open={openTasks.has('classification-types')}
           onOpenChange={(open) => setTaskOpen('classification-types', open)}
         >
+          <MethodNote label={t('methodDetails')}>
+            {t('classificationTypes.sectionDescription')}
+          </MethodNote>
           <ClassificationTypesSettings />
-        </TaskDisclosure>
-
-        <TaskDisclosure
+        </SettingsDisclosureRow>
+        <SettingsDisclosureRow
           id="category-rules"
-          icon={<Tags size={18} />}
           title={t('sections.categoryRules')}
-          description={tTransactions('rules.description')}
           summary={t('categoryRules.summary', { count: rules.length })}
           open={openTasks.has('category-rules')}
           onOpenChange={(open) => setTaskOpen('category-rules', open)}
         >
+          <MethodNote label={t('methodDetails')}>{tTransactions('rules.description')}</MethodNote>
           {isLoadingRules ? (
-            <div className="flex items-center gap-2 py-4">
-              <Loader2 size={14} className="animate-spin" />
+            <div className="flex items-center gap-2 py-2" role="status">
+              <Loader2
+                size={16}
+                className="text-muted-foreground animate-spin"
+                aria-hidden="true"
+              />
               <span className="text-muted-foreground text-sm">{tCommon('status.loading')}</span>
             </div>
           ) : rules.length === 0 ? (
-            <p className="text-muted-foreground py-4 text-sm">{tTransactions('rules.empty')}</p>
+            <p className="text-muted-foreground text-sm">{tTransactions('rules.empty')}</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="text-muted-foreground border-border border-b text-left font-mono text-xs tracking-wider uppercase">
-                    <th scope="col" className="pr-4 pb-2">
+                  <tr className="text-muted-foreground border-border-hover border-b text-left text-xs font-medium">
+                    <th scope="col" className="pr-4 pb-2 font-medium">
                       {tTransactions('rules.pattern')}
                     </th>
-                    <th scope="col" className="pr-4 pb-2">
+                    <th scope="col" className="pr-4 pb-2 font-medium">
                       {tTransactions('rules.category')}
                     </th>
-                    <th scope="col" className="pr-4 pb-2">
+                    <th scope="col" className="pr-4 pb-2 text-right font-medium">
                       {tTransactions('rules.hits')}
                     </th>
-                    <th scope="col" className="pb-2">
-                      {tTransactions('rules.actions')}
+                    <th scope="col" className="w-11 pb-2 font-medium">
+                      <span className="sr-only">{tTransactions('rules.actions')}</span>
                     </th>
                   </tr>
                 </thead>
                 <tbody>
                   {rules.map((rule) => (
-                    <tr key={rule.id} className="border-border border-b">
-                      <td className="py-2 pr-4 font-mono text-xs">{rule.pattern}</td>
-                      <td className="py-2 pr-4">
-                        <span className="inline-flex items-center gap-1.5">
+                    <tr key={rule.id} className="border-border border-t first:border-t-0">
+                      <td className="py-1.5 pr-4 font-mono text-sm break-all">{rule.pattern}</td>
+                      <td className="py-1.5 pr-4">
+                        <span className="inline-flex items-center gap-2">
                           {rule.category_color ? (
                             <span
-                              className="inline-block h-2 w-2 shrink-0 rounded-full"
+                              className="inline-block size-2.5 shrink-0 rounded-full"
                               style={{ backgroundColor: rule.category_color }}
                               aria-hidden="true"
                             />
                           ) : null}
-                          <span className="text-xs">{rule.category_name ?? rule.category_id}</span>
+                          <span className="break-words">
+                            {rule.category_name ?? rule.category_id}
+                          </span>
                         </span>
                       </td>
-                      <td className="text-muted-foreground py-2 pr-4 font-mono text-xs">
+                      <td className="text-muted-foreground py-1.5 pr-4 text-right tabular-nums">
                         {rule.hit_count}
                       </td>
-                      <td className="py-2">
+                      <td className="py-1.5">
                         <button
                           type="button"
                           onClick={() => {
                             deleteRule(rule.id)
                             toast.success(tTransactions('rules.delete'))
                           }}
-                          className="text-muted-foreground hover:text-destructive focus-visible:ring-ring rounded transition-colors focus-visible:ring-2 focus-visible:outline-none"
+                          className="text-muted-foreground hover:text-destructive hover:bg-muted focus-visible:ring-ring grid size-11 place-items-center rounded-lg transition-colors focus-visible:ring-2 focus-visible:outline-none"
                           aria-label={`${tTransactions('rules.delete')}: ${rule.pattern}`}
                           title={tTransactions('rules.delete')}
                         >
-                          <Trash2 size={14} />
+                          <Trash2 size={16} aria-hidden="true" />
                         </button>
                       </td>
                     </tr>
@@ -581,178 +562,170 @@ export function SettingsPage() {
               </table>
             </div>
           )}
-        </TaskDisclosure>
-      </section>
+        </SettingsDisclosureRow>
+      </SettingsSection>
 
-      <section
-        id="settings-data"
-        tabIndex={-1}
-        aria-labelledby="settings-data-title"
-        className="scroll-mt-4 space-y-3"
-      >
-        <SettingsGroupTitle id="settings-data-title" title={t('navigation.data')} />
-        <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-2">
-          <section id="updates" tabIndex={-1} className="native-panel space-y-5 p-5 sm:p-6">
-            <SectionTitle icon={<MonitorUp size={18} />} title={t('sections.updates')} />
-            <MethodNote label={t('methodDetails')}>{t('updates.description')}</MethodNote>
-
-            {isTauri ? (
-              <>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="border-border bg-muted/50 rounded-lg border px-4 py-3">
-                    <p className="text-muted-foreground font-mono text-[10px] tracking-wider uppercase">
-                      {t('updates.currentVersion')}
-                    </p>
-                    <p className="mt-1 text-base font-semibold">
-                      {currentVersion ?? t('updates.loadingVersion')}
-                    </p>
-                  </div>
-                  <div className="border-border bg-muted/50 rounded-lg border px-4 py-3">
-                    <p className="text-muted-foreground font-mono text-[10px] tracking-wider uppercase">
-                      {t('updates.status')}
-                    </p>
-                    <p className="mt-1 text-base font-semibold">
-                      {readyUpdateVersion
-                        ? t('updates.readyShort')
-                        : availableUpdate
-                          ? t('updates.available', { version: availableUpdate.version })
-                          : t('updates.idle')}
-                    </p>
-                    {updateCheckedAt && (
-                      <p className="text-muted-foreground mt-1 text-[11px]">
-                        {t('updates.lastChecked', {
-                          timestamp: new Date(updateCheckedAt).toLocaleString(),
-                        })}
-                      </p>
-                    )}
-                  </div>
+      <SettingsSection id="settings-data" title={t('navigation.data')}>
+        <SettingsRow
+          id="updates"
+          title={t('sections.updates')}
+          aside={<MethodNote label={t('methodDetails')}>{t('updates.description')}</MethodNote>}
+        >
+          {isTauri ? (
+            <div className="space-y-4">
+              <dl className="grid grid-cols-1 gap-x-12 gap-y-3 sm:grid-cols-[repeat(2,minmax(0,max-content))]">
+                <div className="min-w-0">
+                  <dt className="text-muted-foreground text-xs">{t('updates.currentVersion')}</dt>
+                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">
+                    {currentVersion ?? t('updates.loadingVersion')}
+                  </dd>
                 </div>
+                <div className="min-w-0">
+                  <dt className="text-muted-foreground text-xs">{t('updates.status')}</dt>
+                  <dd className="mt-0.5 text-sm font-medium break-words">
+                    {readyUpdateVersion
+                      ? t('updates.readyShort')
+                      : availableUpdate
+                        ? t('updates.available', { version: availableUpdate.version })
+                        : t('updates.idle')}
+                  </dd>
+                  {updateCheckedAt && (
+                    <dd className="text-muted-foreground mt-0.5 text-xs">
+                      {t('updates.lastChecked', {
+                        timestamp: new Date(updateCheckedAt).toLocaleString(),
+                      })}
+                    </dd>
+                  )}
+                </div>
+              </dl>
 
-                {/* Live status announcements for screen readers */}
-                <div aria-live="polite" aria-atomic="true" className="sr-only">
-                  {isCheckingUpdates && t('updates.checking')}
-                  {!isCheckingUpdates &&
-                    lastCheckResult === 'available' &&
-                    availableUpdate &&
-                    t('updates.availableToast', { version: availableUpdate.version })}
-                  {!isCheckingUpdates && lastCheckResult === 'none' && t('updates.noneToast')}
-                  {isInstallingUpdate &&
-                    downloadTotalBytes &&
-                    t('updates.downloadProgress', {
+              {/* Live status announcements for screen readers */}
+              <div aria-live="polite" aria-atomic="true" className="sr-only">
+                {isCheckingUpdates && t('updates.checking')}
+                {!isCheckingUpdates &&
+                  lastCheckResult === 'available' &&
+                  availableUpdate &&
+                  t('updates.availableToast', { version: availableUpdate.version })}
+                {!isCheckingUpdates && lastCheckResult === 'none' && t('updates.noneToast')}
+                {isInstallingUpdate &&
+                  downloadTotalBytes &&
+                  t('updates.downloadProgress', {
+                    downloaded: formatBytes(downloadedBytes),
+                    total: formatBytes(downloadTotalBytes),
+                  })}
+                {readyUpdateVersion && t('updates.readyTitle', { version: readyUpdateVersion })}
+                {updateError && t('updates.errorTitle')}
+              </div>
+
+              {downloadTotalBytes && isInstallingUpdate && (
+                <div className="max-w-xl space-y-2">
+                  <ProgressBar
+                    value={(downloadedBytes / downloadTotalBytes) * 100}
+                    color="accent"
+                    showLabel
+                    size="md"
+                    ariaLabel={t('updates.downloadProgressAria')}
+                  />
+                  <p className="text-muted-foreground text-xs">
+                    {t('updates.downloadProgress', {
                       downloaded: formatBytes(downloadedBytes),
                       total: formatBytes(downloadTotalBytes),
                     })}
-                  {readyUpdateVersion && t('updates.readyTitle', { version: readyUpdateVersion })}
-                  {updateError && t('updates.errorTitle')}
+                  </p>
                 </div>
+              )}
 
-                {downloadTotalBytes && isInstallingUpdate && (
-                  <div className="space-y-2">
-                    <ProgressBar
-                      value={(downloadedBytes / downloadTotalBytes) * 100}
-                      color="accent"
-                      showLabel
-                      size="md"
-                      ariaLabel={t('updates.downloadProgressAria')}
-                    />
-                    <p className="text-muted-foreground text-xs">
-                      {t('updates.downloadProgress', {
-                        downloaded: formatBytes(downloadedBytes),
-                        total: formatBytes(downloadTotalBytes),
-                      })}
+              {updateError && (
+                <ErrorBanner
+                  title={t('updates.errorTitle')}
+                  message={updateError}
+                  retryLabel={t('updates.retry')}
+                  onRetry={() => {
+                    // Retry the explicitly tracked last action
+                    if (lastUpdateAction === 'install') {
+                      void handleInstallUpdate()
+                    } else if (lastUpdateAction === 'restart') {
+                      void handleRestartToApplyUpdate()
+                    } else {
+                      void handleCheckForUpdates()
+                    }
+                  }}
+                />
+              )}
+
+              {readyUpdateVersion && !updateError && (
+                <div className="native-callout" data-tone="income">
+                  <CheckCircle2 aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="font-medium">
+                      {t('updates.readyTitle', { version: readyUpdateVersion })}
+                    </p>
+                    <p className="text-muted-foreground mt-0.5 text-xs">
+                      {t('updates.readyDescription')}
                     </p>
                   </div>
-                )}
+                </div>
+              )}
 
-                {updateError && (
-                  <ErrorBanner
-                    title={t('updates.errorTitle')}
-                    message={updateError}
-                    retryLabel={t('updates.retry')}
-                    onRetry={() => {
-                      // Retry the explicitly tracked last action
-                      if (lastUpdateAction === 'install') {
-                        void handleInstallUpdate()
-                      } else if (lastUpdateAction === 'restart') {
-                        void handleRestartToApplyUpdate()
-                      } else {
-                        void handleCheckForUpdates()
-                      }
-                    }}
-                  />
-                )}
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    void handleCheckForUpdates()
+                  }}
+                  disabled={isCheckingUpdates || isInstallingUpdate || isRestartingForUpdate}
+                >
+                  {isCheckingUpdates ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <RefreshCw size={14} />
+                  )}
+                  {isCheckingUpdates ? t('updates.checking') : t('updates.check')}
+                </Button>
 
-                {readyUpdateVersion && !updateError && (
-                  <div className="border-success/20 bg-success/10 flex items-start gap-3 rounded-xl border px-4 py-3">
-                    <CheckCircle2 size={18} className="text-success mt-0.5 shrink-0" />
-                    <div className="flex-1">
-                      <p className="text-foreground text-sm font-medium">
-                        {t('updates.readyTitle', { version: readyUpdateVersion })}
-                      </p>
-                      <p className="text-muted-foreground mt-1 text-xs">
-                        {t('updates.readyDescription')}
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex flex-wrap gap-2">
+                {availableUpdate && (
                   <Button
-                    variant="outline"
                     onClick={() => {
-                      void handleCheckForUpdates()
+                      void handleInstallUpdate()
                     }}
-                    disabled={isCheckingUpdates || isInstallingUpdate || isRestartingForUpdate}
+                    disabled={isInstallingUpdate || isRestartingForUpdate}
                   >
-                    {isCheckingUpdates ? (
+                    {isInstallingUpdate ? (
                       <Loader2 size={14} className="animate-spin" />
                     ) : (
-                      <RefreshCw size={14} />
+                      <Download size={14} />
                     )}
-                    {isCheckingUpdates ? t('updates.checking') : t('updates.check')}
+                    {isInstallingUpdate ? t('updates.installing') : t('updates.install')}
                   </Button>
+                )}
 
-                  {availableUpdate && (
-                    <Button
-                      onClick={() => {
-                        void handleInstallUpdate()
-                      }}
-                      disabled={isInstallingUpdate || isRestartingForUpdate}
-                    >
-                      {isInstallingUpdate ? (
-                        <Loader2 size={14} className="animate-spin" />
-                      ) : (
-                        <Download size={14} />
-                      )}
-                      {isInstallingUpdate ? t('updates.installing') : t('updates.install')}
-                    </Button>
-                  )}
+                {readyUpdateVersion && (
+                  <Button
+                    onClick={() => {
+                      void handleRestartToApplyUpdate()
+                    }}
+                    disabled={isRestartingForUpdate}
+                  >
+                    {isRestartingForUpdate ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <RotateCcw size={14} />
+                    )}
+                    {isRestartingForUpdate ? t('updates.restarting') : t('updates.restart')}
+                  </Button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <p className="text-muted-foreground text-sm">{t('updates.desktopOnly')}</p>
+          )}
+        </SettingsRow>
 
-                  {readyUpdateVersion && (
-                    <Button
-                      onClick={() => {
-                        void handleRestartToApplyUpdate()
-                      }}
-                      disabled={isRestartingForUpdate}
-                    >
-                      {isRestartingForUpdate ? (
-                        <Loader2 size={14} className="animate-spin" />
-                      ) : (
-                        <RotateCcw size={14} />
-                      )}
-                      {isRestartingForUpdate ? t('updates.restarting') : t('updates.restart')}
-                    </Button>
-                  )}
-                </div>
-              </>
-            ) : (
-              <p className="text-muted-foreground text-sm">{t('updates.desktopOnly')}</p>
-            )}
-          </section>
-          <section id="backups" tabIndex={-1} className="native-panel space-y-5 p-5 sm:p-6">
-            <SectionTitle icon={<Database size={18} />} title={t('sections.data')} />
-            <p className="border-warning/30 bg-warning/10 text-foreground rounded-lg border px-3 py-2 text-xs leading-relaxed">
-              {t('data.description')}
+        <SettingsRow id="backups" title={t('sections.data')}>
+          <div className="space-y-4">
+            <p className="native-callout max-w-3xl" data-tone="warning">
+              <AlertTriangle aria-hidden="true" />
+              <span className="min-w-0">{t('data.description')}</span>
             </p>
             <div className="flex flex-wrap gap-2">
               <Button
@@ -782,284 +755,229 @@ export function SettingsPage() {
                 }}
               />
             </div>
-          </section>
-          {isTauri ? (
-            <section className="native-panel space-y-5 p-5 sm:p-6 xl:col-span-2">
-              <SectionTitle icon={<Settings2 size={18} />} title={t('appData.desktopTitle')} />
+          </div>
+        </SettingsRow>
+
+        <SettingsRow
+          title={t('appData.desktopTitle')}
+          aside={
+            isTauri ? (
               <MethodNote label={t('methodDetails')}>
                 <p>{t('appData.desktopDescription')}</p>
                 <p className="mt-2">{t('desktop.closeToTrayDescription')}</p>
               </MethodNote>
-              <div className="border-border bg-muted/50 flex items-center justify-between gap-4 rounded-lg border p-4">
-                <div className="min-w-0">
-                  <Label
-                    htmlFor="close-to-tray-switch"
-                    className="text-muted-foreground font-mono text-xs tracking-wider uppercase"
-                  >
-                    {t('desktop.closeToTrayLabel')}
-                  </Label>
-                </div>
-                <button
-                  id="close-to-tray-switch"
-                  type="button"
-                  role="switch"
-                  aria-checked={closeToTrayEnabled}
-                  aria-label={t('desktop.closeToTrayLabel')}
-                  onClick={() => {
-                    void handleCloseToTrayToggle()
-                  }}
-                  disabled={isSavingDesktopSettings}
-                  className={`focus-visible:ring-accent focus-visible:ring-offset-background relative h-8 w-14 shrink-0 rounded-full border p-1 transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
-                    closeToTrayEnabled ? 'border-primary bg-primary' : 'border-border bg-muted'
-                  }`}
-                >
-                  <span
-                    className={`block size-6 rounded-full bg-white shadow-sm transition-transform ${
-                      closeToTrayEnabled ? 'translate-x-6' : 'translate-x-0'
-                    }`}
-                    aria-hidden="true"
-                  />
-                </button>
-              </div>
-            </section>
-          ) : (
-            <p className="border-border bg-muted/40 text-muted-foreground rounded-lg border px-4 py-3 text-xs xl:col-span-2">
-              {t('desktop.desktopOnly')}
-            </p>
-          )}
-        </div>
-      </section>
-
-      <section
-        id="settings-integrations"
-        tabIndex={-1}
-        aria-labelledby="settings-integrations-title"
-        className="scroll-mt-4 space-y-3"
-      >
-        <SettingsGroupTitle id="settings-integrations-title" title={t('navigation.integrations')} />
-        <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-2">
-          <TaskDisclosure
-            id="market-data"
-            icon={<KeyRound size={18} />}
-            title={t('sections.dataApis')}
-            description={t('dataApis.description')}
-            summary={t('dataApis.summary')}
-            open={openTasks.has('market-data')}
-            onOpenChange={(open) => setTaskOpen('market-data', open)}
-          >
-            <div className="space-y-2">
-              <Label
-                htmlFor="alpha-vantage-key"
-                className="text-muted-foreground font-mono text-xs tracking-wider uppercase"
-              >
-                Alpha Vantage
+            ) : null
+          }
+        >
+          {isTauri ? (
+            <div className="flex max-w-xl min-w-0 items-center justify-between gap-4">
+              <Label htmlFor="close-to-tray-switch" className="leading-6 break-words">
+                {t('desktop.closeToTrayLabel')}
               </Label>
-              <p className="text-muted-foreground text-[10px]">{t('dataApis.alphaVantageHint')}</p>
+              <SettingsSwitch
+                id="close-to-tray-switch"
+                label={t('desktop.closeToTrayLabel')}
+                checked={closeToTrayEnabled}
+                disabled={isSavingDesktopSettings}
+                onToggle={() => {
+                  void handleCloseToTrayToggle()
+                }}
+              />
+            </div>
+          ) : (
+            <p className="text-muted-foreground text-sm">{t('desktop.desktopOnly')}</p>
+          )}
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection id="settings-integrations" title={t('navigation.integrations')}>
+        <SettingsDisclosureRow
+          id="market-data"
+          title={t('sections.dataApis')}
+          summary={t('dataApis.summary')}
+          open={openTasks.has('market-data')}
+          onOpenChange={(open) => setTaskOpen('market-data', open)}
+        >
+          <MethodNote label={t('methodDetails')}>{t('dataApis.description')}</MethodNote>
+          <div className="grid max-w-5xl gap-x-6 gap-y-5 xl:grid-cols-2">
+            <div className="min-w-0 space-y-2">
+              <Label htmlFor="alpha-vantage-key">Alpha Vantage</Label>
               <Input
                 id="alpha-vantage-key"
                 type="password"
                 placeholder="Alpha Vantage API key"
                 value={alphaVantageKey}
                 onChange={(e) => setAlphaVantageKey(e.target.value)}
-                className="max-w-md"
+                aria-describedby="alpha-vantage-key-hint"
               />
+              <p id="alpha-vantage-key-hint" className="text-muted-foreground text-xs">
+                {t('dataApis.alphaVantageHint')}
+              </p>
             </div>
 
-            <div className="space-y-2">
-              <Label
-                htmlFor="finnhub-key"
-                className="text-muted-foreground font-mono text-xs tracking-wider uppercase"
-              >
-                Finnhub
-              </Label>
-              <p className="text-muted-foreground text-[10px]">{t('dataApis.finnhubHint')}</p>
+            <div className="min-w-0 space-y-2">
+              <Label htmlFor="finnhub-key">Finnhub</Label>
               <Input
                 id="finnhub-key"
                 type="password"
                 placeholder="Finnhub API key"
                 value={finnhubKey}
                 onChange={(e) => setFinnhubKey(e.target.value)}
-                className="max-w-md"
+                aria-describedby="finnhub-key-hint"
               />
+              <p id="finnhub-key-hint" className="text-muted-foreground text-xs">
+                {t('dataApis.finnhubHint')}
+              </p>
             </div>
-
-            <Button
-              onClick={async () => {
-                setIsSavingDataKeys(true)
-                try {
-                  const store = await load('settings.json')
-                  await store.set('alpha_vantage_key', alphaVantageKey)
-                  await store.set('finnhub_key', finnhubKey)
-                  await store.save()
-                  toast.success(tCommon('status.success'))
-                } catch (error) {
-                  toast.error(getErrorMessage(error, tCommon('status.error')))
-                } finally {
-                  setIsSavingDataKeys(false)
-                }
-              }}
-              disabled={isSavingDataKeys}
-            >
-              {isSavingDataKeys ? '...' : tCommon('actions.save')}
-            </Button>
-          </TaskDisclosure>
-          <TaskDisclosure
-            id="hosted-access"
-            icon={<Globe2 size={18} />}
-            title={t('desktop.webServer.label')}
-            description={t('desktop.webServer.description')}
-            summary={
-              isTauri
-                ? webServerStatus.running
-                  ? t('desktop.webServer.running')
-                  : t('desktop.webServer.stopped')
-                : t('desktop.webServer.webSummary')
-            }
-            open={openTasks.has('hosted-access')}
-            onOpenChange={(open) => setTaskOpen('hosted-access', open)}
-          >
-            {isTauri ? (
-              <div className="border-border bg-muted/50 space-y-4 rounded-lg border p-4">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <Label
-                      htmlFor="web-server-switch"
-                      className="text-muted-foreground font-mono text-xs tracking-wider uppercase"
-                    >
-                      {t('desktop.webServer.label')}
-                    </Label>
-                  </div>
-                  <button
-                    id="web-server-switch"
-                    type="button"
-                    role="switch"
-                    aria-checked={webServerEnabled}
-                    aria-label={t('desktop.webServer.label')}
-                    onClick={() => setWebServerEnabled((enabled) => !enabled)}
-                    disabled={isLoadingWebServerSettings || isApplyingWebServer}
-                    className={`focus-visible:ring-accent focus-visible:ring-offset-background relative h-8 w-14 shrink-0 rounded-full border p-1 transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
-                      webServerEnabled ? 'border-primary bg-primary' : 'border-border bg-muted'
-                    }`}
-                  >
-                    <span
-                      className={`block size-6 rounded-full bg-white shadow-sm transition-transform ${
-                        webServerEnabled ? 'translate-x-6' : 'translate-x-0'
-                      }`}
-                      aria-hidden="true"
-                    />
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-end gap-3">
-                  <div className="min-w-[9rem] flex-1 space-y-1">
-                    <Label
-                      htmlFor="web-server-port"
-                      className="text-muted-foreground font-mono text-xs tracking-wider uppercase"
-                    >
-                      {t('desktop.webServer.port')}
-                    </Label>
-                    <Input
-                      id="web-server-port"
-                      type="number"
-                      inputMode="numeric"
-                      min={MIN_WEB_SERVER_PORT}
-                      max={MAX_WEB_SERVER_PORT}
-                      step={1}
-                      value={webServerPort}
-                      onChange={(event) => setWebServerPort(event.target.value)}
-                      disabled={isLoadingWebServerSettings || isApplyingWebServer}
-                      aria-describedby="web-server-port-hint"
-                    />
-                    <p id="web-server-port-hint" className="text-muted-foreground text-[11px]">
-                      {t('desktop.webServer.portHint', {
-                        min: MIN_WEB_SERVER_PORT,
-                        max: MAX_WEB_SERVER_PORT,
-                      })}
-                    </p>
-                  </div>
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      void handleApplyWebServer()
-                    }}
-                    disabled={isLoadingWebServerSettings || isApplyingWebServer}
-                  >
-                    {isApplyingWebServer ? <Loader2 size={14} className="animate-spin" /> : null}
-                    {isApplyingWebServer
-                      ? t('desktop.webServer.applying')
-                      : t('desktop.webServer.apply')}
-                  </Button>
-                </div>
-
-                <div
-                  aria-live="polite"
-                  aria-atomic="true"
-                  className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
-                >
-                  <span
-                    className={
-                      webServerStatus.running
-                        ? 'text-success font-semibold'
-                        : 'text-muted-foreground font-semibold'
-                    }
-                  >
-                    {webServerStatus.running
-                      ? t('desktop.webServer.running')
-                      : t('desktop.webServer.stopped')}
-                  </span>
-                  {webServerStatus.running && webServerStatus.port !== null && (
-                    <span className="text-muted-foreground font-mono">
-                      {t('desktop.webServer.statusPort', { port: webServerStatus.port })}
-                    </span>
-                  )}
-                </div>
-
-                {webServerMessage && (
-                  <ErrorBanner
-                    title={t('desktop.webServer.errorTitle')}
-                    message={webServerMessage}
-                  />
-                )}
-
-                <div className="border-accent/15 bg-accent/[0.06] space-y-2 rounded-xl border px-3 py-3">
-                  <p className="text-foreground text-xs font-medium">
-                    {t('desktop.webServer.tailscaleTitle')}
-                  </p>
-                  <code className="text-accent bg-muted block overflow-x-auto rounded-lg px-3 py-2 font-mono text-[11px]">
-                    tailscale serve --bg http://127.0.0.1:{webServerDisplayPort}
-                  </code>
-                  <p className="text-muted-foreground text-[11px] leading-relaxed">
-                    {t('desktop.webServer.tailscaleHostIntro')}
-                  </p>
-                  <code className="text-accent bg-muted block overflow-x-auto rounded-lg px-3 py-2 font-mono text-[11px]">
-                    SHIKIN_WEB_ALLOWED_HOSTS=&lt;your-machine&gt;.&lt;tailnet&gt;.ts.net
-                  </code>
-                  <p className="text-muted-foreground text-[11px] leading-relaxed">
-                    {t('desktop.webServer.tailscaleHostOutro')}
-                  </p>
-                  <p className="text-muted-foreground text-[11px] leading-relaxed">
-                    {t('desktop.webServer.tailscaleWarning')}
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <p className="text-muted-foreground text-sm">{t('desktop.desktopOnly')}</p>
-            )}
-          </TaskDisclosure>
-          <div className="xl:col-span-2">
-            <TaskDisclosure
-              id="data-identity"
-              icon={<Database size={18} />}
-              title={t('diagnostics.title')}
-              description={t('integrations.diagnosticsDescription')}
-              open={openTasks.has('data-identity')}
-              onOpenChange={(open) => setTaskOpen('data-identity', open)}
-            >
-              <RuntimeDiagnosticsPanel />
-            </TaskDisclosure>
           </div>
-        </div>
-      </section>
+
+          <Button
+            onClick={async () => {
+              setIsSavingDataKeys(true)
+              try {
+                const store = await load('settings.json')
+                await store.set('alpha_vantage_key', alphaVantageKey)
+                await store.set('finnhub_key', finnhubKey)
+                await store.save()
+                toast.success(tCommon('status.success'))
+              } catch (error) {
+                toast.error(getErrorMessage(error, tCommon('status.error')))
+              } finally {
+                setIsSavingDataKeys(false)
+              }
+            }}
+            disabled={isSavingDataKeys}
+          >
+            {isSavingDataKeys ? '...' : tCommon('actions.save')}
+          </Button>
+        </SettingsDisclosureRow>
+
+        <SettingsDisclosureRow
+          id="hosted-access"
+          title={t('desktop.webServer.label')}
+          summary={
+            isTauri
+              ? webServerStatus.running
+                ? t('desktop.webServer.running')
+                : t('desktop.webServer.stopped')
+              : t('desktop.webServer.webSummary')
+          }
+          open={openTasks.has('hosted-access')}
+          onOpenChange={(open) => setTaskOpen('hosted-access', open)}
+        >
+          <MethodNote label={t('methodDetails')}>{t('desktop.webServer.description')}</MethodNote>
+          {isTauri ? (
+            <div className="space-y-5">
+              <div className="flex max-w-xl min-w-0 items-center justify-between gap-4">
+                <Label htmlFor="web-server-switch" className="leading-6 break-words">
+                  {t('desktop.webServer.label')}
+                </Label>
+                <SettingsSwitch
+                  id="web-server-switch"
+                  label={t('desktop.webServer.label')}
+                  checked={webServerEnabled}
+                  disabled={isLoadingWebServerSettings || isApplyingWebServer}
+                  onToggle={() => setWebServerEnabled((enabled) => !enabled)}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-start gap-3">
+                <div className="w-full max-w-[14rem] min-w-0 space-y-2">
+                  <Label htmlFor="web-server-port">{t('desktop.webServer.port')}</Label>
+                  <Input
+                    id="web-server-port"
+                    type="number"
+                    inputMode="numeric"
+                    min={MIN_WEB_SERVER_PORT}
+                    max={MAX_WEB_SERVER_PORT}
+                    step={1}
+                    value={webServerPort}
+                    onChange={(event) => setWebServerPort(event.target.value)}
+                    disabled={isLoadingWebServerSettings || isApplyingWebServer}
+                    aria-describedby="web-server-port-hint"
+                  />
+                  <p id="web-server-port-hint" className="text-muted-foreground text-xs">
+                    {t('desktop.webServer.portHint', {
+                      min: MIN_WEB_SERVER_PORT,
+                      max: MAX_WEB_SERVER_PORT,
+                    })}
+                  </p>
+                </div>
+                <Button
+                  className="sm:mt-6"
+                  onClick={() => {
+                    void handleApplyWebServer()
+                  }}
+                  disabled={isLoadingWebServerSettings || isApplyingWebServer}
+                >
+                  {isApplyingWebServer ? <Loader2 size={14} className="animate-spin" /> : null}
+                  {isApplyingWebServer
+                    ? t('desktop.webServer.applying')
+                    : t('desktop.webServer.apply')}
+                </Button>
+              </div>
+
+              <div
+                aria-live="polite"
+                aria-atomic="true"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+              >
+                <span
+                  className={
+                    webServerStatus.running
+                      ? 'text-success font-semibold'
+                      : 'text-muted-foreground font-semibold'
+                  }
+                >
+                  {webServerStatus.running
+                    ? t('desktop.webServer.running')
+                    : t('desktop.webServer.stopped')}
+                </span>
+                {webServerStatus.running && webServerStatus.port !== null && (
+                  <span className="text-muted-foreground tabular-nums">
+                    {t('desktop.webServer.statusPort', { port: webServerStatus.port })}
+                  </span>
+                )}
+              </div>
+
+              {webServerMessage && (
+                <ErrorBanner title={t('desktop.webServer.errorTitle')} message={webServerMessage} />
+              )}
+
+              <div className="native-inset max-w-4xl min-w-0 space-y-3 p-4">
+                <p className="text-sm font-medium">{t('desktop.webServer.tailscaleTitle')}</p>
+                <code className="bg-surface block overflow-x-auto rounded-md px-3 py-2 font-mono text-xs whitespace-nowrap">
+                  tailscale serve --bg http://127.0.0.1:{webServerDisplayPort}
+                </code>
+                <p className="text-muted-foreground text-sm">
+                  {t('desktop.webServer.tailscaleHostIntro')}
+                </p>
+                <code className="bg-surface block overflow-x-auto rounded-md px-3 py-2 font-mono text-xs whitespace-nowrap">
+                  SHIKIN_WEB_ALLOWED_HOSTS=&lt;your-machine&gt;.&lt;tailnet&gt;.ts.net
+                </code>
+                <p className="text-muted-foreground text-sm">
+                  {t('desktop.webServer.tailscaleHostOutro')}
+                </p>
+                <p className="text-muted-foreground text-sm">
+                  {t('desktop.webServer.tailscaleWarning')}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <p className="text-muted-foreground text-sm">{t('desktop.desktopOnly')}</p>
+          )}
+        </SettingsDisclosureRow>
+
+        <SettingsDisclosureRow
+          id="data-identity"
+          title={t('diagnostics.title')}
+          summary={t('integrations.diagnosticsDescription')}
+          open={openTasks.has('data-identity')}
+          onOpenChange={(open) => setTaskOpen('data-identity', open)}
+        >
+          <RuntimeDiagnosticsPanel />
+        </SettingsDisclosureRow>
+      </SettingsSection>
 
       <ConfirmDialog
         open={importConfirmOpen}
@@ -1096,13 +1014,13 @@ export function SettingsPage() {
   )
 }
 
-function getSettingsSection(search: string, hash: string): SettingsSection {
+function getSettingsSection(search: string, hash: string): SettingsSectionId {
   const anchorSection = HASH_SECTIONS[hash.slice(1)]
   if (anchorSection) return anchorSection
 
   const requested = new URLSearchParams(search).get('section')
-  return SETTINGS_SECTIONS.includes(requested as SettingsSection)
-    ? (requested as SettingsSection)
+  return SETTINGS_SECTIONS.includes(requested as SettingsSectionId)
+    ? (requested as SettingsSectionId)
     : 'general'
 }
 
@@ -1117,81 +1035,14 @@ function isSettingsTask(value: string): value is SettingsTask {
   )
 }
 
-function TaskDisclosure({
-  id,
-  icon,
-  title,
-  description,
-  summary,
-  open,
-  onOpenChange,
-  children,
-}: {
-  id: SettingsTask
-  icon: React.ReactNode
-  title: string
-  description: string
-  summary?: string
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  children: React.ReactNode
-}) {
-  const { t } = useTranslation('settings')
-  return (
-    <details
-      id={id}
-      tabIndex={-1}
-      open={open}
-      onToggle={(event) => {
-        if (event.target !== event.currentTarget) return
-        onOpenChange(event.currentTarget.open)
-      }}
-      className="native-panel focus-visible:ring-ring group min-w-0 scroll-mt-4 overflow-hidden focus-visible:ring-2 focus-visible:outline-none"
-    >
-      <summary className="focus-visible:ring-ring flex min-h-11 cursor-pointer list-none items-center gap-3 p-4 focus-visible:ring-2 focus-visible:outline-none sm:p-5 [&::-webkit-details-marker]:hidden">
-        <div className="border-accent/20 bg-accent/10 text-accent flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border">
-          {icon}
-        </div>
-        <span className="min-w-0 flex-1">
-          <span className="block text-base font-semibold break-words">{title}</span>
-          {summary ? (
-            <span className="text-accent mt-0.5 block text-xs font-medium break-words">
-              {summary}
-            </span>
-          ) : null}
-        </span>
-        <ChevronRight
-          size={18}
-          className="text-muted-foreground shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none"
-          aria-hidden="true"
-        />
-      </summary>
-      <div className="border-border space-y-4 border-t p-5 sm:p-6">
-        <MethodNote label={t('methodDetails')}>{description}</MethodNote>
-        {children}
-      </div>
-    </details>
-  )
-}
-
-function SettingsGroupTitle({ id, title }: { id: string; title: string }) {
-  return (
-    <div className="px-1 pt-3">
-      <h2 id={id} className="text-foreground text-lg font-semibold tracking-tight break-words">
-        {title}
-      </h2>
-    </div>
-  )
-}
-
 function MethodNote({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <details className="group">
-      <summary className="text-muted-foreground focus-visible:ring-ring inline-flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-md px-1 text-xs font-medium focus-visible:ring-2 focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+      <summary className="text-muted-foreground hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-md px-1 text-xs font-medium focus-visible:ring-2 focus-visible:outline-none [&::-webkit-details-marker]:hidden">
         <Info size={14} aria-hidden="true" />
         {label}
       </summary>
-      <div className="text-muted-foreground max-w-2xl pb-1 text-xs leading-relaxed">{children}</div>
+      <div className="text-muted-foreground max-w-prose pb-1 text-sm">{children}</div>
     </details>
   )
 }
@@ -1199,49 +1050,73 @@ function MethodNote({ label, children }: { label: string; children: React.ReactN
 function SavedCurrencyStatus({
   mainCurrency,
   suggestion,
-  statusLabel,
   notConfiguredLabel,
   manageLabel,
 }: {
   mainCurrency: string | null
   suggestion: string
-  statusLabel: string
   notConfiguredLabel: string
   manageLabel: string
 }) {
   return (
-    <div
-      id="main-currency-summary"
-      className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border px-3 py-2 ${
-        mainCurrency ? 'border-border' : 'border-warning/40 bg-warning/10'
-      }`}
-    >
+    <div id="main-currency-summary" className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
       {mainCurrency ? (
-        <BadgeDollarSign size={16} className="text-accent shrink-0" aria-hidden="true" />
+        <p className="text-sm font-semibold tabular-nums">{mainCurrency}</p>
       ) : (
-        <AlertTriangle size={16} className="text-warning shrink-0" aria-hidden="true" />
+        <div className="native-callout max-w-3xl" data-tone="warning">
+          <AlertTriangle aria-hidden="true" />
+          <p className="min-w-0 break-words">
+            <strong className="text-warning font-semibold">{notConfiguredLabel}</strong>{' '}
+            <span className="text-muted-foreground">{suggestion}</span>
+          </p>
+        </div>
       )}
-      <div className="min-w-0">
-        <p className="text-muted-foreground text-[11px]">{statusLabel}</p>
-        <p
-          className={`text-sm font-semibold break-words tabular-nums ${
-            mainCurrency ? '' : 'text-warning'
-          }`}
-        >
-          {mainCurrency ?? notConfiguredLabel}
-        </p>
-      </div>
-      {!mainCurrency ? (
-        <p className="text-muted-foreground min-w-0 text-xs break-words">{suggestion}</p>
-      ) : null}
       <Link
         to="/settings?section=money#main-currency"
-        className="text-accent focus-visible:ring-ring inline-flex min-h-11 items-center gap-1 rounded-md px-1 text-xs font-semibold focus-visible:ring-2 focus-visible:outline-none"
+        className="text-accent focus-visible:ring-ring inline-flex min-h-11 items-center gap-1 rounded-md px-1 text-sm font-medium hover:underline focus-visible:ring-2 focus-visible:outline-none"
       >
         {manageLabel}
         <ChevronRight size={14} aria-hidden="true" />
       </Link>
     </div>
+  )
+}
+
+function SettingsSwitch({
+  id,
+  label,
+  checked,
+  disabled,
+  onToggle,
+}: {
+  id: string
+  label: string
+  checked: boolean
+  disabled: boolean
+  onToggle: () => void
+}) {
+  return (
+    <button
+      id={id}
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={onToggle}
+      disabled={disabled}
+      className={cn(
+        'focus-visible:ring-ring focus-visible:ring-offset-background relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border p-[3px] transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none',
+        checked ? 'border-primary bg-primary' : 'border-input bg-surface-recessed'
+      )}
+    >
+      <span
+        className={cn(
+          'block size-5 rounded-full shadow-sm transition-transform motion-reduce:transition-none',
+          checked ? 'bg-primary-foreground translate-x-5' : 'bg-muted-foreground translate-x-0'
+        )}
+        aria-hidden="true"
+      />
+    </button>
   )
 }
 
@@ -1259,26 +1134,4 @@ function formatBytes(bytes: number) {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
 
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function SectionTitle({
-  icon,
-  title,
-  description,
-}: {
-  icon: React.ReactNode
-  title: string
-  description?: string
-}) {
-  return (
-    <div className="flex items-start gap-3">
-      <div className="border-accent/20 bg-accent/10 text-accent flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border">
-        {icon}
-      </div>
-      <div className="min-w-0">
-        <h3 className="text-base font-semibold">{title}</h3>
-        {description && <p className="text-muted-foreground mt-1 text-xs">{description}</p>}
-      </div>
-    </div>
-  )
 }

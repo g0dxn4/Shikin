@@ -122,7 +122,7 @@ export function ThemeSettings() {
   return (
     <div className="space-y-4">
       <div
-        className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+        className="grid max-w-4xl grid-cols-1 gap-2 sm:grid-cols-3"
         role="radiogroup"
         aria-label={t('theme.appearance')}
       >
@@ -176,7 +176,7 @@ export function ThemeSettings() {
               placeholder={t('theme.searchPlaceholder')}
               autoComplete="off"
               spellCheck={false}
-              className="h-11"
+              className="h-11 max-w-md"
             />
           </div>
 
@@ -203,7 +203,7 @@ export function ThemeSettings() {
             list="all"
           />
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid max-w-6xl gap-4 md:grid-cols-2 2xl:grid-cols-3">
             <ColorField
               id="theme-background"
               label={t('theme.fields.background')}
@@ -339,9 +339,9 @@ function AppearancePreview({
           '--preview-ink': savedTheme.foreground,
           '--preview-muted': savedTheme.mutedForeground,
           '--preview-line': savedTheme.border,
-          '--preview-action': savedTheme.accent,
           '--preview-nav': savedTheme.mutedForeground,
           '--preview-nav-active': savedTheme.accent,
+          '--preview-chart': savedTheme.accent,
         } as React.CSSProperties)
       : undefined
 
@@ -354,19 +354,77 @@ function AppearancePreview({
       style={savedStyle}
       aria-hidden="true"
     >
+      <PreviewScene rows={2} />
+    </span>
+  )
+}
+
+/**
+ * The data-forward page in miniature: a rail with the active place, one KPI module (figure over a
+ * dated line) and hairline rows. Custom themes chart in their accent, as `--color-chart-1` does.
+ */
+function PreviewScene({ rows }: { rows: 1 | 2 }) {
+  return (
+    <>
       <span className="appearance-preview-sidebar">
         <span className="appearance-preview-nav" />
         <span className="appearance-preview-nav appearance-preview-nav-active" />
         <span className="appearance-preview-nav" />
       </span>
-      <span className="appearance-preview-main">
-        <span className="appearance-preview-card">
-          <span className="appearance-preview-line" />
-          <span className="appearance-preview-line appearance-preview-line-short" />
+      <span className="appearance-preview-main" style={{ justifyContent: 'flex-start' }}>
+        <span
+          className="appearance-preview-card"
+          style={{ justifyContent: 'flex-start', gap: 3, padding: 4 }}
+        >
+          <span className="appearance-preview-line" style={{ width: '40%', height: 4 }} />
+          <svg
+            viewBox="0 0 40 12"
+            preserveAspectRatio="none"
+            className="block min-h-0 w-full flex-1"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <polyline
+              points="0,10 7,8.5 13,9.5 20,6 27,7 33,3.5 40,2"
+              fill="none"
+              stroke="var(--preview-chart, var(--preview-ink))"
+              strokeWidth={1.5}
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
         </span>
-        <span className="appearance-preview-action" />
+        {Array.from({ length: rows }, (_, index) => (
+          <span
+            key={index}
+            className={rows === 2 && index === 1 ? 'flex max-sm:hidden' : 'flex'}
+            style={{
+              alignItems: 'center',
+              height: 6,
+              borderTop: '1px solid var(--preview-line)',
+            }}
+          >
+            <span
+              style={{
+                height: 2,
+                width: '34%',
+                borderRadius: 99,
+                background: 'var(--preview-muted)',
+              }}
+            />
+            <span
+              style={{
+                height: 2,
+                width: '18%',
+                marginLeft: 'auto',
+                borderRadius: 99,
+                background: 'var(--preview-ink)',
+              }}
+            />
+          </span>
+        ))}
       </span>
-    </span>
+    </>
   )
 }
 
@@ -389,25 +447,14 @@ function ThemeMiniPreview({ tokens }: { tokens: ThemeTokens }) {
           '--preview-ink': tokens.foreground,
           '--preview-muted': tokens.mutedForeground,
           '--preview-line': tokens.border,
-          '--preview-action': tokens.accent,
           '--preview-nav': tokens.mutedForeground,
           '--preview-nav-active': tokens.accent,
+          '--preview-chart': tokens.accent,
         } as React.CSSProperties
       }
       aria-hidden="true"
     >
-      <span className="appearance-preview-sidebar">
-        <span className="appearance-preview-nav" />
-        <span className="appearance-preview-nav appearance-preview-nav-active" />
-        <span className="appearance-preview-nav" />
-      </span>
-      <span className="appearance-preview-main">
-        <span className="appearance-preview-card">
-          <span className="appearance-preview-line" />
-          <span className="appearance-preview-line appearance-preview-line-short" />
-        </span>
-        <span className="appearance-preview-action" />
-      </span>
+      <PreviewScene rows={1} />
     </span>
   )
 }
@@ -470,7 +517,7 @@ function PresetPicker({
           {emptyLabel}
         </p>
       ) : (
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
           {names.map((name) => {
             const preset = presetThemes[name]
             if (!preset) return null

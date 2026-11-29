@@ -6,7 +6,9 @@ This records the earlier native-design milestone. Subsequent financial/storage c
 
 ## Outcome and completion bar
 
-Integrate the approved `designs/shikin-native-concept/prototype.html` direction into the existing React/Tauri/browser application. Preserve all 19 routes and real workflows. The prototype supplies appearance, information architecture, and interaction references **only**: none of its fixtures, balances, scenario math, mock settings, or read-only limitations belong in production.
+Integrate the approved native-concept prototype direction into the existing React/Tauri/browser application. Preserve all 19 routes and real workflows. The prototype supplies appearance, information architecture, and interaction references **only**: none of its fixtures, balances, scenario math, mock settings, or read-only limitations belong in production.
+
+That prototype has since been retired. The current layout reference is the data-forward prototype in [`designs/shikin-data-forward/`](../../designs/shikin-data-forward/README.md), specified by [`DESIGN.md`](../../DESIGN.md); the same rule applies to it.
 
 Completion means:
 

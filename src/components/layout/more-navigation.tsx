@@ -36,7 +36,7 @@ export function MoreNavigation({ current, side, triggerClassName }: MoreNavigati
         side={side}
         className={
           side === 'bottom'
-            ? 'max-h-[82dvh] overflow-y-auto rounded-t-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]'
+            ? 'max-h-[82dvh] overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]'
             : 'w-full overflow-y-auto p-4 sm:max-w-sm'
         }
         onCloseAutoFocus={(event) => {

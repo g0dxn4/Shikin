@@ -60,16 +60,16 @@ export function RuntimeDiagnosticsPanel() {
 
   return (
     <div
-      className="border-border bg-muted/50 space-y-3 rounded-lg border p-4"
+      className="min-w-0 space-y-4"
       aria-busy={isLoading}
       aria-labelledby="runtime-diagnostics-heading"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="min-w-0 flex-1">
           <h3 id="runtime-diagnostics-heading" className="text-sm font-semibold">
             {t('diagnostics.title')}
           </h3>
-          <p className="text-muted-foreground text-xs leading-relaxed">
+          <p className="text-muted-foreground mt-0.5 max-w-prose text-xs">
             {t('diagnostics.description')}
           </p>
         </div>
@@ -97,7 +97,7 @@ export function RuntimeDiagnosticsPanel() {
       {error ? <ErrorBanner title={t('diagnostics.errorTitle')} message={error} /> : null}
 
       {diagnostics ? (
-        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <dl className="grid max-w-5xl grid-cols-1 gap-x-10 gap-y-4 sm:grid-cols-2">
           <DiagnosticRow
             label={t('diagnostics.build')}
             value={t(BUILD_LABEL_KEYS[diagnostics.build])}
@@ -158,16 +158,14 @@ function DiagnosticRow({
 }) {
   return (
     <div className={cn('min-w-0', className)}>
-      <dt className="text-muted-foreground font-mono text-[10px] tracking-wider uppercase">
-        {label}
-      </dt>
+      <dt className="text-muted-foreground text-xs">{label}</dt>
       <dd
         className={
           wrap
-            ? 'mt-1 font-mono text-xs leading-relaxed break-all'
+            ? 'mt-0.5 font-mono text-xs break-all'
             : tabular
-              ? 'mt-1 text-sm font-medium tabular-nums'
-              : 'mt-1 text-sm font-medium'
+              ? 'mt-0.5 text-sm font-medium tabular-nums'
+              : 'mt-0.5 text-sm font-medium'
         }
       >
         {value}

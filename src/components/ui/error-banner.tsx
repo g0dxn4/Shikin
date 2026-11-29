@@ -30,15 +30,13 @@ export function ErrorBanner({
   return (
     <div
       role="alert"
-      className={cn(
-        'border-destructive/30 bg-destructive/8 flex flex-col gap-3 rounded-xl border px-4 py-3 text-sm sm:flex-row sm:items-start',
-        className
-      )}
+      data-tone="destructive"
+      className={cn('native-callout flex-col gap-3 py-1 sm:flex-row sm:items-start', className)}
     >
-      <div className="flex min-w-0 flex-1 items-start gap-3">
-        <AlertTriangle size={16} className="text-destructive mt-0.5 shrink-0" />
+      <div className="flex min-w-0 flex-1 items-start gap-2">
+        <AlertTriangle size={16} aria-hidden="true" className="text-destructive mt-1 shrink-0" />
         <div className="min-w-0 flex-1">
-          <p className="text-foreground font-medium">{title}</p>
+          <p className="text-destructive font-medium">{title}</p>
           {resolvedMessages.length === 1 ? (
             <p className="text-muted-foreground mt-1 leading-relaxed">{resolvedMessages[0]}</p>
           ) : (

@@ -18,13 +18,14 @@ export const SUPPORTED_LANGUAGES = [
   { code: 'es', name: 'Espa\u00f1ol' },
 ] as const
 
+/** Recharts tooltips are overlays: raised surface and dialog shadow, label-floor type. */
 export const CHART_TOOLTIP_STYLE = {
   background: 'var(--color-popover)',
-  border: '1px solid var(--color-border)',
+  border: 'none',
   borderRadius: 'var(--radius-md)',
-  boxShadow: 'var(--shadow-panel)',
+  boxShadow: 'var(--shadow-dialog)',
   color: 'var(--color-popover-foreground)',
-  fontSize: 12,
+  fontSize: 'var(--text-xs)',
 } as const
 
 export const CHART_LABEL_STYLE = { color: 'var(--color-muted-foreground)' } as const

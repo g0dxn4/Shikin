@@ -166,7 +166,7 @@ export function ActionDisclosure({
               : undefined
           }
           className={cn(
-            'border-border bg-surface z-30 min-w-48 rounded-lg border p-1 shadow-[var(--shadow-dialog)]',
+            'native-raised z-30 min-w-48 rounded-lg p-1',
             inline
               ? 'relative mt-1'
               : cn(
@@ -182,7 +182,7 @@ export function ActionDisclosure({
               disabled={action.disabled}
               aria-expanded={action.expanded}
               className={cn(
-                'hover:bg-muted focus-visible:ring-ring flex min-h-11 w-full items-center rounded-md px-3 py-2 text-left text-sm font-medium outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50',
+                'hover:bg-row-selected focus-visible:ring-ring flex min-h-11 w-full items-center rounded-md px-3 py-2 text-left text-sm font-medium outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50',
                 action.destructive ? 'text-destructive' : 'text-foreground'
               )}
               onClick={() => {

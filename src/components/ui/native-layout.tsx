@@ -28,7 +28,7 @@ interface NativePanelProps extends HTMLAttributes<HTMLElement> {
   as?: 'section' | 'article' | 'div'
 }
 
-/** Semantic bordered surface used for page sections. */
+/** Semantic hairline section (surface plus 1px border, no shadow) used for page sections. */
 export function NativePanel({ as: Comp = 'section', className, ...props }: NativePanelProps) {
   return <Comp className={cn('native-panel', className)} {...props} />
 }
@@ -47,7 +47,7 @@ export function MetricItem({ label, value, detail, className, ...props }: Metric
   return (
     <div className={cn('metric-item', className)} {...props}>
       <span className="text-muted-foreground text-xs">{label}</span>
-      <strong className="mt-1 block text-xl font-semibold tabular-nums">{value}</strong>
+      <strong className="metric-value mt-1 block">{value}</strong>
       {detail ? <span className="text-muted-foreground mt-1 block text-xs">{detail}</span> : null}
     </div>
   )

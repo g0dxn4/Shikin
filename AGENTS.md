@@ -93,7 +93,7 @@ again.
   ledger operations. `runtime_identity.rs` owns runtime identity and diagnostics
 - `e2e/fixtures` and e2e helpers
 - `docs/planning`, `docs/reference`
-- `DESIGN.md`, `designs/shikin-native-concept/prototype.html`
+- `DESIGN.md`, `designs/shikin-data-forward/` (static layout reference)
 - `skills/shikin-cli-mcp/SKILL.md` — portable skill; do not add `.claude/skills` copies
 
 Shared pure core, thin adapters. CLI and frontend keep real SQLite parity.
@@ -165,7 +165,7 @@ Install, hosted-web, and MCP client snippets live in README.md and CONTRIBUTING.
 
 ## UX
 
-Source: `DESIGN.md` and `designs/shikin-native-concept/prototype.html`. Native light/dark plus
+Source: `DESIGN.md`, with `designs/shikin-data-forward/` as the layout reference. Native light/dark plus
 preserved custom themes. EN/ES. Usable at 320px; full numbers with local overflow. Accessible
 keyboard, draft, and confirm flows. Shell owns the route heading; pages own local actions.
 

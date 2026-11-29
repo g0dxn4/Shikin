@@ -7,9 +7,7 @@
     "scripts/e2e-dev.mjs",
     "scripts/release-preflight.mjs",
     "scripts/copy-web-to-cli.mjs",
-    "scripts/structure-guard.mjs",
-    "designs/shikin-native-concept/prototype-screens.css",
-    "designs/shikin-native-concept/prototype-screens.js"
+    "scripts/structure-guard.mjs"
   ],
   "ignoreDependencies": ["@modelcontextprotocol/sdk", "@shikin/finance-core"],
   "ignoreExports": [

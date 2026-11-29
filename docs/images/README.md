@@ -11,4 +11,4 @@ Captured on September 20, 2026 for the 1.1 release, using an isolated synthetic 
 
 The WebP files are lossless. To refresh them, use current production assets with a separate demo database, wait for startup and data loading to finish, and capture through the app's normal navigation and appearance controls. Do not publish real databases, logs, tokens, or customer information alongside images.
 
-Design studies remain under [`designs/`](../../designs/shikin-native-concept/README.md); they are not substitutes for product screenshots.
+Design studies remain under [`designs/`](../../designs/shikin-data-forward/README.md); they are not substitutes for product screenshots.

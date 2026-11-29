@@ -285,7 +285,7 @@ describe('Theme Engine', () => {
     for (const [name, theme] of Object.entries(presetThemes)) {
       const colors = customFinancialColors(theme)
       expect(colors.income, name).toBe(colors.success)
-      expect(colors.expense, name).toBe(colors.destructive)
+      expect(colors, name).not.toHaveProperty('expense')
       expect(colors.chart2, name).toBe(colors.success)
       expect(colors.chart4, name).toBe(colors.warning)
       expect(colors.chart5, name).toBe(colors.destructive)
@@ -332,6 +332,56 @@ describe('Theme Engine', () => {
     expect(Object.keys(presetThemes.sand)).toEqual(Object.keys(defaultTheme))
   })
 
+  it('keeps added presets AA on the C surfaces and every preset legible on receded rows', () => {
+    const added = Object.entries(presetThemes).filter(([name]) => !(name in ORIGINAL_PRESETS))
+    for (const [name, theme] of Object.entries(presetThemes)) {
+      // globals.css custom block: recessed = 4% and selected row = 6% foreground over the surface.
+      const recessed = mixHex(theme.foreground, theme.surface, 0.04)
+      const rowSelected = mixHex(theme.foreground, theme.surface, 0.06)
+      for (const surface of [recessed, rowSelected]) {
+        expect(contrast(theme.foreground, surface), `${name} on ${surface}`).toBeGreaterThanOrEqual(
+          4.5
+        )
+      }
+    }
+
+    for (const [name, theme] of added) {
+      const financial = customFinancialColors(theme)
+      const surfaces = {
+        canvas: theme.background,
+        surface: theme.surface,
+        recessed: mixHex(theme.foreground, theme.surface, 0.04),
+        rowSelected: mixHex(theme.foreground, theme.surface, 0.06),
+        // applyTheme: surface-elevated = surface 88% with white.
+        raised: mixHex('#ffffff', theme.surface, 0.12),
+      }
+      const text = {
+        foreground: theme.foreground,
+        muted: theme.mutedForeground,
+        accent: theme.accent,
+        income: financial.income,
+        warning: financial.warning,
+        destructive: financial.destructive,
+      }
+      for (const [role, color] of Object.entries(text)) {
+        for (const [surfaceName, surface] of Object.entries(surfaces)) {
+          expect(
+            contrast(color, surface),
+            `${name} ${role} on ${surfaceName}`
+          ).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    }
+  })
+
+  it('lets custom expenses follow the plain foreground rule', () => {
+    applyTheme(presetThemes.rose)
+    expect(document.documentElement.style.getPropertyValue('--color-expense')).toBe('')
+    expect(document.documentElement.style.getPropertyValue('--color-destructive')).toMatch(
+      /^#[0-9a-f]{6}$/
+    )
+  })
+
   it('leaves headroom above independently captured browser tint pixels', () => {
     // Real Tailwind/Chromium paint, not mixHex(): the old Sand warning painted on #e2d3bd.
     expect(contrast('#87500c', '#e2d3bd')).toBeCloseTo(4.48837391485407, 8)
@@ -340,7 +390,7 @@ describe('Theme Engine', () => {
     expect(contrast(sand.warning, '#e2d3bd')).toBeGreaterThanOrEqual(4.75)
   })
 
-  it('corrects Sand and Harbor inherited financial contrast and keeps Harbor bases', () => {
+  it('corrects Sand and Harbor inherited financial contrast, including on raised overlays', () => {
     const sand = customFinancialColors(presetThemes.sand)
     const harbor = customFinancialColors(presetThemes.harbor)
 
@@ -356,17 +406,22 @@ describe('Theme Engine', () => {
     expect(sand.chart3).not.toBe('#8eb7ed')
     expect(contrast(sand.warningForeground, sand.warning)).toBeGreaterThanOrEqual(4.5)
 
+    // Harbor keeps its green and amber bases; the red base clears the canvas and panel but only
+    // 3.86 on the raised dialog surface (surface 88% with white), so it is mixed toward the ink.
+    const harborRaised = mixHex('#ffffff', presetThemes.harbor.surface, 0.12)
+    expect(contrast('#f07474', harborRaised)).toBeCloseTo(3.86, 2)
     expect(harbor.success).toBe('#4dcc78')
     expect(harbor.warning).toBe('#e9a84d')
-    expect(harbor.destructive).toBe('#f07474')
+    expect(harbor.destructive).toBe('#ee8b8c')
     expect(harbor.income).toBe('#4dcc78')
     expect(harbor.chart2).toBe('#4dcc78')
     expect(harbor.chart3).toBe('#8eb7ed')
     expect(harbor.chart4).toBe('#e9a84d')
-    expect(harbor.chart5).toBe('#f07474')
+    expect(harbor.chart5).toBe(harbor.destructive)
     expect(harbor.successForeground).toBe('#101010')
     expect(contrast(harbor.success, presetThemes.harbor.background)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(harbor.success, presetThemes.harbor.surface)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(harbor.destructive, harborRaised)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(harbor.destructiveForeground, harbor.destructive)).toBeGreaterThanOrEqual(4.5)
   })
 
@@ -385,9 +440,8 @@ describe('Theme Engine', () => {
     expect(document.documentElement.style.getPropertyValue('--color-warning-foreground')).toBe(
       sand.warningForeground
     )
-    expect(document.documentElement.style.getPropertyValue('--color-expense')).toBe(
-      sand.destructive
-    )
+    // Expenses are plain: the custom shell never overrides the foreground-based native rule.
+    expect(document.documentElement.style.getPropertyValue('--color-expense')).toBe('')
 
     applyTheme(defaultTheme)
     expect(document.documentElement.style.getPropertyValue('--color-chart-3')).toBe('')

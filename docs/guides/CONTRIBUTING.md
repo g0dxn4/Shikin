@@ -261,7 +261,6 @@ For other intentional findings, prefer an exact entry path or file/symbol rule i
 | Exception | Why it is live |
 | --- | --- |
 | `scripts/{data-server,dev,e2e-dev,release-preflight,copy-web-to-cli,structure-guard}.mjs` | Development launcher, package commands, CLI prebuild or structure check invoke these directly. Fallow skips the CLI prebuild's parent-directory path; the root config names the same file. |
-| `designs/shikin-native-concept/prototype-screens.{css,js}` | Loaded directly by `prototype.html`. |
 | CLI `backend-foundation-test-schema`, `financial-semantics-test-schema`, `tools/cashflow-buckets.sqlite-test-helper` | SQLite test fixtures, deliberately not runtime entry points. Production excludes their callers, so only unused-file reports for these paths are ignored. |
 | `getDatabaseBackupDirectory`; `REQUIRED_MIGRATIONS` | Backup path and migration contract read through a dynamically imported database module in `database.test.ts`. |
 | `@modelcontextprotocol/sdk`, `@shikin/finance-core` | Real MCP subpath and workspace imports that Fallow reports as unused dependencies. |

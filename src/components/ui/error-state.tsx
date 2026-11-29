@@ -21,12 +21,12 @@ export function ErrorState({
     <div
       role="alert"
       className={cn(
-        'liquid-card flex flex-col items-center justify-center py-16 text-center',
+        'native-panel flex flex-col items-center justify-center px-4 py-16 text-center',
         className
       )}
     >
-      <div className="bg-destructive/10 mb-4 flex h-14 w-14 items-center justify-center rounded-full">
-        <AlertTriangle size={28} className="text-destructive" />
+      <div className="native-inset mb-4 flex h-14 w-14 items-center justify-center rounded-full">
+        <AlertTriangle size={28} aria-hidden="true" className="text-destructive" />
       </div>
       <h2 className="font-heading mb-2 text-lg font-semibold">{title}</h2>
       <p className="text-muted-foreground mb-4 max-w-md text-sm">{description}</p>

@@ -537,7 +537,6 @@ const CUSTOM_PROPERTIES = [
   '--color-destructive',
   '--color-destructive-foreground',
   '--color-income',
-  '--color-expense',
   '--radius-sm',
   '--radius-md',
   '--radius-lg',
@@ -701,7 +700,6 @@ export type CustomFinancialColors = {
   warning: string
   destructive: string
   income: string
-  expense: string
   successForeground: string
   warningForeground: string
   destructiveForeground: string
@@ -899,7 +897,6 @@ function financialPalette(
     warning,
     destructive,
     income: success,
-    expense: destructive,
     successForeground: customAccentForeground(success),
     warningForeground: customAccentForeground(warning),
     destructiveForeground: customAccentForeground(destructive),
@@ -920,11 +917,15 @@ function conservativeFinancialColors(dark: boolean): CustomFinancialColors {
   )
 }
 
+/** applyTheme's raised surface (dialogs, sheets, menus): the surface mixed 12% toward white. */
+const RAISED_WHITE_MIX = 0.12
+
 /**
  * Runtime status and chart colors for custom appearance. Saved 8-token payloads are not rewritten.
  * Preferred legacy bases stay when text, 10% tinted badges, and filled labels already clear 4.5
- * on both surfaces. Otherwise the hue is mixed toward the theme foreground. Chart-3 keeps
- * #8eb7ed when that legacy custom series is readable, including the old default dark theme.
+ * on both surfaces and status text clears 4.5 on the raised overlay surface. Otherwise the hue is
+ * mixed toward the theme foreground. Chart-3 keeps #8eb7ed when that legacy custom series is
+ * readable, including the old default dark theme. Expense text is not derived: expenses are plain.
  */
 export function customFinancialColors(
   theme: Pick<ThemeTokens, 'background' | 'surface' | 'foreground'>
@@ -940,14 +941,15 @@ export function customFinancialColors(
 
   const bases = dark ? DARK_FINANCIAL_BASES : LIGHT_FINANCIAL_BASES
   const backgrounds = [background, surface]
+  const raised = [compositeOpaque({ r: 255, g: 255, b: 255 }, surface, RAISED_WHITE_MIX)]
   const snowballMuted = [
     compositeOpaque(foreground, surface, SNOWBALL_MUTED_MIX),
     compositeOpaque(foreground, background, SNOWBALL_MUTED_MIX),
   ]
   return financialPalette(
-    adaptFinancialColor(bases.success, 'success', foreground, backgrounds),
-    adaptFinancialColor(bases.warning, 'warning', foreground, backgrounds),
-    adaptFinancialColor(bases.destructive, 'destructive', foreground, backgrounds),
+    adaptFinancialColor(bases.success, 'success', foreground, backgrounds, raised),
+    adaptFinancialColor(bases.warning, 'warning', foreground, backgrounds, raised),
+    adaptFinancialColor(bases.destructive, 'destructive', foreground, backgrounds, raised),
     adaptFinancialColor(LEGACY_CUSTOM_CHART_3, 'cool', foreground, backgrounds, snowballMuted)
   )
 }
@@ -962,7 +964,6 @@ function applyCustomFinancialColors(root: HTMLElement, theme: ThemeTokens) {
     ['--color-destructive', financial.destructive],
     ['--color-destructive-foreground', financial.destructiveForeground],
     ['--color-income', financial.income],
-    ['--color-expense', financial.expense],
     ['--color-chart-2', financial.chart2],
     ['--color-chart-4', financial.chart4],
     ['--color-chart-5', financial.chart5],
@@ -1001,6 +1002,7 @@ export function applyTheme(theme: ThemeTokens) {
   root.style.setProperty('--color-accent', theme.accent)
   root.style.setProperty('--color-muted-foreground', theme.mutedForeground)
   root.style.setProperty('--color-border', theme.border)
+  // Keep in step with RAISED_WHITE_MIX, which the financial colours are checked against.
   root.style.setProperty(
     '--color-surface-elevated',
     'color-mix(in srgb, var(--color-surface) 88%, white)'

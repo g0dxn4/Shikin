@@ -40,7 +40,7 @@ export function ProgressBar({
         aria-valuemin={0}
         aria-valuemax={ariaValueMax}
         className={cn(
-          'bg-muted w-full overflow-hidden rounded-full',
+          'bg-border w-full overflow-hidden rounded-full',
           size === 'sm' ? 'h-1.5' : 'h-2'
         )}
       >
@@ -50,7 +50,7 @@ export function ProgressBar({
         />
       </div>
       {showLabel && (
-        <span className="text-muted-foreground shrink-0 font-mono text-[10px]">
+        <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
           {max !== undefined ? `${Math.round(value)}/${max}` : `${Math.round(value)}%`}
         </span>
       )}

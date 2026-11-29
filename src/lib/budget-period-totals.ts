@@ -18,7 +18,8 @@ type BudgetSpendSeries =
     }
   | { complete: false; reason: 'budget' | 'allocation' | 'overflow' }
 
-type BudgetPeriodTotals = {
+/** One currency, measure, plan period and window. Its usage is the union of its plans' allocations. */
+export type BudgetPeriodTotals = {
   currency: string
   basis: BudgetWithStatus['result']['basis']
   period: BudgetWithStatus['period']

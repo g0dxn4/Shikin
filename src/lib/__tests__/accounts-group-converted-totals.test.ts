@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildAccountsLiquidTotals,
   buildReceivablesStatusTotals,
   groupAmountsByCurrency,
   sumConvertedAmounts,
   type ConvertToPreferredFn,
-  type PreferredAmountResult,
 } from '../accounts-group-converted-totals'
 
 function convertWithRates(preferred: string, rates: Record<string, number>): ConvertToPreferredFn {
@@ -41,35 +39,6 @@ function convertWithRates(preferred: string, rates: Record<string, number>): Con
       preferredCurrency: preferred,
       amountCentavos: Math.round(amountCentavos * rate),
       missingCurrencies: [],
-    }
-  }
-}
-
-function totalFromConvert(
-  convertToPreferred: ConvertToPreferredFn
-): (accounts: Array<{ currency: string; balance: number }>) => PreferredAmountResult {
-  return (accounts) => {
-    const summed = sumConvertedAmounts(
-      accounts.map((account) => ({
-        amountCentavos: account.balance,
-        currency: account.currency,
-      })),
-      convertToPreferred,
-      'USD'
-    )
-    if (summed.complete) {
-      return {
-        complete: true,
-        preferredCurrency: summed.preferredCurrency,
-        amountCentavos: summed.amountCentavos,
-        missingCurrencies: [],
-      }
-    }
-    return {
-      complete: false,
-      preferredCurrency: summed.preferredCurrency,
-      missingCurrencies: summed.missingCurrencies,
-      reason: summed.reason,
     }
   }
 }
@@ -156,87 +125,6 @@ describe('groupAmountsByCurrency', () => {
       { currency: 'EUR', amountCentavos: 100_000 },
       { currency: 'USD', amountCentavos: 300_000 },
     ])
-  })
-})
-
-describe('buildAccountsLiquidTotals', () => {
-  const checking = {
-    id: 'acc-usd',
-    name: 'Checking',
-    type: 'checking',
-    currency: 'USD',
-    balance: 250_000,
-  }
-  const savingsEur = {
-    id: 'acc-eur',
-    name: 'Savings',
-    type: 'savings',
-    currency: 'EUR',
-    balance: 100_000,
-  }
-  const card = {
-    id: 'acc-card',
-    name: 'Card',
-    type: 'credit_card',
-    currency: 'USD',
-    balance: -40_000,
-  }
-
-  it('converts same-currency liquid totals with assets and credit debt', () => {
-    const convert = convertWithRates('USD', {})
-    const totals = buildAccountsLiquidTotals({
-      liquidAccounts: [checking, card],
-      convertToPreferred: convert,
-      getTotalBalanceInPreferred: totalFromConvert(convert),
-      preferredCurrency: 'USD',
-      mainCurrency: 'USD',
-    })
-
-    expect(totals.net).toEqual({
-      complete: true,
-      preferredCurrency: 'USD',
-      amountCentavos: 210_000,
-      missingCurrencies: [],
-    })
-    expect(totals.assets.amountCentavos).toBe(250_000)
-    expect(totals.liabilities.amountCentavos).toBe(40_000)
-    expect(totals.mix.checking.amountCentavos).toBe(250_000)
-    expect(totals.conversionIssue).toBeNull()
-  })
-
-  it('refuses a mixed-currency net when a rate is missing', () => {
-    const convert = convertWithRates('USD', {})
-    const totals = buildAccountsLiquidTotals({
-      liquidAccounts: [checking, savingsEur],
-      convertToPreferred: convert,
-      getTotalBalanceInPreferred: totalFromConvert(convert),
-      preferredCurrency: 'USD',
-      mainCurrency: 'USD',
-    })
-
-    expect(totals.net.complete).toBe(false)
-    expect(totals.net.amountCentavos).toBeNull()
-    if (totals.net.complete) throw new Error('expected incomplete net')
-    expect(totals.net.missingCurrencies).toEqual(['EUR'])
-    expect(totals.conversionIssue?.reason).toBe('missing_exchange_rates')
-    expect(totals.groupedNet).toEqual([
-      { currency: 'EUR', amountCentavos: 100_000 },
-      { currency: 'USD', amountCentavos: 250_000 },
-    ])
-  })
-
-  it('does not treat a converted EUR+USD mix as a raw centavo sum', () => {
-    const convert = convertWithRates('USD', { 'EUR:USD': 2 })
-    const totals = buildAccountsLiquidTotals({
-      liquidAccounts: [checking, savingsEur],
-      convertToPreferred: convert,
-      getTotalBalanceInPreferred: totalFromConvert(convert),
-      preferredCurrency: 'USD',
-      mainCurrency: 'USD',
-    })
-
-    expect(totals.net).toMatchObject({ complete: true, amountCentavos: 450_000 })
-    expect(totals.net.amountCentavos).not.toBe(350_000)
   })
 })
 

@@ -14,7 +14,7 @@ export type ReportKpiId = 'spending' | 'income' | 'net' | 'consumption' | 'earne
 export type ReportKpiIncompleteReason = 'report' | 'allocation' | 'overflow'
 
 /** Longer windows plot one bucket per month so a year stays readable. */
-export const REPORT_DAILY_LIMIT_DAYS = 92
+const REPORT_DAILY_LIMIT_DAYS = 92
 const DAY_MS = 86_400_000
 
 export interface ReportKpiTabData {

@@ -49,14 +49,6 @@ export type CurrencyGroup = {
   amountCentavos: number
 }
 
-export type BalanceLikeAccount = {
-  id: string
-  name: string
-  type: string
-  currency: string
-  balance: number
-}
-
 export type ReceivableLikeItem = {
   status: string
   isOverdue: boolean
@@ -80,25 +72,6 @@ function emptyResult(preferredCurrency: string, mainCurrency: string | null): Co
     preferredCurrency: mainCurrency,
     amountCentavos: 0,
     missingCurrencies: [],
-  }
-}
-
-function fromPreferredResult(result: PreferredAmountResult): ConvertedTotal {
-  if (result.complete) {
-    return {
-      complete: true,
-      preferredCurrency: result.preferredCurrency,
-      amountCentavos: result.amountCentavos,
-      missingCurrencies: [],
-    }
-  }
-
-  return {
-    complete: false,
-    preferredCurrency: result.preferredCurrency,
-    amountCentavos: null,
-    missingCurrencies: [...result.missingCurrencies],
-    reason: result.reason,
   }
 }
 
@@ -178,75 +151,6 @@ function mergeIncomplete(...totals: ConvertedTotal[]): IncompleteConvertedTotal 
     amountCentavos: null,
     missingCurrencies: [...missing].sort(),
     reason,
-  }
-}
-
-export function buildAccountsLiquidTotals({
-  liquidAccounts,
-  convertToPreferred,
-  getTotalBalanceInPreferred,
-  preferredCurrency,
-  mainCurrency,
-}: {
-  liquidAccounts: readonly BalanceLikeAccount[]
-  convertToPreferred: ConvertToPreferredFn
-  getTotalBalanceInPreferred: (accounts: BalanceLikeAccount[]) => PreferredAmountResult
-  preferredCurrency: string
-  mainCurrency: string | null
-}) {
-  const depositAccounts = liquidAccounts.filter((account) => account.type !== 'credit_card')
-  const creditAccounts = liquidAccounts.filter((account) => account.type === 'credit_card')
-
-  const net = fromPreferredResult(getTotalBalanceInPreferred([...liquidAccounts]))
-  const assets = fromPreferredResult(getTotalBalanceInPreferred([...depositAccounts]))
-  const liabilities = sumConvertedAmounts(
-    creditAccounts.map((account) => ({
-      amountCentavos: Math.max(0, -account.balance),
-      currency: account.currency,
-    })),
-    convertToPreferred,
-    preferredCurrency,
-    mainCurrency
-  )
-  const mix = {
-    checking: sumConvertedAmounts(
-      liquidAccounts
-        .filter((account) => account.type === 'checking')
-        .map((account) => ({
-          amountCentavos: Math.max(0, account.balance),
-          currency: account.currency,
-        })),
-      convertToPreferred,
-      preferredCurrency,
-      mainCurrency
-    ),
-    savings: sumConvertedAmounts(
-      liquidAccounts
-        .filter((account) => account.type === 'savings')
-        .map((account) => ({
-          amountCentavos: Math.max(0, account.balance),
-          currency: account.currency,
-        })),
-      convertToPreferred,
-      preferredCurrency,
-      mainCurrency
-    ),
-    credit: liabilities,
-  }
-
-  return {
-    net,
-    assets,
-    liabilities,
-    mix,
-    accountCount: liquidAccounts.length,
-    conversionIssue: mergeIncomplete(net, assets, liabilities, mix.checking, mix.savings),
-    groupedNet: groupAmountsByCurrency(
-      liquidAccounts.map((account) => ({
-        amountCentavos: account.balance,
-        currency: account.currency,
-      }))
-    ),
   }
 }
 

@@ -1,9 +1,6 @@
 import type { KpiAmount, KpiCurrencySeries } from '@/components/charts/kpi-chart-model'
-import { budgetPeriodTotals } from '@/lib/budget-period-totals'
+import { budgetPeriodTotals, type BudgetPeriodTotals } from '@/lib/budget-period-totals'
 import type { BudgetWithStatus } from '@/stores/budget-store'
-
-/** One currency, measure, plan period and window. Its usage is the union of its plans' allocations. */
-export type BudgetPeriodGroup = ReturnType<typeof budgetPeriodTotals>[number]
 
 export type BudgetKpiValue =
   | { status: 'amounts'; amounts: KpiAmount[] }
@@ -13,9 +10,9 @@ export type BudgetKpiValue =
 
 export interface BudgetKpiModel {
   /** Every group, main currency first, then currency, period and measure. */
-  groups: BudgetPeriodGroup[]
+  groups: BudgetPeriodTotals[]
   /** One group per totalled currency. */
-  totalled: BudgetPeriodGroup[]
+  totalled: BudgetPeriodTotals[]
   /** Currencies whose plans span several periods, windows or measures: listed, never totalled. */
   separate: string[]
   spent: BudgetKpiValue
@@ -41,7 +38,7 @@ export interface BudgetKpiModel {
 const PERIOD_ORDER = { weekly: 0, monthly: 1, yearly: 2 } as const
 
 function compareGroups(mainCurrency: string | null) {
-  return (a: BudgetPeriodGroup, b: BudgetPeriodGroup) =>
+  return (a: BudgetPeriodTotals, b: BudgetPeriodTotals) =>
     Number(b.currency === mainCurrency) - Number(a.currency === mainCurrency) ||
     a.currency.localeCompare(b.currency) ||
     PERIOD_ORDER[a.period] - PERIOD_ORDER[b.period] ||
@@ -63,7 +60,7 @@ export function budgetKpiModel(
   mainCurrency: string | null
 ): BudgetKpiModel {
   const groups = budgetPeriodTotals(budgets).sort(compareGroups(mainCurrency))
-  const perCurrency = new Map<string, BudgetPeriodGroup[]>()
+  const perCurrency = new Map<string, BudgetPeriodTotals[]>()
   for (const group of groups) {
     perCurrency.set(group.currency, [...(perCurrency.get(group.currency) ?? []), group])
   }

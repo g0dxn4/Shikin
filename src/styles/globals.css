@@ -332,14 +332,6 @@ html[data-appearance='custom'].dark {
   }
 }
 
-/* Last consumer: the floating update card (an overlay). Delete once it uses .native-raised. */
-@utility liquid-card {
-  background: var(--color-popover);
-  color: var(--color-popover-foreground);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-dialog);
-}
-
 @utility page-content {
   display: flex;
   flex-direction: column;

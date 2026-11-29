@@ -150,48 +150,6 @@ const GRAPHIC_ROLES = [
   'color-foreground',
 ] as const
 
-/**
- * Build-time scaffold while the page slices move to the type scale: files that still carry a
- * hard-coded `text-[…]` size under 13px, with the most occurrences each may keep. A file may only
- * go down. Integration prunes the map; once it is empty, delete it and the rule below is the plain
- * "no text under 13px outside the rail and dock tokens" rule.
- */
-const PENDING_SMALL_TEXT: Record<string, number> = {
-  'src/components/budgets/budget-usage-ring.tsx': 1,
-  'src/components/budgets/budget-visual-plan.tsx': 1,
-  'src/components/dashboard/overview-account-comparison.tsx': 1,
-  'src/components/dashboard/overview-cash-flow.tsx': 3,
-  'src/components/dashboard/overview-net-worth.tsx': 1,
-  'src/components/dashboard/spending-analytics.tsx': 5,
-  'src/components/dashboard/spending-categories-panel.tsx': 1,
-  'src/components/dashboard/spending-pace-panel.tsx': 2,
-  'src/components/dashboard/spending-trend-panel.tsx': 2,
-  'src/components/layout/bottom-nav.tsx': 1,
-  'src/components/net-worth/recorded-history-chart.tsx': 1,
-  'src/components/reports/report-result-hero.tsx': 5,
-  'src/components/settings/classification-types-settings.tsx': 1,
-  'src/components/settings/currency-settings.tsx': 4,
-  'src/components/settings/runtime-diagnostics-panel.tsx': 1,
-  'src/components/transactions/statement-import-dialog.tsx': 7,
-  'src/components/transactions/transaction-form.tsx': 6,
-  'src/components/transactions/transaction-fx-evidence.tsx': 1,
-  'src/components/transactions/upcoming-due.tsx': 1,
-  'src/components/transactions/upcoming-rules.tsx': 2,
-  'src/components/update/one-click-update-card.tsx': 2,
-  'src/pages/category-management.tsx': 5,
-  'src/pages/dashboard.tsx': 3,
-  'src/pages/debt-payoff.tsx': 8,
-  'src/pages/extensions.tsx': 1,
-  'src/pages/forecast.tsx': 8,
-  'src/pages/net-worth.tsx': 4,
-  'src/pages/settings.tsx': 12,
-  'src/pages/spending-heatmap.tsx': 4,
-  'src/pages/spending-insights.tsx': 7,
-}
-
-/** Same scaffold for the one surviving legacy utility (`one-click-update-card.tsx` moves to `native-raised`). */
-const PENDING_LEGACY_UTILITY_USERS = ['src/components/update/one-click-update-card.tsx']
-
 describe('C light and C-dark-B palette', () => {
   it('uses the C light white canvas, hairlines and field boundaries', () => {
     expect(light['color-background']).toBe('#ffffff')
@@ -452,14 +410,18 @@ describe('C light and C-dark-B palette', () => {
     expect(block(css, '.metric-strip {')).not.toMatch(/box-shadow/)
     expect(block(css, '.native-raised {')).toContain('box-shadow: var(--shadow-dialog)')
     expect(css).not.toMatch(
-      /@utility (?:glass-[\w-]+|metric-card|liquid-hero|liquid-action|gradient-text|grid-bg|soft-divider|status-[\w-]+|page-header)\b/
+      /@utility (?:glass-[\w-]+|metric-card|liquid-[\w-]+|gradient-text|grid-bg|soft-divider|status-[\w-]+|page-header)\b/
     )
     expect(css).not.toMatch(/box-shadow: var\(--shadow-panel\)/)
 
     const legacyUsers = sourceFiles(resolve(process.cwd(), 'src'))
-      .filter((file) => /(?<![\w-])liquid-card(?![\w-])/.test(readFileSync(file, 'utf8')))
+      .filter((file) =>
+        /(?<![\w-])(?:liquid-[\w-]+|glass-[\w-]+|metric-card)(?![\w-])/.test(
+          readFileSync(file, 'utf8')
+        )
+      )
       .map((file) => relative(process.cwd(), file))
-    for (const file of legacyUsers) expect(PENDING_LEGACY_UTILITY_USERS).toContain(file)
+    expect(legacyUsers).toEqual([])
   })
 
   it('does not tint the canvas or add decorative gradients and font downloads', () => {
@@ -641,7 +603,7 @@ describe('type scale', () => {
     expect(block(css, '.native-row {')).toContain('min-height: var(--row-height)')
   })
 
-  it('has no hard-coded text size under 13px outside the pending page slices', () => {
+  it('has no hard-coded text size under 13px; the rail and dock tokens are the only exception', () => {
     const offenders: Record<string, number> = {}
     for (const file of sourceFiles(resolve(process.cwd(), 'src'))) {
       const source = readFileSync(file, 'utf8')
@@ -650,10 +612,6 @@ describe('type scale', () => {
       )
       if (small.length > 0) offenders[relative(process.cwd(), file)] = small.length
     }
-    for (const [file, count] of Object.entries(offenders)) {
-      expect(count, `${file} has text under 13px`).toBeLessThanOrEqual(
-        PENDING_SMALL_TEXT[file] ?? 0
-      )
-    }
+    expect(offenders).toEqual({})
   })
 })

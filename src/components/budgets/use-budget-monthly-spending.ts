@@ -3,7 +3,7 @@ import { readBudgetMonthlySpending, type BudgetMonthlySpendingRead } from '@/lib
 import { getErrorMessage } from '@/lib/errors'
 import type { DisplayBudget } from '@/components/budgets/use-budget-display'
 
-export const BUDGET_PANE_MONTHS = 6
+const BUDGET_PANE_MONTHS = 6
 
 type MonthlyState =
   | { status: 'loading' }

@@ -584,8 +584,9 @@ describe('data-server authenticated contract', () => {
       method: 'POST',
       headers: defaultHeaders,
       body: JSON.stringify({
-        sql: `INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, end_date, account_id, to_account_id, category_id, subcategory_id, tags, notes, active)
-              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+        // Anchored like a rule saved today, so the 29th-31st need no legacy fallback.
+        sql: `INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, end_date, account_id, to_account_id, category_id, subcategory_id, tags, notes, active, anchor_kind, anchor_day)
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
         params: [
           ruleId,
           'Contract recurring coffee',
@@ -602,6 +603,8 @@ describe('data-server authenticated contract', () => {
           '[]',
           null,
           1,
+          'fixed_day',
+          dayjs().date(),
         ],
       }),
     })
@@ -970,8 +973,9 @@ describe('data-server authenticated contract', () => {
       method: 'POST',
       headers: defaultHeaders,
       body: JSON.stringify({
-        sql: `INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, end_date, account_id, to_account_id, category_id, subcategory_id, tags, notes, active)
-              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+        // Anchored like a rule saved today, so the 29th-31st need no legacy fallback.
+        sql: `INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, end_date, account_id, to_account_id, category_id, subcategory_id, tags, notes, active, anchor_kind, anchor_day)
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
         params: [
           ruleId,
           'Normalized recurring coffee',
@@ -988,6 +992,8 @@ describe('data-server authenticated contract', () => {
           '[]',
           null,
           1,
+          'fixed_day',
+          dayjs().date(),
         ],
       }),
     })

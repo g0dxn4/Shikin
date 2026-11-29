@@ -9563,6 +9563,9 @@ describe('CLI tool validation regressions', () => {
         notes: 'monthly',
         next_date: dueDate,
         frequency: 'monthly',
+        // Anchored like a rule saved today, so the 29th-31st need no legacy fallback.
+        anchor_kind: 'fixed_day',
+        anchor_day: dayjs().date(),
         end_date: null,
       },
     ])
@@ -9653,6 +9656,9 @@ describe('CLI tool validation regressions', () => {
         notes: 'monthly',
         next_date: dueDate,
         frequency: 'monthly',
+        // Anchored like a rule saved today, so the 29th-31st need no legacy fallback.
+        anchor_kind: 'fixed_day',
+        anchor_day: dayjs().date(),
         end_date: null,
       },
     ])
@@ -9906,6 +9912,9 @@ describe('CLI tool validation regressions', () => {
         notes: 'monthly',
         next_date: dueDate,
         frequency: 'monthly',
+        // Anchored like a rule saved today, so the 29th-31st need no legacy fallback.
+        anchor_kind: 'fixed_day',
+        anchor_day: dayjs().date(),
         end_date: null,
       },
     ])

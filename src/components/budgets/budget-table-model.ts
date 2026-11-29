@@ -1,17 +1,17 @@
 import type { TFunction } from 'i18next'
 import type { DisplayBudget } from '@/components/budgets/use-budget-display'
-import type { BudgetPeriodGroup } from '@/components/budgets/budget-kpi-model'
+import type { BudgetPeriodTotals } from '@/lib/budget-period-totals'
 import { budgetUsageVisual } from '@/components/budgets/budget-visual-model'
 import { formatMoney } from '@/lib/money'
 
 export interface BudgetTableSection {
-  group: BudgetPeriodGroup
+  group: BudgetPeriodTotals
   plans: DisplayBudget[]
 }
 
 /** Groups in model order; plans inside a group by usage, most used first. */
 export function budgetTableSections(
-  groups: readonly BudgetPeriodGroup[],
+  groups: readonly BudgetPeriodTotals[],
   budgets: readonly DisplayBudget[]
 ): BudgetTableSection[] {
   const byId = new Map(budgets.map((budget) => [budget.id, budget]))

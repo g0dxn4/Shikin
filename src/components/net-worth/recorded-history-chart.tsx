@@ -14,7 +14,7 @@ import {
   YAxis,
 } from 'recharts'
 import { SafeChart } from '@/components/ui/safe-chart'
-import { formatCompactChartMoney } from '@/components/dashboard/chart-money'
+import { compactMoneyAxisWidth, formatCompactChartMoney } from '@/components/dashboard/chart-money'
 import {
   CHART_AXIS_COLOR,
   CHART_GRID_COLOR,
@@ -155,7 +155,7 @@ function RecordedAxes({
         allowDuplicatedCategory
         axisLine={false}
         tickLine={false}
-        tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+        tick={{ fill: CHART_AXIS_COLOR }}
         tickFormatter={(value) => formatAxisDate(value, points)}
         minTickGap={dense ? 0 : 16}
         {...(dense ? { interval: 0 as const } : {})}
@@ -163,8 +163,18 @@ function RecordedAxes({
       <YAxis
         axisLine={false}
         tickLine={false}
-        width={52}
-        tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+        width={
+          (FX_CURRENCIES as readonly string[]).includes(currency)
+            ? compactMoneyAxisWidth(
+                [
+                  0,
+                  ...points.flatMap((point) => [point.netWorth, point.assets, point.liabilities]),
+                ],
+                currency
+              )
+            : 8
+        }
+        tick={{ fill: CHART_AXIS_COLOR }}
         tickFormatter={(value) => {
           if (!(FX_CURRENCIES as readonly string[]).includes(currency)) return ''
           const amount = typeof value === 'number' ? value : Number(value)
@@ -376,7 +386,7 @@ export function RecordedSeriesLegend({
   }
   return (
     <ul
-      className="text-muted-foreground mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px]"
+      className="text-muted-foreground mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs"
       aria-label={t('netWorth.recordedSeries')}
     >
       {SERIES_KEYS.map((key) => {

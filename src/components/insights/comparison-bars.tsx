@@ -11,6 +11,7 @@ import {
 } from '@/lib/constants'
 import { formatCompactChartMoney } from '@/components/dashboard/chart-money'
 import { formatMoney } from '@/lib/money'
+import { axisLabelWidth, readAxisFontSize } from '@/lib/type-scale'
 import type { SpendingComparison } from '@/stores/spending-insights-store'
 
 interface ComparisonBarsProps {
@@ -25,6 +26,14 @@ interface ComparisonBarsProps {
 
 const MIN_COMPARISON_CHART_HEIGHT = 168
 const COMPARISON_SCROLLPORT_MAX_HEIGHT = 520
+const CATEGORY_LABEL_CHARS = 14
+
+/** Axis label and its width estimate share one cut so the axis never clips the label. */
+function shortCategoryLabel(value: string) {
+  return value.length > CATEGORY_LABEL_CHARS
+    ? `${value.slice(0, CATEGORY_LABEL_CHARS - 1)}…`
+    : value
+}
 
 function finiteAmount(value: number): boolean {
   return Number.isFinite(value)
@@ -104,20 +113,22 @@ export function ComparisonBars({
                 type="number"
                 axisLine={false}
                 tickLine={false}
-                tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+                tick={{ fill: CHART_AXIS_COLOR }}
                 tickFormatter={(value) => formatCompactChartMoney(Number(value), currency)}
-                width={48}
               />
               <YAxis
                 type="category"
                 dataKey="name"
                 axisLine={false}
                 tickLine={false}
-                width={88}
-                tick={{ fill: CHART_AXIS_COLOR, fontSize: 11 }}
-                tickFormatter={(value: string) =>
-                  value.length > 14 ? `${value.slice(0, 13)}…` : value
+                width={
+                  axisLabelWidth(
+                    rows.map((row) => shortCategoryLabel(row.name)),
+                    readAxisFontSize()
+                  ) + 8
                 }
+                tick={{ fill: CHART_AXIS_COLOR }}
+                tickFormatter={shortCategoryLabel}
                 interval={0}
               />
               <Tooltip

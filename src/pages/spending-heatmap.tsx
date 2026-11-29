@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
+import { AlertTriangle } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/ui/error-state'
 import { MetricItem, MetricStrip, NativePanel, PageToolbar } from '@/components/ui/native-layout'
@@ -284,7 +285,7 @@ export function SpendingHeatmap() {
         className="items-start gap-3 max-sm:flex-col max-sm:items-stretch"
         leading={
           <div
-            className="border-border bg-muted flex max-w-full min-w-0 flex-wrap gap-1 rounded-lg border p-0.5"
+            className="native-segmented flex max-w-full min-w-0 flex-wrap"
             role="group"
             aria-label={t('spendingHeatmap.timeRange')}
           >
@@ -294,12 +295,7 @@ export function SpendingHeatmap() {
                 type="button"
                 aria-pressed={timeRange === option.value}
                 onClick={() => handleTimeRangeChange(option.value)}
-                className={cn(
-                  'focus-visible:ring-ring min-h-11 rounded-md px-3 text-xs font-semibold focus-visible:ring-2 focus-visible:outline-none',
-                  timeRange === option.value
-                    ? 'bg-surface text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
+                className="min-h-11 md:min-h-9"
               >
                 {option.label}
               </button>
@@ -309,40 +305,40 @@ export function SpendingHeatmap() {
       />
 
       {totalsUnavailable ? (
-        <div
-          className="border-warning/30 bg-warning/10 text-warning rounded-xl border px-4 py-3 text-sm"
-          role="alert"
-        >
-          {!mainCurrency
-            ? t('reportingFx.unconfigured')
-            : aggregation?.reason === 'invalid_currency_data'
-              ? t('spendingHeatmap.invalidData', {
-                  details: aggregation.missingCurrencies.join(', '),
-                })
-              : t('spendingHeatmap.incompleteTotals', {
-                  currencies: aggregation?.missingCurrencies.join(', ') ?? '',
+        <div className="native-callout" data-tone="warning" role="alert">
+          <AlertTriangle aria-hidden="true" />
+          <div className="min-w-0 space-y-1">
+            {!mainCurrency
+              ? t('reportingFx.unconfigured')
+              : aggregation?.reason === 'invalid_currency_data'
+                ? t('spendingHeatmap.invalidData', {
+                    details: aggregation.missingCurrencies.join(', '),
+                  })
+                : t('spendingHeatmap.incompleteTotals', {
+                    currencies: aggregation?.missingCurrencies.join(', ') ?? '',
+                  })}
+            {aggregation?.evidence.currency && (
+              <p>
+                {t('reportingFx.known', {
+                  amount:
+                    aggregation.evidence.knownTotalCentavos === null
+                      ? '—'
+                      : formatMoney(
+                          aggregation.evidence.knownTotalCentavos,
+                          aggregation.evidence.currency
+                        ),
                 })}
-          {aggregation?.evidence.currency && (
+              </p>
+            )}
             <p>
-              {t('reportingFx.known', {
-                amount:
-                  aggregation.evidence.knownTotalCentavos === null
-                    ? '—'
-                    : formatMoney(
-                        aggregation.evidence.knownTotalCentavos,
-                        aggregation.evidence.currency
-                      ),
+              {t('reportingFx.native', {
+                amounts:
+                  aggregation?.evidence.nativeTotals
+                    .map((row) => formatMoney(row.amountCentavos, row.currency))
+                    .join(' · ') || '—',
               })}
             </p>
-          )}
-          <p>
-            {t('reportingFx.native', {
-              amounts:
-                aggregation?.evidence.nativeTotals
-                  .map((row) => formatMoney(row.amountCentavos, row.currency))
-                  .join(' · ') || '—',
-            })}
-          </p>
+          </div>
         </div>
       ) : null}
 
@@ -351,13 +347,13 @@ export function SpendingHeatmap() {
           <div className="mb-4 flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <h2 className="text-sm font-semibold">{t('spendingHeatmap.dailyActivity')}</h2>
             <div className="flex items-center gap-2" aria-label={t('spendingHeatmap.legend')}>
-              <span className="text-muted-foreground text-[10px]">{t('spendingHeatmap.less')}</span>
+              <span className="text-muted-foreground text-xs">{t('spendingHeatmap.less')}</span>
               <div className="flex gap-0.5" aria-hidden="true">
                 {heatmapLegendStyles().map((style, index) => (
                   <div key={index} className="h-3 w-3 rounded-sm" style={style} />
                 ))}
               </div>
-              <span className="text-muted-foreground text-[10px]">{t('spendingHeatmap.more')}</span>
+              <span className="text-muted-foreground text-xs">{t('spendingHeatmap.more')}</span>
             </div>
           </div>
           {!aggregation || aggregation.dailyTotals.size === 0 ? (
@@ -376,10 +372,7 @@ export function SpendingHeatmap() {
                   >
                     <span />
                     {weekLabels.map((label, i) => (
-                      <span
-                        key={i}
-                        className="text-muted-foreground truncate font-mono text-[10px]"
-                      >
+                      <span key={i} className="text-muted-foreground truncate font-mono text-xs">
                         {label}
                       </span>
                     ))}
@@ -393,7 +386,7 @@ export function SpendingHeatmap() {
                   >
                     {grid.map((row, r) => (
                       <div key={r} role="row" className="contents">
-                        <div className="text-muted-foreground flex items-center font-mono text-[10px]">
+                        <div className="text-muted-foreground flex items-center font-mono text-xs">
                           {r % 2 === 0 ? dayLabels[r].slice(0, 2) : ''}
                         </div>
                         {row.map((value, c) => {

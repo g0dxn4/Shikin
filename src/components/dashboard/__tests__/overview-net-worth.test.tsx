@@ -498,7 +498,7 @@ describe('OverviewNetWorth shared panel geometry and evidence', () => {
     expect(screen.queryByText('overview.cashFlow')).not.toBeInTheDocument()
   })
 
-  it('charts recorded net worth, then month bars for the cash-flow tabs in the selected range', async () => {
+  it('ranges recorded net worth only; cash-flow tabs show the trend months without a range', async () => {
     const user = userEvent.setup()
     const periods: NetWorthPeriod[] = []
     function Harness() {
@@ -526,40 +526,36 @@ describe('OverviewNetWorth shared panel geometry and evidence', () => {
       'kpi.caption overview.summaryChartTitle USD'
     )
 
-    await user.click(kpiTab('cards.spent'))
-    expect(kpi).toHaveAttribute('data-selected-tab', 'spent')
-    expect(kpi.querySelector('[data-kpi-plot]')).toHaveAttribute('data-shape', 'bars')
-    expect(kpi.querySelector('[data-kpi-plot]')).toHaveAccessibleName(
-      'kpi.caption overview.kpi.spentCaption · overview.summaryRange.names.6m USD'
-    )
-    // Two months carry spending; the empty February draws no bar.
-    expect(within(kpi).getByTestId('kpi-composed-chart')).toHaveAttribute('data-count', '2')
-
     const range = within(kpi).getByRole('group', { name: 'overview.summaryRange.label' })
     for (const item of ['month', '3m', '6m', '1y', 'all']) {
-      expect(
-        within(range).getByRole('button', { name: `overview.summaryRange.labels.${item}` })
-      ).toBeInTheDocument()
+      const button = within(range).getByRole('button', {
+        name: `overview.summaryRange.names.${item}`,
+      })
+      // Compact text on screen, the full range name for assistive technology.
+      expect(button).toHaveTextContent(`overview.summaryRange.labels.${item}`)
     }
     expect(
       within(range).queryByRole('button', { name: 'overview.period.ytd' })
     ).not.toBeInTheDocument()
     await user.click(
-      within(range).getByRole('button', { name: 'overview.summaryRange.labels.month' })
+      within(range).getByRole('button', { name: 'overview.summaryRange.names.month' })
     )
     expect(periods).toEqual(['month'])
     expect(
-      within(range).getByRole('button', { name: 'overview.summaryRange.labels.month' })
+      within(range).getByRole('button', { name: 'overview.summaryRange.names.month' })
     ).toHaveAttribute('aria-pressed', 'true')
-    expect(within(kpi).getByTestId('kpi-composed-chart')).toHaveAttribute('data-count', '1')
-    expect(kpi).toHaveAttribute('data-selected-tab', 'spent')
 
-    await user.click(
-      within(range).getByRole('button', { name: 'overview.summaryRange.labels.all' })
-    )
+    await user.click(kpiTab('cards.spent'))
+    expect(kpi).toHaveAttribute('data-selected-tab', 'spent')
+    expect(kpi.querySelector('[data-kpi-plot]')).toHaveAttribute('data-shape', 'bars')
     expect(kpi.querySelector('[data-kpi-plot]')).toHaveAccessibleName(
       'kpi.caption overview.kpi.spentCaption · overview.kpi.lastTwelveMonths USD'
     )
+    // Two months carry spending; the empty February draws no bar, whatever the snapshot range.
+    expect(within(kpi).getByTestId('kpi-composed-chart')).toHaveAttribute('data-count', '2')
+    expect(
+      within(kpi).queryByRole('group', { name: 'overview.summaryRange.label' })
+    ).not.toBeInTheDocument()
   })
 
   it('never shows zero for unavailable figures or an unproven trend', () => {
@@ -817,7 +813,7 @@ describe('Overview view tabs and history shape', () => {
     await user.click(screen.getByRole('tab', { name: 'overview.views.comparison' }))
     await user.click(screen.getByRole('button', { name: 'overview.period.ytd' }))
     await user.click(screen.getByRole('tab', { name: 'overview.views.summary' }))
-    await user.click(screen.getByRole('button', { name: 'overview.summaryRange.labels.all' }))
+    await user.click(screen.getByRole('button', { name: 'overview.summaryRange.names.all' }))
     expect(kpiTab('overview.netWorth')).toHaveTextContent('$750.00')
     await user.click(screen.getByRole('tab', { name: 'overview.views.comparison' }))
     expect(screen.getByRole('button', { name: 'overview.period.ytd' })).toHaveAttribute(

@@ -46,27 +46,6 @@ export const SUMMARY_RANGES = [
   'all',
 ] as const satisfies readonly NetWorthPeriod[]
 
-const RANGE_MONTHS: Record<Exclude<NetWorthPeriod, 'ytd' | 'all'>, number> = {
-  month: 1,
-  '3m': 3,
-  '6m': 6,
-  '1y': 12,
-}
-
-/** The trend months a range covers. The trend holds twelve months, so `all` stops there. */
-export function cashFlowMonthsInRange(
-  months: readonly OverviewCashFlowMonth[],
-  period: NetWorthPeriod
-): OverviewCashFlowMonth[] {
-  if (months.length === 0) return []
-  if (period === 'all') return [...months]
-  if (period === 'ytd') {
-    const year = months[months.length - 1].key.slice(0, 4)
-    return months.filter((month) => month.key.startsWith(year))
-  }
-  return months.slice(-RANGE_MONTHS[period])
-}
-
 export function cashFlowFigure(cashFlow: OverviewCashFlow, measure: CashFlowMeasure): KpiFigure {
   const { current } = cashFlow
   if (!current) {
@@ -82,11 +61,10 @@ export function cashFlowFigure(cashFlow: OverviewCashFlow, measure: CashFlowMeas
   return { status: 'amounts', amounts: [{ currency: current.currency, centavos }] }
 }
 
-/** Month bars in the cash-flow currency. Months with nothing recorded draw no bar. */
+/** Month bars over the trend's twelve months. Months with nothing recorded draw no bar. */
 export function cashFlowSeries(
   cashFlow: OverviewCashFlow,
   measure: CashFlowMeasure,
-  period: NetWorthPeriod,
   text: { caption: string; emptyText: string }
 ): KpiSeries {
   const base = {
@@ -104,7 +82,7 @@ export function cashFlowSeries(
       byCurrency: [],
     }
   }
-  const months = cashFlowMonthsInRange(cashFlow.months, period)
+  const months = cashFlow.months
   const points: KpiPoint[] = months
     .filter((month) => month[measure] !== 0)
     .map((month) => ({ date: `${month.key}-01`, value: month[measure] }))

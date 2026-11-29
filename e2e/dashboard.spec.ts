@@ -29,10 +29,27 @@ test.describe('Dashboard', () => {
     await page.goto('/')
     await page.waitForLoadState('networkidle')
 
-    const metrics = page.getByTestId('overview-summary-metrics')
-    await expect(metrics.getByText('Net worth', { exact: true })).toBeVisible()
-    await expect(metrics.getByText('Income', { exact: true })).toBeVisible()
-    await expect(metrics.getByText('Spent', { exact: true })).toBeVisible()
+    const totals = page
+      .getByRole('tabpanel', { name: 'Summary' })
+      .getByRole('region', { name: 'Totals', exact: true })
+    const kpiTabs = totals.getByRole('tablist', { name: 'Totals' })
+    for (const name of ['Net worth', 'Income', 'Spent', 'Saved']) {
+      await expect(kpiTabs.getByRole('tab', { name, exact: true })).toBeVisible()
+    }
+    await expect(kpiTabs.getByRole('tab', { name: 'Net worth', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await expect(totals.getByRole('group', { name: 'Chart range' })).toBeVisible()
+    await expect(totals.getByRole('button', { name: '6 months', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    await kpiTabs.getByRole('tab', { name: 'Spent', exact: true }).click()
+    await expect(totals).toHaveAttribute('data-selected-tab', 'spent')
+    // The range picks recorded snapshots, so only Net worth shows it.
+    await expect(totals.getByRole('group', { name: 'Chart range' })).toHaveCount(0)
+    await expect(page.getByTestId('overview-summary-metrics')).toHaveCount(0)
     await expect(page.getByRole('img', { name: 'Net worth over time' })).toHaveCount(0)
 
     await page.getByRole('tab', { name: 'History' }).click()
@@ -133,11 +150,12 @@ test.describe('Dashboard', () => {
     }
   })
 
-  test('metric cards display values', async ({ page }) => {
+  test('KPI tabs display values', async ({ page }) => {
     await page.goto('/')
     await page.waitForLoadState('networkidle')
 
-    await expect(page.locator('#overview-summary-panel').getByText('$0.00').first()).toBeVisible()
+    const totals = page.getByRole('region', { name: 'Totals', exact: true })
+    await expect(totals.getByRole('tablist', { name: 'Totals' })).toContainText('$0.00')
   })
 
   test('has correct page structure', async ({ page }) => {

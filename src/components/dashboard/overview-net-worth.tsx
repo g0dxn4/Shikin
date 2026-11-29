@@ -10,7 +10,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { Area, AreaChart, CartesianGrid, Tooltip, XAxis, YAxis } from 'recharts'
 import { AlertTriangle } from 'lucide-react'
-import { KpiChart, KpiDeltaChip, type KpiTab } from '@/components/charts/kpi-chart'
+import { KpiChart, KpiDeltaChip, type KpiRange, type KpiTab } from '@/components/charts/kpi-chart'
 import type { KpiFigure } from '@/components/charts/kpi-chart-model'
 import {
   buildRecordedBalanceModel,
@@ -223,14 +223,20 @@ export function OverviewNetWorth({
           status: 'incomplete',
           reason: unavailableMessage ?? t('currency.totalUnavailable'),
         }
-  const rangeName =
-    period === 'all'
-      ? t('overview.kpi.lastTwelveMonths')
-      : period === 'ytd'
-        ? t('overview.period.ytd')
-        : t(`overview.summaryRange.names.${period}`)
+  // The range picks recorded snapshots, so only Net worth carries it. Cash flow always shows the
+  // trend's last 12 months.
+  const snapshotRange: KpiRange = {
+    label: t('overview.summaryRange.label'),
+    value: period,
+    onChange: (value) => onPeriodChange(value as NetWorthPeriod),
+    options: SUMMARY_RANGES.map((item) => ({
+      value: item,
+      label: t(`overview.summaryRange.labels.${item}`),
+      accessibleLabel: t(`overview.summaryRange.names.${item}`),
+    })),
+  }
   const cashFlowText = (caption: string) => ({
-    caption: `${caption} · ${rangeName}`,
+    caption: `${caption} · ${t('overview.kpi.lastTwelveMonths')}`,
     emptyText: t('overview.kpi.emptyMonths'),
   })
   const current = cashFlow.current
@@ -243,6 +249,7 @@ export function OverviewNetWorth({
       id: 'netWorth',
       label: t('overview.netWorth'),
       figure: netWorthFigure,
+      range: snapshotRange,
       detail: hasCurrentValue ? (
         <>
           <span>{currentAsOfLabel}</span>
@@ -268,24 +275,14 @@ export function OverviewNetWorth({
       tone: 'income',
       figure: cashFlowFigure(cashFlow, 'income'),
       detail: current ? monthlySummaryLabel : undefined,
-      series: cashFlowSeries(
-        cashFlow,
-        'income',
-        period,
-        cashFlowText(t('overview.kpi.incomeCaption'))
-      ),
+      series: cashFlowSeries(cashFlow, 'income', cashFlowText(t('overview.kpi.incomeCaption'))),
     },
     {
       id: 'spent',
       label: t('cards.spent'),
       figure: cashFlowFigure(cashFlow, 'expenses'),
       detail: current ? monthlySummaryLabel : undefined,
-      series: cashFlowSeries(
-        cashFlow,
-        'expenses',
-        period,
-        cashFlowText(t('overview.kpi.spentCaption'))
-      ),
+      series: cashFlowSeries(cashFlow, 'expenses', cashFlowText(t('overview.kpi.spentCaption'))),
     },
     {
       id: 'saved',
@@ -297,7 +294,7 @@ export function OverviewNetWorth({
           : current
             ? monthlySummaryLabel
             : undefined,
-      series: cashFlowSeries(cashFlow, 'net', period, cashFlowText(t('overview.kpi.savedCaption'))),
+      series: cashFlowSeries(cashFlow, 'net', cashFlowText(t('overview.kpi.savedCaption'))),
     },
   ]
   const historyPlotRef = useRef<HTMLDivElement>(null)
@@ -400,19 +397,10 @@ export function OverviewNetWorth({
           aria-hidden={view !== 'summary'}
           inert={view !== 'summary'}
         >
-          <KpiChart<NetWorthPeriod>
+          <KpiChart
             label={t('overview.kpi.label')}
             tabs={kpiTabs}
             preferredCurrency={preferredCurrency ?? currentCurrency}
-            range={{
-              label: t('overview.summaryRange.label'),
-              value: period,
-              onChange: onPeriodChange,
-              options: SUMMARY_RANGES.map((item) => ({
-                value: item,
-                label: t(`overview.summaryRange.labels.${item}`),
-              })),
-            }}
           />
           {summarySupport?.(composition)}
         </div>

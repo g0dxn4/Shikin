@@ -415,11 +415,11 @@ describe('Dashboard', () => {
     expect(recorded).toHaveTextContent('$600.00')
     expect(recorded).toHaveTextContent('$730.00')
     expect(screen.getByRole('group', { name: 'overview.summaryRange.label' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'overview.summaryRange.labels.6m' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'overview.summaryRange.names.6m' })).toHaveAttribute(
       'aria-pressed',
       'true'
     )
-    expect(screen.getByRole('button', { name: 'overview.summaryRange.labels.6m' })).toHaveClass(
+    expect(screen.getByRole('button', { name: 'overview.summaryRange.names.6m' })).toHaveClass(
       'min-h-11'
     )
     expect(screen.queryByRole('img', { name: 'overview.chartTitle' })).not.toBeInTheDocument()
@@ -1752,17 +1752,17 @@ describe('Dashboard', () => {
       const summary = document.getElementById('overview-summary-panel')!
       expect(within(kpiRegion()).getByRole('table')).toHaveTextContent('$600.00')
 
-      await user.click(screen.getByRole('button', { name: 'overview.summaryRange.labels.month' }))
+      await user.click(screen.getByRole('button', { name: 'overview.summaryRange.names.month' }))
       expect(mockLoadHistory).toHaveBeenCalledWith('month')
       expect(mockLoadHistory).not.toHaveBeenCalledWith('1m')
       expect(summary).not.toHaveTextContent('$600.00')
       expect(kpiRegion()).toHaveAttribute('data-plot-status', 'loading')
       expect(screen.getByText('$1,950.00')).toBeInTheDocument()
       expect(
-        screen.getByRole('button', { name: 'overview.summaryRange.labels.month' })
+        screen.getByRole('button', { name: 'overview.summaryRange.names.month' })
       ).toHaveAttribute('aria-pressed', 'true')
 
-      await user.click(screen.getByRole('button', { name: 'overview.summaryRange.labels.all' }))
+      await user.click(screen.getByRole('button', { name: 'overview.summaryRange.names.all' }))
       expect(mockLoadHistory).toHaveBeenCalledWith('all')
       expect(summary).not.toHaveTextContent('$600.00')
       expect(screen.getByText('$1,950.00')).toBeInTheDocument()
@@ -1808,7 +1808,7 @@ describe('Dashboard', () => {
       expect(summary).toHaveTextContent('currency.mainRequired')
       expect(summary).not.toHaveTextContent('$123.45')
       expect(screen.getByRole('group', { name: 'overview.summaryRange.label' })).toBeInTheDocument()
-      await user.click(screen.getByRole('button', { name: 'overview.summaryRange.labels.all' }))
+      await user.click(screen.getByRole('button', { name: 'overview.summaryRange.names.all' }))
       expect(mockLoadHistory).toHaveBeenCalledWith('all')
       expect(summary).not.toHaveTextContent('$123.45')
 
@@ -1822,7 +1822,7 @@ describe('Dashboard', () => {
       expect(summary).toHaveTextContent('currency.missingDatedRates: EUR')
       expect(summary).not.toHaveTextContent('$123.45')
       expect(
-        screen.getByRole('button', { name: 'overview.summaryRange.labels.all' })
+        screen.getByRole('button', { name: 'overview.summaryRange.names.all' })
       ).toBeInTheDocument()
 
       mockNetWorthHistoryMissingCurrencies = []

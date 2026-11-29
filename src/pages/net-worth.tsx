@@ -205,7 +205,7 @@ export function NetWorth() {
         describedBy={historyTableId}
       />
       <div
-        className="text-muted-foreground mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tabular-nums"
+        className="text-muted-foreground mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums"
         aria-label={t('netWorth.recordedChange')}
       >
         <span className="text-foreground font-semibold">{t('netWorth.recorded')}</span>
@@ -363,12 +363,12 @@ export function NetWorth() {
             <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
               <div className="min-w-0" aria-describedby={liveContextId}>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="border-border text-foreground inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase">
+                  <span className="border-border text-foreground inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold tracking-wide uppercase">
                     {t('netWorth.live')}
                   </span>
                   <span className="sr-only">{t('netWorth.currentNetWorth')}</span>
                   {totalsComplete && preferredCurrency ? (
-                    <span className="border-border text-muted-foreground inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide">
+                    <span className="border-border text-muted-foreground inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold tracking-wide">
                       {preferredCurrency}
                     </span>
                   ) : null}
@@ -468,7 +468,7 @@ export function NetWorth() {
                       }}
                     />
                   </div>
-                  <ul className="text-muted-foreground flex flex-wrap gap-3 text-[11px]">
+                  <ul className="text-muted-foreground flex flex-wrap gap-3 text-xs">
                     <li className="flex items-center gap-1.5">
                       <span
                         aria-hidden="true"

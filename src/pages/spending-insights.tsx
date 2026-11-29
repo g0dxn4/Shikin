@@ -101,41 +101,41 @@ export function SpendingInsights() {
       {error ? (
         <ErrorState title={t('spendingInsights.loadError')} description={error} />
       ) : !complete ? (
-        <div
-          className="border-warning/30 bg-warning/10 text-warning rounded-xl border px-4 py-3 text-sm"
-          role="alert"
-        >
-          {!mainCurrency
-            ? t('reportingFx.unconfigured')
-            : reason === 'invalid_currency_data'
-              ? t('spendingInsights.invalidData', { details: missingCurrencies.join(', ') })
-              : t('spendingInsights.incompleteTotals', {
-                  currencies: missingCurrencies.join(', '),
+        <div className="native-callout" data-tone="warning" role="alert">
+          <AlertTriangle aria-hidden="true" />
+          <div className="min-w-0 space-y-1">
+            {!mainCurrency
+              ? t('reportingFx.unconfigured')
+              : reason === 'invalid_currency_data'
+                ? t('spendingInsights.invalidData', { details: missingCurrencies.join(', ') })
+                : t('spendingInsights.incompleteTotals', {
+                    currencies: missingCurrencies.join(', '),
+                  })}
+            {evidence[0]?.currency && (
+              <p>
+                {t('reportingFx.known', {
+                  amount:
+                    evidence[0].knownTotalCentavos === null
+                      ? '—'
+                      : formatMoney(evidence[0].knownTotalCentavos, evidence[0].currency),
                 })}
-          {evidence[0]?.currency && (
+              </p>
+            )}
             <p>
-              {t('reportingFx.known', {
-                amount:
-                  evidence[0].knownTotalCentavos === null
-                    ? '—'
-                    : formatMoney(evidence[0].knownTotalCentavos, evidence[0].currency),
+              {t('reportingFx.native', {
+                amounts:
+                  evidence[0]?.nativeTotals
+                    .map((row) => formatMoney(row.amountCentavos, row.currency))
+                    .join(' · ') || '—',
               })}
             </p>
-          )}
-          <p>
-            {t('reportingFx.native', {
-              amounts:
-                evidence[0]?.nativeTotals
-                  .map((row) => formatMoney(row.amountCentavos, row.currency))
-                  .join(' · ') || '—',
-            })}
-          </p>
+          </div>
         </div>
       ) : (
         <>
           <NativePanel className="min-w-0 p-4 sm:p-5">
             <div
-              className="border-border bg-muted mb-4 flex max-w-full flex-wrap gap-1 rounded-lg border p-0.5"
+              className="native-segmented mb-4 flex max-w-full flex-wrap"
               role="group"
               aria-label={t('spendingInsights.mode')}
             >
@@ -150,12 +150,7 @@ export function SpendingInsights() {
                   type="button"
                   aria-pressed={mode === id}
                   onClick={() => setMode(id)}
-                  className={cn(
-                    'focus-visible:ring-ring flex min-h-11 flex-1 basis-28 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold focus-visible:ring-2 focus-visible:outline-none',
-                    mode === id
-                      ? 'bg-surface text-foreground shadow-sm'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
+                  className="flex min-h-11 flex-1 basis-28 md:min-h-9"
                 >
                   <Icon size={14} aria-hidden="true" />
                   {label}
@@ -165,17 +160,15 @@ export function SpendingInsights() {
             {showChart ? (
               <div className="mb-3 flex min-w-0 flex-wrap items-end justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
-                    {active.currentLabel}
-                  </p>
-                  <p className="mt-1 max-w-full overflow-x-auto text-3xl font-medium tracking-tight whitespace-nowrap tabular-nums">
+                  <p className="text-muted-foreground text-xs font-medium">{active.currentLabel}</p>
+                  <p className="text-kpi font-figure mt-1 max-w-full overflow-x-auto whitespace-nowrap tabular-nums">
                     {active.currentTotal === null
                       ? '—'
                       : formatMoney(Math.round(active.currentTotal), currency)}
                   </p>
                 </div>
                 <div className="min-w-0 text-left sm:text-right">
-                  <p className="text-muted-foreground text-[11px]">{active.previousLabel}</p>
+                  <p className="text-muted-foreground text-xs">{active.previousLabel}</p>
                   <p className="overflow-x-auto text-sm font-medium whitespace-nowrap tabular-nums">
                     {active.previousTotal === null
                       ? '—'
@@ -321,7 +314,7 @@ function InsightCard({ insight, currency }: { insight: SpendingInsight; currency
             <Badge
               variant="outline"
               className={cn(
-                'font-mono text-[10px]',
+                'font-mono text-xs',
                 insight.type === 'increase' ? 'border-destructive/30 text-destructive' : '',
                 insight.type === 'decrease' ? 'border-success/30 text-success' : ''
               )}
@@ -329,7 +322,7 @@ function InsightCard({ insight, currency }: { insight: SpendingInsight; currency
               {insight.type === 'decrease' ? '-' : '+'}
               {formatMoney(Math.round(Math.abs(insight.amount)), currency)}
             </Badge>
-            <span className="text-muted-foreground font-mono text-[10px]">
+            <span className="text-muted-foreground font-mono text-xs">
               {t('spendingInsights.vs3MonthAvg')}
             </span>
           </div>
@@ -366,7 +359,7 @@ function ComparisonRow({
       </div>
       <div className="grid grid-cols-1 gap-1 sm:contents">
         <div className="flex items-baseline justify-between gap-3 sm:block sm:text-right">
-          <span className="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase sm:sr-only">
+          <span className="text-muted-foreground text-xs font-medium sm:sr-only">
             {currentLabel}
           </span>
           <span className="overflow-x-auto font-mono text-sm whitespace-nowrap">
@@ -374,7 +367,7 @@ function ComparisonRow({
           </span>
         </div>
         <div className="flex items-baseline justify-between gap-3 sm:block sm:text-right">
-          <span className="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase sm:sr-only">
+          <span className="text-muted-foreground text-xs font-medium sm:sr-only">
             {previousLabel}
           </span>
           <span className="text-muted-foreground overflow-x-auto font-mono text-sm whitespace-nowrap">
@@ -382,7 +375,7 @@ function ComparisonRow({
           </span>
         </div>
         <div className="flex items-center justify-between gap-3 sm:justify-end">
-          <span className="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase sm:sr-only">
+          <span className="text-muted-foreground text-xs font-medium sm:sr-only">
             {t('spendingInsights.change')}
           </span>
           <span className="flex items-center gap-1">

@@ -1,13 +1,20 @@
+import type * as ScopedReadModule from '@/lib/scoped-report-read'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/database', () => ({ query: vi.fn() }))
 vi.mock('@/lib/reporting-read', () => ({
   assertReportingReadComplete: vi.fn(async () => {}),
 }))
+vi.mock('@/lib/scoped-report-read', async (original) => ({
+  ...(await original<typeof ScopedReadModule>()),
+  readScopedSnapshot: vi.fn(),
+}))
 
 import { query } from '@/lib/database'
 import { assertReportingReadComplete } from '@/lib/reporting-read'
-import { readBudgetSpending } from '../budget-dated-read'
+import { projectBudget, readScopedSnapshot } from '@/lib/scoped-report-read'
+import { scopedFixture } from '@/test/scoped-fixture'
+import { readBudgetMonthlySpending, readBudgetSpending } from '../budget-dated-read'
 
 const mockQuery = vi.mocked(query)
 const rates = [
@@ -238,5 +245,83 @@ describe('budget dated spending read', () => {
         { currency: 'MXN', amountCentavos: 100 },
       ],
     })
+  })
+})
+
+describe('budget monthly spending read', () => {
+  const snapshotRead = vi.mocked(readScopedSnapshot)
+  const transaction = scopedFixture().dataset.transactions[0]
+
+  function snapshotWith(rows: Array<Record<string, unknown>>) {
+    const snapshot = scopedFixture()
+    snapshot.dataset.transactions = [
+      { ...transaction, description: 'Market' },
+      ...rows.map((row) => ({ ...transaction, ...row })),
+    ]
+    return snapshot
+  }
+
+  beforeEach(() => snapshotRead.mockReset())
+
+  it('reads the plan scope per month and matches the plan usage for the current month', async () => {
+    const snapshot = snapshotWith([
+      { id: 'february', date: '2026-02-03', amount: 4000, description: 'Bakery' },
+      { id: 'other-category', date: '2026-02-04', amount: 9000, category_id: 'other' },
+      { id: 'income', type: 'income', date: '2026-03-01', amount: 70000 },
+    ])
+    snapshotRead.mockResolvedValue(snapshot)
+    const budget = snapshot.budgets[0]
+
+    const result = await readBudgetMonthlySpending(budget, {
+      through: '2026-03-15',
+      months: 4,
+      timeZone: 'UTC',
+      describe: ['expense', 'other-category', 'missing'],
+    })
+
+    expect(result).toEqual({
+      currency: 'MXN',
+      months: [
+        { month: '2025-12-01', spentCentavos: 0 },
+        { month: '2026-01-01', spentCentavos: 25000 },
+        { month: '2026-02-01', spentCentavos: 4000 },
+        { month: '2026-03-01', spentCentavos: 0 },
+      ],
+      // Only requested IDs that carry a description.
+      descriptions: { expense: 'Market' },
+    })
+    const january = projectBudget(snapshot, budget, { asOf: '2026-01-31', timeZone: 'UTC' })
+    const read = await readBudgetMonthlySpending(budget, { through: '2026-01-31', months: 1 })
+    expect(read.months).toEqual([{ month: '2026-01-01', spentCentavos: january.spent }])
+  })
+
+  it('leaves only the month with unresolved FX unknown, never a partial zero', async () => {
+    const snapshot = snapshotWith([
+      { id: 'usd', date: '2026-02-10', amount: 1000, currency: 'USD' },
+    ])
+    snapshotRead.mockResolvedValue(snapshot)
+
+    const result = await readBudgetMonthlySpending(snapshot.budgets[0], {
+      through: '2026-02-28',
+      months: 2,
+    })
+
+    expect(result.months).toEqual([
+      { month: '2026-01-01', spentCentavos: 25000 },
+      { month: '2026-02-01', spentCentavos: null },
+    ])
+  })
+
+  it('marks every month unknown when the stored scope is malformed', async () => {
+    const snapshot = snapshotWith([])
+    snapshot.budgets[0].scope_json = '{not json'
+    snapshotRead.mockResolvedValue(snapshot)
+
+    const result = await readBudgetMonthlySpending(snapshot.budgets[0], {
+      through: '2026-01-31',
+      months: 2,
+    })
+
+    expect(result.months.map((month) => month.spentCentavos)).toEqual([null, null])
   })
 })

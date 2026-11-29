@@ -12,6 +12,7 @@ import {
 } from '@/lib/constants'
 import type { ForecastPoint } from '@/lib/forecast-service'
 import { formatMoney } from '@/lib/money'
+import { axisLabelWidth, readAxisFontSize } from '@/lib/type-scale'
 import {
   forecastBandGeometry,
   forecastUncertaintyBand,
@@ -106,7 +107,7 @@ export function ForecastProjectionChart({ points, currency }: ForecastProjection
               dataKey="date"
               axisLine={false}
               tickLine={false}
-              tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+              tick={{ fill: CHART_AXIS_COLOR }}
               tickMargin={8}
               minTickGap={24}
               interval="preserveStartEnd"
@@ -119,9 +120,14 @@ export function ForecastProjectionChart({ points, currency }: ForecastProjection
               tickCount={4}
               axisLine={false}
               tickLine={false}
-              tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+              tick={{ fill: CHART_AXIS_COLOR }}
               tickMargin={4}
-              width={60}
+              width={
+                axisLabelWidth(
+                  geometry.domain.map((value) => formatCompactChartMoney(value, currency, locale)),
+                  readAxisFontSize()
+                ) + 8
+              }
               tickFormatter={(value) => formatCompactChartMoney(Number(value), currency, locale)}
             />
             <Tooltip

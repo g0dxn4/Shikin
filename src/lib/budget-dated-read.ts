@@ -1,4 +1,4 @@
-import { CASH_FLOW_SQL } from '@shikin/finance-core'
+import { CASH_FLOW_SQL, projectScopedReport, resolveReportWindow } from '@shikin/finance-core'
 import {
   apportionConvertedAmount,
   convertDatedAmounts,
@@ -6,6 +6,8 @@ import {
 } from '@shikin/finance-core/fx'
 import { query } from '@/lib/database'
 import { assertReportingReadComplete } from '@/lib/reporting-read'
+import { readScopedSnapshot, storedBudgetScope } from '@/lib/scoped-report-read'
+import type { Budget } from '@/types/database'
 
 interface SpendingAllocationRow {
   transaction_id: string
@@ -138,4 +140,78 @@ export async function readBudgetSpending(input: {
     unresolvedIds: selectedUnresolved.sort(),
     conversions: conversion.converted,
   }
+}
+
+export interface BudgetMonthSpend {
+  /** First day of the calendar month, `YYYY-MM-01`. */
+  month: string
+  /** The plan's usage measure in its own currency; null when any usage that month is unresolved. */
+  spentCentavos: number | null
+}
+
+export interface BudgetMonthlySpendingRead {
+  currency: string
+  /** Oldest first, one entry per calendar month; the last month runs through `through`. */
+  months: BudgetMonthSpend[]
+  /** Descriptions of the requested transaction IDs that have one. */
+  descriptions: Record<string, string>
+}
+
+function monthStart(date: string, monthsBack: number): string {
+  const [year, month] = date.split('-').map(Number)
+  return new Date(Date.UTC(year, month - 1 - monthsBack, 1)).toISOString().slice(0, 10)
+}
+
+/**
+ * The plan's own usage per calendar month: its stored scope, measure, currency and dated FX, the
+ * same projection as its status, so the current month matches a monthly plan's usage. A month with
+ * unresolved usage evidence is null, never a partial sum; evidence that cannot be dated (scope,
+ * coverage) leaves every month null. Limits are not read here: they never become spending.
+ */
+export async function readBudgetMonthlySpending(
+  budget: Budget,
+  input: { through: string; months: number; timeZone?: string; describe?: readonly string[] }
+): Promise<BudgetMonthlySpendingRead> {
+  if (!budget.currency) throw new Error(`Budget ${budget.id} has no durable currency`)
+  if (!Number.isInteger(input.months) || input.months < 1)
+    throw new RangeError('Monthly budget spending needs at least one month.')
+  const snapshot = await readScopedSnapshot()
+  const result = projectScopedReport({
+    dataset: snapshot.dataset,
+    scope: storedBudgetScope(budget),
+    window: resolveReportWindow({
+      start: monthStart(input.through, input.months - 1),
+      end: input.through,
+      asOf: input.through,
+      timeZone: input.timeZone,
+    }),
+    currency: budget.currency,
+    basis: budget.basis ?? 'gross_cashflow',
+    groupBy: 'month',
+  })
+  const { measure, issues } = result.budgetUsage
+  const usageIssues = new Set(issues)
+  const datedIssues = new Set(result.contributors.flatMap((contributor) => contributor.issues))
+  const unresolvedMonths = new Set(
+    result.contributors
+      .filter((contributor) => contributor.issues.some((issue) => usageIssues.has(issue)))
+      .map((contributor) => contributor.date?.slice(0, 7) ?? null)
+  )
+  const undated = unresolvedMonths.has(null) || issues.some((issue) => !datedIssues.has(issue))
+  const known = new Map(result.groups.map((group) => [group.key, group.known[measure]]))
+  const months = Array.from({ length: input.months }, (_, index) => {
+    const month = monthStart(input.through, input.months - 1 - index)
+    const key = month.slice(0, 7)
+    // A month with no allocations is a settled zero; a recorded month keeps its own value.
+    const value = known.has(key) ? (known.get(key) ?? null) : 0
+    return { month, spentCentavos: undated || unresolvedMonths.has(key) ? null : value }
+  })
+
+  const wanted = new Set(input.describe ?? [])
+  const descriptions: Record<string, string> = {}
+  for (const transaction of snapshot.dataset.transactions) {
+    const description = transaction.description?.trim()
+    if (description && wanted.has(transaction.id)) descriptions[transaction.id] = description
+  }
+  return { currency: result.currency, months, descriptions }
 }

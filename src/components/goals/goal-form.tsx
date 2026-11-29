@@ -270,10 +270,10 @@ export function GoalForm({ goal, onSubmit, isLoading, onDirtyChange }: GoalFormP
                 })}
                 aria-checked={iconValue === ic}
                 tabIndex={iconValue === ic ? 0 : -1}
-                className={`flex h-11 w-11 items-center justify-center rounded-lg transition-colors ${
+                className={`focus-visible:ring-ring flex h-11 w-11 items-center justify-center rounded-lg transition-colors focus-visible:ring-2 focus-visible:outline-none ${
                   iconValue === ic
-                    ? 'bg-muted/50 ring-ring ring-1'
-                    : 'bg-muted/50 hover:bg-muted/50'
+                    ? 'bg-row-selected text-foreground ring-ring ring-2'
+                    : 'bg-surface-recessed text-muted-foreground hover:bg-row-selected hover:text-foreground'
                 }`}
               >
                 <GoalIcon icon={ic} size={18} />

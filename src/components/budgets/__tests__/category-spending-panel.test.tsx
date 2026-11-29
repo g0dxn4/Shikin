@@ -69,7 +69,7 @@ describe('category spending panel', () => {
     expect(screen.getByText('actual.dates 2026-06-01 2026-06-18')).toBeInTheDocument()
     expect(screen.getByText('actual.unavailable')).toBeInTheDocument()
     expect(screen.getByText(/actual.native.*€12/)).toBeInTheDocument()
-    expect(document.querySelectorAll('[aria-hidden="true"] .bg-primary')).toHaveLength(1)
+    expect(document.querySelectorAll('[aria-hidden="true"] .bg-chart-primary')).toHaveLength(1)
     expect(screen.queryByText('currentContext')).not.toBeInTheDocument()
     await userEvent
       .setup()

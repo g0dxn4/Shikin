@@ -67,7 +67,7 @@ export function Goals() {
       <PageToolbar
         leading={
           <div className="flex min-w-0 items-center gap-1">
-            <p className="border-border text-foreground max-w-full overflow-x-auto rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap">
+            <p className="bg-surface-recessed text-muted-foreground max-w-full overflow-x-auto rounded-md px-2 py-0.5 text-xs font-medium whitespace-nowrap">
               {mainCurrency ?? t('currency.unconfigured')} · {t('scopeChip')}
             </p>
             <details className="group shrink-0">
@@ -137,7 +137,7 @@ export function Goals() {
           </Button>
         </div>
       ) : selectedGoal ? (
-        <>
+        <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xl:items-start">
           <GoalHero goal={selectedGoal} onEdit={() => openGoalDialog(selectedGoal.id)} />
           <GoalCollection
             goals={visibleOrderedGoals}
@@ -150,7 +150,7 @@ export function Goals() {
             onDelete={setDeleteId}
             onShowMore={() => setVisibleGoalCount((count) => count + GOALS_PAGE_SIZE)}
           />
-        </>
+        </div>
       ) : null}
 
       <Suspense fallback={null}>

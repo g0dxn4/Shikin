@@ -6,11 +6,12 @@ import {
   type ReportWindowInput,
 } from '@shikin/finance-core'
 import type { ScopedReferences } from '@/lib/scoped-report-read'
+import { Disclosure } from '@/components/budgets/scoped-result'
 import { Input } from '@/components/ui/input'
 import { SUPPORTED_CURRENCIES } from '@/lib/constants'
 
 export const scopedSelectClass =
-  'bg-background text-foreground border-border min-h-11 w-full min-w-0 rounded-lg border px-3 text-sm'
+  'bg-background text-foreground border-input focus-visible:ring-ring min-h-11 w-full min-w-0 rounded-lg border px-3 text-sm focus-visible:ring-2 focus-visible:outline-none'
 
 export function CurrencyControl({
   value,
@@ -62,10 +63,7 @@ export function ScopeControls({
     'excludeCategoryIds',
   ] as const
   return (
-    <details className="border-border min-w-0 rounded-lg border p-3">
-      <summary className="min-h-11 cursor-pointer text-sm font-medium">
-        {t('scoped.advancedScope')}
-      </summary>
+    <Disclosure summary={t('scoped.advancedScope')}>
       <p className="text-muted-foreground mb-3 text-xs">{t('scoped.scopeHelp')}</p>
       <div className="grid min-w-0 gap-3 sm:grid-cols-2">
         {dimensions.map((key) => {
@@ -77,9 +75,11 @@ export function ScopeControls({
             if (!options.some((o) => o.id === selected))
               options.push({ id: selected, name: `${t('scoped.missingReference')}: ${selected}` })
           return (
-            <fieldset key={key} className="border-border min-w-0 rounded-lg border p-2">
-              <legend className="px-1 text-xs font-medium">{t(`scoped.${key}`)}</legend>
-              <div className="max-h-40 overflow-y-auto">
+            <fieldset key={key} className="min-w-0">
+              <legend className="text-muted-foreground mb-1 text-xs font-medium">
+                {t(`scoped.${key}`)}
+              </legend>
+              <div className="native-inset max-h-40 overflow-y-auto px-2">
                 {options.map((option) => (
                   <label
                     key={option.id ?? '__null'}
@@ -121,7 +121,7 @@ export function ScopeControls({
           </div>
         ))}
       </div>
-    </details>
+    </Disclosure>
   )
 }
 
@@ -129,18 +129,17 @@ export function WindowControls({
   value,
   onChange,
   budget = false,
+  className,
 }: {
   value: ReportWindowInput
   onChange: (value: ReportWindowInput) => void
   budget?: boolean
+  className?: string
 }) {
   const { t } = useTranslation('budgets')
   const update = (next: Partial<ReportWindowInput>) => onChange({ ...value, ...next })
   return (
-    <details className="border-border min-w-0 rounded-lg border p-3">
-      <summary className="min-h-11 cursor-pointer text-sm font-medium">
-        {t('scoped.window')}
-      </summary>
+    <Disclosure summary={t('scoped.window')} className={className}>
       <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {!budget && (
           <label className="grid gap-1 text-sm">
@@ -227,7 +226,7 @@ export function WindowControls({
         </label>
       </div>
       <p className="text-muted-foreground mt-2 text-xs">{t('scoped.windowHelp')}</p>
-    </details>
+    </Disclosure>
   )
 }
 

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { formatMoney } from '@/lib/money'
 import type { BudgetRangePreset } from '@/lib/budget-actual-range'
-import { ScopedActualResult } from './scoped-result'
+import { Disclosure, ScopedActualResult } from './scoped-result'
 import { useBudgetRangeSpending } from './use-budget-range-spending'
 
 const presets: BudgetRangePreset[] = ['this-month', '3-months', '6-months', 'this-year', 'all-time']
@@ -48,7 +48,7 @@ export function CategorySpendingPanel({ categories }: { categories: readonly Cat
         <label className="text-muted-foreground flex items-center gap-2 text-xs">
           {t('actual.rangeLabel')}
           <select
-            className="bg-background text-foreground border-border min-h-10 max-w-full rounded-lg border px-3"
+            className="bg-background text-foreground border-input focus-visible:ring-ring min-h-11 max-w-full rounded-lg border px-3 text-sm focus-visible:ring-2 focus-visible:outline-none md:min-h-9"
             value={preset}
             onChange={(event) => setPreset(event.target.value as BudgetRangePreset)}
           >
@@ -114,11 +114,11 @@ export function CategorySpendingPanel({ categories }: { categories: readonly Cat
                   </div>
                   {amount !== null && amount !== undefined && largest > 0 && (
                     <div
-                      className="bg-muted mt-2 h-2 overflow-hidden rounded-full"
+                      className="bg-border mt-2 h-1.5 overflow-hidden rounded-full"
                       aria-hidden="true"
                     >
                       <div
-                        className="bg-primary h-full rounded-full"
+                        className="bg-chart-primary h-full rounded-full"
                         style={{ width: `${Math.max(0, amount / largest) * 100}%` }}
                       />
                     </div>
@@ -138,15 +138,14 @@ export function CategorySpendingPanel({ categories }: { categories: readonly Cat
         </>
       )}
       {unique.length > 0 && result && references && (
-        <details className="mt-3">
-          <summary className="min-h-11 cursor-pointer text-sm">{t('scoped.evidence')}</summary>
+        <Disclosure summary={t('scoped.evidence')} className="mt-3">
           <ScopedActualResult
             compact
             result={result}
             accounts={references.accounts}
             categories={references.categories}
           />
-        </details>
+        </Disclosure>
       )}
     </section>
   )

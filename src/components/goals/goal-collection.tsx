@@ -97,7 +97,7 @@ export function GoalCollection({
                 data-goal-id={goal.id}
                 className={cn(
                   'grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-2 px-3 py-2',
-                  selected && 'bg-muted'
+                  selected && 'bg-row-selected'
                 )}
               >
                 <button

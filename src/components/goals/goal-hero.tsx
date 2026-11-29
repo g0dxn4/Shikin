@@ -14,11 +14,12 @@ import {
 } from './goal-presentation'
 import { GoalProgressRing } from './goal-progress-ring'
 
+/** Exceptions get a chip in their role colour on a tint of itself; ordinary states stay plain text. */
 const STATUS_CHIP = {
-  success: 'border-success text-success',
-  warning: 'border-transparent bg-warning text-warning-foreground',
-  destructive: 'border-transparent bg-destructive text-destructive-foreground',
-  neutral: 'border-border text-foreground',
+  success: 'bg-success/10 text-success',
+  warning: 'bg-warning/10 text-warning',
+  destructive: 'bg-destructive/10 text-destructive',
+  neutral: 'px-0 text-muted-foreground',
 } as const
 
 const STATUS_DETAIL = {
@@ -44,9 +45,8 @@ function StatusChip({ status, label }: { status: GoalStatus; label: string }) {
     <span
       data-goal-status={status.key}
       className={cn(
-        'inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold',
-        STATUS_CHIP[status.tone],
-        (status.tone === 'destructive' || status.tone === 'warning') && 'text-sm'
+        'inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium',
+        STATUS_CHIP[status.tone]
       )}
     >
       {status.tone === 'destructive' ? <AlertCircle size={14} aria-hidden="true" /> : null}
@@ -111,7 +111,7 @@ export function GoalHero({ goal, onEdit }: GoalHeroProps) {
             />
             {t('hero.featuredGoal')}
           </p>
-          <p className="text-foreground mt-1 max-w-full overflow-x-auto text-2xl font-medium whitespace-nowrap tabular-nums sm:text-3xl">
+          <p className="text-foreground text-panel-figure mt-1 max-w-full overflow-x-auto whitespace-nowrap tabular-nums">
             <span className="sr-only">{t('hero.currentAmount')} </span>
             {currentText}
             {currency ? (
@@ -171,10 +171,10 @@ export function GoalHero({ goal, onEdit }: GoalHeroProps) {
           <dd className="text-foreground mt-0.5 text-sm font-medium break-words">{deadlineText}</dd>
         </div>
       </dl>
-      <details data-goal-method className="group mt-2 min-w-0">
-        <summary className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex min-h-11 w-fit cursor-pointer list-none items-center gap-1.5 rounded-md text-xs font-medium focus-visible:ring-2 focus-visible:outline-none sm:min-h-7 [&::-webkit-details-marker]:hidden">
+      <details data-goal-method className="group border-border mt-3 min-w-0 border-t">
+        <summary className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex min-h-11 w-fit cursor-pointer list-none items-center gap-1.5 rounded-md text-sm font-medium focus-visible:ring-2 focus-visible:outline-none [&::-webkit-details-marker]:hidden">
           <ChevronRight
-            size={14}
+            size={16}
             className="shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none"
             aria-hidden="true"
           />

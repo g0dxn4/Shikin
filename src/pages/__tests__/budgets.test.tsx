@@ -1,6 +1,6 @@
 import type * as ScopedReadModule from '@/lib/scoped-report-read'
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import '@/i18n'
@@ -23,6 +23,13 @@ import { Budgets } from '../budgets'
 const read = vi.mocked(readScopedSnapshot)
 const remove = vi.fn()
 let previousTimezone: string | undefined
+// jsdom has no layout: charts stay unmeasured and render their exact tables only.
+class InertResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+vi.stubGlobal('ResizeObserver', InertResizeObserver)
 beforeEach(() => {
   // Plan details show the host-resolved time zone; fix it so CI (UTC) matches.
   previousTimezone = process.env.TZ
@@ -45,6 +52,11 @@ const renderPage = (url = '/budgets') =>
       <Budgets />
     </MemoryRouter>
   )
+/** Below the docking width, a row opens the plan in a sheet. */
+async function openPlan(user: ReturnType<typeof userEvent.setup>, name: RegExp = /^Food plan/) {
+  await user.click(screen.getByRole('button', { name }))
+  return screen.findByRole('dialog', { name: 'Food plan' })
+}
 describe('Budgets scoped page', () => {
   it('keeps native currency, nonadditive labels, existing add/edit/delete confirmations', async () => {
     const user = userEvent.setup()
@@ -63,35 +75,41 @@ describe('Budgets scoped page', () => {
     expect(independence).toHaveAttribute('open')
     expect(screen.getByText(/Budgets may overlap/)).toBeInTheDocument()
     expect(screen.getByText(/does not sum limits/)).toBeInTheDocument()
-    const metadata = screen.getByText(/Monthly · Actual gross · MXN ·/)
-    expect(metadata.closest('details')).toBeNull()
-    expect(metadata.closest('[data-budget-plan-meta]')).toBe(metadata)
-    expect(metadata.textContent).not.toContain('America/Mexico_City')
-    expect(screen.getAllByText(/Actual gross · MXN/).length).toBeGreaterThan(0)
-    const details = screen.getByText('Details & evidence').closest('details')
-    expect(details).not.toHaveAttribute('open')
-    await user.click(screen.getByText('Details & evidence'))
-    expect(details).toHaveAttribute('open')
-    expect(details).toHaveTextContent('America/Mexico_City')
-    expect(details).toHaveTextContent('Include categories: Food')
-    expect(details).toHaveTextContent(/2026-10-01 – 2026-10-17/)
-    expect(screen.getByText('Inspect scope, coverage & money evidence')).toBeInTheDocument()
-    expect(screen.getByText(/Inspect contributing transactions/)).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'MXN · Monthly · Actual gross' })).toBeInTheDocument()
     expect(screen.queryByText('Total Budgeted')).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Add Budget' }))
     expect(useUIStore.getState().openBudgetDialog).toHaveBeenCalledWith()
-    await user.click(screen.getByRole('button', { name: 'Edit Food plan' }))
+
+    const sheet = await openPlan(user)
+    const metadata = within(sheet).getByText(/Monthly · Actual gross · MXN ·/)
+    expect(metadata.closest('details')).toBeNull()
+    expect(metadata.closest('[data-budget-plan-meta]')).toBe(metadata)
+    expect(metadata.textContent).not.toContain('America/Mexico_City')
+    const details = within(sheet).getByText('Details & evidence').closest('details')
+    expect(details).not.toHaveAttribute('open')
+    await user.click(within(sheet).getByText('Details & evidence'))
+    expect(details).toHaveAttribute('open')
+    expect(details).toHaveTextContent('America/Mexico_City')
+    expect(details).toHaveTextContent('Include categories: Food')
+    expect(details).toHaveTextContent(/2026-10-01 – 2026-10-17/)
+    expect(within(sheet).getByText('Inspect scope, coverage & money evidence')).toBeInTheDocument()
+    expect(within(sheet).getByText(/Inspect contributing transactions/)).toBeInTheDocument()
+    await user.click(within(sheet).getByRole('button', { name: 'Edit Food plan' }))
     expect(useUIStore.getState().openBudgetDialog).toHaveBeenCalledWith('budget')
-    await user.click(screen.getByRole('button', { name: 'Delete Food plan' }))
-    await screen.findByRole('dialog')
+    await user.click(within(sheet).getByRole('button', { name: 'Delete Food plan' }))
+    await screen.findByRole('dialog', { name: 'Delete Budget' })
     expect(remove).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(remove).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: 'Delete Food plan' }))
-    await screen.findByRole('dialog')
+    await user.click(within(sheet).getByRole('button', { name: 'Delete Food plan' }))
+    await screen.findByRole('dialog', { name: 'Delete Budget' })
     await user.click(screen.getByRole('button', { name: 'Delete Budget' }))
     await waitFor(() => expect(remove).toHaveBeenCalledWith('budget'))
+    // The deleted plan's sheet closes with it.
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Food plan' })).not.toBeInTheDocument()
+    )
   })
   it('inspects inactive plans through an explicit deep link and retains windows across event refresh', async () => {
     const snapshot = scopedFixture()
@@ -99,7 +117,13 @@ describe('Budgets scoped page', () => {
     read.mockResolvedValue(snapshot)
     const user = userEvent.setup()
     renderPage('/budgets?budget=budget')
-    await screen.findByText('Inactive budget · editable for reactivation')
+    // The link opens the plan it names.
+    const sheet = await screen.findByRole('dialog', { name: 'Food plan' })
+    expect(
+      within(sheet).getByText('Inactive budget · editable for reactivation')
+    ).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await user.click(screen.getByText('Dates & window'))
     fireEvent.change(screen.getByLabelText('As of'), { target: { value: '2026-01-20' } })
     await waitFor(() => expect(useBudgetStore.getState().options.asOf).toBe('2026-01-20'))
@@ -110,6 +134,7 @@ describe('Budgets scoped page', () => {
     expect(useBudgetStore.getState().options.budgetId).toBe('budget')
     await user.click(screen.getByRole('button', { name: 'Refresh from database' }))
     await screen.findByText('Food plan')
+    expect(screen.getByRole('button', { name: /^Food plan/ })).toHaveTextContent('Inactive')
   })
   it('surfaces read failure without showing stale plan values', async () => {
     read.mockRejectedValue(new Error('snapshot failure'))
@@ -131,17 +156,20 @@ describe('Budgets scoped page', () => {
     expect((await screen.findAllByText(spent)).length).toBeGreaterThan(0)
     expect(screen.getAllByText(limit).length).toBeGreaterThan(0)
     expect(screen.getAllByText(remaining).length).toBeGreaterThan(0)
-    const ring = screen.getByRole('progressbar', { name: /Food plan/ })
-    expect(ring).toHaveAttribute('data-budget-usage-filled', 'true')
-    expect(ring).toHaveAttribute('data-budget-usage-percent', '25')
-    expect(ring).toHaveAccessibleName(new RegExp(spent.replace('$', '\\$')))
-    await user.click(screen.getByText('Details & evidence'))
-    await user.click(screen.getByText(/Inspect contributing transactions/))
-    await user.click(screen.getByRole('button', { name: /2026-01-10 · expense/ }))
+    // One plan covers the group, so the KPI offers its Left.
+    expect(screen.getByRole('tab', { name: /Left/ })).toHaveTextContent(remaining)
+    const sheet = await openPlan(user)
+    const bar = within(sheet).getByRole('progressbar', { name: /Food plan/ })
+    expect(bar).toHaveAttribute('data-budget-usage-filled', 'true')
+    expect(bar).toHaveAttribute('data-budget-usage-percent', '25')
+    expect(bar).toHaveAccessibleName(new RegExp(spent.replace('$', '\\$')))
+    await user.click(within(sheet).getByText('Details & evidence'))
+    await user.click(within(sheet).getByText(/Inspect contributing transactions/))
+    await user.click(within(sheet).getByRole('button', { name: /2026-01-10 · expense/ }))
     expect(useUIStore.getState().openTransactionDialog).toHaveBeenCalledWith('expense')
   })
 
-  it('does not fill a ring when the window crosses plan periods', async () => {
+  it('does not fill usage when the window crosses plan periods', async () => {
     const user = userEvent.setup()
     renderPage()
     await screen.findByText('Food plan')
@@ -150,10 +178,12 @@ describe('Budgets scoped page', () => {
     await screen.findByText('Explicit windows require both start and end.')
     expect(screen.queryByText('Food plan')).not.toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Custom end'), { target: { value: '2026-03-31' } })
-    await screen.findByText(/This range spans plan periods/)
-    expect(screen.getByText('Food plan')).toBeInTheDocument()
+    const row = await screen.findByRole('button', { name: /^Food plan, Food: usage unavailable/ })
+    expect(row.querySelector('[data-budget-usage-track-fill]')).toBeNull()
+    const sheet = await openPlan(user, /^Food plan, Food: usage unavailable/)
+    expect(within(sheet).getByText(/This range spans plan periods/)).toBeInTheDocument()
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
-    expect(screen.getByRole('img', { name: /usage unavailable/i })).toHaveAttribute(
+    expect(within(sheet).getByRole('img', { name: /usage unavailable/i })).toHaveAttribute(
       'data-budget-usage-filled',
       'false'
     )
@@ -173,6 +203,8 @@ describe('Budgets scoped page', () => {
     expect(screen.getByText('Showing 20 of 21')).toBeInTheDocument()
     expect(screen.queryByText('Plan 20')).not.toBeInTheDocument()
     expect(document.body.textContent).not.toContain(formatMoney(21 * 100000, 'MXN'))
+    // Twenty-one overlapping plans: no single Left for the group.
+    expect(screen.queryByRole('tab', { name: /Left/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Show 1 more' }))
     expect(screen.getByText('Plan 20')).toBeInTheDocument()
     await user.selectOptions(

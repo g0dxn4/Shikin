@@ -2,6 +2,7 @@ import type * as ScopedResultModule from '@/components/budgets/scoped-result'
 import { describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router'
 import { render, screen } from '@testing-library/react'
+import { budgetFixture } from '@/components/budgets/__tests__/budget-fixture'
 
 vi.mock('@/components/budgets/scoped-result', async (importOriginal) => {
   const actual = await importOriginal<typeof ScopedResultModule>()
@@ -18,23 +19,10 @@ vi.mock('@/components/budgets/category-spending-panel', () => ({
 }))
 vi.mock('@/stores/ui-store', () => ({ useUIStore: () => ({ openBudgetDialog: vi.fn() }) }))
 vi.mock('@/stores/currency-store', () => ({
-  useCurrencyStore: () => ({ preferredCurrency: 'USD' }),
+  useCurrencyStore: (select: (state: Record<string, unknown>) => unknown) =>
+    select({ mainCurrency: 'USD', preferredCurrency: 'USD', manualRates: [] }),
 }))
-const budgetStore = vi.hoisted(() => ({
-  budgets: [
-    {
-      id: 'budget-1',
-      name: 'Food',
-      categoryName: 'Food',
-      amount: 5000,
-      period: 'monthly',
-      category_id: 'food',
-      is_active: 1,
-      comparison: { limitComparable: true },
-      result: { window: {} },
-    },
-  ] as Array<Record<string, unknown>>,
-}))
+const budgetStore = vi.hoisted(() => ({ budgets: [] as Array<Record<string, unknown>> }))
 vi.mock('@/stores/budget-store', () => ({
   useBudgetStore: () => ({
     budgets: budgetStore.budgets,
@@ -45,19 +33,29 @@ vi.mock('@/stores/budget-store', () => ({
     remove: vi.fn(),
   }),
 }))
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+}))
+// jsdom has no layout: the KPI chart stays unmeasured.
+class InertResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+vi.stubGlobal('ResizeObserver', InertResizeObserver)
 
 import { Budgets } from '../budgets'
 
 describe('Budgets page scope', () => {
-  it('shows category actuals beside current-plan cards', async () => {
+  it('shows category actuals after the current-plan table', async () => {
+    budgetStore.budgets = [{ ...budgetFixture({ id: 'budget-1', name: 'Food', amount: 5000 }) }]
     render(
       <MemoryRouter>
         <Budgets />
       </MemoryRouter>
     )
     const actuals = await screen.findByRole('region', { name: 'category actuals' })
-    const usage = screen.getByRole('heading', { name: 'visual.title' })
+    const usage = screen.getByRole('heading', { name: 'table.title' })
     expect(actuals).toBeInTheDocument()
     expect(usage.compareDocumentPosition(actuals) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const independence = document.querySelector('[data-budget-independence]')

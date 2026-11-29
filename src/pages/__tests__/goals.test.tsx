@@ -356,7 +356,10 @@ describe('Goals', () => {
       render(<Goals />)
 
       expect(screen.getAllByText('card.dueToday').length).toBeGreaterThan(0)
-      expect(document.querySelector('[data-goal-status="dueToday"]')).toHaveClass('bg-warning')
+      expect(document.querySelector('[data-goal-status="dueToday"]')).toHaveClass(
+        'bg-warning/10',
+        'text-warning'
+      )
       expect(document.querySelector('[data-goal-method]')).toHaveTextContent('hero.statusDueToday')
       expect(document.querySelector('[data-goal-method]')).not.toHaveAttribute('open')
       expect(screen.queryByText('card.overdue')).not.toBeInTheDocument()
@@ -385,8 +388,8 @@ describe('Goals', () => {
 
       expect(screen.getAllByText('card.overdue').length).toBeGreaterThan(0)
       expect(document.querySelector('[data-goal-status="overdue"]')).toHaveClass(
-        'bg-destructive',
-        'text-destructive-foreground'
+        'bg-destructive/10',
+        'text-destructive'
       )
       const method = document.querySelector('[data-goal-method]')
       expect(method).toHaveTextContent('hero.statusOverdue')

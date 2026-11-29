@@ -24,7 +24,7 @@ import dayjs from 'dayjs'
 const EXTRA_PAYMENT_ERROR_ID = 'extra-payment-error'
 
 const FIELD_CLASS =
-  'h-11 min-h-11 w-full rounded-lg border border-border bg-muted/50 px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+  'h-11 min-h-11 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
 
 function extraPaymentDraftFromCentavos(centavos: number): string {
   return centavos === 0 ? '' : String(fromCentavos(centavos))
@@ -55,63 +55,37 @@ function StrategyToggle({
 
   return (
     <div className="min-w-0">
-      <h3 className="text-muted-foreground mb-1.5 text-[11px] font-semibold tracking-wide uppercase">
-        {t('strategy.title')}
-      </h3>
-      <div className="flex min-w-0 flex-row gap-2" role="group" aria-label={t('strategy.title')}>
+      <h3 className="text-muted-foreground mb-1.5 text-xs font-medium">{t('strategy.title')}</h3>
+      <div
+        className="native-segmented flex w-full flex-row"
+        role="group"
+        aria-label={t('strategy.title')}
+      >
         <button
           type="button"
           onClick={() => onToggle('avalanche')}
           aria-pressed={strategy === 'avalanche'}
-          className={cn(
-            'focus-visible:ring-ring flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-center focus-visible:ring-2 focus-visible:outline-none',
-            strategy === 'avalanche'
-              ? 'border-chart-1 bg-muted text-foreground'
-              : 'border-border text-muted-foreground hover:bg-muted'
-          )}
+          className="min-h-11 min-w-0 flex-1 sm:min-h-9"
         >
           <Zap
             size={16}
             aria-hidden="true"
-            className={
-              strategy === 'avalanche' ? 'text-chart-1 shrink-0' : 'text-muted-foreground shrink-0'
-            }
+            className={cn('shrink-0', strategy === 'avalanche' && 'text-chart-1')}
           />
-          <span
-            className={cn(
-              'min-w-0 text-sm leading-tight font-semibold',
-              strategy === 'avalanche' ? 'text-chart-1' : 'text-muted-foreground'
-            )}
-          >
-            {t('strategy.avalanche')}
-          </span>
+          <span className="min-w-0 truncate">{t('strategy.avalanche')}</span>
         </button>
         <button
           type="button"
           onClick={() => onToggle('snowball')}
           aria-pressed={strategy === 'snowball'}
-          className={cn(
-            'focus-visible:ring-ring flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-center focus-visible:ring-2 focus-visible:outline-none',
-            strategy === 'snowball'
-              ? 'border-chart-3 bg-muted text-foreground'
-              : 'border-border text-muted-foreground hover:bg-muted'
-          )}
+          className="min-h-11 min-w-0 flex-1 sm:min-h-9"
         >
           <Snowflake
             size={16}
             aria-hidden="true"
-            className={
-              strategy === 'snowball' ? 'text-chart-3 shrink-0' : 'text-muted-foreground shrink-0'
-            }
+            className={cn('shrink-0', strategy === 'snowball' && 'text-chart-3')}
           />
-          <span
-            className={cn(
-              'min-w-0 text-sm leading-tight font-semibold',
-              strategy === 'snowball' ? 'text-chart-3' : 'text-muted-foreground'
-            )}
-          >
-            {t('strategy.snowball')}
-          </span>
+          <span className="min-w-0 truncate">{t('strategy.snowball')}</span>
         </button>
       </div>
     </div>
@@ -272,7 +246,7 @@ function DebtSupport({
                 {formatMoney(debt.balance, currency)}
               </p>
               {isManual ? (
-                <Badge variant="secondary" className="text-[10px]">
+                <Badge variant="secondary" className="text-xs">
                   {t('debtCard.manual')}
                 </Badge>
               ) : null}
@@ -634,18 +608,18 @@ export function DebtPayoff() {
         <div className="space-y-3">
           <NativePanel data-testid="debt-scenario" className="min-w-0 p-3 sm:p-5">
             <ul className="mb-2 flex min-w-0 flex-wrap gap-1.5" aria-label={t('chips.label')}>
-              <li className="border-border bg-muted text-foreground inline-flex max-w-full items-center rounded-md border px-2 py-0.5 text-[11px] font-medium break-words">
+              <li className="bg-surface-recessed text-muted-foreground inline-flex max-w-full items-center rounded-md px-2 py-0.5 text-xs font-medium break-words">
                 {t('scope.description')}
               </li>
-              <li className="border-border bg-muted text-foreground inline-flex max-w-full items-center rounded-md border px-2 py-0.5 text-[11px] font-medium">
+              <li className="bg-surface-recessed text-muted-foreground inline-flex max-w-full items-center rounded-md px-2 py-0.5 text-xs font-medium">
                 <span className="sr-only">{t('scope.currency')} </span>
                 {currency}
               </li>
-              <li className="border-warning/40 text-warning inline-flex max-w-full items-center rounded-md border px-2 py-0.5 text-[11px] font-medium">
+              <li className="bg-warning/10 text-warning inline-flex max-w-full items-center rounded-md px-2 py-0.5 text-xs font-medium">
                 {t('chips.notGuaranteed')}
               </li>
               {canCalculate && payoffPlan ? (
-                <li className="border-border bg-muted inline-flex max-w-full items-center rounded-md border px-2 py-0.5 text-[11px] font-medium">
+                <li className="bg-surface-recessed text-muted-foreground inline-flex max-w-full items-center rounded-md px-2 py-0.5 text-xs font-medium">
                   {t(`strategy.${strategy}`)}
                 </li>
               ) : null}
@@ -663,7 +637,7 @@ export function DebtPayoff() {
             {canCalculate && payoffPlan ? (
               <div className="mt-3 flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-1">
                 <div className="min-w-0">
-                  <p className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+                  <p className="text-muted-foreground text-xs font-medium">
                     {t('summary.debtFreeDate')}
                   </p>
                   <p
@@ -678,7 +652,7 @@ export function DebtPayoff() {
                   </p>
                 </div>
                 <div className="min-w-0">
-                  <span className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+                  <span className="text-muted-foreground text-xs font-medium">
                     {t('summary.totalDebt')}
                   </span>
                   <strong className="mt-0.5 block max-w-full overflow-x-auto text-lg font-medium whitespace-nowrap tabular-nums">

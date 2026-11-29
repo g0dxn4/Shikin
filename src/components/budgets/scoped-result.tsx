@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
+import { ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type {
   ScopedReportAmounts,
@@ -8,8 +9,33 @@ import type {
 import type { ScopedReferences } from '@/lib/scoped-report-read'
 import { formatMoney } from '@/lib/money'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { useUIStore } from '@/stores/ui-store'
 
+/** A hairline disclosure row: a top rule, a 44px summary with a turning chevron, no box. */
+export function Disclosure({
+  summary,
+  children,
+  className,
+}: {
+  summary: ReactNode
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <details className={cn('group/disclosure border-border min-w-0 border-t', className)}>
+      <summary className="hover:text-foreground focus-visible:ring-ring flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-md text-sm font-medium focus-visible:ring-2 focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          size={16}
+          className="text-muted-foreground shrink-0 transition-transform group-open/disclosure:rotate-90 motion-reduce:transition-none"
+          aria-hidden="true"
+        />
+        <span className="min-w-0">{summary}</span>
+      </summary>
+      <div className="min-w-0 pb-3">{children}</div>
+    </details>
+  )
+}
 const grossFields = ['expenseCentavos', 'incomeCentavos'] as const
 const netFields = [
   'consumptionCentavos',
@@ -153,10 +179,7 @@ export function ScopedActualResult({
           </table>
         </div>
       )}
-      <details className="border-border min-w-0 rounded-lg border p-3">
-        <summary className="min-h-11 cursor-pointer text-sm font-medium">
-          {t('scoped.evidence')}
-        </summary>
+      <Disclosure summary={t('scoped.evidence')}>
         <h3 className="mb-2 text-sm font-medium">{t('scoped.known')}</h3>
         <Amounts values={result.known} currency={result.currency} basis={result.basis} />
         <h3 className="my-2 text-sm font-medium">{t('scoped.native')}</h3>
@@ -210,17 +233,14 @@ export function ScopedActualResult({
             )}
           </pre>
         </details>
-      </details>
-      <details className="border-border min-w-0 rounded-lg border p-3">
-        <summary className="min-h-11 cursor-pointer text-sm font-medium">
-          {t('scoped.contributors')} · {result.transactionIds.length}
-        </summary>
+      </Disclosure>
+      <Disclosure summary={`${t('scoped.contributors')} · ${result.transactionIds.length}`}>
         <p className="text-muted-foreground mb-3 text-xs">{t('scoped.contributorHelp')}</p>
         <ul className="space-y-3">
           {result.transactionIds.slice(0, visible).map((id) => {
             const parent = result.contributors.find((c) => c.transactionId === id)
             return (
-              <li key={id} className="border-border min-w-0 border-t pt-2">
+              <li key={id} className="border-border min-w-0 border-t pt-2 first:border-t-0">
                 <Button
                   type="button"
                   variant="outline"
@@ -242,7 +262,7 @@ export function ScopedActualResult({
                   .map((a) => (
                     <div
                       key={a.allocationId}
-                      className="bg-muted/30 mb-2 min-w-0 rounded-lg p-2 text-xs [overflow-wrap:anywhere]"
+                      className="native-inset mb-2 min-w-0 p-2 text-xs [overflow-wrap:anywhere]"
                     >
                       <p>
                         {t('scoped.selectedAllocation')}: {a.allocationId} ·{' '}
@@ -270,7 +290,7 @@ export function ScopedActualResult({
             {t('scoped.showMore')}
           </Button>
         )}
-      </details>
+      </Disclosure>
     </div>
   )
 }
@@ -296,7 +316,7 @@ export function ScopedEstimateResult({
       ].map(([key, value]) => {
         const source = value as ScopedRecurringEstimateResult['recurringRules']
         return (
-          <section key={key as string} className="border-border min-w-0 rounded-lg border p-4">
+          <section key={key as string} className="border-border min-w-0 border-t pt-4">
             <h2 className="text-sm font-semibold">
               {t(`scoped.${key}`, { defaultValue: key as string })}
             </h2>
@@ -349,8 +369,7 @@ export function ScopedEstimateResult({
                 </tbody>
               </table>
             </div>
-            <details className="mt-3">
-              <summary className="min-h-11 cursor-pointer text-sm">{t('scoped.evidence')}</summary>
+            <Disclosure summary={t('scoped.evidence')} className="mt-3">
               <p className="text-xs">
                 {t('scoped.known')}: {money(source.known.monthlyCentavos)} /{' '}
                 {money(source.known.yearlyCentavos)}
@@ -376,7 +395,7 @@ export function ScopedEstimateResult({
                   2
                 )}
               </pre>
-            </details>
+            </Disclosure>
           </section>
         )
       })}

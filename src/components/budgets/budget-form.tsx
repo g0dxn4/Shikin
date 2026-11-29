@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { CurrencyControl, ScopeControls, scopedSelectClass } from './scoped-controls'
+import { Disclosure } from './scoped-result'
 import {
   readScopedSnapshot,
   storedBudgetScope,
@@ -263,10 +264,7 @@ export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: Budge
           </select>
         </label>
       </div>
-      <details className="border-border min-w-0 rounded-lg border p-3">
-        <summary className="min-h-11 cursor-pointer text-sm font-medium">
-          {t('scoped.definition')}
-        </summary>
+      <Disclosure summary={t('scoped.definition')}>
         <div className="space-y-3">
           <CurrencyControl
             value={currency}
@@ -301,7 +299,7 @@ export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: Budge
             </label>
           )}
         </div>
-      </details>
+      </Disclosure>
       {scope && snapshot ? (
         <ScopeControls
           scope={scope}

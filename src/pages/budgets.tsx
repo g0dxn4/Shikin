@@ -9,24 +9,44 @@ import {
   invalidateTransactionPage,
 } from '@/lib/transaction-query-events'
 import { PageToolbar } from '@/components/ui/native-layout'
-import { useEffect, useState, useMemo, lazy, Suspense } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useState,
+  useMemo,
+  useSyncExternalStore,
+  lazy,
+  Suspense,
+  type ReactNode,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { ErrorState } from '@/components/ui/error-state'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import { ShowMorePagination } from '@/components/shared/show-more-pagination'
 import { useUIStore } from '@/stores/ui-store'
 import { useBudgetStore } from '@/stores/budget-store'
 import { getErrorMessage } from '@/lib/errors'
+import { isTauri } from '@/lib/runtime'
 import { CategorySpendingPanel } from '@/components/budgets/category-spending-panel'
-import { budgetUsageVisual } from '@/components/budgets/budget-visual-model'
+import { budgetKpiModel } from '@/components/budgets/budget-kpi-model'
+import { BudgetKpi } from '@/components/budgets/budget-kpi'
+import { BudgetPane } from '@/components/budgets/budget-pane'
 import {
-  BudgetVisualCollection,
-  BudgetVisualEmpty,
-  BudgetVisualSkeleton,
-} from '@/components/budgets/budget-visual-collection'
+  BudgetTable,
+  BudgetTableEmpty,
+  BudgetTableSkeleton,
+} from '@/components/budgets/budget-table'
+import { budgetTableSections } from '@/components/budgets/budget-table-model'
 
 const ConfirmDialog = lazy(() =>
   import('@/components/shared/confirm-dialog').then((m) => ({
@@ -36,6 +56,31 @@ const ConfirmDialog = lazy(() =>
 
 const BUDGETS_PAGE_SIZE = 20
 const EMPTY_REFERENCES = { accounts: [], categories: [] }
+/** From this width the selected plan is docked beside the list; narrower, it opens in a sheet. */
+const BUDGET_DOCK_QUERY = '(min-width: 1920px)'
+/**
+ * Docked, the page fills the viewport down to the shell's bottom padding, below the desktop
+ * title bar when there is one, so the list column and the pane end together.
+ */
+const DOCKED_PAGE_HEIGHT = isTauri
+  ? 'min-[1920px]:h-[calc(100dvh-6.25rem)]'
+  : 'min-[1920px]:h-[calc(100dvh-3.75rem)]'
+
+function useMediaQuery(query: string): boolean {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const media = window.matchMedia?.(query)
+      media?.addEventListener('change', onChange)
+      return () => media?.removeEventListener('change', onChange)
+    },
+    [query]
+  )
+  return useSyncExternalStore(
+    subscribe,
+    () => window.matchMedia?.(query).matches ?? false,
+    () => false
+  )
+}
 
 export function Budgets() {
   const { t } = useTranslation('budgets')
@@ -56,6 +101,7 @@ export function Budgets() {
   const [includeInactive, setIncludeInactive] = useState(false)
   const [windowOptions, setWindowOptions] = useState<ReportWindowInput>({})
   const authority = useCurrencyStore(currencyAuthorityKey)
+  const mainCurrency = useCurrencyStore((state) => state.mainCurrency)
   const options = useMemo(
     () => ({ ...windowOptions, includeInactive, budgetId }),
     [windowOptions, includeInactive, budgetId]
@@ -86,18 +132,37 @@ export function Budgets() {
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
   const [visibleBudgetCount, setVisibleBudgetCount] = useState(BUDGETS_PAGE_SIZE)
+  // A `?budget=` link opens that plan; choosing another row replaces it.
+  const [selection, setSelection] = useState({ link: budgetId, id: budgetId ?? null })
+  if (selection.link !== budgetId) setSelection({ link: budgetId, id: budgetId ?? null })
+  const docked = useMediaQuery(BUDGET_DOCK_QUERY)
 
   const hasInitialLoadError = !!fetchError && budgets.length === 0
 
-  const progressBudgets = useMemo(
-    () =>
-      [...scopedBudgets].sort(
-        (a, b) => (budgetUsageVisual(b).percent ?? -1) - (budgetUsageVisual(a).percent ?? -1)
-      ),
-    [scopedBudgets]
+  const model = useMemo(
+    () => budgetKpiModel(scopedBudgets, mainCurrency),
+    [scopedBudgets, mainCurrency]
   )
+  const sections = useMemo(
+    () => budgetTableSections(model.groups, scopedBudgets),
+    [model, scopedBudgets]
+  )
+  const orderedBudgets = useMemo(() => sections.flatMap((section) => section.plans), [sections])
+  const visibleSections = useMemo(() => {
+    const visible = new Set(orderedBudgets.slice(0, visibleBudgetCount).map((plan) => plan.id))
+    return sections
+      .map((section) => ({
+        ...section,
+        plans: section.plans.filter((plan) => visible.has(plan.id)),
+      }))
+      .filter((section) => section.plans.length > 0)
+  }, [sections, orderedBudgets, visibleBudgetCount])
+  const shownCount = Math.min(visibleBudgetCount, orderedBudgets.length)
 
-  const visibleProgressBudgets = progressBudgets.slice(0, visibleBudgetCount)
+  const chosen = scopedBudgets.find((budget) => budget.id === selection.id) ?? null
+  // Docked, the pane always shows a plan: the chosen one, else the first listed.
+  const selected = isLoading ? null : (chosen ?? (docked ? (orderedBudgets[0] ?? null) : null))
+  const select = (id: string | null) => setSelection((current) => ({ ...current, id }))
 
   useEffect(() => {
     let cancelled = false
@@ -122,6 +187,7 @@ export function Budgets() {
     try {
       await remove(deleteId)
       toast.success(t('toast.deleted'))
+      if (selection.id === deleteId) select(null)
       setDeleteId(null)
     } catch (error) {
       toast.error(getErrorMessage(error, t('toast.error')))
@@ -130,110 +196,172 @@ export function Budgets() {
     }
   }
 
+  const pane = (title: ReactNode) =>
+    selected ? (
+      <BudgetPane
+        key={selected.id}
+        budget={selected}
+        references={references}
+        title={title}
+        onEdit={() => openBudgetDialog(selected.id)}
+        onDelete={() => setDeleteId(selected.id)}
+      />
+    ) : null
+
+  const isDocked = docked && selected !== null
+
   return (
-    <div className="page-content min-w-0">
+    <div className={`page-content min-w-0 ${DOCKED_PAGE_HEIGHT}`}>
       <PageToolbar
         className="min-w-0"
         leading={
-          <label className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-2 text-xs">
-            {t('currentPeriodFilter')}
-            <select
-              className="bg-background text-foreground border-border focus-visible:ring-ring min-h-11 max-w-full min-w-0 rounded-lg border px-3 focus-visible:ring-2 focus-visible:outline-none"
-              value={period}
-              onChange={(event) => {
-                setPeriod(event.target.value)
-                setVisibleBudgetCount(BUDGETS_PAGE_SIZE)
-              }}
-            >
-              {(['all', 'weekly', 'monthly', 'yearly'] as const).map((value) => (
-                <option key={value} value={value}>
-                  {t(`periods.${value}`)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <>
+            <label className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-2 text-xs">
+              {t('currentPeriodFilter')}
+              <select
+                className="bg-background text-foreground border-input focus-visible:ring-ring min-h-11 max-w-full min-w-0 rounded-lg border px-3 text-sm focus-visible:ring-2 focus-visible:outline-none md:min-h-9"
+                value={period}
+                onChange={(event) => {
+                  setPeriod(event.target.value)
+                  setVisibleBudgetCount(BUDGETS_PAGE_SIZE)
+                }}
+              >
+                {(['all', 'weekly', 'monthly', 'yearly'] as const).map((value) => (
+                  <option key={value} value={value}>
+                    {t(`periods.${value}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex min-h-11 items-center gap-2 text-sm md:min-h-9">
+              <input
+                type="checkbox"
+                className="accent-primary focus-visible:ring-ring size-4 focus-visible:ring-2 focus-visible:outline-none"
+                checked={includeInactive}
+                onChange={(event) => setIncludeInactive(event.target.checked)}
+              />
+              {t('scoped.includeInactive')}
+            </label>
+          </>
         }
         actions={
           <>
             <Button
               variant="outline"
-              className="min-h-11"
+              className="min-h-11 md:min-h-9"
               onClick={() => invalidateTransactionPage('store-refresh')}
             >
               {t('scoped.refresh')}
             </Button>
-            <Button className="min-h-11" onClick={() => openBudgetDialog()}>
-              <Plus size={16} />
+            <Button className="min-h-11 md:min-h-9" onClick={() => openBudgetDialog()}>
+              <Plus size={16} aria-hidden="true" />
               {t('addBudget')}
             </Button>
           </>
         }
       />
 
-      <label className="flex min-h-11 items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          className="focus-visible:ring-ring size-4 focus-visible:ring-2 focus-visible:outline-none"
-          checked={includeInactive}
-          onChange={(event) => setIncludeInactive(event.target.checked)}
-        />
-        {t('scoped.includeInactive')}
-      </label>
-      <div className="min-w-0">
-        <WindowControls budget value={windowOptions} onChange={setWindowOptions} />
-      </div>
-      <ErrorBanner
-        title={t('error.load')}
-        message={displayError || (!hasInitialLoadError ? fetchError : null)}
-        onRetry={() => {
-          void fetch().catch(() => {})
-        }}
-      />
-
-      {isLoading ? (
-        <BudgetVisualSkeleton />
-      ) : hasInitialLoadError ? (
-        <ErrorState
-          title={t('error.loadDetailed')}
-          description={fetchError}
-          onRetry={() => {
-            void fetch().catch(() => {})
-          }}
-        />
-      ) : budgets.length === 0 ? (
-        <BudgetVisualEmpty onAdd={() => openBudgetDialog()} />
-      ) : (
-        <>
-          <BudgetVisualCollection
-            plans={scopedBudgets}
-            visiblePlans={visibleProgressBudgets}
-            references={references}
-            onEdit={(id) => openBudgetDialog(id)}
-            onDelete={setDeleteId}
-          />
-          <ShowMorePagination
-            shown={visibleProgressBudgets.length}
-            total={progressBudgets.length}
-            summaryLabel={tCommon('pagination.summary', {
-              shown: visibleProgressBudgets.length,
-              total: progressBudgets.length,
-            })}
-            showMoreLabel={tCommon('pagination.showMore', {
-              count: Math.min(
-                BUDGETS_PAGE_SIZE,
-                progressBudgets.length - visibleProgressBudgets.length
-              ),
-            })}
-            onShowMore={() => setVisibleBudgetCount((count) => count + BUDGETS_PAGE_SIZE)}
-          />
-        </>
-      )}
       <div
-        hidden={isLoading || categoryActuals.length === 0 || ownedKey === null}
-        className="min-w-0"
+        className={
+          isDocked
+            ? 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(420px,26vw,600px)] grid-rows-[minmax(0,1fr)] gap-5'
+            : 'flex min-w-0 flex-col min-[1920px]:min-h-0 min-[1920px]:flex-1'
+        }
       >
-        <CategorySpendingPanel categories={categoryActuals} />
+        <div className="flex min-w-0 flex-col gap-3 min-[1920px]:min-h-0 min-[1920px]:flex-1 min-[1920px]:overflow-y-auto min-[1920px]:overscroll-contain">
+          <WindowControls
+            budget
+            className="border-t-0"
+            value={windowOptions}
+            onChange={setWindowOptions}
+          />
+          <ErrorBanner
+            title={t('error.load')}
+            message={displayError || (!hasInitialLoadError ? fetchError : null)}
+            onRetry={() => {
+              void fetch().catch(() => {})
+            }}
+          />
+
+          {isLoading ? (
+            <BudgetTableSkeleton />
+          ) : hasInitialLoadError ? (
+            <ErrorState
+              title={t('error.loadDetailed')}
+              description={fetchError}
+              onRetry={() => {
+                void fetch().catch(() => {})
+              }}
+            />
+          ) : budgets.length === 0 ? (
+            <BudgetTableEmpty onAdd={() => openBudgetDialog()} />
+          ) : (
+            <>
+              {scopedBudgets.length > 0 ? (
+                <BudgetKpi model={model} mainCurrency={mainCurrency} />
+              ) : null}
+              <BudgetTable
+                plans={scopedBudgets}
+                sections={visibleSections}
+                selectedId={selected?.id ?? null}
+                onSelect={select}
+                footer={
+                  <ShowMorePagination
+                    className="rounded-none border-x-0 border-b-0"
+                    shown={shownCount}
+                    total={orderedBudgets.length}
+                    summaryLabel={tCommon('pagination.summary', {
+                      shown: shownCount,
+                      total: orderedBudgets.length,
+                    })}
+                    showMoreLabel={tCommon('pagination.showMore', {
+                      count: Math.min(BUDGETS_PAGE_SIZE, orderedBudgets.length - shownCount),
+                    })}
+                    onShowMore={() => setVisibleBudgetCount((count) => count + BUDGETS_PAGE_SIZE)}
+                  />
+                }
+              />
+            </>
+          )}
+          <div
+            hidden={isLoading || categoryActuals.length === 0 || ownedKey === null}
+            className="min-w-0"
+          >
+            <CategorySpendingPanel categories={categoryActuals} />
+          </div>
+        </div>
+
+        {isDocked ? (
+          <aside
+            aria-label={t('pane.label')}
+            // Pinned to the window's right and bottom edges: the bleed cancels the shell padding.
+            className="native-pane -mr-10 -mb-8 flex h-auto flex-col overflow-hidden rounded-tl-xl border-t min-[160rem]:-mr-12"
+          >
+            {pane(
+              <h2 className="text-xl font-semibold [overflow-wrap:anywhere]">{selected.name}</h2>
+            )}
+          </aside>
+        ) : null}
       </div>
+
+      {!docked ? (
+        <Sheet open={selected !== null} onOpenChange={(open) => !open && select(null)}>
+          <SheetContent
+            side="right"
+            className="flex w-[calc(100vw-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl"
+          >
+            <SheetHeader className="sr-only">
+              <SheetDescription>{t('pane.description')}</SheetDescription>
+            </SheetHeader>
+            {pane(
+              <SheetTitle className="pr-10 text-xl font-semibold [overflow-wrap:anywhere]">
+                {selected?.name}
+              </SheetTitle>
+            )}
+          </SheetContent>
+        </Sheet>
+      ) : null}
+
       <Suspense>
         <ConfirmDialog
           open={!!deleteId}

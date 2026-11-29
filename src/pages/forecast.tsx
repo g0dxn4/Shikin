@@ -35,7 +35,7 @@ function StatusChip({
   return (
     <li
       className={cn(
-        'inline-flex max-w-full items-center rounded-md border px-2 py-0.5 text-[11px] font-medium break-words',
+        'inline-flex max-w-full items-center rounded-md border px-2 py-0.5 text-xs font-medium break-words',
         tone === 'warning'
           ? 'border-warning/40 text-warning'
           : 'border-border bg-muted text-foreground'
@@ -212,7 +212,7 @@ export function Forecast() {
           ) : null}
           <div className="mt-3 flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-1">
             <div className="min-w-0">
-              <p className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+              <p className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
                 {t('metrics.projectedEnd')}
               </p>
               <p
@@ -237,13 +237,13 @@ export function Forecast() {
           </div>
           <dl className="mt-3 grid min-w-0 grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
             <div className="min-w-0">
-              <dt className="text-muted-foreground text-[11px]">{t('metrics.currentBalance')}</dt>
+              <dt className="text-muted-foreground text-xs">{t('metrics.currentBalance')}</dt>
               <dd className="max-w-full overflow-x-auto text-sm font-medium whitespace-nowrap tabular-nums">
                 {money(forecast.currentBalance)}
               </dd>
             </div>
             <div className="min-w-0">
-              <dt className="text-muted-foreground text-[11px]">{t('metrics.lowestProjected')}</dt>
+              <dt className="text-muted-foreground text-xs">{t('metrics.lowestProjected')}</dt>
               <dd
                 className={cn(
                   'max-w-full overflow-x-auto text-sm font-medium whitespace-nowrap tabular-nums',
@@ -252,19 +252,19 @@ export function Forecast() {
               >
                 {money(forecast.minBalance.amount)}
               </dd>
-              <dd className="text-muted-foreground text-[11px] break-words">
+              <dd className="text-muted-foreground text-xs break-words">
                 <span className="sr-only">{t('metrics.lowestDate')}: </span>
                 {dayjs(forecast.minBalance.date).format('MMM D, YYYY')}
               </dd>
             </div>
             <div className="min-w-0">
-              <dt className="text-muted-foreground text-[11px]">{t('metrics.dailyBurn')}</dt>
+              <dt className="text-muted-foreground text-xs">{t('metrics.dailyBurn')}</dt>
               <dd className="max-w-full overflow-x-auto text-sm font-medium whitespace-nowrap tabular-nums">
                 {money(forecast.dailyBurnRate)}
               </dd>
             </div>
             <div className="min-w-0">
-              <dt className="text-muted-foreground text-[11px]">{t('metrics.dailyIncome')}</dt>
+              <dt className="text-muted-foreground text-xs">{t('metrics.dailyIncome')}</dt>
               <dd className="max-w-full overflow-x-auto text-sm font-medium whitespace-nowrap tabular-nums">
                 {money(forecast.dailyIncome)}
               </dd>
@@ -373,7 +373,7 @@ function SubscriptionsTable({ accountId }: { accountId?: string }) {
                     {formatMoney(sub.amount, sub.currency)}
                   </td>
                   <td className="px-3 py-2.5 whitespace-nowrap">
-                    <Badge variant="secondary" className="text-[10px]">
+                    <Badge variant="secondary" className="text-xs">
                       {sub.billing_cycle}
                     </Badge>
                   </td>

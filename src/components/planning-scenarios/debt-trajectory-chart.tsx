@@ -13,6 +13,7 @@ import {
 } from '@/lib/constants'
 import type { Debt, PayoffPlan } from '@/lib/debt-service'
 import { formatMoney } from '@/lib/money'
+import { axisLabelWidth, readAxisFontSize } from '@/lib/type-scale'
 import type { DebtStrategy } from '@/stores/debt-store'
 import {
   debtLineColor,
@@ -95,7 +96,7 @@ export function DebtTrajectoryChart({
               dataKey="label"
               axisLine={false}
               tickLine={false}
-              tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+              tick={{ fill: CHART_AXIS_COLOR }}
               tickMargin={8}
               minTickGap={28}
               interval="preserveStartEnd"
@@ -103,9 +104,16 @@ export function DebtTrajectoryChart({
             <YAxis
               axisLine={false}
               tickLine={false}
-              tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+              tick={{ fill: CHART_AXIS_COLOR }}
               tickMargin={4}
-              width={56}
+              width={
+                axisLabelWidth(
+                  [0, Math.max(...chartRows.map((row) => row.total))].map((value) =>
+                    formatCompactChartMoney(value, currency, locale)
+                  ),
+                  readAxisFontSize()
+                ) + 8
+              }
               tickFormatter={(value) => formatCompactChartMoney(Number(value), currency, locale)}
             />
             <Tooltip

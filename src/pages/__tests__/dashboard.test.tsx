@@ -14,6 +14,18 @@ globalThis.ResizeObserver = class {
   disconnect() {}
 } as unknown as typeof ResizeObserver
 
+function kpiTab(name: string) {
+  return within(screen.getByRole('tablist', { name: 'overview.kpi.label' })).getByRole('tab', {
+    name,
+  })
+}
+
+function kpiRegion() {
+  return within(document.getElementById('overview-summary-panel')!).getByRole('region', {
+    name: 'overview.kpi.label',
+  })
+}
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (
@@ -23,6 +35,7 @@ vi.mock('react-i18next', () => ({
         details?: string
         message?: string
         amount?: string
+        rate?: string
         count?: number
       }
     ) => {
@@ -34,9 +47,11 @@ vi.mock('react-i18next', () => ({
             ? `${key}: ${options.message}`
             : options?.amount
               ? `${options.amount} vs last month`
-              : typeof options?.count === 'number'
-                ? `${key}: ${options.count}`
-                : key
+              : options?.rate
+                ? `${key}: ${options.rate}`
+                : typeof options?.count === 'number'
+                  ? `${key}: ${options.count}`
+                  : key
     },
     i18n: { language: 'en', changeLanguage: vi.fn() },
   }),
@@ -392,24 +407,19 @@ describe('Dashboard', () => {
       'aria-selected',
       'true'
     )
-    const summary = document.getElementById('overview-summary-panel')!
-    const recorded = document.getElementById('overview-summary-recorded-snapshots')
-    expect(recorded).toHaveTextContent('Jan 1, 2026')
-    expect(recorded).toHaveTextContent('Feb 1, 2026')
+    const kpi = kpiRegion()
+    expect(kpi).toHaveAttribute('data-selected-tab', 'netWorth')
+    expect(kpi).toHaveAttribute('data-plot-status', 'series')
+    expect(kpi.querySelector('[data-kpi-plot]')).toHaveAttribute('data-shape', 'balance')
+    const recorded = within(kpi).getByRole('table')
     expect(recorded).toHaveTextContent('$600.00')
     expect(recorded).toHaveTextContent('$730.00')
-    expect(recorded?.closest('details')).toBeTruthy()
-    expect(recorded?.closest('[role="img"]')).toBeNull()
-    expect(recorded?.closest('.sr-only')).toBeNull()
-    expect(
-      summary.querySelector('[aria-describedby="overview-summary-recorded-snapshots"]')
-    ).toBeNull()
     expect(screen.getByRole('group', { name: 'overview.summaryRange.label' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'overview.summaryRange.names.6m' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'overview.summaryRange.labels.6m' })).toHaveAttribute(
       'aria-pressed',
       'true'
     )
-    expect(screen.getByRole('button', { name: 'overview.summaryRange.names.6m' })).toHaveClass(
+    expect(screen.getByRole('button', { name: 'overview.summaryRange.labels.6m' })).toHaveClass(
       'min-h-11'
     )
     expect(screen.queryByRole('img', { name: 'overview.chartTitle' })).not.toBeInTheDocument()
@@ -502,17 +512,7 @@ describe('Dashboard', () => {
 
     render(<Dashboard />)
 
-    const table = await screen.findByRole('table', { name: 'overview.summaryComposition' })
-    expect(
-      within(document.getElementById('overview-summary-panel')!).getByText('$875.00', {
-        selector: 'strong',
-      })
-    ).toBeInTheDocument()
-    expect(table).toHaveTextContent('Checking')
-    expect(table).toHaveTextContent('overview.summaryHoldings')
-    expect(table).toHaveTextContent('$800.00')
-    expect(table).toHaveTextContent('$200.00')
-    expect(table).toHaveTextContent('$250.00')
+    await waitFor(() => expect(kpiTab('overview.netWorth')).toHaveTextContent('$875.00'))
     expect(screen.queryByText('$99,999.99')).not.toBeInTheDocument()
     const balance = within(screen.getByRole('region', { name: 'summarySupport.balance.title' }))
     expect(balance.getByRole('button', { name: /groups\.cashAndBank/ })).toHaveTextContent(
@@ -777,7 +777,7 @@ describe('Dashboard', () => {
       mockManualRates = [makeRate('EUR', 'USD', '1.25')]
       rerender(<Dashboard />)
 
-      expect(screen.getByRole('alert')).toHaveTextContent('currency.totalUnavailable')
+      expect(kpiTab('overview.netWorth')).toHaveTextContent('kpi.loading')
       expect(screen.queryByText('$1,950.00')).not.toBeInTheDocument()
     })
 
@@ -788,8 +788,11 @@ describe('Dashboard', () => {
 
       render(<Dashboard />)
 
-      const warning = await screen.findByRole('alert')
-      expect(warning).toHaveTextContent('currency.totalUnavailable')
+      const warning = await waitFor(() => {
+        const tab = kpiTab('overview.netWorth')
+        expect(tab).toHaveTextContent('kpi.incomplete')
+        return tab
+      })
       expect(warning).toHaveTextContent('currency.missingRates: EUR')
       expect(screen.queryByText('$1,950.00')).not.toBeInTheDocument()
       const balance = within(screen.getByRole('region', { name: 'summarySupport.balance.title' }))
@@ -799,13 +802,17 @@ describe('Dashboard', () => {
 
     it('names unvalued holdings instead of an empty FX sentence', async () => {
       mockNetWorthComplete = false
+      mockCalculateCurrent.mockResolvedValue(undefined)
       mockNetWorthMissingCurrencies = []
       mockNetWorthIncompleteHoldingIds = ['hold-unvalued-1', 'hold-unvalued-2']
 
       render(<Dashboard />)
 
-      const warning = await screen.findByRole('alert')
-      expect(warning).toHaveTextContent('currency.totalUnavailable')
+      const warning = await waitFor(() => {
+        const tab = kpiTab('overview.netWorth')
+        expect(tab).toHaveTextContent('kpi.incomplete')
+        return tab
+      })
       expect(warning).toHaveTextContent('netWorth.incompleteHoldings: 2')
       expect(warning).not.toHaveTextContent('currency.missingRates')
       expect(warning).not.toHaveTextContent('hold-unvalued-1')
@@ -814,12 +821,17 @@ describe('Dashboard', () => {
 
     it('names unresolved ownership instead of an empty FX sentence', async () => {
       mockNetWorthComplete = false
+      mockCalculateCurrent.mockResolvedValue(undefined)
       mockNetWorthMissingCurrencies = []
       mockNetWorthUnresolvedAccountIds = ['acct-unresolved-ownership']
 
       render(<Dashboard />)
 
-      const warning = await screen.findByRole('alert')
+      const warning = await waitFor(() => {
+        const tab = kpiTab('overview.netWorth')
+        expect(tab).toHaveTextContent('kpi.incomplete')
+        return tab
+      })
       expect(warning).toHaveTextContent('netWorth.unresolvedOwnership: 1')
       expect(warning).not.toHaveTextContent('currency.missingRates')
       expect(warning).not.toHaveTextContent('acct-unresolved-ownership')
@@ -827,13 +839,18 @@ describe('Dashboard', () => {
 
     it('combines real FX names with holding and ownership counts', async () => {
       mockNetWorthComplete = false
+      mockCalculateCurrent.mockResolvedValue(undefined)
       mockNetWorthMissingCurrencies = ['EUR', 'MXN']
       mockNetWorthIncompleteHoldingIds = ['hold-a']
       mockNetWorthUnresolvedAccountIds = ['acct-a', 'acct-b']
 
       render(<Dashboard />)
 
-      const warning = await screen.findByRole('alert')
+      const warning = await waitFor(() => {
+        const tab = kpiTab('overview.netWorth')
+        expect(tab).toHaveTextContent('kpi.incomplete')
+        return tab
+      })
       expect(warning).toHaveTextContent('currency.missingRates: EUR, MXN')
       expect(warning).toHaveTextContent('netWorth.incompleteHoldings: 1')
       expect(warning).toHaveTextContent('netWorth.unresolvedOwnership: 2')
@@ -843,13 +860,18 @@ describe('Dashboard', () => {
 
     it('falls back to a generic unavailable reason when incomplete lists are empty', async () => {
       mockNetWorthComplete = false
+      mockCalculateCurrent.mockResolvedValue(undefined)
       mockNetWorthMissingCurrencies = []
       mockNetWorthIncompleteHoldingIds = []
       mockNetWorthUnresolvedAccountIds = []
 
       render(<Dashboard />)
 
-      const warning = await screen.findByRole('alert')
+      const warning = await waitFor(() => {
+        const tab = kpiTab('overview.netWorth')
+        expect(tab).toHaveTextContent('kpi.incomplete')
+        return tab
+      })
       expect(warning).toHaveTextContent('netWorth.unavailable')
       expect(warning).not.toHaveTextContent('currency.missingRates')
     })
@@ -910,7 +932,7 @@ describe('Dashboard', () => {
       expect(screen.queryByText('Transaction 8')).not.toBeInTheDocument()
     })
 
-    it('income shown in success color, expense in destructive', () => {
+    it('shows income in the income colour and keeps expenses plain', () => {
       mockTransactions = [
         {
           id: 'tx-inc',
@@ -938,19 +960,14 @@ describe('Dashboard', () => {
 
       const { container } = render(<Dashboard />)
 
-      // Find the transaction amount spans (font-heading text-sm font-semibold)
-      const amountSpans = container.querySelectorAll('span.font-heading.text-sm.font-semibold')
-      const successSpan = Array.from(amountSpans).find((el) =>
-        el.classList.contains('text-success')
-      )
-      const destructiveSpan = Array.from(amountSpans).find((el) =>
-        el.classList.contains('text-destructive')
-      )
+      const income = container.querySelector('[data-amount-type="income"]')
+      const expense = container.querySelector('[data-amount-type="expense"]')
 
-      expect(successSpan).toBeInTheDocument()
-      expect(successSpan!.textContent).toContain('+')
-      expect(destructiveSpan).toBeInTheDocument()
-      expect(destructiveSpan!.textContent).toContain('-')
+      expect(income).toHaveClass('text-income')
+      expect(income!.textContent).toContain('+')
+      expect(expense).toHaveClass('text-foreground')
+      expect(expense).not.toHaveClass('text-destructive')
+      expect(expense!.textContent).toContain('-')
     })
 
     it('"Add Transaction" button calls openTransactionDialog', async () => {
@@ -1000,12 +1017,11 @@ describe('Dashboard', () => {
 
       render(<Dashboard />)
 
-      // Monthly income: $5,000.00 (may appear in multiple places)
-      expect(screen.getAllByText('$5,000.00').length).toBeGreaterThanOrEqual(1)
-      // Monthly expenses: $2,000.00
-      expect(screen.getAllByText('$2,000.00').length).toBeGreaterThanOrEqual(1)
+      expect(kpiTab('cards.income')).toHaveTextContent('$5,000.00')
+      expect(kpiTab('cards.spent')).toHaveTextContent('$2,000.00')
       // Savings rate: (5000-2000)/5000*100 = 60%
-      expect(screen.getByText('60%')).toBeInTheDocument()
+      expect(kpiTab('cards.saved')).toHaveTextContent('$3,000.00')
+      expect(kpiTab('cards.saved')).toHaveTextContent('overview.kpi.ofIncome: 60%')
     })
 
     it('leaves a card payment linked to a statement out of monthly spending', () => {
@@ -1032,7 +1048,8 @@ describe('Dashboard', () => {
 
       expect(screen.getAllByText('$2,000.00').length).toBeGreaterThanOrEqual(1)
       expect(screen.queryByText('$3,500.00')).not.toBeInTheDocument()
-      expect(screen.getByText('60%')).toBeInTheDocument()
+      expect(kpiTab('cards.spent')).toHaveTextContent('$2,000.00')
+      expect(kpiTab('cards.saved')).toHaveTextContent('overview.kpi.ofIncome: 60%')
     })
 
     it('withholds cash-flow figures while card payment links cannot be loaded', () => {
@@ -1202,11 +1219,20 @@ describe('Dashboard', () => {
 
       render(<Dashboard />)
 
-      expect(screen.getAllByText('$1,500.00').length).toBeGreaterThanOrEqual(1)
-      expect(screen.getAllByText('$300.00').length).toBeGreaterThanOrEqual(1)
-      expect(screen.getByText('80%')).toBeInTheDocument()
-      expect(screen.getAllByText('+$600.00 vs last month').length).toBeGreaterThanOrEqual(1)
-      expect(screen.getAllByText('+$250.00 vs last month').length).toBeGreaterThanOrEqual(1)
+      expect(kpiTab('cards.income')).toHaveTextContent('$1,500.00')
+      expect(kpiTab('cards.spent')).toHaveTextContent('$300.00')
+      expect(kpiTab('cards.saved')).toHaveTextContent('overview.kpi.ofIncome: 80%')
+
+      // The chart's exact table carries the previous month under the same eligibility rules.
+      await user.click(kpiTab('cards.income'))
+      const incomeTable = within(kpiRegion()).getByRole('table')
+      expect(incomeTable).toHaveTextContent('$900.00')
+      expect(incomeTable).toHaveTextContent('$1,500.00')
+      await user.click(kpiTab('cards.spent'))
+      const spentTable = within(kpiRegion()).getByRole('table')
+      expect(spentTable).toHaveTextContent('$50.00')
+      expect(spentTable).toHaveTextContent('$300.00')
+      expect(spentTable).not.toHaveTextContent('$9,010.00')
 
       await user.click(screen.getByRole('button', { name: 'overview.showAllCategories' }))
 
@@ -1547,7 +1573,7 @@ describe('Dashboard', () => {
       rerender(<Dashboard />)
 
       expect(screen.queryByText('$11,950.00')).not.toBeInTheDocument()
-      expect(screen.getByRole('alert')).toHaveTextContent('currency.totalUnavailable')
+      expect(kpiTab('overview.netWorth')).toHaveTextContent('kpi.loading')
       expect(mockCalculateCurrent).toHaveBeenCalledTimes(3)
 
       await act(async () => pending[0].resolve())
@@ -1596,9 +1622,7 @@ describe('Dashboard', () => {
 
       const { rerender } = render(<Dashboard />)
 
-      const pendingWarning = screen.getByRole('alert')
-      expect(pendingWarning).toHaveTextContent('currency.totalUnavailable')
-      expect(pendingWarning.parentElement).toHaveTextContent('overview.netWorth')
+      expect(kpiTab('overview.netWorth')).toHaveTextContent('kpi.loading')
       await waitFor(() => expect(mockCalculateCurrent).toHaveBeenCalledTimes(1))
 
       // The complete calculation includes a valid $10,000 holding with no accountId.
@@ -1607,12 +1631,7 @@ describe('Dashboard', () => {
       await act(async () => resolveCalculation?.())
 
       await waitFor(() => {
-        expect(
-          within(screen.getByRole('tabpanel', { name: 'overview.views.summary' })).getByText(
-            '$11,950.00',
-            { selector: 'strong' }
-          )
-        ).toBeInTheDocument()
+        expect(kpiTab('overview.netWorth')).toHaveTextContent('$11,950.00')
       })
 
       await userEvent.setup().click(screen.getByRole('tab', { name: 'overview.views.history' }))
@@ -1630,7 +1649,7 @@ describe('Dashboard', () => {
       render(<Dashboard />)
 
       await waitFor(() =>
-        expect(screen.getByRole('alert')).toHaveTextContent('Net worth query failed')
+        expect(kpiTab('overview.netWorth')).toHaveTextContent('Net worth query failed')
       )
       expect(screen.queryByText('$5,000.00')).not.toBeInTheDocument()
     })
@@ -1731,28 +1750,19 @@ describe('Dashboard', () => {
       const { rerender } = render(<Dashboard />)
       expect(await screen.findByText('$1,950.00')).toBeInTheDocument()
       const summary = document.getElementById('overview-summary-panel')!
-      expect(document.getElementById('overview-summary-recorded-snapshots')).toHaveTextContent(
-        'Jan 1, 2026'
-      )
-      expect(document.getElementById('overview-summary-recorded-snapshots')).toHaveTextContent(
-        '$600.00'
-      )
+      expect(within(kpiRegion()).getByRole('table')).toHaveTextContent('$600.00')
 
-      await user.click(screen.getByRole('button', { name: 'overview.summaryRange.names.month' }))
+      await user.click(screen.getByRole('button', { name: 'overview.summaryRange.labels.month' }))
       expect(mockLoadHistory).toHaveBeenCalledWith('month')
       expect(mockLoadHistory).not.toHaveBeenCalledWith('1m')
-      expect(document.getElementById('overview-summary-recorded-snapshots')).toBeNull()
       expect(summary).not.toHaveTextContent('$600.00')
-      expect(summary.querySelector('[data-testid="overview-summary-plain"]')).toHaveAttribute(
-        'data-reason',
-        'history-loading'
-      )
+      expect(kpiRegion()).toHaveAttribute('data-plot-status', 'loading')
       expect(screen.getByText('$1,950.00')).toBeInTheDocument()
       expect(
-        screen.getByRole('button', { name: 'overview.summaryRange.names.month' })
+        screen.getByRole('button', { name: 'overview.summaryRange.labels.month' })
       ).toHaveAttribute('aria-pressed', 'true')
 
-      await user.click(screen.getByRole('button', { name: 'overview.summaryRange.names.all' }))
+      await user.click(screen.getByRole('button', { name: 'overview.summaryRange.labels.all' }))
       expect(mockLoadHistory).toHaveBeenCalledWith('all')
       expect(summary).not.toHaveTextContent('$600.00')
       expect(screen.getByText('$1,950.00')).toBeInTheDocument()
@@ -1765,15 +1775,9 @@ describe('Dashboard', () => {
         { date: '2026-02-01', netWorth: 73_000, assets: 85_000, liabilities: 12_000 },
       ]
       rerender(<Dashboard />)
-      expect(document.getElementById('overview-summary-recorded-snapshots')).toHaveTextContent(
-        'May 4, 2020'
-      )
-      expect(document.getElementById('overview-summary-recorded-snapshots')).toHaveTextContent(
-        '$100.00'
-      )
-      expect(document.getElementById('overview-summary-recorded-snapshots')).toHaveTextContent(
-        '$730.00'
-      )
+      const recorded = within(kpiRegion()).getByRole('table')
+      expect(recorded).toHaveTextContent('$100.00')
+      expect(recorded).toHaveTextContent('$730.00')
       expect(screen.getByText('$1,950.00')).toBeInTheDocument()
 
       await user.click(screen.getByRole('tab', { name: 'overview.views.history' }))
@@ -1804,7 +1808,7 @@ describe('Dashboard', () => {
       expect(summary).toHaveTextContent('currency.mainRequired')
       expect(summary).not.toHaveTextContent('$123.45')
       expect(screen.getByRole('group', { name: 'overview.summaryRange.label' })).toBeInTheDocument()
-      await user.click(screen.getByRole('button', { name: 'overview.summaryRange.names.all' }))
+      await user.click(screen.getByRole('button', { name: 'overview.summaryRange.labels.all' }))
       expect(mockLoadHistory).toHaveBeenCalledWith('all')
       expect(summary).not.toHaveTextContent('$123.45')
 
@@ -1814,14 +1818,11 @@ describe('Dashboard', () => {
       mockNetWorthHistoryRequestedPeriod = 'all'
       mockNetWorthHistoryMissingCurrencies = ['EUR']
       rerender(<Dashboard />)
-      expect(summary.querySelector('[data-testid="overview-summary-plain"]')).toHaveAttribute(
-        'data-reason',
-        'history-unavailable'
-      )
+      expect(kpiRegion()).toHaveAttribute('data-plot-status', 'unavailable')
       expect(summary).toHaveTextContent('currency.missingDatedRates: EUR')
       expect(summary).not.toHaveTextContent('$123.45')
       expect(
-        screen.getByRole('button', { name: 'overview.summaryRange.names.all' })
+        screen.getByRole('button', { name: 'overview.summaryRange.labels.all' })
       ).toBeInTheDocument()
 
       mockNetWorthHistoryMissingCurrencies = []
@@ -1833,10 +1834,7 @@ describe('Dashboard', () => {
         { date: '2026-02-01', netWorth: 67_890, assets: 67_890, liabilities: 0 },
       ]
       rerender(<Dashboard />)
-      expect(summary.querySelector('[data-testid="overview-summary-plain"]')).toHaveAttribute(
-        'data-reason',
-        'history-loading'
-      )
+      expect(kpiRegion()).toHaveAttribute('data-plot-status', 'loading')
       expect(summary).not.toHaveTextContent('$123.45')
       expect(summary).not.toHaveTextContent('$678.90')
       expect(screen.getByRole('group', { name: 'overview.summaryRange.label' })).toBeInTheDocument()

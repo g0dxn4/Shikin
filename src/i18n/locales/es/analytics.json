@@ -202,7 +202,22 @@
     "details": "Detalles",
     "invalidScope": "Alcance no válido",
     "scopeCount_one": "{{count}} filtro de alcance",
-    "scopeCount_other": "{{count}} filtros de alcance"
+    "scopeCount_other": "{{count}} filtros de alcance",
+    "kpiLabel": "Totales del reporte",
+    "kpi": {
+      "spending": "Gasto",
+      "income": "Ingresos",
+      "net": "Neto",
+      "consumption": "Consumo",
+      "earnedIncome": "Ingresos ganados"
+    },
+    "kpiCaption": "{{measure}}, total acumulado",
+    "kpiEmpty": "No hay nada registrado en este periodo.",
+    "kpiReason": {
+      "report": "Este resultado está incompleto; no se muestra un total.",
+      "allocation": "Algunos montos no tienen un valor fechado; no se dibuja la gráfica.",
+      "overflow": "Un total acumulado es demasiado grande para graficarlo."
+    }
   },
   "reportingFx": {
     "unconfigured": "Configura una moneda principal en Ajustes para ver los totales convertidos.",

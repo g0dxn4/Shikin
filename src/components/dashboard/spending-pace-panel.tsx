@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { AlertTriangle } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts'
 import { formatMoney } from '@/lib/money'
 import {
@@ -10,8 +11,7 @@ import {
 } from '@/lib/constants'
 import type { PaceResult } from '@/lib/dashboard-analytics'
 import { SafeChart } from '@/components/ui/safe-chart'
-import { cn } from '@/lib/utils'
-import { formatCompactChartMoney } from './chart-money'
+import { compactMoneyAxisWidth, formatCompactChartMoney } from './chart-money'
 
 interface SpendingPacePanelProps {
   pace: PaceResult
@@ -33,6 +33,17 @@ export function SpendingPacePanel({ pace, displayCurrency, notice }: SpendingPac
 
   const hasCurrent = data.some((point) => point.current !== null)
   const hasPrevious = data.some((point) => point.previous !== null)
+  const plottedValues = data.flatMap((point) => [
+    point.current ?? 0,
+    point.previous ?? 0,
+    point.priorAverage ?? 0,
+    point.runRate ?? 0,
+  ])
+  const axisWidth = compactMoneyAxisWidth(
+    [0, Math.max(0, ...plottedValues)],
+    displayCurrency,
+    locale
+  )
   const hasPriorAverage = data.some(
     (point) => point.priorAverage !== null && point.priorAverage > 0
   )
@@ -45,12 +56,10 @@ export function SpendingPacePanel({ pace, displayCurrency, notice }: SpendingPac
         <Metric
           label={t('analytics.spentMtd')}
           value={formatMoney(pace.spentMTD, displayCurrency, locale)}
-          color="text-destructive"
         />
         <Metric
           label={t('analytics.projectedMonthEnd')}
           value={formatMoney(pace.projectedMonthEnd, displayCurrency, locale)}
-          color="text-warning"
         />
         <Metric
           label={t('analytics.priorAverage')}
@@ -63,7 +72,6 @@ export function SpendingPacePanel({ pace, displayCurrency, notice }: SpendingPac
             displayCurrency,
             locale
           )}`}
-          color={pace.vsPriorAverage >= 0 ? 'text-destructive' : 'text-success'}
         />
       </dl>
 
@@ -96,7 +104,7 @@ export function SpendingPacePanel({ pace, displayCurrency, notice }: SpendingPac
               dataKey="day"
               axisLine={false}
               tickLine={false}
-              tick={{ fill: CHART_AXIS_COLOR, fontSize: 11 }}
+              tick={{ fill: CHART_AXIS_COLOR }}
               tickMargin={8}
               minTickGap={18}
               height={28}
@@ -105,12 +113,12 @@ export function SpendingPacePanel({ pace, displayCurrency, notice }: SpendingPac
             <YAxis
               axisLine={false}
               tickLine={false}
-              tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+              tick={{ fill: CHART_AXIS_COLOR }}
               tickMargin={4}
               tickFormatter={(value) =>
                 formatCompactChartMoney(Number(value), displayCurrency, locale)
               }
-              width={58}
+              width={axisWidth}
             />
             <Tooltip
               contentStyle={{
@@ -229,18 +237,13 @@ export function SpendingPacePanel({ pace, displayCurrency, notice }: SpendingPac
   )
 }
 
-function Metric({ label, value, color }: { label: string; value: string; color?: string }) {
+function Metric({ label, value }: { label: string; value: string }) {
   return (
     <div className="border-border min-w-0 px-2.5 py-2.5 odd:border-r sm:px-3 sm:odd:border-r sm:[&:not(:last-child)]:border-r">
-      <dt className="text-muted-foreground text-[10px] leading-tight font-semibold tracking-wider [overflow-wrap:anywhere] uppercase">
+      <dt className="text-muted-foreground text-xs leading-tight font-medium [overflow-wrap:anywhere]">
         {label}
       </dt>
-      <dd
-        className={cn(
-          'mt-1 text-sm leading-tight font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums sm:text-base',
-          color
-        )}
-      >
+      <dd className="text-foreground mt-1 text-base leading-tight font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums">
         {value}
       </dd>
     </div>
@@ -257,10 +260,7 @@ function ChartLegend({
   return (
     <ul className="flex flex-wrap gap-x-4 gap-y-1.5" aria-label={ariaLabel}>
       {items.map((item) => (
-        <li
-          key={item.label}
-          className="flex min-w-0 items-center gap-1.5 text-[11px] leading-tight"
-        >
+        <li key={item.label} className="flex min-w-0 items-center gap-1.5 text-xs leading-tight">
           <span
             aria-hidden="true"
             className="h-0.5 w-4 shrink-0 rounded-full"
@@ -275,11 +275,9 @@ function ChartLegend({
 
 function Notice({ children }: { children: React.ReactNode }) {
   return (
-    <div
-      className="border-warning/30 bg-warning/10 text-warning rounded-lg border px-3 py-2 text-xs font-semibold"
-      role="status"
-    >
-      {children}
+    <div className="native-callout" data-tone="warning" role="status">
+      <AlertTriangle aria-hidden="true" />
+      <p className="min-w-0 text-xs font-semibold">{children}</p>
     </div>
   )
 }

@@ -2,7 +2,7 @@ import { useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import type { TFunction } from 'i18next'
-import { Info } from 'lucide-react'
+import { AlertTriangle, Info } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { ConversionState, DashboardAnalyticsResult } from '@/lib/dashboard-analytics'
 import { OverviewCashFlow } from './overview-cash-flow'
@@ -105,23 +105,23 @@ export function SpendingAnalytics({
           {analytics ? (
             <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5">
               {analytics.preferredCurrency ? (
-                <span className="border-border bg-muted text-foreground inline-flex h-5 max-w-full items-center rounded-full border px-1.5 text-[10px] font-semibold tracking-wide">
+                <span className="border-border bg-muted text-foreground inline-flex min-h-6 max-w-full items-center rounded-full border px-2 text-xs font-semibold tracking-wide">
                   {analytics.preferredCurrency}
                 </span>
               ) : (
                 <span
                   role="status"
-                  className="border-warning/40 bg-warning/10 text-warning inline-flex min-h-6 max-w-full items-center rounded-full border px-2 text-[10px] font-semibold"
+                  className="border-warning/40 bg-warning/10 text-warning inline-flex min-h-6 max-w-full items-center rounded-full border px-2 text-xs font-semibold"
                 >
                   {t('analytics.currencyUnconfigured')}
                 </span>
               )}
               <details className="min-w-0">
-                <summary className="text-accent focus-visible:ring-ring inline-flex min-h-11 cursor-pointer list-none items-center gap-1 rounded-md px-1 text-[11px] font-semibold focus-visible:ring-2 focus-visible:outline-none sm:min-h-8 [&::-webkit-details-marker]:hidden">
+                <summary className="text-accent focus-visible:ring-ring inline-flex min-h-11 cursor-pointer list-none items-center gap-1 rounded-md px-1 text-xs font-semibold focus-visible:ring-2 focus-visible:outline-none sm:min-h-8 [&::-webkit-details-marker]:hidden">
                   <Info size={13} aria-hidden="true" />
                   {t('analytics.rateBasis')}
                 </summary>
-                <p className="text-muted-foreground mt-1 max-w-prose text-[11px] leading-snug">
+                <p className="text-muted-foreground mt-1 max-w-prose text-xs leading-snug">
                   {analytics.preferredCurrency
                     ? t('analytics.datedManualFx', { currency: analytics.preferredCurrency })
                     : t('analytics.datedManualFxUnconfigured')}
@@ -139,7 +139,7 @@ export function SpendingAnalytics({
             {t('charts.drilldownTransactions')}
           </Link>
           <div
-            className="border-border bg-muted grid w-full min-w-0 grid-cols-2 rounded-lg border p-0.5 sm:grid-cols-4 lg:w-auto"
+            className="native-segmented grid w-full min-w-0 grid-cols-2 sm:grid-cols-4 lg:w-auto"
             role="tablist"
             aria-label={t('analytics.spendingModes')}
           >
@@ -159,10 +159,7 @@ export function SpendingAnalytics({
                 onClick={() => handleSetMode(tabMode)}
                 onKeyDown={(event) => handleTabKeyDown(event, index)}
                 className={cn(
-                  'min-h-10 min-w-0 rounded-md px-2.5 py-2 text-[11px] font-semibold transition-colors sm:min-h-8 sm:py-1',
-                  mode === tabMode
-                    ? 'bg-surface text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground',
+                  'min-h-11 min-w-0 px-2.5 text-center text-xs whitespace-normal sm:min-h-9',
                   (isLoading || !analytics) && 'cursor-not-allowed opacity-60'
                 )}
               >
@@ -227,11 +224,9 @@ export function SpendingAnalytics({
 
 function PanelMessage({ children, role }: { children: React.ReactNode; role: 'alert' | 'status' }) {
   return (
-    <div
-      className="border-warning/30 bg-warning/10 text-warning flex min-h-44 flex-1 items-center justify-center rounded-xl border p-4 text-center text-sm"
-      role={role}
-    >
-      <p className="max-w-lg">{children}</p>
+    <div className="native-callout" data-tone="warning" role={role}>
+      <AlertTriangle aria-hidden="true" />
+      <p className="max-w-prose min-w-0 text-sm">{children}</p>
     </div>
   )
 }

@@ -9,9 +9,10 @@ import type {
   ScopedRecurringEstimateResult,
 } from '@shikin/finance-core'
 import { ScopeSummary } from '@/components/budgets/scoped-result'
+import { KpiChart, type KpiTab } from '@/components/charts/kpi-chart'
 import { MoneyChartTable } from '@/components/insights/money-chart-table'
 import { SafeChart } from '@/components/ui/safe-chart'
-import { formatCompactChartMoney } from '@/components/dashboard/chart-money'
+import { compactMoneyAxisWidth, formatCompactChartMoney } from '@/components/dashboard/chart-money'
 import {
   CHART_AXIS_COLOR,
   CHART_GRID_COLOR,
@@ -21,7 +22,9 @@ import {
 } from '@/lib/constants'
 import { formatMoney } from '@/lib/money'
 import type { ScopedReferences } from '@/lib/scoped-report-read'
+import { axisLabelWidth, readAxisFontSize } from '@/lib/type-scale'
 import { cn } from '@/lib/utils'
+import { reportKpiTabs } from './report-kpi'
 
 type ActualField = keyof ScopedReportAmounts
 
@@ -52,6 +55,22 @@ interface ChartRow {
 
 function moneyOrDash(amount: number | null, currency: string) {
   return amount === null || !Number.isSafeInteger(amount) ? '—' : formatMoney(amount, currency)
+}
+
+const AXIS_LABEL_CHARS = 14
+
+function shortAxisLabel(value: string) {
+  return value.length > AXIS_LABEL_CHARS ? `${value.slice(0, AXIS_LABEL_CHARS - 1)}…` : value
+}
+
+/** Category axis wide enough for the shortened labels at the shared axis size. */
+function categoryAxisWidth(rows: readonly ChartRow[]) {
+  return (
+    axisLabelWidth(
+      rows.map((row) => shortAxisLabel(row.label)),
+      readAxisFontSize()
+    ) + 8
+  )
 }
 
 function groupName(
@@ -96,7 +115,7 @@ function Chip({
     <span
       role={status ? 'status' : undefined}
       className={cn(
-        'inline-flex max-w-full items-center overflow-x-auto rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap',
+        'inline-flex max-w-full items-center overflow-x-auto rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap',
         warning
           ? 'border-warning/40 bg-warning/10 text-warning'
           : 'border-border text-muted-foreground'
@@ -128,7 +147,7 @@ function MeasureBars({
   const height = horizontal ? Math.min(420, Math.max(168, rows.length * 36 + 24)) : 224
   return (
     <div className="mt-3 min-w-0">
-      <ul className="mb-2 flex flex-wrap gap-3 text-[11px]" aria-label={label}>
+      <ul className="mb-2 flex flex-wrap gap-3 text-xs" aria-label={label}>
         <li className="text-muted-foreground flex items-center gap-1.5">
           <span
             aria-hidden="true"
@@ -162,7 +181,7 @@ function MeasureBars({
                 type="number"
                 axisLine={false}
                 tickLine={false}
-                tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+                tick={{ fill: CHART_AXIS_COLOR }}
                 tickFormatter={(value) => formatCompactChartMoney(Number(value), currency)}
               />
             ) : (
@@ -170,7 +189,7 @@ function MeasureBars({
                 dataKey="label"
                 axisLine={false}
                 tickLine={false}
-                tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+                tick={{ fill: CHART_AXIS_COLOR }}
                 interval="preserveStartEnd"
               />
             )}
@@ -180,19 +199,17 @@ function MeasureBars({
                 dataKey="label"
                 axisLine={false}
                 tickLine={false}
-                width={84}
+                width={categoryAxisWidth(rows)}
                 interval={0}
-                tick={{ fill: CHART_AXIS_COLOR, fontSize: 11 }}
-                tickFormatter={(value: string) =>
-                  value.length > 14 ? `${value.slice(0, 13)}…` : value
-                }
+                tick={{ fill: CHART_AXIS_COLOR }}
+                tickFormatter={shortAxisLabel}
               />
             ) : (
               <YAxis
                 axisLine={false}
                 tickLine={false}
-                width={52}
-                tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+                width={compactMoneyAxisWidth([0, ...rows.map((row) => row.amount)], currency)}
+                tick={{ fill: CHART_AXIS_COLOR }}
                 tickFormatter={(value) => formatCompactChartMoney(Number(value), currency)}
               />
             )}
@@ -305,6 +322,24 @@ function ActualHero({
           : 0,
     })
   )
+  const kpiTabs: KpiTab[] = reportKpiTabs(result, (reason) =>
+    t(`reportHero.kpiReason.${reason}`)
+  ).map((tab) => {
+    const label = t(`reportHero.kpi.${tab.id}`)
+    return {
+      id: tab.id,
+      label,
+      tone: tab.tone,
+      figure: tab.figure,
+      series: {
+        ...tab.series,
+        shape: 'cumulative',
+        unit: 'money',
+        caption: t('reportHero.kpiCaption', { measure: label }),
+        emptyText: t('reportHero.kpiEmpty'),
+      },
+    }
+  })
 
   return (
     <div className="min-w-0">
@@ -322,13 +357,12 @@ function ActualHero({
           {result.complete ? t('reportHero.complete') : t('reportHero.incomplete')}
         </Chip>
       </div>
-      <div className="mt-4 flex min-w-0 items-end justify-between gap-3">
-        <p className="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
-          {labelFor(measure)}
-        </p>
-        <p className="max-w-full overflow-x-auto text-3xl font-medium tracking-tight whitespace-nowrap tabular-nums">
-          {moneyOrDash(result.totals[measure], result.currency)}
-        </p>
+      <div className="mt-4 min-w-0">
+        <KpiChart
+          label={t('reportHero.kpiLabel')}
+          tabs={kpiTabs}
+          preferredCurrency={result.currency}
+        />
       </div>
       {chartRows ? (
         <MeasureBars
@@ -431,10 +465,10 @@ function EstimateSourcePanel({
           {source.complete ? t('reportHero.complete') : t('reportHero.incomplete')}
         </Chip>
       </div>
-      <p className="mt-3 max-w-full overflow-x-auto text-2xl font-medium tracking-tight whitespace-nowrap tabular-nums">
+      <p className="text-panel-figure mt-3 max-w-full overflow-x-auto whitespace-nowrap tabular-nums">
         {moneyOrDash(source.monthlyCentavos, currency)}
       </p>
-      <p className="text-muted-foreground text-[11px]">{t('reportHero.monthly')}</p>
+      <p className="text-muted-foreground text-xs">{t('reportHero.monthly')}</p>
       <p className="text-muted-foreground mt-2 flex min-w-0 items-baseline justify-between gap-3 text-xs">
         <span>{t('reportHero.yearly')}</span>
         <span className="text-foreground overflow-x-auto font-medium whitespace-nowrap tabular-nums">
@@ -443,7 +477,7 @@ function EstimateSourcePanel({
       </p>
       {chartRows ? (
         <div className="mt-3 min-w-0">
-          <ul className="mb-2 flex items-center gap-1.5 text-[11px]">
+          <ul className="mb-2 flex items-center gap-1.5 text-xs">
             <li className="text-muted-foreground flex items-center gap-1.5">
               <span
                 aria-hidden="true"
@@ -471,7 +505,7 @@ function EstimateSourcePanel({
                   type="number"
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+                  tick={{ fill: CHART_AXIS_COLOR }}
                   tickFormatter={(value) => formatCompactChartMoney(Number(value), currency)}
                 />
                 <YAxis
@@ -479,9 +513,10 @@ function EstimateSourcePanel({
                   dataKey="label"
                   axisLine={false}
                   tickLine={false}
-                  width={84}
+                  width={categoryAxisWidth(chartRows)}
                   interval={0}
-                  tick={{ fill: CHART_AXIS_COLOR, fontSize: 11 }}
+                  tick={{ fill: CHART_AXIS_COLOR }}
+                  tickFormatter={shortAxisLabel}
                 />
                 <Tooltip
                   contentStyle={CHART_TOOLTIP_STYLE}

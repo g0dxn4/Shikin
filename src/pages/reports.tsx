@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { AlertTriangle } from 'lucide-react'
 import {
   normalizeReportScope,
   type ReportWindowInput,
@@ -51,9 +52,10 @@ export function ReportsPage() {
         {loading ? (
           <p role="status">{t('scoped.loading')}</p>
         ) : error ? (
-          <p role="alert" className="text-destructive text-sm">
-            {error}
-          </p>
+          <div role="alert" className="native-callout" data-tone="destructive">
+            <AlertTriangle aria-hidden="true" />
+            <p className="min-w-0 text-sm">{error}</p>
+          </div>
         ) : data ? (
           <ReportResultHero
             result={data.result}
@@ -63,7 +65,7 @@ export function ReportsPage() {
           />
         ) : null}
       </NativePanel>
-      <details className="border-border bg-surface min-w-0 rounded-xl border px-4 py-1">
+      <details className="native-panel min-w-0 px-4 py-1">
         <summary className="focus-visible:ring-ring flex min-h-11 cursor-pointer items-center text-sm font-semibold focus-visible:ring-2 focus-visible:outline-none">
           {tAnalytics('reportHero.filters')}
         </summary>

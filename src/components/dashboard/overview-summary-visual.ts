@@ -62,12 +62,6 @@ export type SummaryVisual =
   | { kind: 'composition'; composition: SummaryComposition }
   | { kind: 'plain'; reason: SummaryPlainReason }
 
-/** Identity of one recorded snapshot. Index distinguishes duplicate dates. */
-export interface SummaryPointSelection {
-  index: number
-  date: string
-}
-
 export interface SummaryVisualInput {
   history: readonly SummaryHistoryPoint[]
   historyComplete: boolean
@@ -109,54 +103,6 @@ function recordedSnapshotPoints(
     previousDate = point.date
   }
   return points
-}
-
-/**
- * Recorded snapshots only. Returns null unless the series is complete, dated,
- * and has at least two points. Does not insert today, fill gaps, or reorder.
- */
-export function recordedSnapshotLine(
-  history: readonly SummaryHistoryPoint[],
-  historyComplete: boolean,
-  historyCurrency: string | null
-): SummaryHistoryPoint[] | null {
-  const points = recordedSnapshotPoints(history, historyComplete, historyCurrency)
-  if (!points || points.length < 2) return null
-  return points
-}
-
-/** Accepts only an actual row. Duplicate dates stay distinct by index. */
-export function summaryPointSelection(
-  points: readonly SummaryHistoryPoint[],
-  index: number,
-  date: string
-): SummaryPointSelection | null {
-  if (!Number.isInteger(index) || index < 0 || index >= points.length) return null
-  const point = points[index]
-  if (!point || point.date !== date || !ISO_DATE.test(date)) return null
-  return { index, date }
-}
-
-/**
- * Moves to an actual neighbor. With no current selection, next starts at the
- * first recorded point and previous at the last. Does not wrap or invent dates.
- */
-export function stepSummarySelection(
-  points: readonly SummaryHistoryPoint[],
-  selection: SummaryPointSelection | null,
-  direction: -1 | 1
-): SummaryPointSelection | null {
-  if (points.length === 0) return null
-  const current = selection ? summaryPointSelection(points, selection.index, selection.date) : null
-  if (!current) {
-    const index = direction > 0 ? 0 : points.length - 1
-    const point = points[index]
-    return point ? { index, date: point.date } : null
-  }
-  const index = current.index + direction
-  if (index < 0 || index >= points.length) return current
-  const point = points[index]
-  return point ? { index, date: point.date } : current
 }
 
 /**

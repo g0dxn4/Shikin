@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { AlertTriangle } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts'
 import { formatMoney } from '@/lib/money'
 import {
@@ -10,7 +11,7 @@ import {
 } from '@/lib/constants'
 import type { CategoriesResult } from '@/lib/dashboard-analytics'
 import { SafeChart } from '@/components/ui/safe-chart'
-import { formatCompactChartMoney } from './chart-money'
+import { compactMoneyAxisWidth, formatCompactChartMoney } from './chart-money'
 
 interface SpendingCategoriesPanelProps {
   categories: CategoriesResult
@@ -59,6 +60,14 @@ export function SpendingCategoriesPanel({
   const hasChartData = chartData.some((row) =>
     orderedCategoryIds.some((id) => (row[id] as number) > 0)
   )
+  const maxMonthTotal = chartData.reduce(
+    (max, row) =>
+      Math.max(
+        max,
+        orderedCategoryIds.reduce((sum, id) => sum + Number(row[id] ?? 0), 0)
+      ),
+    0
+  )
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -74,10 +83,7 @@ export function SpendingCategoriesPanel({
 
       <ul className="flex flex-wrap gap-x-4 gap-y-1.5" aria-label={t('analytics.legend')}>
         {orderedCategoryIds.map((categoryId) => (
-          <li
-            key={categoryId}
-            className="flex min-w-0 items-center gap-1.5 text-[11px] leading-tight"
-          >
+          <li key={categoryId} className="flex min-w-0 items-center gap-1.5 text-xs leading-tight">
             <span
               aria-hidden="true"
               className="h-2.5 w-2.5 shrink-0 rounded-sm"
@@ -106,7 +112,7 @@ export function SpendingCategoriesPanel({
               dataKey="label"
               axisLine={false}
               tickLine={false}
-              tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+              tick={{ fill: CHART_AXIS_COLOR }}
               tickMargin={8}
               minTickGap={14}
               height={28}
@@ -115,12 +121,12 @@ export function SpendingCategoriesPanel({
             <YAxis
               axisLine={false}
               tickLine={false}
-              tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+              tick={{ fill: CHART_AXIS_COLOR }}
               tickMargin={4}
               tickFormatter={(value) =>
                 formatCompactChartMoney(Number(value), displayCurrency, locale)
               }
-              width={58}
+              width={compactMoneyAxisWidth([0, maxMonthTotal], displayCurrency, locale)}
             />
             <Tooltip
               contentStyle={{
@@ -193,11 +199,9 @@ export function SpendingCategoriesPanel({
 
 function Notice({ children }: { children: React.ReactNode }) {
   return (
-    <div
-      className="border-warning/30 bg-warning/10 text-warning rounded-lg border px-3 py-2 text-xs font-semibold"
-      role="status"
-    >
-      {children}
+    <div className="native-callout" data-tone="warning" role="status">
+      <AlertTriangle aria-hidden="true" />
+      <p className="min-w-0 text-xs font-semibold">{children}</p>
     </div>
   )
 }

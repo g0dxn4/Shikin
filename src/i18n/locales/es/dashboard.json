@@ -16,8 +16,7 @@
     "savings": "Tasa de Ahorro",
     "income": "Ingresos",
     "spent": "Gastado",
-    "saved": "Ahorrado",
-    "vsLastMonth": "{{amount}} frente al mes pasado"
+    "saved": "Ahorrado"
   },
   "errors": {
     "title": "No se pudo cargar parte de los datos del inicio",
@@ -42,12 +41,7 @@
     "historyPeriod": "Rango de patrimonio neto",
     "asOf": "Al {{date}}",
     "changeOverPeriod": "{{delta}} en {{period}}",
-    "cashFlowComparison": "Ingresos {{income}}; gastos {{spent}} este mes.",
     "cashFlow": "Flujo de caja",
-    "cashFlowSubtitle": "Ingresos y gastos por mes",
-    "currentMonthCashFlow": "Flujo de caja de {{month}}",
-    "currentMonthCashFlowDated": "Flujo de caja de {{month}} · tasas manuales en la fecha de cada transacción",
-    "monthlySummaryDated": "{{month}} · tasas manuales en la fecha de cada transacción",
     "currentValuationAsOf": "Valor actual · tasas manuales al {{date}}",
     "historyValuationThrough": "Tasas manuales por fecha · hasta {{date}}",
     "historyUnavailable": "Historial de patrimonio no disponible",
@@ -57,34 +51,15 @@
     "chartTitle": "Patrimonio neto en el tiempo",
     "summaryChartTitle": "Patrimonio neto registrado",
     "summaryCoverage": "{{currency}} · {{start}} – {{end}} · {{count}} · {{period}}",
-    "summaryLatest": "Último registro",
-    "summarySelected": "Registro seleccionado",
     "summaryUnchanged": "Saldo registrado sin cambios",
     "summaryMethodLabel": "Cómo se dibuja este gráfico",
     "summaryMethod": "Los segmentos rectos unen registros en el tiempo transcurrido. No son saldos entre esas fechas ni la valoración actual.",
-    "summaryDisplay": {
-      "label": "Presentación del gráfico",
-      "line": "Línea",
-      "area": "Área"
-    },
-    "summaryRecorded": "{{count}} registros · {{period}} · {{start}} – {{end}}",
-    "summaryComposition": "Composición actual en {{currency}}",
-    "summaryHoldings": "Inversiones",
-    "summaryLiabilities": "Pasivos −{{amount}}",
-    "summaryLiabilitiesLabel": "Pasivos restados",
-    "summaryAssets": "Activos",
     "summaryDate": "Fecha",
-    "summarySegment": "Segmento",
-    "summaryAmount": "Importe",
+    "summaryHoldings": "Inversiones",
     "summaryOneSnapshot": "Un solo registro no es una tendencia",
-    "summaryNoSnapshots": "No hay registros en este rango",
-    "summaryHistoryUnavailable": "El historial registrado no está disponible",
-    "summaryHistoryLoading": "Cargando registros de {{range}}",
-    "summaryRangeEmpty": "No hay registros en {{range}}",
     "summaryCompositionUnproven": "La composición actual no se muestra hasta que activos, inversiones y pasivos coincidan",
-    "summaryCurrentOnly": "Solo valor actual",
     "summaryRange": {
-      "label": "Rango de registros del resumen",
+      "label": "Rango del gráfico",
       "labels": {
         "month": "MTD",
         "3m": "3M",
@@ -100,11 +75,15 @@
         "all": "Todos los registros"
       }
     },
-    "summaryInspect": {
-      "label": "Inspección de registros",
-      "previous": "Registro anterior",
-      "next": "Registro siguiente",
-      "clear": "Quitar selección"
+    "kpi": {
+      "label": "Totales",
+      "incomeCaption": "Ingresos por mes",
+      "spentCaption": "Gastos por mes",
+      "savedCaption": "Ahorro por mes",
+      "emptyMonths": "No hay ingresos ni gastos registrados en este rango",
+      "lastTwelveMonths": "Últimos 12 meses",
+      "changeSince": "{{delta}} desde el {{date}}",
+      "ofIncome": "{{rate}} de los ingresos"
     },
     "comparison": {
       "firstAccount": "Primera cuenta",

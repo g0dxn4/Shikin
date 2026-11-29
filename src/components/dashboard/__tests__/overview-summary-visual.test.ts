@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   reconcileSummaryComposition,
-  recordedSnapshotLine,
   selectSummaryVisual,
-  stepSummarySelection,
-  summaryPointSelection,
   type SummaryCompositionAccount,
   type SummaryVisualInput,
 } from '@/components/dashboard/overview-summary-visual'
@@ -50,28 +47,30 @@ function visualInput(overrides: Partial<SummaryVisualInput> = {}): SummaryVisual
   }
 }
 
-describe('recordedSnapshotLine', () => {
+describe('recorded snapshot validation', () => {
   it('keeps exactly two recorded points and does not add today', () => {
-    const points = recordedSnapshotLine(
-      [
+    const visual = selectSummaryVisual(
+      visualInput({
+        history: [
+          { date: '2026-01-01', netWorth: 100_000 },
+          { date: '2026-03-01', netWorth: 115_000 },
+        ],
+      })
+    )
+    expect(visual).toEqual({
+      kind: 'line',
+      currency: 'USD',
+      points: [
         { date: '2026-01-01', netWorth: 100_000 },
         { date: '2026-03-01', netWorth: 115_000 },
       ],
-      true,
-      'USD'
-    )
-    expect(points).toEqual([
-      { date: '2026-01-01', netWorth: 100_000 },
-      { date: '2026-03-01', netWorth: 115_000 },
-    ])
-    expect(points?.some((point) => point.date === '2026-10-17')).toBe(false)
+    })
   })
 
-  it('refuses a line for zero or one recorded snapshot', () => {
-    expect(recordedSnapshotLine([], true, 'USD')).toBeNull()
+  it('draws no line for one recorded snapshot', () => {
     expect(
-      recordedSnapshotLine([{ date: '2026-01-01', netWorth: 100_000 }], true, 'USD')
-    ).toBeNull()
+      selectSummaryVisual(visualInput({ history: [{ date: '2026-01-01', netWorth: 100_000 }] }))
+    ).toEqual({ kind: 'point', currency: 'USD', point: { date: '2026-01-01', netWorth: 100_000 } })
   })
 
   it('refuses incomplete, unordered, or non-integer history', () => {
@@ -79,39 +78,23 @@ describe('recordedSnapshotLine', () => {
       { date: '2026-01-01', netWorth: 12_345 },
       { date: '2026-02-01', netWorth: 67_890 },
     ]
-    expect(recordedSnapshotLine(points, false, 'USD')).toBeNull()
-    expect(recordedSnapshotLine(points, true, null)).toBeNull()
-    expect(recordedSnapshotLine(points, true, '   ')).toBeNull()
-    expect(
-      recordedSnapshotLine(
-        [
-          { date: '2026-02-01', netWorth: 67_890 },
-          { date: '2026-01-01', netWorth: 12_345 },
-        ],
-        true,
-        'USD'
-      )
-    ).toBeNull()
-    expect(
-      recordedSnapshotLine(
-        [
-          { date: '2026-01-01', netWorth: 12_345.5 },
-          { date: '2026-02-01', netWorth: 67_890 },
-        ],
-        true,
-        'USD'
-      )
-    ).toBeNull()
-    expect(
-      recordedSnapshotLine(
-        [
-          { date: 'today', netWorth: 12_345 },
-          { date: '2026-02-01', netWorth: 67_890 },
-        ],
-        true,
-        'USD'
-      )
-    ).toBeNull()
+    const unavailable = { kind: 'plain', reason: 'history-unavailable' }
+    expect(selectSummaryVisual(visualInput({ history: points, historyComplete: false }))).toEqual(
+      unavailable
+    )
+    expect(selectSummaryVisual(visualInput({ history: points, historyCurrency: null }))).toEqual(
+      unavailable
+    )
+    expect(selectSummaryVisual(visualInput({ history: points, historyCurrency: '   ' }))).toEqual(
+      unavailable
+    )
+    for (const history of [
+      [points[1], points[0]],
+      [{ date: '2026-01-01', netWorth: 12_345.5 }, points[1]],
+      [{ date: 'today', netWorth: 12_345 }, points[1]],
+    ]) {
+      expect(selectSummaryVisual(visualInput({ history }))).toEqual(unavailable)
+    }
   })
 })
 
@@ -326,44 +309,5 @@ describe('selectSummaryVisual', () => {
         })
       )
     ).toEqual({ kind: 'plain', reason: 'current-only' })
-  })
-})
-
-describe('summary point inspection identity', () => {
-  const points = [
-    { date: '2026-01-15', netWorth: 100_000 },
-    { date: '2026-01-15', netWorth: 250_050 },
-    { date: '2026-04-02', netWorth: 300_000 },
-  ]
-
-  it('selects the clicked index when dates are duplicated', () => {
-    expect(summaryPointSelection(points, 1, '2026-01-15')).toEqual({
-      index: 1,
-      date: '2026-01-15',
-    })
-    expect(summaryPointSelection(points, 0, '2026-01-15')?.index).toBe(0)
-    expect(summaryPointSelection(points, 1, '2026-04-02')).toBeNull()
-    expect(summaryPointSelection(points, 3, '2026-04-02')).toBeNull()
-  })
-
-  it('steps only across actual points and does not wrap', () => {
-    expect(stepSummarySelection(points, null, 1)).toEqual({ index: 0, date: '2026-01-15' })
-    expect(stepSummarySelection(points, null, -1)).toEqual({ index: 2, date: '2026-04-02' })
-    expect(stepSummarySelection(points, { index: 0, date: '2026-01-15' }, 1)).toEqual({
-      index: 1,
-      date: '2026-01-15',
-    })
-    expect(stepSummarySelection(points, { index: 0, date: '2026-01-15' }, -1)).toEqual({
-      index: 0,
-      date: '2026-01-15',
-    })
-    expect(stepSummarySelection(points, { index: 2, date: '2026-04-02' }, 1)).toEqual({
-      index: 2,
-      date: '2026-04-02',
-    })
-    expect(stepSummarySelection(points, { index: 1, date: '2026-04-02' }, 1)).toEqual({
-      index: 0,
-      date: '2026-01-15',
-    })
   })
 })

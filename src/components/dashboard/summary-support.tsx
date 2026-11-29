@@ -1,13 +1,21 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
-import { NativePanel } from '@/components/ui/native-layout'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 
+/**
+ * One hairline strip of equal sections. The 1px grid gap shows the border colour, so the
+ * dividers stay hairlines whether the sections sit in three columns, two plus one, or a stack.
+ */
 export function SummarySupportGrid({ children }: { children: ReactNode }) {
   return (
     <div className="@container min-w-0">
-      <div className="grid min-w-0 gap-3.5 @xl:grid-cols-2 @4xl:grid-cols-3">{children}</div>
+      <div
+        className="native-panel bg-border grid min-w-0 gap-px overflow-hidden @xl:grid-cols-2 @4xl:grid-cols-3"
+        data-summary-strip=""
+      >
+        {children}
+      </div>
     </div>
   )
 }
@@ -34,12 +42,12 @@ export function SummarySupportPanel({
   children: ReactNode
 }) {
   return (
-    <NativePanel
+    <section
       aria-labelledby={headingId}
-      className={cn('flex min-w-0 flex-col px-4 pt-3 pb-2 sm:px-5', className)}
+      className={cn('bg-surface flex min-w-0 flex-col px-4 pt-4 pb-1 sm:px-5', className)}
     >
-      <header className="border-border mb-1 space-y-1 border-b pb-2">
-        <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2">
+      <header className="mb-2 space-y-1.5">
+        <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3">
           <h3 id={headingId} className="min-w-0 text-sm font-semibold wrap-anywhere">
             {title}
           </h3>
@@ -47,7 +55,7 @@ export function SummarySupportPanel({
         </div>
         {metric ? (
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-            <p className="text-lg font-semibold whitespace-nowrap tabular-nums">{metric}</p>
+            <p className="metric-value whitespace-nowrap">{metric}</p>
             {metricDetail ? (
               <div className="text-muted-foreground text-xs">{metricDetail}</div>
             ) : null}
@@ -55,18 +63,18 @@ export function SummarySupportPanel({
         ) : null}
       </header>
       {children}
-      <footer className="mt-auto pt-1">
-        <div className="border-border flex min-w-0 flex-wrap items-center justify-between gap-x-2 border-t">
+      <footer className="mt-auto pt-2">
+        <div className="border-border flex min-w-0 flex-wrap items-center justify-between gap-x-3 border-t">
           <Link
             to={link.to}
-            className="text-accent focus-visible:ring-ring inline-flex min-h-11 min-w-0 items-center rounded-sm text-xs font-semibold wrap-anywhere underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:outline-none sm:min-h-8"
+            className="text-accent focus-visible:ring-ring inline-flex min-h-11 min-w-0 items-center rounded-sm text-xs font-semibold wrap-anywhere underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:outline-none sm:min-h-9"
           >
             {link.label}
           </Link>
           {footerAction}
         </div>
       </footer>
-    </NativePanel>
+    </section>
   )
 }
 

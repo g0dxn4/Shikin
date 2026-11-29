@@ -30,7 +30,7 @@ export function OverviewCashFlow({
           {t('overview.cashFlow')}
         </h2>
         {!unavailable && displayCurrency ? (
-          <span className="border-border bg-muted text-foreground inline-flex h-5 max-w-full items-center rounded-full border px-1.5 text-[10px] font-semibold tracking-wide">
+          <span className="border-border bg-muted text-foreground inline-flex min-h-6 max-w-full items-center rounded-full border px-2 text-xs font-semibold tracking-wide">
             {displayCurrency}
           </span>
         ) : null}
@@ -73,7 +73,7 @@ export function OverviewCashFlow({
                   title={`${month.label} ${t('analytics.expenses')}: ${formatMoney(month.expenses, displayCurrency, locale)}`}
                 />
                 <span
-                  className="text-muted-foreground absolute inset-x-0 top-[calc(100%+7px)] truncate text-center text-[11px]"
+                  className="text-muted-foreground absolute inset-x-0 top-[calc(100%+7px)] truncate text-center text-xs"
                   title={month.label}
                 >
                   {month.label}
@@ -81,7 +81,7 @@ export function OverviewCashFlow({
               </div>
             ))}
           </div>
-          <div className="text-muted-foreground mt-7 flex shrink-0 flex-wrap gap-x-4 gap-y-1 text-[11px]">
+          <div className="text-muted-foreground mt-7 flex shrink-0 flex-wrap gap-x-4 gap-y-1 text-xs">
             <span>
               <i className="bg-success mr-1.5 inline-block h-2 w-2 rounded-sm" aria-hidden="true" />
               {t('analytics.income')}

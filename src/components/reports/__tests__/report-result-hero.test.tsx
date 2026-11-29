@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import {
   projectScopedRecurringEstimate,
   projectScopedReport,
@@ -36,10 +36,19 @@ describe('ReportResultHero', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
     expect(screen.getByText(/2026-01-01/)).toBeInTheDocument()
     expect(screen.getByText(/UTC/)).toBeInTheDocument()
-    expect(screen.getByText('Incomplete')).toBeInTheDocument()
+    expect(
+      screen.getAllByRole('status').some((element) => element.textContent === 'Incomplete')
+    ).toBe(true)
+    const kpi = screen.getByRole('region', { name: 'Report totals' })
+    expect(kpi).toHaveAttribute('data-plot-status', 'incomplete')
+    const consumption = within(kpi).getByRole('tab', { name: 'Consumption' })
+    expect(consumption).toHaveTextContent('This result is incomplete, so no total is shown.')
+    expect(consumption).not.toHaveTextContent('0.00')
+    expect(within(kpi).getByRole('tab', { name: 'Earned income' })).toBeInTheDocument()
     expect(screen.getByText(/No chart until this result is complete/)).toBeInTheDocument()
     expect(screen.queryByText('2026-02')).not.toBeInTheDocument()
     fireEvent.click(screen.getByText('Details'))
+    const details = within(screen.getByText('Details').closest('details')!)
     expect(screen.getAllByText('Net consumption').length).toBeGreaterThan(0)
     for (const field of [
       'Earned income',
@@ -47,7 +56,7 @@ describe('ReportResultHero', () => {
       'Principal recovery',
       'Asset acquisitions',
     ]) {
-      expect(screen.getByText(field)).toBeInTheDocument()
+      expect(details.getByText(field)).toBeInTheDocument()
     }
     expect(screen.getByText(/Source coverage/)).toBeInTheDocument()
     expect(screen.getByText(/Classification/)).toBeInTheDocument()
@@ -163,6 +172,58 @@ describe('ReportResultHero', () => {
       error.mockRestore()
       vi.unstubAllGlobals()
     }
+  })
+
+  it('shows gross totals as KPI tabs whose running total ends at the report total', () => {
+    const snapshot = scopedFixture()
+    const window = resolveReportWindow(fixtureWindow)
+    const result = projectScopedReport({
+      dataset: snapshot.dataset,
+      scope: {},
+      currency: 'MXN',
+      window,
+      basis: 'gross_cashflow',
+      groupBy: 'none',
+    })
+    expect(result.complete).toBe(true)
+    const expense = result.totals.expenseCentavos!
+    const income = result.totals.incomeCentavos!
+    const figure = (centavos: number) =>
+      new Intl.NumberFormat('en-US', { minimumFractionDigits: 2 }).format(Math.abs(centavos) / 100)
+
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    render(
+      <ReportResultHero
+        result={result}
+        window={window}
+        accounts={snapshot.accounts}
+        categories={snapshot.categories}
+      />
+    )
+
+    const kpi = screen.getByRole('region', { name: 'Report totals' })
+    expect(within(kpi).getAllByRole('tab')).toHaveLength(3)
+    const spending = within(kpi).getByRole('tab', { name: 'Spending' })
+    const incomeTab = within(kpi).getByRole('tab', { name: 'Income' })
+    const net = within(kpi).getByRole('tab', { name: 'Net' })
+    expect(spending).toHaveAttribute('aria-selected', 'true')
+    expect(spending).toHaveTextContent(figure(expense))
+    expect(spending.querySelector('.text-income')).toBeNull()
+    expect(incomeTab).toHaveTextContent(figure(income))
+    expect(incomeTab.querySelector('.text-income')).toBeTruthy()
+    expect(net).toHaveTextContent(figure(income - expense))
+    expect(kpi.querySelector('[data-kpi-plot]')).toHaveAttribute('data-shape', 'cumulative')
+    // The exact table's last running total is the figure itself: the same allocations.
+    const rows = within(within(kpi).getByRole('table')).getAllByRole('row')
+    expect(rows[rows.length - 1]).toHaveTextContent(figure(expense))
+    vi.unstubAllGlobals()
   })
 
   it('labels a group whose category no longer exists as Deleted category, not its id', () => {

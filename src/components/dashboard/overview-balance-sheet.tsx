@@ -9,7 +9,6 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet'
 import { formatMoney } from '@/lib/money'
-import { cn } from '@/lib/utils'
 import type { SummaryComposition, SummaryCompositionSegment } from './overview-summary-visual'
 import { SummaryPanelLoading, SummarySupportPanel } from './summary-support'
 
@@ -117,12 +116,7 @@ function BalanceGroup({
               />
               {label}
             </span>{' '}
-            <span
-              className={cn(
-                'ml-auto text-right font-medium whitespace-nowrap tabular-nums',
-                amount < 0 && 'text-destructive'
-              )}
-            >
+            <span className="ml-auto text-right font-medium whitespace-nowrap tabular-nums">
               {formatMoney(amount, currency, locale)}
             </span>
           </button>

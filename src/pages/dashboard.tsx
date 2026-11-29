@@ -27,6 +27,7 @@ import { useDashboardSplits } from '@/components/dashboard/use-dashboard-splits'
 import { SpendingAnalytics } from '@/components/dashboard/spending-analytics'
 import { OverviewNetWorth } from '@/components/dashboard/overview-net-worth'
 import type { NetWorthPeriod } from '@/components/dashboard/overview-account-comparison-helpers'
+import type { OverviewCashFlow } from '@/components/dashboard/overview-kpi'
 import { OverviewCategories } from '@/components/dashboard/overview-categories'
 import { OverviewUpcoming } from '@/components/dashboard/overview-upcoming'
 import { SummarySupportGrid } from '@/components/dashboard/summary-support'
@@ -192,12 +193,8 @@ export function Dashboard() {
   )
 
   const currentMonth = analytics.trend.months.find((m) => m.isCurrent)
-  const previousMonthKey = now.subtract(1, 'month').format('YYYY-MM')
-  const previousMonth = analytics.trend.months.find((m) => m.key === previousMonthKey)
   const monthlyIncome = currentMonth?.income ?? 0
   const monthlyExpenses = currentMonth?.expenses ?? 0
-  const previousIncome = previousMonth?.income ?? 0
-  const previousExpenses = previousMonth?.expenses ?? 0
   const cashFlowDisplayable =
     !cashFlowSourceError && analytics.cashFlowConversion.kind === 'complete'
   const cashFlowDisplayCurrency = analytics.cashFlowConversion.currency
@@ -213,15 +210,22 @@ export function Dashboard() {
     : cashFlowSourceError
       ? t('currency.sourceUnavailable')
       : describeIncompleteConversion(analytics.cashFlowConversion, conversionLabels)
-
-  const savingsRate = useMemo(() => {
-    if (monthlyIncome <= 0) return 0
-    return Math.round(((monthlyIncome - monthlyExpenses) / monthlyIncome) * 100)
-  }, [monthlyIncome, monthlyExpenses])
-
-  const incomeDelta = monthlyIncome - previousIncome
-  const expenseDelta = monthlyExpenses - previousExpenses
-  const savedAmount = monthlyIncome - monthlyExpenses
+  const trendComplete =
+    analytics.trend.conversion.kind === 'complete' &&
+    analytics.trend.conversion.currency === cashFlowDisplayCurrency
+  const cashFlow: OverviewCashFlow = {
+    current: cashFlowDisplayable
+      ? { currency: cashFlowDisplayCurrency, income: monthlyIncome, expenses: monthlyExpenses }
+      : null,
+    unavailableReason:
+      cashFlowUnavailableLabel ??
+      (trendComplete
+        ? undefined
+        : describeIncompleteConversion(analytics.trend.conversion, conversionLabels)),
+    months: analytics.trend.months,
+    monthsComplete: cashFlowDisplayable && trendComplete,
+    today: now.format('YYYY-MM-DD'),
+  }
   const monthStart = now.startOf('month').format('YYYY-MM-DD')
   const monthEnd = now.format('YYYY-MM-DD')
   const categoryTotal = analytics.categories.currentMonthBreakdown.reduce(
@@ -316,33 +320,10 @@ export function Dashboard() {
         currentComplete={currentNetWorthComplete}
         currentAmount={currentNetWorthComplete ? netWorth : null}
         currentCurrency={netWorthCurrency}
+        currentPending={currentNetWorthPending}
         unavailableMessage={currentNetWorthUnavailableMessage}
-        income={
-          cashFlowDisplayable ? formatMoney(monthlyIncome, cashFlowDisplayCurrency, locale) : '—'
-        }
-        incomeDetail={
-          cashFlowDisplayable
-            ? t('cards.vsLastMonth', {
-                amount: `${incomeDelta >= 0 ? '+' : '-'}${formatMoney(Math.abs(incomeDelta), cashFlowDisplayCurrency, locale)}`,
-              })
-            : cashFlowUnavailableLabel
-        }
-        spent={
-          cashFlowDisplayable ? formatMoney(monthlyExpenses, cashFlowDisplayCurrency, locale) : '—'
-        }
-        spentDetail={
-          cashFlowDisplayable
-            ? t('cards.vsLastMonth', {
-                amount: `${expenseDelta >= 0 ? '+' : '-'}${formatMoney(Math.abs(expenseDelta), cashFlowDisplayCurrency, locale)}`,
-              })
-            : cashFlowUnavailableLabel
-        }
-        saved={
-          cashFlowDisplayable ? formatMoney(savedAmount, cashFlowDisplayCurrency, locale) : '—'
-        }
-        savingsRate={cashFlowDisplayable ? `${savingsRate}%` : undefined}
-        savedTone={!cashFlowDisplayable ? 'muted' : savedAmount >= 0 ? 'positive' : 'negative'}
-        monthlySummaryLabel={t('overview.monthlySummaryDated', { month: monthLabel })}
+        cashFlow={cashFlow}
+        monthlySummaryLabel={t('summarySupport.outflows.period', { month: monthLabel })}
         currentAsOfLabel={t('overview.currentValuationAsOf', { date: valuationDate })}
         historyAsOfLabel={t('overview.historyValuationThrough', {
           date: dayjs(lastHistoryDate ?? now)
@@ -492,8 +473,8 @@ export function Dashboard() {
                     <h3 className="min-w-0 text-sm font-semibold break-words">{goal.name}</h3>
                   </div>
                   <div className="flex items-center gap-3">
-                    <div className="relative h-10 w-10 shrink-0">
-                      <svg className="h-10 w-10 -rotate-90" viewBox="0 0 40 40">
+                    <div className="relative h-12 w-12 shrink-0">
+                      <svg className="h-12 w-12 -rotate-90" viewBox="0 0 40 40" aria-hidden="true">
                         <circle
                           cx="20"
                           cy="20"
@@ -513,10 +494,7 @@ export function Dashboard() {
                           strokeDasharray={`${(goal.progress / 100) * 100.53} 100.53`}
                         />
                       </svg>
-                      <span
-                        className="absolute inset-0 flex items-center justify-center text-[10px] font-bold"
-                        style={{ color: progressColor }}
-                      >
+                      <span className="text-foreground absolute inset-0 flex items-center justify-center text-xs font-semibold tabular-nums">
                         {goal.progress}%
                       </span>
                     </div>
@@ -566,7 +544,7 @@ function RecentTransactionRow({
   compact?: boolean
 }) {
   return (
-    <div className={cn('flex items-center gap-3 rounded-xl', compact ? 'px-0 py-4' : 'px-4 py-3')}>
+    <div className={cn('flex items-center gap-3', compact ? 'px-0 py-3' : 'px-4 py-3')}>
       {!compact &&
         (tx.category_color ? (
           <span
@@ -577,29 +555,28 @@ function RecentTransactionRow({
           <span className="bg-muted-foreground/30 h-2.5 w-2.5 shrink-0 rounded-full" />
         ))}
       <div className="min-w-0 flex-1">
-        <p className={cn('truncate font-bold', compact ? 'text-sm' : 'text-sm font-medium')}>
-          {tx.description}
-        </p>
-        <div className="text-muted-foreground mt-1 flex items-center gap-2 text-xs">
+        <p className="truncate text-sm font-medium">{tx.description}</p>
+        <div className="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-2 text-xs">
           {tx.category_name && <span className="truncate">{tx.category_name}</span>}
           {tx.account_name && (
-            <Badge variant="secondary" className="text-[10px]">
+            <Badge variant="secondary" className="min-w-0 truncate text-xs">
               {tx.account_name}
             </Badge>
           )}
         </div>
       </div>
-      <div className="text-right">
+      <div className="shrink-0 text-right">
         <span
           data-amount-type={tx.type}
-          className={`font-heading text-sm font-semibold ${
-            tx.type === 'income' ? 'text-success' : 'text-destructive'
-          }`}
+          className={cn(
+            'text-sm font-medium whitespace-nowrap tabular-nums',
+            tx.type === 'income' ? 'text-income' : 'text-foreground'
+          )}
         >
           {tx.type === 'income' ? '+' : '-'}
           {formatMoney(tx.amount, tx.currency)}
         </span>
-        <p className="text-muted-foreground font-mono text-[10px]">
+        <p className="text-muted-foreground text-xs tabular-nums">
           {dayjs(tx.date).format('MMM D')}
         </p>
       </div>

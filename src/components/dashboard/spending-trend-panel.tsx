@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { AlertTriangle } from 'lucide-react'
 import { ComposedChart, Bar, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts'
 import { formatMoney } from '@/lib/money'
 import {
@@ -11,7 +12,7 @@ import {
 import type { TrendResult } from '@/lib/dashboard-analytics'
 import { SafeChart } from '@/components/ui/safe-chart'
 import { cn } from '@/lib/utils'
-import { formatCompactChartMoney } from './chart-money'
+import { compactMoneyAxisWidth, formatCompactChartMoney } from './chart-money'
 
 interface SpendingTrendPanelProps {
   trend: TrendResult
@@ -32,6 +33,11 @@ export function SpendingTrendPanel({ trend, displayCurrency, notice }: SpendingT
   }))
 
   const hasData = data.some((month) => month.expenses !== 0 || month.income !== 0)
+  const axisWidth = compactMoneyAxisWidth(
+    [0, ...data.flatMap((month) => [month.expenses, month.income])],
+    displayCurrency,
+    locale
+  )
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -41,17 +47,15 @@ export function SpendingTrendPanel({ trend, displayCurrency, notice }: SpendingT
         <Metric
           label={t('analytics.income')}
           value={formatMoney(trend.totalIncome, displayCurrency, locale)}
-          color="text-success"
+          color="text-income"
         />
         <Metric
           label={t('analytics.expenses')}
           value={formatMoney(trend.totalExpenses, displayCurrency, locale)}
-          color="text-destructive"
         />
         <Metric
           label={t('analytics.net')}
           value={formatMoney(trend.totalNet, displayCurrency, locale)}
-          color={trend.totalNet >= 0 ? 'text-success' : 'text-destructive'}
         />
       </dl>
 
@@ -73,7 +77,7 @@ export function SpendingTrendPanel({ trend, displayCurrency, notice }: SpendingT
               dataKey="label"
               axisLine={false}
               tickLine={false}
-              tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+              tick={{ fill: CHART_AXIS_COLOR }}
               tickMargin={8}
               minTickGap={14}
               height={28}
@@ -82,12 +86,12 @@ export function SpendingTrendPanel({ trend, displayCurrency, notice }: SpendingT
             <YAxis
               axisLine={false}
               tickLine={false}
-              tick={{ fill: CHART_AXIS_COLOR, fontSize: 10 }}
+              tick={{ fill: CHART_AXIS_COLOR }}
               tickMargin={4}
               tickFormatter={(value) =>
                 formatCompactChartMoney(Number(value), displayCurrency, locale)
               }
-              width={58}
+              width={axisWidth}
             />
             <Tooltip
               contentStyle={{
@@ -164,12 +168,12 @@ export function SpendingTrendPanel({ trend, displayCurrency, notice }: SpendingT
 function Metric({ label, value, color }: { label: string; value: string; color?: string }) {
   return (
     <div className="border-border min-w-0 px-2.5 py-2.5 sm:px-3 [&:not(:last-child)]:border-r">
-      <dt className="text-muted-foreground text-[10px] leading-tight font-semibold tracking-wider [overflow-wrap:anywhere] uppercase">
+      <dt className="text-muted-foreground text-xs leading-tight font-medium [overflow-wrap:anywhere]">
         {label}
       </dt>
       <dd
         className={cn(
-          'mt-1 text-sm leading-tight font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums sm:text-base',
+          'text-foreground mt-1 text-base leading-tight font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums',
           color
         )}
       >
@@ -189,7 +193,7 @@ function LegendItem({
   shape: 'bar' | 'line'
 }) {
   return (
-    <li className="flex min-w-0 items-center gap-1.5 text-[11px] leading-tight">
+    <li className="flex min-w-0 items-center gap-1.5 text-xs leading-tight">
       <span
         aria-hidden="true"
         className={cn('w-4 shrink-0 rounded-sm', shape === 'bar' ? 'h-2' : 'h-0.5')}
@@ -202,11 +206,9 @@ function LegendItem({
 
 function Notice({ children }: { children: React.ReactNode }) {
   return (
-    <div
-      className="border-warning/30 bg-warning/10 text-warning rounded-lg border px-3 py-2 text-xs font-semibold"
-      role="status"
-    >
-      {children}
+    <div className="native-callout" data-tone="warning" role="status">
+      <AlertTriangle aria-hidden="true" />
+      <p className="min-w-0 text-xs font-semibold">{children}</p>
     </div>
   )
 }

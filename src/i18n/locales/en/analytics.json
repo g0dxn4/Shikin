@@ -202,7 +202,22 @@
     "details": "Details",
     "invalidScope": "Invalid scope",
     "scopeCount_one": "{{count}} scope filter",
-    "scopeCount_other": "{{count}} scope filters"
+    "scopeCount_other": "{{count}} scope filters",
+    "kpiLabel": "Report totals",
+    "kpi": {
+      "spending": "Spending",
+      "income": "Income",
+      "net": "Net",
+      "consumption": "Consumption",
+      "earnedIncome": "Earned income"
+    },
+    "kpiCaption": "{{measure}}, running total",
+    "kpiEmpty": "Nothing recorded in this window.",
+    "kpiReason": {
+      "report": "This result is incomplete, so no total is shown.",
+      "allocation": "Some amounts have no dated value, so no chart is drawn.",
+      "overflow": "A running total is too large to chart."
+    }
   },
   "reportingFx": {
     "unconfigured": "Set a main currency in Settings to view converted totals.",

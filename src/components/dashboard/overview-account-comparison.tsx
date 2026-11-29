@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import dayjs from 'dayjs'
 import { useTranslation } from 'react-i18next'
+import { AlertTriangle } from 'lucide-react'
 import { CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis } from 'recharts'
 import {
   buildRecordedBalanceModel,
@@ -333,24 +334,24 @@ export function OverviewAccountComparison({
           <p className="text-muted-foreground text-sm">{t('overview.comparison.loading')}</p>
         </div>
       ) : error ? (
-        <div
-          className="border-destructive/30 bg-destructive/10 mt-4 rounded-xl border px-4 py-4 text-center"
-          role="alert"
-        >
-          <p className="text-destructive text-sm font-semibold">
-            {t('overview.comparison.loadError')}
-          </p>
-          <p className="text-muted-foreground mt-1 text-xs">{error}</p>
+        <div className="native-callout mt-4" data-tone="destructive" role="alert">
+          <AlertTriangle aria-hidden="true" />
+          <div className="min-w-0">
+            <strong className="text-destructive block text-sm font-semibold">
+              {t('overview.comparison.loadError')}
+            </strong>
+            <p className="text-muted-foreground mt-1 text-xs">{error}</p>
+          </div>
         </div>
       ) : !comparison.complete ? (
-        <div
-          className="border-warning/30 bg-warning/10 mt-4 rounded-xl border px-4 py-4 text-center"
-          role="alert"
-        >
-          <p className="text-warning text-sm font-semibold">
-            {t('overview.comparison.unavailable')}
-          </p>
-          <p className="text-muted-foreground mt-1 text-xs">{conversionMessage}</p>
+        <div className="native-callout mt-4" data-tone="warning" role="alert">
+          <AlertTriangle aria-hidden="true" />
+          <div className="min-w-0">
+            <strong className="text-warning block text-sm font-semibold">
+              {t('overview.comparison.unavailable')}
+            </strong>
+            <p className="text-muted-foreground mt-1 text-xs">{conversionMessage}</p>
+          </div>
         </div>
       ) : hasNoHistory ? (
         <p className="text-muted-foreground mt-4 text-sm break-words">
@@ -621,7 +622,7 @@ function ComparisonValue({
   lastRecordedLabel: string | null
 }) {
   return (
-    <div className="border-border min-w-0 rounded-lg border px-3 py-2">
+    <div className="native-inset min-w-0 px-3 py-2">
       <dt className="text-muted-foreground text-xs break-words">{name}</dt>
       <dd className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="min-w-0 font-semibold break-all tabular-nums">
@@ -632,7 +633,7 @@ function ComparisonValue({
         ) : null}
       </dd>
       {isDebt ? (
-        <span className="text-muted-foreground mt-0.5 block text-[10px]">{debtLabel}</span>
+        <span className="text-muted-foreground mt-0.5 block text-xs">{debtLabel}</span>
       ) : null}
     </div>
   )
@@ -873,7 +874,6 @@ function CompareDateTick({
       textAnchor={anchor}
       data-anchor={anchor}
       fill={COMPARE_TICK_FILL}
-      fontSize={12}
       data-full={full}
     >
       <title>{full}</title>
@@ -898,15 +898,7 @@ function CompareMoneyTick({
   if (!Number.isFinite(value)) return <g />
   const full = formatExact(value)
   return (
-    <text
-      x={x}
-      y={y}
-      dy={4}
-      textAnchor="end"
-      fill={COMPARE_TICK_FILL}
-      fontSize={12}
-      data-full={full}
-    >
+    <text x={x} y={y} dy={4} textAnchor="end" fill={COMPARE_TICK_FILL} data-full={full}>
       <title>{full}</title>
       {formatAxis(value)}
     </text>

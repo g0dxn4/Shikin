@@ -572,7 +572,8 @@ describe('OverviewAccountComparison', () => {
     expect(axis).toHaveAttribute('data-domain', model.xDomain.join('|'))
     expect(axis).toHaveAttribute('data-ticks', model.dateTicks.join('|'))
     expect(axis?.querySelector('text')?.getAttribute('fill')).toBe('var(--color-foreground)')
-    expect(axis?.querySelector('text')?.getAttribute('font-size')).toBe('12')
+    // Tick size comes from the shared axis token, never a hard-coded attribute.
+    expect(axis?.querySelector('text')?.getAttribute('font-size')).toBeNull()
     const yAxis = chart.querySelector('[data-testid="y-axis"]')
     expect(Number(yAxis?.getAttribute('data-width'))).toBeGreaterThanOrEqual(64)
     expect(yAxis).toHaveAttribute('data-domain', model.yDomain.join('|'))

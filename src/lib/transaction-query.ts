@@ -41,6 +41,11 @@ export interface TransactionPageRequest {
   pageSize?: TransactionPageSize
 }
 
+export type TransactionQueryScope = Omit<
+  TransactionPageRequest,
+  'sort' | 'direction' | 'page' | 'pageSize'
+>
+
 export interface TransactionReviewCounts {
   all: number
   'needs-category': number
@@ -58,6 +63,20 @@ export interface TransactionPageRow extends TransactionWithDetails {
 export type NativeSum =
   | { complete: true; amounts: { currency: string; centavos: number }[] }
   | { complete: false; reason: 'currency' | 'allocation' | 'overflow' }
+
+type NativeSumFailure = Extract<NativeSum, { complete: false }>
+type TransactionBucket = 'day' | 'month'
+type TransactionTotalPoint = { date: string; value: number }
+type TransactionMoneySeries =
+  | { complete: true; byCurrency: { currency: string; points: TransactionTotalPoint[] }[] }
+  | NativeSumFailure
+
+export interface TransactionDailyTotals {
+  granularity: TransactionBucket
+  income: TransactionMoneySeries
+  spending: TransactionMoneySeries
+  matching: TransactionTotalPoint[]
+}
 
 export interface TransactionPageResult {
   rows: TransactionPageRow[]
@@ -107,6 +126,7 @@ type NativeSumRow = {
   bad_allocation_count: number
   total: number
 }
+type NativeSeriesRow = NativeSumRow & { date: string; currency_total: number }
 type ReviewCountRow = {
   all_count: number | null
   needs_category_count: number | null
@@ -217,7 +237,7 @@ function createBinder(): Binder {
 }
 
 function buildBaseWhere(
-  request: TransactionPageRequest,
+  request: TransactionQueryScope,
   binder: Binder,
   account = request.account === 'all' ? undefined : request.account
 ): string {
@@ -343,16 +363,22 @@ const VALID_SPLIT_AMOUNT_SQL = (alias: string) =>
 const SPLIT_SUM_SQL = (alias: string) =>
   `SUM(CASE WHEN ${VALID_SPLIT_AMOUNT_SQL(alias)} THEN ${alias}.amount ELSE 0 END)`
 
+const CONTRIBUTION_SUM_SQL =
+  'SUM(CASE WHEN scoped.bad_currency = 0 AND scoped.bad_allocation = 0 THEN scoped.contribution ELSE 0 END)'
+
+function transactionBucketSql(granularity: TransactionBucket): string {
+  return granularity === 'day' ? 't.date' : "substr(t.date, 1, 7) || '-01'"
+}
+
 /**
- * Gross recorded cash flow for one direction over the entire filtered result, grouped by the
- * stored native currency. Parents are validated whole (currency, safe centavos, split
- * allocation) before any matching-category allocation is summed, and each parent is counted once.
+ * Parents are validated whole (currency, safe centavos, split allocation) before the
+ * matching-category contribution is summed, and each parent contributes at most once.
  */
-async function readNativeSum(
-  tx: TransactionClient,
-  request: TransactionPageRequest,
-  direction: 'income' | 'expense'
-): Promise<NativeSum> {
+function buildNativeSumQuery(
+  request: TransactionQueryScope,
+  direction: 'income' | 'expense',
+  granularity?: TransactionBucket
+) {
   const binder = createBinder()
   const categoryFilter = request.category && request.category !== 'all' ? request.category : null
   // Placeholders must be bound in textual order: the select list precedes the WHERE clause.
@@ -363,39 +389,54 @@ async function readNativeSum(
         ELSE t.amount END`
     : 't.amount'
   const where = filteredWhere(request, binder)
+  const date = granularity ? ', scoped.date' : ''
+  // A currency total across all buckets detects overflow under exactly the same rules as the
+  // unbucketed sum, including SQLite integer overflow even when all individual buckets fit.
+  const currencyTotal = granularity
+    ? `, SUM(${CONTRIBUTION_SUM_SQL}) OVER (PARTITION BY scoped.currency) AS currency_total`
+    : ''
+  return {
+    sql: `SELECT scoped.currency${date},
+                 SUM(scoped.bad_currency) AS bad_currency_count,
+                 SUM(scoped.bad_allocation) AS bad_allocation_count,
+                 ${CONTRIBUTION_SUM_SQL} AS total${currencyTotal}
+          FROM (
+            SELECT CASE WHEN ${VALID_CURRENCY_SQL} THEN ${NORMALIZED_CURRENCY_SQL} ELSE NULL END AS currency,
+                   CASE WHEN ${VALID_CURRENCY_SQL} THEN 0 ELSE 1 END AS bad_currency,
+                   CASE WHEN typeof(t.amount) = 'integer'
+                          AND t.amount BETWEEN 0 AND ${MAX_SAFE_CENTAVOS_SQL}
+                          AND (NOT ${HAS_SPLITS_SQL} OR (
+                            NOT EXISTS(
+                              SELECT 1 FROM transaction_splits invalid_split
+                              WHERE invalid_split.transaction_id = t.id AND NOT ${VALID_SPLIT_AMOUNT_SQL('invalid_split')}
+                            )
+                            AND (SELECT ${SPLIT_SUM_SQL('allocation')} FROM transaction_splits allocation
+                                 WHERE allocation.transaction_id = t.id) = t.amount
+                          ))
+                        THEN 0 ELSE 1 END AS bad_allocation,
+                   ${contribution} AS contribution${granularity ? `, ${transactionBucketSql(granularity)} AS date` : ''}
+            ${TRANSACTION_JOINS_SQL}
+            WHERE ${where}
+              AND ${CASH_FLOW_SQL}
+              AND NOT ${LINKED_REPAYMENT_SQL}
+              AND t.type = '${direction}'
+          ) scoped
+          GROUP BY scoped.currency${date}
+          ORDER BY scoped.currency${date}`,
+    values: binder.values,
+  }
+}
 
-  let rows: NativeSumRow[]
+async function readNativeSumRows<Row extends NativeSumRow>(
+  tx: TransactionClient,
+  request: TransactionQueryScope,
+  direction: 'income' | 'expense',
+  granularity?: TransactionBucket
+): Promise<Row[] | NativeSumFailure> {
+  const { sql, values } = buildNativeSumQuery(request, direction, granularity)
+  let rows: Row[]
   try {
-    rows = await tx.query<NativeSumRow>(
-      `SELECT scoped.currency AS currency,
-              SUM(scoped.bad_currency) AS bad_currency_count,
-              SUM(scoped.bad_allocation) AS bad_allocation_count,
-              SUM(CASE WHEN scoped.bad_currency = 0 AND scoped.bad_allocation = 0 THEN scoped.contribution ELSE 0 END) AS total
-       FROM (
-         SELECT CASE WHEN ${VALID_CURRENCY_SQL} THEN ${NORMALIZED_CURRENCY_SQL} ELSE NULL END AS currency,
-                CASE WHEN ${VALID_CURRENCY_SQL} THEN 0 ELSE 1 END AS bad_currency,
-                CASE WHEN typeof(t.amount) = 'integer'
-                       AND t.amount BETWEEN 0 AND ${MAX_SAFE_CENTAVOS_SQL}
-                       AND (NOT ${HAS_SPLITS_SQL} OR (
-                         NOT EXISTS(
-                           SELECT 1 FROM transaction_splits invalid_split
-                           WHERE invalid_split.transaction_id = t.id AND NOT ${VALID_SPLIT_AMOUNT_SQL('invalid_split')}
-                         )
-                         AND (SELECT ${SPLIT_SUM_SQL('allocation')} FROM transaction_splits allocation
-                              WHERE allocation.transaction_id = t.id) = t.amount
-                       ))
-                     THEN 0 ELSE 1 END AS bad_allocation,
-                ${contribution} AS contribution
-         ${TRANSACTION_JOINS_SQL}
-         WHERE ${where}
-           AND ${CASH_FLOW_SQL}
-           AND NOT ${LINKED_REPAYMENT_SQL}
-           AND t.type = '${direction}'
-       ) scoped
-       GROUP BY scoped.currency
-       ORDER BY scoped.currency ASC`,
-      binder.values
-    )
+    rows = await tx.query<Row>(sql, values)
   } catch (error) {
     if (error instanceof Error && /overflow/i.test(error.message)) {
       return { complete: false, reason: 'overflow' }
@@ -409,6 +450,16 @@ async function readNativeSum(
   if (rows.some((row) => Number(row.bad_allocation_count) > 0)) {
     return { complete: false, reason: 'allocation' }
   }
+  return rows
+}
+
+async function readNativeSum(
+  tx: TransactionClient,
+  request: TransactionQueryScope,
+  direction: 'income' | 'expense'
+): Promise<NativeSum> {
+  const rows = await readNativeSumRows(tx, request, direction)
+  if (!Array.isArray(rows)) return rows
   const amounts: { currency: string; centavos: number }[] = []
   for (const row of rows) {
     const centavos = Number(row.total)
@@ -421,10 +472,71 @@ async function readNativeSum(
 }
 
 /** Filters plus the optional review reason: the complete result that paging slices. */
-function filteredWhere(request: TransactionPageRequest, binder: Binder): string {
+function filteredWhere(request: TransactionQueryScope, binder: Binder): string {
   const base = buildBaseWhere(request, binder)
   const reviewReason = reviewReasonSql(request.reviewReason)
   return reviewReason ? `${base}\n AND ${reviewReason}` : base
+}
+
+async function readNativeSeries(
+  tx: TransactionClient,
+  scope: TransactionQueryScope,
+  direction: 'income' | 'expense',
+  granularity: TransactionBucket
+): Promise<TransactionMoneySeries> {
+  const rows = await readNativeSumRows<NativeSeriesRow>(tx, scope, direction, granularity)
+  if (!Array.isArray(rows)) return rows
+  const byCurrency: { currency: string; points: TransactionTotalPoint[] }[] = []
+  for (const row of rows) {
+    const value = Number(row.total)
+    if (
+      row.currency === null ||
+      !Number.isSafeInteger(Number(row.currency_total)) ||
+      !Number.isSafeInteger(value) ||
+      value < 0
+    ) {
+      return { complete: false, reason: 'overflow' }
+    }
+    const last = byCurrency[byCurrency.length - 1]
+    if (last?.currency === row.currency) {
+      last.points.push({ date: row.date, value })
+    } else {
+      byCurrency.push({ currency: row.currency, points: [{ date: row.date, value }] })
+    }
+  }
+  return { complete: true, byCurrency }
+}
+
+/** Read unpaged cash-flow buckets and matching ledger counts in one snapshot. */
+export function queryTransactionDailyTotals(
+  scope: TransactionQueryScope
+): Promise<TransactionDailyTotals> {
+  // Treat stored calendar dates as dates, independent of local offsets and DST.
+  const days =
+    scope.dateFrom && scope.dateTo
+      ? (Date.parse(`${scope.dateTo}T00:00:00Z`) - Date.parse(`${scope.dateFrom}T00:00:00Z`)) /
+          86_400_000 +
+        1
+      : 0
+  const granularity = days > 0 && days <= 92 ? 'day' : 'month'
+  const bucket = transactionBucketSql(granularity)
+  return withTransaction(async (tx) => {
+    const binder = createBinder()
+    const counts = await tx.query<TransactionTotalPoint>(
+      `SELECT ${bucket} AS date, COUNT(*) AS value
+       ${TRANSACTION_JOINS_SQL}
+       WHERE ${filteredWhere(scope, binder)}
+       GROUP BY ${bucket}
+       ORDER BY ${bucket}`,
+      binder.values
+    )
+    return {
+      granularity,
+      income: await readNativeSeries(tx, scope, 'income', granularity),
+      spending: await readNativeSeries(tx, scope, 'expense', granularity),
+      matching: counts.map(({ date, value }) => ({ date, value: Number(value) })),
+    }
+  })
 }
 
 /**

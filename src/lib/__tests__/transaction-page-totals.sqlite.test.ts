@@ -31,7 +31,11 @@ vi.mock('@/lib/database', () => {
   }
 })
 
-import { queryTransactionPage, type TransactionPageRequest } from '../transaction-query'
+import {
+  queryTransactionDailyTotals,
+  queryTransactionPage,
+  type TransactionPageRequest,
+} from '../transaction-query'
 
 let db: Database.Database
 let sequence = 0
@@ -342,5 +346,113 @@ describe('transaction page totals on real SQLite', () => {
       income: { complete: true, amounts: [] },
       spending: { complete: true, amounts: [] },
     })
+  })
+})
+
+describe('transaction chart totals on real SQLite', () => {
+  it('matches cash-flow totals and counts filtered parents once, including non-cash-flow rows', async () => {
+    const parent = seed({ amount: 1000, date: '2026-03-01' })
+    split(parent, 'food', 300)
+    split(parent, 'food', 200)
+    split(parent, 'fun', 500)
+    seed({ amount: 250, currency: ' eur ', account: 'euro', date: '2026-03-02' })
+    seed({ type: 'income', amount: 600, status: 'cleared', date: '2026-03-02' })
+    seed({ amount: 900, category: 'fun' })
+    seed({ amount: 200, status: 'pending', date: '2026-03-01' })
+    seed({ amount: 200, ledgerTreatment: 'staged_no_balance_impact', date: '2026-03-01' })
+    seed({ amount: 200, kind: 'reconciliation_bridge', date: '2026-03-01' })
+    seed({ amount: 200, archived: 1, date: '2026-03-01' })
+    seed({ type: 'transfer', category: null, transferTo: 'euro', date: '2026-03-01' })
+    const repayment = seed({ amount: 300, date: '2026-03-02' })
+    db.exec(`
+      INSERT INTO credit_card_statements (id, account_id, statement_end_date, due_date, statement_balance, currency)
+      VALUES ('statement', 'card', '2026-02-28', '2026-03-15', 300, 'USD');
+    `)
+    db.prepare(
+      `INSERT INTO card_statement_payment_links
+         (id, original_statement_id, original_transaction_id, statement_id, transaction_id, amount, mode)
+       VALUES ('active-link', 'statement', ?, 'statement', ?, 300, 'attribute_existing')`
+    ).run(repayment, repayment)
+
+    for (const category of ['all', 'food']) {
+      const scope = { category, dateFrom: '2026-03-01', dateTo: '2026-03-31', search: 'record' }
+      const chart = await queryTransactionDailyTotals(scope)
+      const page = await read({ ...scope, page: 3, sort: 'amount' })
+      expect(chart.granularity).toBe('day')
+      expect(chart.matching).toEqual([
+        { date: '2026-03-01', value: category === 'food' ? 4 : 5 },
+        { date: '2026-03-02', value: 3 },
+        ...(category === 'food' ? [] : [{ date: '2026-03-10', value: 1 }]),
+      ])
+      expect(chart.matching.reduce((sum, point) => sum + point.value, 0)).toBe(page.total)
+      for (const tab of ['income', 'spending'] as const) {
+        const series = chart[tab]
+        expect(series.complete).toBe(true)
+        if (!series.complete) throw new Error('Expected complete series')
+        expect({
+          complete: true,
+          amounts: series.byCurrency.map(({ currency, points }) => ({
+            currency,
+            centavos: points.reduce((sum, point) => sum + point.value, 0),
+          })),
+        }).toEqual(page.money[tab])
+      }
+      if (category === 'food') {
+        expect(chart.spending).toEqual({
+          complete: true,
+          byCurrency: [
+            { currency: 'EUR', points: [{ date: '2026-03-02', value: 250 }] },
+            { currency: 'USD', points: [{ date: '2026-03-01', value: 500 }] },
+          ],
+        })
+      }
+    }
+  })
+
+  it('keeps 92 inclusive days daily, and longer or unbounded scopes monthly', async () => {
+    seed({ date: '2026-01-02' })
+    seed({ date: '2026-01-30' })
+    seed({ date: '2026-04-02' })
+    const exactly = await queryTransactionDailyTotals({
+      dateFrom: '2026-01-01',
+      dateTo: '2026-04-02',
+    })
+    expect(exactly.granularity).toBe('day')
+    for (const scope of [{}, { dateFrom: '2026-01-01', dateTo: '2026-04-03' }]) {
+      const chart = await queryTransactionDailyTotals(scope)
+      expect(chart.granularity).toBe('month')
+      expect(chart.matching).toEqual([
+        { date: '2026-01-01', value: 2 },
+        { date: '2026-04-01', value: 1 },
+      ])
+    }
+  })
+
+  it('reports currency, whole-allocation and cross-day overflow failures independently of counts and income', async () => {
+    const brokenCurrency = seed({ currency: 'U$D', date: '2026-03-01' })
+    const parent = seed({ amount: 1000, date: '2026-03-02' })
+    split(parent, 'food', 500)
+    split(parent, 'fun', 499)
+    seed({ type: 'income', amount: 100, date: '2026-03-03' })
+    const scope = { category: 'food', dateFrom: '2026-03-01', dateTo: '2026-03-31' }
+
+    for (const reason of ['currency', 'allocation', 'overflow'] as const) {
+      if (reason === 'allocation')
+        db.prepare("UPDATE transactions SET currency='USD' WHERE id = ?").run(brokenCurrency)
+      if (reason === 'overflow') {
+        db.exec('DELETE FROM transaction_splits')
+        db.prepare("UPDATE transactions SET amount = ? WHERE type = 'expense'").run(
+          Number.MAX_SAFE_INTEGER
+        )
+      }
+      const chart = await queryTransactionDailyTotals(scope)
+      expect(chart.spending).toEqual({ complete: false, reason })
+      expect(chart.spending).toEqual((await read(scope)).money.spending)
+      expect(chart.matching).toHaveLength(3)
+      expect(chart.income).toEqual({
+        complete: true,
+        byCurrency: [{ currency: 'USD', points: [{ date: '2026-03-03', value: 100 }] }],
+      })
+    }
   })
 })

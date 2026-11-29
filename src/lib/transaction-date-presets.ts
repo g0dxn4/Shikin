@@ -39,6 +39,30 @@ export function transactionDateBounds(
   }
 }
 
+/** Compare calendar presets to their prior period, and rolling presets to the prior equally long window. */
+export function previousTransactionDateBounds(
+  preset: TransactionDatePreset,
+  today = dayjs()
+): { dateFrom: string; dateTo: string } | null {
+  switch (preset) {
+    case 'this-month':
+    case 'month':
+      return transactionDateBounds(preset, today.subtract(1, 'month'))
+    case 'three-months':
+      return transactionDateBounds(preset, today.subtract(3, 'month'))
+    case 'six-months':
+      return transactionDateBounds(preset, today.subtract(6, 'month'))
+    case 'this-year':
+      return transactionDateBounds(preset, today.subtract(12, 'month'))
+    case '30-days':
+      return transactionDateBounds(preset, today.subtract(30, 'day'))
+    case '90-days':
+      return transactionDateBounds(preset, today.subtract(90, 'day'))
+    default:
+      return null
+  }
+}
+
 export function getTransactionDatePreset(
   dateFrom: string,
   dateTo: string,

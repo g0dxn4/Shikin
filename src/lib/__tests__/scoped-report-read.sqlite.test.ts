@@ -27,6 +27,8 @@ vi.mock('@/lib/database', () => {
   }
 })
 import { readScopedReport, readScopedSnapshot, projectBudget } from '../scoped-report-read'
+import { budgetPeriodTotals } from '../budget-period-totals'
+import { scopedReportSeries } from '../scoped-report-series'
 import { useBudgetStore } from '@/stores/budget-store'
 const window = { asOf: '2026-01-20', timeZone: 'UTC' }
 const report = (input: Partial<Parameters<typeof readScopedReport>[0]> = {}) =>
@@ -269,6 +271,158 @@ describe('scoped frontend adapter on disposable SQLite', () => {
       spent: 25000,
       remaining: null,
       percentUsed: null,
+    })
+  })
+})
+
+describe('KPI series from scoped SQLite results', () => {
+  it('buckets converted and native gross allocations without mixing currencies', async () => {
+    state.db!.exec(`
+      INSERT INTO transactions (id,account_id,category_id,type,amount,currency,date,description)
+      VALUES ('more','bank','other','expense',7000,'MXN','2026-01-10','More'),
+             ('income','bank',NULL,'income',40000,'MXN','2026-01-16','Income');
+    `)
+    const { result } = await report()
+    if (result.basis === 'recurring_estimate') throw new Error('Expected recorded allocations')
+    const series = scopedReportSeries(result)
+    expect(series).toEqual({
+      complete: true,
+      basis: 'gross_cashflow',
+      spending: [{ currency: 'MXN', points: [{ date: '2026-01-10', value: 32000 }] }],
+      income: [{ currency: 'MXN', points: [{ date: '2026-01-16', value: 40000 }] }],
+      net: [
+        {
+          currency: 'MXN',
+          points: [
+            { date: '2026-01-10', value: -32000 },
+            { date: '2026-01-16', value: 40000 },
+          ],
+        },
+      ],
+    })
+    if (!series.complete || series.basis !== 'gross_cashflow')
+      throw new Error('Expected gross series')
+    for (const [key, actual] of [
+      ['spending', result.totals.expenseCentavos],
+      ['income', result.totals.incomeCentavos],
+    ] as const) {
+      expect(series[key][0].points.reduce((sum, point) => sum + point.value, 0)).toBe(actual)
+    }
+    expect(series.net[0].points.reduce((sum, point) => sum + point.value, 0)).toBe(8000)
+    expect(scopedReportSeries(result, 'native')).toEqual(series)
+
+    state.db!.exec("UPDATE transactions SET currency='EUR' WHERE id='more'")
+    const withoutFx = (await report()).result
+    if (withoutFx.basis === 'recurring_estimate') throw new Error('Expected recorded allocations')
+    expect(scopedReportSeries(withoutFx)).toEqual({ complete: false, reason: 'report' })
+    expect(scopedReportSeries(withoutFx, 'native')).toEqual({ complete: false, reason: 'report' })
+
+    state.db!.exec(`
+      INSERT INTO manual_exchange_rates (id,from_currency,to_currency,rate_decimal,effective_from,created_at)
+      VALUES ('rate','EUR','MXN','20','2026-01-01','2026-01-01T00:00:00Z');
+    `)
+    const withFx = (await report()).result
+    if (withFx.basis === 'recurring_estimate') throw new Error('Expected recorded allocations')
+    expect(scopedReportSeries(withFx)).toMatchObject({
+      complete: true,
+      spending: [{ currency: 'MXN', points: [{ date: '2026-01-10', value: 165000 }] }],
+    })
+    expect(scopedReportSeries(withFx, 'native')).toMatchObject({
+      complete: true,
+      spending: [
+        { currency: 'EUR', points: [{ date: '2026-01-10', value: 7000 }] },
+        { currency: 'MXN', points: [{ date: '2026-01-10', value: 25000 }] },
+      ],
+    })
+  })
+
+  it('buckets NET refunds at recognition date and keeps earned income distinct', async () => {
+    state.db!.exec(`
+      INSERT INTO transactions (id,account_id,category_id,type,amount,currency,date,description)
+      VALUES ('refund','bank','other','income',5000,'MXN','2026-01-15','Refund'),
+             ('income','bank',NULL,'income',40000,'MXN','2026-01-16','Income');
+      INSERT INTO transaction_consumption_classifications (id,transaction_id,role,referenced_purchase_id)
+      VALUES ('purchase','expense','purchase',NULL), ('return','refund','refund','purchase'),
+             ('wages','income','earned_income',NULL);
+      INSERT INTO source_coverage (id,account_id,source_namespace,period_start,period_end,status)
+      VALUES ('coverage','bank','bank-source','2026-01-01','2026-01-31','verified');
+    `)
+    const { result } = await report({ basis: 'net_consumption' })
+    if (result.basis === 'recurring_estimate') throw new Error('Expected recorded allocations')
+    const series = scopedReportSeries(result)
+    expect(series).toEqual({
+      complete: true,
+      basis: 'net_consumption',
+      consumption: [
+        {
+          currency: 'MXN',
+          points: [
+            { date: '2026-01-10', value: 25000 },
+            { date: '2026-01-15', value: -5000 },
+          ],
+        },
+      ],
+      earnedIncome: [{ currency: 'MXN', points: [{ date: '2026-01-16', value: 40000 }] }],
+    })
+    expect(result.totals).toMatchObject({ consumptionCentavos: 20000, earnedIncomeCentavos: 40000 })
+  })
+
+  it('unions budget allocations by ID, keeps independent limits separate, and separates plan periods', async () => {
+    state.db!.exec(`
+      INSERT INTO transactions (id,account_id,category_id,type,amount,currency,date,description)
+      VALUES ('more','bank','other','expense',7000,'MXN','2026-01-16','More');
+      UPDATE budgets SET amount=20000 WHERE id='plan';
+      INSERT INTO budgets (id,name,category_id,amount,currency,period,basis)
+      VALUES ('all','All',NULL,62000,'MXN','monthly','gross_cashflow'),
+             ('week','Weekly food','food',1000,'MXN','weekly','gross_cashflow'),
+             ('net','NET food','food',1000,'MXN','monthly','net_consumption'),
+             ('euro','Euro food','food',1000,'EUR','monthly','gross_cashflow');
+    `)
+    const snapshot = await readScopedSnapshot()
+    const budgets = snapshot.budgets.map((budget) => projectBudget(snapshot, budget, window))
+    const groups = budgetPeriodTotals(budgets)
+    expect(groups).toHaveLength(4)
+    const month = groups.find(
+      (group) =>
+        group.period === 'monthly' && group.currency === 'MXN' && group.basis === 'gross_cashflow'
+    )
+    expect(month).toMatchObject({
+      currency: 'MXN',
+      basis: 'gross_cashflow',
+      spentCentavos: 32000,
+      overBudgetCount: 1,
+      series: {
+        complete: true,
+        byCurrency: [
+          {
+            currency: 'MXN',
+            points: [
+              { date: '2026-01-10', value: 25000 },
+              { date: '2026-01-16', value: 7000 },
+            ],
+          },
+        ],
+      },
+    })
+    expect(month?.series.complete && month.series.byCurrency[0].guide).toBeUndefined()
+    expect(month?.plans.find((plan) => plan.id === 'all')).toMatchObject({
+      remainingCentavos: 30000,
+      guide: [
+        { date: '2026-01-01', value: 2000 },
+        { date: '2026-01-20', value: 40000 },
+      ],
+    })
+    const week = groups.find((group) => group.period === 'weekly')
+    expect(week).toMatchObject({ spentCentavos: 0, overBudgetCount: 0 })
+    expect(groups.find((group) => group.basis === 'net_consumption')).toMatchObject({
+      spentCentavos: null,
+      overBudgetCount: null,
+      series: { complete: false, reason: 'budget' },
+    })
+    expect(groups.find((group) => group.currency === 'EUR')).toMatchObject({
+      spentCentavos: null,
+      overBudgetCount: null,
+      series: { complete: false, reason: 'budget' },
     })
   })
 })

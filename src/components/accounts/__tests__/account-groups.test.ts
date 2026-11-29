@@ -92,8 +92,30 @@ describe('account groups', () => {
           ],
         },
       ],
-      incomplete: ['EUR'],
+      incomplete: [{ currency: 'EUR', reason: 'coverage' }],
     })
+  })
+
+  it('says a currency with an unreadable record is invalid, not missing its opening balance', () => {
+    const accounts = [account('usd', 'checking', 'USD', 0), account('eur', 'checking', 'EUR', 0)]
+    const series = new Map([
+      ['usd', [{ date: '2026-02-01', balance: 100 }]],
+      [
+        'eur',
+        [
+          { date: '2026-02-01', balance: 100 },
+          { date: '2026-04-01', balance: Number.NaN },
+        ],
+      ],
+    ])
+    const result = accountGroupSeries(
+      accounts,
+      { status: 'ready', series, windowStart: '2026-03-01' },
+      '2026-06-01'
+    )
+    expect(result.status === 'ready' && result.incomplete).toEqual([
+      { currency: 'EUR', reason: 'invalid' },
+    ])
   })
 
   it('reports loading and unreadable history instead of an empty or zero line', () => {

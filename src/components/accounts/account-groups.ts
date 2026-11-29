@@ -51,8 +51,11 @@ export type AccountGroupSeries =
       window: { start: string; end: string }
       /** Currencies whose every account has opening evidence at the window start. */
       byCurrency: KpiCurrencySeries[]
-      /** Currencies left out of the plot: an account lacks a recorded balance at the start. */
-      incomplete: string[]
+      /**
+       * Currencies left out of the plot and why: an account lacks a recorded balance at the start
+       * (`coverage`), has an unreadable record (`invalid`), or the total is not exact (`overflow`).
+       */
+      incomplete: { currency: string; reason: 'coverage' | 'invalid' | 'overflow' }[]
     }
 
 /**
@@ -70,7 +73,7 @@ export function accountGroupSeries(
   const window = { start: batch.windowStart, end: today }
   if (window.end < window.start) return { status: 'unavailable' }
   const byCurrency: KpiCurrencySeries[] = []
-  const incomplete: string[] = []
+  const incomplete: { currency: string; reason: 'coverage' | 'invalid' | 'overflow' }[] = []
   const history = accountGroupHistory(
     accounts.map((account) => ({
       id: account.id,
@@ -82,7 +85,7 @@ export function accountGroupSeries(
   for (const entry of history) {
     if (!entry.currency) return { status: 'unavailable' }
     if (entry.complete) byCurrency.push({ currency: entry.currency, points: entry.points })
-    else incomplete.push(entry.currency)
+    else incomplete.push({ currency: entry.currency, reason: entry.reason })
   }
   return { status: 'ready', window, byCurrency, incomplete }
 }

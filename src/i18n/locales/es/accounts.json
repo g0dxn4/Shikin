@@ -56,7 +56,11 @@
     "totalUnavailable": "Total no disponible: una cuenta tiene datos de saldo o moneda inválidos.",
     "historyUnavailable": "No se pudo cargar el historial registrado.",
     "historyIncomplete": "Historial incompleto en {{currencies}}: una cuenta no tiene saldo registrado al inicio de este rango.",
-    "historyIncompleteShort": "Historial de {{currencies}} incompleto"
+    "historyIncompleteShort": "Historial de {{currencies}} incompleto",
+    "historyInvalid": "Historial no disponible en {{currencies}}: una cuenta tiene un registro de saldo ilegible.",
+    "historyInvalidShort": "Historial de {{currencies}} ilegible",
+    "historyOverflow": "Historial no disponible en {{currencies}}: el total es demasiado grande para mostrarlo con exactitud.",
+    "historyOverflowShort": "Historial de {{currencies}} demasiado grande"
   },
   "range": {
     "label": "Rango del historial",
@@ -169,6 +173,7 @@
     "flat": "Sin cambios en {{amount}} {{currency}} del {{start}} al {{end}}. {{count}} registros.",
     "loading": "Cargando historial registrado",
     "invalid": "No se pudo graficar el historial registrado.",
+    "unreadable": "El historial registrado tiene un registro de saldo ilegible.",
     "line": "Línea",
     "area": "Área",
     "display": "Vista del gráfico",

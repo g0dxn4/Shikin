@@ -56,7 +56,11 @@
     "totalUnavailable": "Total unavailable: an account has invalid balance or currency data.",
     "historyUnavailable": "Recorded history could not be loaded.",
     "historyIncomplete": "History incomplete for {{currencies}}: an account has no recorded balance at the start of this range.",
-    "historyIncompleteShort": "{{currencies}} history incomplete"
+    "historyIncompleteShort": "{{currencies}} history incomplete",
+    "historyInvalid": "History unavailable for {{currencies}}: an account has an unreadable balance record.",
+    "historyInvalidShort": "{{currencies}} history unreadable",
+    "historyOverflow": "History unavailable for {{currencies}}: the total is too large to show exactly.",
+    "historyOverflowShort": "{{currencies}} history too large"
   },
   "range": {
     "label": "History range",
@@ -169,6 +173,7 @@
     "flat": "Unchanged at {{amount}} {{currency}} from {{start}} to {{end}}. {{count}} records.",
     "loading": "Loading recorded history",
     "invalid": "Recorded history could not be plotted.",
+    "unreadable": "Recorded history has an unreadable balance record.",
     "line": "Line",
     "area": "Area",
     "display": "Chart display",

@@ -356,11 +356,16 @@ export function AccountRecordedHistory({
     : 64
   const controlClass = 'h-11 min-h-11 min-w-11 px-3 text-xs md:h-8 md:min-h-8 md:min-w-8 md:px-2.5'
 
+  // A record with no date or a non-centavo balance is unreadable; other failures stay generic.
+  const invalidText =
+    model?.status === 'invalid' && (model.reason === 'amount' || model.reason === 'date')
+      ? t('history.unreadable')
+      : t('history.invalid')
   let fact: string | null = null
   if (status === 'error') {
     fact = t('history.slotUnavailable')
   } else if (model?.status === 'invalid') {
-    fact = t('history.invalid')
+    fact = invalidText
   } else if (status === 'loading' && !canRead) {
     fact = t('history.loading')
   } else if (model?.status === 'empty') {
@@ -665,7 +670,7 @@ export function AccountRecordedHistory({
           ) : status === 'error' ? (
             <p className="text-muted-foreground text-xs">{t('history.slotUnavailable')}</p>
           ) : model?.status === 'invalid' ? (
-            <p className="text-muted-foreground text-xs">{t('history.invalid')}</p>
+            <p className="text-muted-foreground text-xs">{invalidText}</p>
           ) : plotted ? (
             <>
               <p className="text-muted-foreground text-xs">{t('history.method')}</p>

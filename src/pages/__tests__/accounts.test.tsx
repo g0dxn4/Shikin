@@ -499,6 +499,27 @@ describe('Accounts', () => {
     expect(kpi).toHaveAttribute('data-chart-currency', 'USD')
   })
 
+  it('says an unreadable history record is unreadable, never a missing opening balance', async () => {
+    const user = userEvent.setup()
+    mockAccounts = [
+      { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 250000 },
+    ]
+    mockQuery.mockResolvedValue([
+      { account_id: 'acc-1', date: '2026-02-28', balance: 200000 },
+      { account_id: 'acc-1', date: '2026-05-01', balance: 10.5 },
+    ])
+
+    renderAccounts()
+    const kpi = screen.getByRole('region', { name: 'kpi.label' })
+    expect(await within(kpi).findByText('kpi.historyInvalid')).toBeInTheDocument()
+    expect(kpi).not.toHaveTextContent('kpi.historyIncomplete')
+    expect(within(kpi).queryByRole('img')).not.toBeInTheDocument()
+
+    const checking = await openAccount(user, 'Checking')
+    expect(await within(checking).findAllByText('history.unreadable')).not.toHaveLength(0)
+    expect(within(checking).queryByTestId('line-chart')).not.toBeInTheDocument()
+  })
+
   it('filters account groups and returns keyboard focus to the selected account row', async () => {
     const user = userEvent.setup()
     mockAccounts = [

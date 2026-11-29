@@ -24,6 +24,15 @@ interface AccountsKpiProps {
   onRangeChange: (range: AccountHistoryRange) => void
 }
 
+const INCOMPLETE_REASONS = ['coverage', 'invalid', 'overflow'] as const
+
+/** A missing opening balance, an unreadable record and an inexact total each say what happened. */
+const INCOMPLETE_KEYS = {
+  coverage: { long: 'kpi.historyIncomplete', short: 'kpi.historyIncompleteShort' },
+  invalid: { long: 'kpi.historyInvalid', short: 'kpi.historyInvalidShort' },
+  overflow: { long: 'kpi.historyOverflow', short: 'kpi.historyOverflowShort' },
+} as const
+
 /**
  * One tab per account group with its current native totals and recorded balance history.
  * Groups and currencies are never added together or converted.
@@ -43,15 +52,24 @@ export function AccountsKpi({ accounts, history, range, onRangeChange }: Account
         ? { status: 'unavailable', reason: t('kpi.totalUnavailable') }
         : { status: 'amounts', amounts: totals }
     const plotted = accountGroupSeries(members, history, today)
+    // One sentence per reason, each naming its currencies.
+    const incompleteText = (form: 'long' | 'short') =>
+      INCOMPLETE_REASONS.map((reason) => {
+        if (plotted.status !== 'ready') return ''
+        const currencies = plotted.incomplete
+          .filter((entry) => entry.reason === reason)
+          .map((entry) => entry.currency)
+        if (currencies.length === 0) return ''
+        return t(INCOMPLETE_KEYS[reason][form], { currencies: currencies.join(', ') })
+      })
+        .filter(Boolean)
+        .join(form === 'short' ? ' · ' : ' ')
     let state: KpiSeries['state'] = { status: 'ready' }
     if (plotted.status === 'loading') state = { status: 'loading' }
     else if (plotted.status === 'unavailable') {
       state = { status: 'unavailable', reason: t('kpi.historyUnavailable') }
     } else if (plotted.byCurrency.length === 0 && plotted.incomplete.length > 0) {
-      state = {
-        status: 'incomplete',
-        reason: t('kpi.historyIncomplete', { currencies: plotted.incomplete.join(', ') }),
-      }
+      state = { status: 'incomplete', reason: incompleteText('long') }
     }
     const partlyIncomplete =
       plotted.status === 'ready' && plotted.byCurrency.length > 0 && plotted.incomplete.length > 0
@@ -60,9 +78,7 @@ export function AccountsKpi({ accounts, history, range, onRangeChange }: Account
       id: kind,
       label,
       figure,
-      detail: partlyIncomplete
-        ? `${count} · ${t('kpi.historyIncompleteShort', { currencies: plotted.incomplete.join(', ') })}`
-        : count,
+      detail: partlyIncomplete ? `${count} · ${incompleteText('short')}` : count,
       series: {
         shape: 'balance',
         unit: 'money',

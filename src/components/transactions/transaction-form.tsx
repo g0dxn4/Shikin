@@ -403,6 +403,12 @@ export function TransactionForm({
     return sum + (isNaN(val) ? 0 : toCentavos(val))
   }, 0)
   const remainingCentavos = totalCentavos - splitTotalCentavos
+  // In the entered currency; before one is known, the bare amount, never a borrowed `$`.
+  const remainingFigure = inputCurrencyValue?.trim()
+    ? formatNativeMoney(Math.abs(remainingCentavos), inputCurrencyValue)
+    : new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
+        fromCentavos(Math.abs(remainingCentavos))
+      )
 
   const updateSplitRow = useCallback((index: number, field: keyof SplitRowData, value: string) => {
     setSplitRows((prev) => {
@@ -899,11 +905,11 @@ export function TransactionForm({
               <span className="text-success text-xs tabular-nums">{t('split.allocated')}</span>
             ) : remainingCentavos < 0 ? (
               <span className="text-destructive text-xs tabular-nums">
-                {t('split.overAllocated')} ${(Math.abs(remainingCentavos) / 100).toFixed(2)}
+                {t('split.overAllocated')} {remainingFigure}
               </span>
             ) : totalCentavos > 0 ? (
               <span className="text-muted-foreground text-xs tabular-nums">
-                {t('split.remaining')}: ${(remainingCentavos / 100).toFixed(2)}
+                {t('split.remaining')}: {remainingFigure}
               </span>
             ) : null}
           </div>

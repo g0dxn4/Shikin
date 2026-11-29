@@ -21,6 +21,7 @@ vi.mock('@/stores/account-store', () => ({
     accounts: [
       { id: 'acc-1', name: 'Checking', currency: 'USD' },
       { id: 'acc-2', name: 'Savings', currency: 'EUR' },
+      { id: 'acc-3', name: 'Wallet', currency: 'MXN' },
     ],
     isLoading: false,
     fetchError: mockAccountsFetchError,
@@ -95,6 +96,32 @@ describe('TransactionForm', () => {
     fxMocks.getLatestTransactionFxEvidence.mockResolvedValue(null)
     fxMocks.previewTransactionFxInput.mockReset()
     subcategoryMocks.read.mockResolvedValue([])
+  })
+
+  it('states the split balance in the entered currency, never a borrowed dollar sign', async () => {
+    const user = userEvent.setup()
+    render(
+      <TransactionForm
+        transaction={{ ...editable, account_id: 'acc-3', currency: 'MXN', amount: 10000 }}
+        onSubmit={vi.fn()}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'split.toggle' }))
+    expect(screen.getByText('split.remaining: MX$100.00')).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('form.amount 1'), '150')
+    expect(screen.getByText('split.overAllocated MX$50.00')).toBeInTheDocument()
+  })
+
+  it('shows the bare split balance while the currency is unknown', async () => {
+    const user = userEvent.setup()
+    render(<TransactionForm onSubmit={vi.fn()} />)
+    await user.type(screen.getByLabelText('form.amount'), '25')
+    await user.click(screen.getByRole('button', { name: 'form.moreOptions' }))
+    await user.click(screen.getByRole('button', { name: 'split.toggle' }))
+    const remaining = screen.getByText(/^split\.remaining:/)
+    expect(remaining).toHaveTextContent('split.remaining: 25.00')
+    expect(remaining).not.toHaveTextContent('$')
   })
 
   it('renders the essential fields and folds currency, split, and notes for a new entry', async () => {

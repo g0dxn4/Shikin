@@ -371,22 +371,37 @@ export async function visibleRowIds(page: Page): Promise<(string | null)[]> {
     .evaluateAll((items) => items.map((item) => item.getAttribute('data-transaction-item')))
 }
 
-/** Matching count plus native income and spending groups for the settled current scope. */
+/** The Matching figure ("125 transactions"); it exists only for the settled current scope. */
+export function totalsCount(page: Page): Locator {
+  return page.locator('[data-totals-count] [data-kpi-tab="matching"] [data-kpi-figure="figure"]')
+}
+
+/** One totals tab (Spending, Income, Matching) by its visible label. */
+export function totalsTab(page: Page, label: string): Locator {
+  return page.locator('[data-totals-modules]').getByRole('tab', { name: label, exact: true })
+}
+
+/**
+ * Matching count plus native income and spending figures for the settled current scope. Each
+ * currency is its own line; income is signed, spending stays plain.
+ */
 export async function expectWorkspaceTotals(page: Page, figures: WorkspaceFigures): Promise<void> {
-  await expect(page.locator('[data-totals-count]')).toHaveText(
+  await expect(totalsCount(page)).toHaveText(
     `${figures.count} transaction${figures.count === 1 ? '' : 's'}`
   )
   for (const [label, sums, sign] of [
     ['Income', figures.income, '+'],
-    ['Spending', figures.spending, '\u2212'],
+    ['Spending', figures.spending, ''],
   ] as const) {
-    const group = page.getByRole('group', { name: label, exact: true })
-    const entries = Object.entries(sums).sort(([a], [b]) => a.localeCompare(b))
-    if (entries.length === 0) await expect(group).toContainText('None')
+    const tab = totalsTab(page, label)
+    const entries = Object.entries(sums)
+    if (entries.length === 0) await expect(tab).toContainText('Nothing recorded')
     else {
-      await expect(group.getByRole('listitem')).toHaveText(
-        entries.map(([currency, centavos]) => `${sign}${figureText(centavos, currency)}${currency}`)
-      )
+      const figure = tab.locator('[data-kpi-figure="figure"]')
+      for (const [currency, centavos] of entries) {
+        await expect(figure).toContainText(`${sign}${figureText(centavos, currency)} ${currency}`)
+      }
+      if (sign === '') await expect(figure).not.toContainText('\u2212')
     }
   }
 }

@@ -18,6 +18,8 @@ import {
   seedWorkspaceRelatedRecords,
   seedWorkspaceRules,
   transactionDetail,
+  totalsCount,
+  totalsTab,
   visibleRowIds,
   workspaceFigures,
   workspaceRowsFor,
@@ -274,7 +276,7 @@ test.describe('Transactions', () => {
       // Pending rows are listed but are not money yet.
       const pending = workspaceFigures({ status: 'pending' })
       await expectWorkspaceTotals(page, pending)
-      await expect(page.getByRole('group', { name: 'Spending', exact: true })).toContainText('None')
+      await expect(totalsTab(page, 'Spending')).toContainText('Nothing recorded')
       await filterControl(page, 'Status').selectOption('all')
 
       await filterControl(page, 'Currency').selectOption('EUR')
@@ -326,7 +328,7 @@ test.describe('Transactions', () => {
 
       await pointer.getByRole('button', { name: 'Show them' }).click()
       await expect.poll(param(page, 'reviewReason')).toBe('unclassified')
-      await expect(page.locator('[data-totals-count]')).toHaveText(`${unclassified} transactions`)
+      await expect(totalsCount(page)).toHaveText(`${unclassified} transactions`)
 
       await page.getByRole('button', { name: 'Show all' }).click()
       await expect.poll(param(page, 'reviewReason')).toBeNull()
@@ -576,7 +578,7 @@ test.describe('Transactions', () => {
           await page.setViewportSize(viewport)
           const { id, description } = await seedWorkspaceRelatedRecords()
           await openTransactions(page, `${searchFor(description)}&selected=${id}`)
-          await expect(page.locator('[data-totals-count]')).toHaveText('23 transactions')
+          await expect(totalsCount(page)).toHaveText('23 transactions')
 
           const dock = transactionDetail(page)
           const heading = dock.getByRole('heading', { name: description, exact: true })
@@ -606,8 +608,11 @@ test.describe('Transactions', () => {
           ])
           const listBottom = listBox!.y + listBox!.height
           const dockBottom = dockBox!.y + dockBox!.height
+          // The pane starts level with the filters and runs to the window's right and bottom
+          // edges; the list ends at the shell's bottom padding.
           expect(Math.abs(dockBox!.y - filterBox!.y)).toBeLessThanOrEqual(1)
-          expect(Math.abs(dockBottom - listBottom)).toBeLessThanOrEqual(1)
+          expect(Math.abs(dockBottom - viewport.height)).toBeLessThanOrEqual(1)
+          expect(Math.abs(dockBox!.x + dockBox!.width - viewport.width)).toBeLessThanOrEqual(1)
           expect(viewport.height - listBottom).toBeGreaterThanOrEqual(0)
           expect(viewport.height - listBottom).toBeLessThanOrEqual(padding + 1)
           expect(Math.abs(dockBottom - (footerBox!.y + footerBox!.height))).toBeLessThanOrEqual(1)
@@ -1095,7 +1100,7 @@ P${name} Salary
     await expect.poll(param(page, 'account')).toBe('qa-e2e-rel-a')
     await expect.poll(param(page, 'search')).toBe(coffee)
     await expect.poll(param(page, 'selected')).toBeNull()
-    await expect(page.locator('[data-totals-count]')).toHaveText('3 transactions')
+    await expect(totalsCount(page)).toHaveText('3 transactions')
     await expect
       .poll(() => visibleRowIds(page))
       .toEqual(['qa-e2e-rel-a3', 'qa-e2e-rel-a2', 'qa-e2e-rel-a1'])

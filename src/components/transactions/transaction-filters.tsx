@@ -5,11 +5,8 @@ import { isRealCalendarDate } from '@shikin/finance-core'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import {
-  getTransactionDatePreset,
-  transactionDateBounds,
-  type TransactionDatePreset,
-} from '@/lib/transaction-date-presets'
+import { transactionDateBounds, type TransactionDatePreset } from '@/lib/transaction-date-presets'
+import { transactionPeriodPreset } from '@/components/transactions/transaction-period-preset'
 import {
   TRANSACTION_REVIEW_REASONS,
   TRANSACTION_URL_DATE_PRESETS,
@@ -73,14 +70,7 @@ export function TransactionFilters({
     Number(location.currency !== 'all') +
     Number(location.reviewReason !== null)
 
-  const derivedPreset: TransactionDatePreset =
-    location.datePreset &&
-    (() => {
-      const bounds = transactionDateBounds(location.datePreset)
-      return bounds.dateFrom === location.dateFrom && bounds.dateTo === location.dateTo
-    })()
-      ? location.datePreset
-      : getTransactionDatePreset(location.dateFrom, location.dateTo)
+  const derivedPreset = transactionPeriodPreset(location)
   const showCustom = customRequested || derivedPreset === 'custom'
   const periodValue: TransactionDatePreset = showCustom ? 'custom' : derivedPreset
   const periodOptions: TransactionDatePreset[] = [
@@ -384,7 +374,7 @@ export function TransactionFilters({
             <button
               key={chip.key}
               type="button"
-              className="border-border bg-muted text-foreground focus-visible:ring-ring inline-flex !h-11 max-w-full items-center gap-1 rounded-lg border px-2.5 text-xs focus-visible:ring-2 focus-visible:outline-none md:!h-8"
+              className="filter-pill filter-pill-active focus-visible:ring-ring inline-flex !h-11 max-w-full items-center gap-1 focus-visible:ring-2 focus-visible:outline-none md:!h-8"
               aria-label={t('filters.remove', { filter: chip.text })}
               onClick={chip.clear}
             >

@@ -198,11 +198,8 @@ export function ConsumptionClassificationDialog({
         </DialogHeader>
 
         {error ? (
-          <div
-            className="border-destructive/30 bg-destructive/10 text-foreground flex gap-2 rounded-lg border p-3 text-sm"
-            role="alert"
-          >
-            <AlertCircle className="text-destructive mt-0.5 h-4 w-4 shrink-0" />
+          <div className="native-callout" data-tone="destructive" role="alert">
+            <AlertCircle aria-hidden="true" />
             <div>
               <p>{error}</p>
               {error.toLowerCase().includes('referenc') ? (
@@ -244,7 +241,7 @@ export function ConsumptionClassificationDialog({
               return (
                 <section
                   key={key}
-                  className="border-border bg-muted/25 min-w-0 rounded-xl border p-3 sm:p-4"
+                  className="border-border min-w-0 border-t pt-4"
                   aria-labelledby={`consumption-allocation-${key}`}
                 >
                   <div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
@@ -267,14 +264,12 @@ export function ConsumptionClassificationDialog({
                   </div>
 
                   {allocation.classification && pinned ? (
-                    <div
-                      className={`mt-3 rounded-lg border px-3 py-2 text-xs ${
-                        oldCustomRevision
-                          ? 'border-warning/30 bg-warning/10'
-                          : 'border-border bg-surface'
-                      }`}
-                    >
-                      <p className="text-muted-foreground font-semibold tracking-wide uppercase">
+                    <div className="native-inset mt-3 px-3 py-2 text-xs">
+                      <p
+                        className={`font-semibold tracking-wide uppercase ${
+                          oldCustomRevision ? 'text-warning' : 'text-muted-foreground'
+                        }`}
+                      >
                         {t('fields.currentAssignment')}
                       </p>
                       <p className="mt-1 font-medium break-words">
@@ -355,7 +350,7 @@ export function ConsumptionClassificationDialog({
                   </div>
 
                   {selected ? (
-                    <div className="border-border bg-surface mt-3 min-w-0 rounded-lg border px-3 py-2 text-xs">
+                    <div className="native-inset mt-3 min-w-0 px-3 py-2 text-xs">
                       <p className="font-medium break-words">
                         {t(`roles.${selected.role}`)} · {t(`directions.${selected.direction}`)}
                       </p>

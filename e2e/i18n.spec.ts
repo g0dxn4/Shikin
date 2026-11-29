@@ -9,6 +9,8 @@ import {
   showFilters,
   seedWorkspace,
   seedWorkspaceRules,
+  totalsCount,
+  totalsTab,
   transactionDetail,
   workspaceFigures,
 } from './fixtures/transactions-workspace'
@@ -136,7 +138,7 @@ const WORKSPACE_COPY = [
     tabs: ['All', 'Upcoming'],
     list: 'Transactions',
     count: (n: number) => `${n} transactions`,
-    totals: ['Matching', 'Income', 'Spending'],
+    totals: ['Spending', 'Income', 'Matching'],
     pointer: (n: number) => `${n} transactions need classifying — ask the assistant.`,
     show: 'Show them',
     range: (from: number, to: number, total: number) => `${from}–${to} of ${total} transactions`,
@@ -177,7 +179,7 @@ const WORKSPACE_COPY = [
     tabs: ['Todas', 'Próximas'],
     list: 'Transacciones',
     count: (n: number) => `${n} transacciones`,
-    totals: ['Coincidentes', 'Ingresos', 'Gastos'],
+    totals: ['Gastos', 'Ingresos', 'Coincidentes'],
     pointer: (n: number) => `${n} transacciones necesitan clasificación: pídeselo al asistente.`,
     show: 'Mostrarlas',
     range: (from: number, to: number, total: number) => `${from}–${to} de ${total} transacciones`,
@@ -235,7 +237,7 @@ for (const copy of WORKSPACE_COPY) {
       const figures = workspaceFigures()
       await page.goto(`/transactions?search=${encodeURIComponent(WS)}&pageSize=50`)
       await expect(page.locator('html')).toHaveAttribute('lang', copy.code)
-      await expect(page.locator('[data-totals-count]')).toHaveText(copy.count(figures.count))
+      await expect(totalsCount(page)).toHaveText(copy.count(figures.count))
       await expect(page.getByRole('heading', { level: 1, name: copy.title })).toBeVisible()
       const add = page.getByRole('button', { name: copy.newTransaction, exact: true })
       await expect(add).toHaveText(copy.newLabel)
@@ -243,9 +245,10 @@ for (const copy of WORKSPACE_COPY) {
       const tabs = page.getByRole('tablist', { name: copy.tablist })
       await expect(tabs.getByRole('tab')).toHaveText([...copy.tabs])
       await expect(page.getByRole('region', { name: copy.list, exact: true })).toBeVisible()
-      for (const label of copy.totals) {
-        await expect(page.getByRole('group', { name: label, exact: true })).toBeVisible()
-      }
+      await expect(page.locator('[data-totals-modules]').getByRole('tab')).toHaveText(
+        copy.totals.map((label) => new RegExp(`^${label}`))
+      )
+      for (const label of copy.totals) await expect(totalsTab(page, label)).toBeVisible()
       await expect(page.getByTestId('classification-pointer')).toContainText(
         copy.pointer(figures.unclassified)
       )

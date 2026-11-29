@@ -5,6 +5,8 @@ import { mockTauri } from './fixtures/tauri-mock'
 import {
   filterControl,
   showFilters,
+  totalsCount,
+  totalsTab,
   transactionDetail,
   visibleRowIds,
 } from './fixtures/transactions-workspace'
@@ -237,7 +239,7 @@ test.describe('read-only app data preservation', () => {
 
     await page.goto(`/transactions?${scope}`)
     await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
-    await expect(page.locator('[data-totals-count]')).toHaveText('58 transactions')
+    await expect(totalsCount(page)).toHaveText('58 transactions')
     await expect.poll(() => visibleRowIds(page)).toEqual(FIRST_PAGE)
     await expect(page.getByText('1–50 of 58 transactions')).toBeVisible()
 
@@ -248,7 +250,7 @@ test.describe('read-only app data preservation', () => {
     await expect(page).toHaveURL(/page=2/)
     await expect.poll(() => visibleRowIds(page)).toEqual(SECOND_PAGE)
     await expect(page.getByText('51–58 of 58 transactions')).toBeVisible()
-    await expect(page.locator('[data-totals-count]')).toHaveText('58 transactions')
+    await expect(totalsCount(page)).toHaveText('58 transactions')
 
     // The split keeps both parts, and the transfer shows its destination.
     const detail = transactionDetail(page)
@@ -281,7 +283,7 @@ test.describe('read-only app data preservation', () => {
     await filterControl(page, 'Currency').selectOption('EUR')
     await expect.poll(() => visibleRowIds(page)).toEqual([`${PREFIX}-transaction-eur`])
     await filterControl(page, 'Currency').selectOption('USD')
-    await expect(page.locator('[data-totals-count]')).toHaveText('57 transactions')
+    await expect(totalsCount(page)).toHaveText('57 transactions')
     await filterControl(page, 'Status').selectOption('pending')
 
     // The 19 pending fixtures are indices 0, 3, ..., 54, in the description-ascending sort
@@ -289,9 +291,9 @@ test.describe('read-only app data preservation', () => {
     // latest one before a possibly cached document networkidle state.
     const pending = ledgerIds(Array.from({ length: 19 }, (_, index) => index * 3))
     await expect.poll(() => visibleRowIds(page)).toEqual(pending)
-    await expect(page.locator('[data-totals-count]')).toHaveText('19 transactions')
-    await expect(page.getByRole('group', { name: 'Income', exact: true })).toContainText('None')
-    await expect(page.getByRole('group', { name: 'Spending', exact: true })).toContainText('None')
+    await expect(totalsCount(page)).toHaveText('19 transactions')
+    await expect(totalsTab(page, 'Income')).toContainText('Nothing recorded')
+    await expect(totalsTab(page, 'Spending')).toContainText('Nothing recorded')
 
     // Exactly one inspector for the selected record, and none without a selection.
     await expect(page.locator('[data-transaction-detail]')).toHaveCount(0)
@@ -305,7 +307,7 @@ test.describe('read-only app data preservation', () => {
     await page.getByRole('tab', { name: 'Upcoming', exact: true }).click()
     await expect(page.locator('#transactions-upcoming-panel dl')).toBeVisible()
     await page.getByRole('tab', { name: 'All', exact: true }).click()
-    await expect(page.locator('[data-totals-count]')).toHaveText('19 transactions')
+    await expect(totalsCount(page)).toHaveText('19 transactions')
     await expect.poll(() => visibleRowIds(page)).toEqual(pending)
     await routeReads.wait()
 
@@ -382,7 +384,7 @@ test.describe('read-only app data preservation', () => {
     await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
     await expect(page.locator(`[data-transaction-detail="${IDS.splitTransaction}"]`)).toBeVisible()
     // The list's own reads must have finished: a reload would abort any still in flight.
-    await expect(page.locator('[data-totals-count]')).toHaveText('58 transactions')
+    await expect(totalsCount(page)).toHaveText('58 transactions')
     await routeReads.wait()
     await page.reload()
     await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()

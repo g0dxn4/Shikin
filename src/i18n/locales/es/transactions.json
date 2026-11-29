@@ -99,18 +99,31 @@
   "totals": {
     "label": "Totales de las transacciones coincidentes",
     "matching": "Coincidentes",
-    "count_one": "{{count}} transacción",
-    "count_other": "{{count}} transacciones",
+    "countUnit_one": "transacción",
+    "countUnit_other": "transacciones",
+    "pendingDetail_one": "{{count}} pendiente, no cuenta como dinero",
+    "pendingDetail_other": "{{count}} pendientes, no cuentan como dinero",
     "income": "Ingresos",
     "spending": "Gastos",
-    "none": "Ninguno",
-    "incomplete": "Incompleto",
     "incompleteReason": {
       "currency": "Algunos importes no tienen moneda registrada.",
       "allocation": "Algunas divisiones no suman el total de su transacción.",
       "overflow": "Un importe es demasiado grande para sumarlo con seguridad."
     },
-    "unavailable": "No disponible"
+    "chart": {
+      "spending": "Gasto acumulado",
+      "income": "Ingreso acumulado",
+      "matching": "Transacciones coincidentes por día",
+      "matchingMonth": "Transacciones coincidentes por mes",
+      "spendingEmpty": "Sin gastos en este periodo.",
+      "incomeEmpty": "Sin ingresos en este periodo.",
+      "matchingEmpty": "Sin transacciones en este periodo."
+    },
+    "delta": {
+      "less": "{{percent}} % menos que {{range}}",
+      "more": "{{percent}} % más que {{range}}",
+      "same": "Igual que {{range}}"
+    }
   },
   "pointer": {
     "needClassifying_one": "{{count}} transacción necesita clasificación: pídeselo al asistente.",
@@ -134,7 +147,13 @@
       "description-desc": "Descripción Z–A"
     },
     "edit": "Editar {{description}}",
-    "loading": "Cargando transacciones"
+    "loading": "Cargando transacciones",
+    "columns": {
+      "description": "Descripción",
+      "account": "Cuenta",
+      "category": "Categoría",
+      "amount": "Importe"
+    }
   },
   "flags": {
     "unclassified": "Sin clasificar"

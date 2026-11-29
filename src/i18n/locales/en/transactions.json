@@ -99,18 +99,31 @@
   "totals": {
     "label": "Totals for the matching transactions",
     "matching": "Matching",
-    "count_one": "{{count}} transaction",
-    "count_other": "{{count}} transactions",
+    "countUnit_one": "transaction",
+    "countUnit_other": "transactions",
+    "pendingDetail_one": "{{count}} pending, not counted as money",
+    "pendingDetail_other": "{{count}} pending, not counted as money",
     "income": "Income",
     "spending": "Spending",
-    "none": "None",
-    "incomplete": "Incomplete",
     "incompleteReason": {
       "currency": "Some amounts have no recorded currency.",
       "allocation": "Some split amounts don’t add up to their transaction.",
       "overflow": "An amount is too large to total safely."
     },
-    "unavailable": "Unavailable"
+    "chart": {
+      "spending": "Cumulative spending",
+      "income": "Cumulative income",
+      "matching": "Matching transactions per day",
+      "matchingMonth": "Matching transactions per month",
+      "spendingEmpty": "No spending in this period.",
+      "incomeEmpty": "No income in this period.",
+      "matchingEmpty": "No transactions in this period."
+    },
+    "delta": {
+      "less": "{{percent}}% less than {{range}}",
+      "more": "{{percent}}% more than {{range}}",
+      "same": "Same as {{range}}"
+    }
   },
   "pointer": {
     "needClassifying_one": "{{count}} transaction needs classifying — ask the assistant.",
@@ -134,7 +147,13 @@
       "description-desc": "Description Z–A"
     },
     "edit": "Edit {{description}}",
-    "loading": "Loading transactions"
+    "loading": "Loading transactions",
+    "columns": {
+      "description": "Description",
+      "account": "Account",
+      "category": "Category",
+      "amount": "Amount"
+    }
   },
   "flags": {
     "unclassified": "Unclassified"

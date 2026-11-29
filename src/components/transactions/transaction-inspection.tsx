@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { AlertTriangle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { formatNativeMoney } from '@/lib/money'
 import { formatTransactionDate } from '@/lib/transaction-dates'
@@ -25,7 +26,9 @@ function DetailItem({
   children: ReactNode
 }) {
   return (
-    <div className={cn('flex min-w-0 flex-col gap-0.5', wide && 'col-span-2')}>
+    <div
+      className={cn('flex min-w-0 flex-col gap-0.5', wide && 'col-span-2 max-[479px]:col-span-1')}
+    >
       <dt className="text-muted-foreground text-xs break-words">{label}</dt>
       <dd className="min-w-0 [overflow-wrap:anywhere]">{children}</dd>
     </div>
@@ -59,7 +62,7 @@ export function TransactionFacts({
   const tags = recordedTags(transaction.tags)
   const parts = transaction.has_splits && splits ? splits : []
   return (
-    <dl className="grid min-w-0 grid-cols-2 gap-x-6 gap-y-3 text-sm">
+    <dl className="grid min-w-0 grid-cols-2 gap-x-6 gap-y-3 text-sm max-[479px]:grid-cols-1">
       <DetailItem label={t('ledger.date')}>
         {formatTransactionDate(transaction.date, locale, 'long')}
       </DetailItem>
@@ -148,8 +151,9 @@ export function TransactionInspection({
       <TransactionFacts transaction={transaction} />
       <TransactionFxEvidenceDetails transactionId={transaction.id} />
       {protection && (
-        <p className="border-warning/30 bg-warning/10 mt-3 rounded-lg border p-3 text-xs">
-          {t(protection)}
+        <p className="native-callout mt-3" data-tone="warning">
+          <AlertTriangle aria-hidden="true" />
+          <span>{t(protection)}</span>
         </p>
       )}
       {dirty && (
@@ -196,12 +200,12 @@ export function TransactionInspection({
       data-transaction-details-readonly
       tabIndex={-1}
       aria-label={t('detail.details')}
-      className="border-border mt-2 rounded-lg border p-3 text-sm"
+      className="native-inset mt-2 p-3 text-sm"
     >
       {content}
     </section>
   ) : (
-    <details className="border-border mt-2 rounded-lg border p-3 text-sm">
+    <details className="native-inset mt-2 p-3 text-sm">
       <summary data-transaction-details-summary className="cursor-pointer font-medium">
         {t('detail.details')}
       </summary>

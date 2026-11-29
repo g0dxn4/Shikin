@@ -315,7 +315,7 @@ export function TransactionDialog() {
             </div>
           )}
           {isEditing && editLoadState === 'not-found' && (
-            <div className="border-border bg-muted/40 rounded-lg border p-5 text-center">
+            <div className="native-inset p-5 text-center">
               <p className="font-medium">{t('dialog.notFound')}</p>
               <p className="text-muted-foreground mt-1 text-sm">
                 {t('dialog.notFoundDescription')}
@@ -323,8 +323,8 @@ export function TransactionDialog() {
             </div>
           )}
           {isEditing && editLoadState === 'error' && editingTransactionId && (
-            <div className="border-destructive/30 bg-destructive/5 rounded-lg border p-5 text-center">
-              <p className="font-medium">{t('dialog.loadError')}</p>
+            <div className="native-inset p-5 text-center">
+              <p className="text-destructive font-medium">{t('dialog.loadError')}</p>
               <p className="text-muted-foreground mt-1 text-sm">{editLoadError}</p>
               <Button
                 type="button"

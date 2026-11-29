@@ -84,18 +84,18 @@ function DueRow({
         : t('item.dueIn', { count: days })
   return (
     <li
-      className="border-border grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-x-3 border-b py-2.5 last:border-b-0"
+      className="border-border grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-x-3 border-b py-2.5 last:border-b-0"
       data-settled={item.settled || undefined}
     >
       <span
         aria-hidden="true"
         className={cn(
-          'border-border bg-muted/60 grid size-11 place-content-center rounded-lg border text-center leading-none',
+          'native-inset grid size-12 place-content-center text-center leading-none',
           item.settled && 'opacity-60'
         )}
       >
-        <span className="text-[15px] font-semibold tabular-nums">{Number(item.date.slice(8))}</span>
-        <span className="text-muted-foreground mt-0.5 text-[10px] font-semibold tracking-wide uppercase">
+        <span className="text-sm font-semibold tabular-nums">{Number(item.date.slice(8))}</span>
+        <span className="text-muted-foreground mt-0.5 text-xs font-semibold uppercase">
           {formatScheduleDate(item.date, locale, { month: 'short' })}
         </span>
       </span>
@@ -234,7 +234,7 @@ export function UpcomingDue({
                 <dt className="text-muted-foreground text-xs">{t(`due.${count.key}`)}</dt>
                 <dd
                   className={cn(
-                    'row-start-2 mt-0.5 text-xl font-semibold tabular-nums',
+                    'text-panel-figure row-start-2 mt-0.5 tabular-nums max-sm:text-2xl',
                     count.warn && 'text-warning'
                   )}
                 >

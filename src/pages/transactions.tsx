@@ -25,12 +25,16 @@ import {
 } from '@/components/ui/sheet'
 import { TransactionViewTabs } from '@/components/transactions/transaction-view-tabs'
 import { TransactionFilters } from '@/components/transactions/transaction-filters'
+import { transactionPeriodPreset } from '@/components/transactions/transaction-period-preset'
 import {
   ClassificationPointer,
   TRANSACTION_DOCK_QUERY,
   TransactionList,
-  TransactionTotals,
 } from '@/components/transactions/transaction-list'
+import {
+  TransactionKpi,
+  type TransactionTotalsState,
+} from '@/components/transactions/transaction-kpi'
 import { TransactionDetail } from '@/components/transactions/transaction-detail'
 import { StatementImportDialog } from '@/components/transactions/statement-import-dialog'
 import { Upcoming } from '@/components/transactions/upcoming'
@@ -430,7 +434,7 @@ function AllTransactions({
   }
   const deferredSearch = useDeferredValue(location.search)
 
-  const pageQuery = useTransactionPageQuery({
+  const scopeRequest = {
     search: deferredSearch,
     type: location.type,
     account: location.account,
@@ -440,6 +444,9 @@ function AllTransactions({
     status: location.status,
     currency: location.currency,
     reviewReason: location.reviewReason ?? undefined,
+  }
+  const pageQuery = useTransactionPageQuery({
+    ...scopeRequest,
     sort: location.sort,
     direction: location.direction,
     page: location.page,
@@ -464,7 +471,11 @@ function AllTransactions({
   )
   const hasActiveFilters = countActiveTransactionFilters(location) > 0
   const shownId = location.selected ?? (docked ? (pageQuery.rows[0]?.id ?? null) : null)
-  const totalsState = pageQuery.error ? 'unavailable' : settled ? 'ready' : 'loading'
+  const totalsState: TransactionTotalsState = pageQuery.error
+    ? 'unavailable'
+    : settled
+      ? 'ready'
+      : 'loading'
 
   // Leaving a record by choice is navigation; a record that ended (deleted, missing) is not,
   // so Back never reopens it.
@@ -528,7 +539,7 @@ function AllTransactions({
       />
     ) : !hasActiveFilters ? (
       <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
-        <span className="bg-muted text-muted-foreground mb-3 grid h-10 w-10 place-items-center rounded-lg">
+        <span className="native-inset text-muted-foreground mb-3 grid size-10 place-items-center">
           <ArrowLeftRight size={18} aria-hidden="true" />
         </span>
         <p className="text-base font-semibold">{t('empty.title')}</p>
@@ -568,7 +579,7 @@ function AllTransactions({
             : frozenDock
               ? // The list squeezes; the pane never pushes the page wider than the window.
                 'grid min-w-0 grid-cols-[minmax(0,1fr)_min(clamp(420px,26vw,600px),60%)] gap-4'
-              : 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(420px,26vw,600px)] grid-rows-[minmax(0,1fr)] gap-4'
+              : 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(420px,26vw,600px)] grid-rows-[minmax(0,1fr)] gap-5'
         }
       >
         <div className="flex min-w-0 flex-col gap-2 min-[1920px]:min-h-0 min-[1920px]:flex-1 sm:gap-3">
@@ -588,7 +599,13 @@ function AllTransactions({
             onScope={scope}
             onClear={() => scope(CLEARED_TRANSACTION_FILTERS)}
           />
-          <TransactionTotals result={pageQuery} state={totalsState} />
+          <TransactionKpi
+            result={pageQuery}
+            state={totalsState}
+            request={scopeRequest}
+            preset={transactionPeriodPreset(location)}
+            pending={reviewCounts?.pending ?? null}
+          />
           <ClassificationPointer
             count={reviewCounts?.unclassified ?? null}
             active={location.reviewReason === 'unclassified'}
@@ -623,14 +640,15 @@ function AllTransactions({
           <aside
             aria-labelledby="transaction-detail-heading"
             data-dock-frozen={frozenDock ? '' : undefined}
-            className={`native-panel flex min-h-0 min-w-0 flex-col overflow-hidden ${
-              frozenDock ? `sticky top-0 self-start ${FROZEN_DOCK_HEIGHT}` : ''
-            }`}
+            className={
+              frozenDock
+                ? `native-panel sticky top-0 flex min-h-0 min-w-0 flex-col self-start overflow-hidden pt-5 ${FROZEN_DOCK_HEIGHT}`
+                : // Pinned to the window's right and bottom edges: the bleed cancels the shell's
+                  // padding there (lg:pb-8, 2xl:px-10, then px-12 from 160rem).
+                  'native-pane -mr-10 -mb-8 flex h-auto flex-col overflow-hidden rounded-tl-xl border-t pt-5 min-[160rem]:-mr-12'
+            }
           >
-            <h2
-              id="transaction-detail-heading"
-              className="text-muted-foreground shrink-0 px-5 pt-5 pb-2 text-xs font-medium tracking-wide uppercase"
-            >
+            <h2 id="transaction-detail-heading" className="sr-only">
               {t('detail.heading')}
             </h2>
             <TransactionDetail
@@ -654,7 +672,7 @@ function AllTransactions({
         >
           <SheetContent
             side="right"
-            className="flex w-[calc(100vw-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl"
+            className="flex w-[calc(100vw-1rem)] flex-col gap-0 overflow-hidden p-0 pt-4 sm:max-w-xl sm:pt-5 [&_[data-detail-header]]:pr-10"
             onEscapeKeyDown={(event) => {
               // Escape leaves edit mode first (asking when there are unsaved changes); the next
               // one closes the sheet.
@@ -673,9 +691,9 @@ function AllTransactions({
               target.focus()
             }}
           >
-            <SheetHeader className="shrink-0 px-4 pt-4 pr-12 pb-2 sm:px-5 sm:pt-5">
-              <SheetTitle className="text-base">{t('detail.heading')}</SheetTitle>
-              <SheetDescription className="sr-only">{t('detail.description')}</SheetDescription>
+            <SheetHeader className="sr-only">
+              <SheetTitle>{t('detail.heading')}</SheetTitle>
+              <SheetDescription>{t('detail.description')}</SheetDescription>
             </SheetHeader>
             {sheetRecord ? (
               <TransactionDetail

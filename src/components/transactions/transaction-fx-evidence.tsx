@@ -29,13 +29,16 @@ export function TransactionFxEvidenceDetails({ transactionId }: { transactionId:
   const evidence = loaded?.transactionId === transactionId ? loaded.evidence : null
   if (!evidence) return null
   return (
-    <section className="border-border bg-muted/25 mt-5 rounded-xl border p-4">
+    <section className="border-border mt-3 border-t pt-4">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold">{t('fx.evidenceTitle')}</h3>
           <p className="text-muted-foreground mt-1 text-xs">{t('fx.evidenceDescription')}</p>
         </div>
-        <Badge variant="outline" className="shrink-0 text-[10px]">
+        <Badge
+          variant="outline"
+          className="bg-muted text-muted-foreground shrink-0 rounded-md border-transparent px-1.5 py-0 text-xs"
+        >
           {t('fx.retained')}
         </Badge>
       </div>

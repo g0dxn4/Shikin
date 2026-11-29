@@ -567,7 +567,7 @@ export function TransactionForm({
       {typeValue !== 'transfer' && !!transaction && inputCurrencyField}
 
       {requiresFxPreview && (
-        <div className="border-border bg-muted/35 rounded-lg border p-3 text-sm" aria-live="polite">
+        <div className="native-inset p-3 text-sm" aria-live="polite">
           {isFxPreviewLoading ? (
             <p className="text-muted-foreground">{t('fx.previewLoading')}</p>
           ) : fxPreview ? (
@@ -597,7 +597,7 @@ export function TransactionForm({
       )}
 
       {acceptedFxEvidence && !fxFinancialEdit && (
-        <p className="border-border bg-muted/25 rounded-lg border p-3 text-xs">
+        <p className="native-inset p-3 text-xs">
           {t('fx.acceptedEvidence', {
             input: formatNativeMoney(
               acceptedFxEvidence.input_amount_centavos,
@@ -699,8 +699,8 @@ export function TransactionForm({
             {/* Auto-categorization suggestion chip */}
             {showSuggestion && (
               <div className="animate-fade-in flex items-center gap-1.5 pt-1">
-                <span className="text-muted-foreground text-[11px]">{t('form.suggested')}:</span>
-                <span className="border-border bg-muted/50 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px]">
+                <span className="text-muted-foreground text-xs">{t('form.suggested')}:</span>
+                <span className="bg-muted inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs">
                   {suggestedCategory.color && (
                     <span
                       className="inline-block h-2 w-2 shrink-0 rounded-full"
@@ -889,20 +889,20 @@ export function TransactionForm({
 
       {/* Split rows */}
       {isSplitMode && (
-        <div className="border-border/40 space-y-3 rounded-lg border p-3">
+        <div className="native-inset space-y-3 p-3">
           <div className="flex items-center justify-between">
-            <span className="text-muted-foreground flex items-center gap-1.5 font-mono text-[11px]">
-              <Split size={11} />
+            <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
+              <Split size={13} aria-hidden="true" />
               {t('split.breakdown')}
             </span>
             {remainingCentavos === 0 && totalCentavos > 0 ? (
-              <span className="text-success font-mono text-[11px]">{t('split.allocated')}</span>
+              <span className="text-success text-xs tabular-nums">{t('split.allocated')}</span>
             ) : remainingCentavos < 0 ? (
-              <span className="text-destructive font-mono text-[11px]">
+              <span className="text-destructive text-xs tabular-nums">
                 {t('split.overAllocated')} ${(Math.abs(remainingCentavos) / 100).toFixed(2)}
               </span>
             ) : totalCentavos > 0 ? (
-              <span className="text-muted-foreground font-mono text-[11px]">
+              <span className="text-muted-foreground text-xs tabular-nums">
                 {t('split.remaining')}: ${(remainingCentavos / 100).toFixed(2)}
               </span>
             ) : null}

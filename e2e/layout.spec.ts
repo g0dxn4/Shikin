@@ -7,6 +7,8 @@ import {
   seedWorkspace,
   seedWorkspaceRules,
   filterControl,
+  totalsCount,
+  totalsTab,
   transactionDetail,
   workspaceRowsFor,
 } from './fixtures/transactions-workspace'
@@ -160,29 +162,32 @@ test.describe('Transactions workspace geometry', () => {
 
   const allAddress = `/transactions?search=${encodeURIComponent(WS)}`
   const listRegion = (page: Page) => page.getByRole('region', { name: 'Transactions', exact: true })
+  const totalsRegion = (page: Page) =>
+    page.getByRole('region', { name: 'Totals for the matching transactions', exact: true })
   const aside = (page: Page) => transactionDetail(page)
 
   for (const width of [1366, 1920, 3440]) {
-    test(`the three summary modules are equal and aligned at ${width}px`, async ({ page }) => {
+    test(`the three totals tabs are equal and aligned at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 1000 })
       await page.goto(allAddress)
-      await expect(page.locator('[data-totals-count]')).toHaveText('125 transactions')
-      const [matching, income, spending] = await Promise.all(
-        ['Matching', 'Income', 'Spending'].map(
-          async (name) => (await page.getByRole('group', { name, exact: true }).boundingBox())!
+      await expect(totalsCount(page)).toHaveText('125 transactions')
+      const [spending, income, matching] = await Promise.all(
+        ['Spending', 'Income', 'Matching'].map(
+          async (name) => (await totalsTab(page, name).boundingBox())!
         )
       )
-      for (const box of [income!, spending!]) {
-        expect(box.width).toBeCloseTo(matching!.width, 0)
-        expect(box.y).toBeCloseTo(matching!.y, 0)
-        expect(box.y + box.height).toBeCloseTo(matching!.y + matching!.height, 0)
+      for (const box of [income!, matching!]) {
+        expect(box.width).toBeCloseTo(spending!.width, 0)
+        expect(box.y).toBeCloseTo(spending!.y, 0)
+        expect(box.y + box.height).toBeCloseTo(spending!.y + spending!.height, 0)
       }
-      expect(income!.x).toBeGreaterThan(matching!.x + matching!.width)
-      expect(spending!.x).toBeGreaterThan(income!.x + income!.width)
-      // Together they span exactly the list beneath them.
+      expect(income!.x).toBeGreaterThanOrEqual(spending!.x + spending!.width - 1)
+      expect(matching!.x).toBeGreaterThanOrEqual(income!.x + income!.width - 1)
+      // The module, its tabs and chart together, spans exactly the list beneath it.
+      const totals = (await totalsRegion(page).boundingBox())!
       const list = (await listRegion(page).boundingBox())!
-      expect(matching!.x).toBeCloseTo(list.x, 0)
-      expect(spending!.x + spending!.width).toBeCloseTo(list.x + list.width, 0)
+      expect(totals.x).toBeCloseTo(list.x, 0)
+      expect(totals.x + totals.width).toBeCloseTo(list.x + list.width, 0)
     })
 
     test(`the two Upcoming panels are equal and aligned at ${width}px`, async ({ page }) => {
@@ -216,8 +221,16 @@ test.describe('Transactions workspace geometry', () => {
 
       const dock = (await aside(page).boundingBox())!
       const list = (await listRegion(page).boundingBox())!
-      // The dock is clamp(420px, 26vw, 600px) wide; the list takes the rest.
-      expect(Math.abs(dock.width - Math.min(600, Math.max(420, width * 0.26)))).toBeLessThan(2)
+      // The dock column is clamp(420px, 26vw, 600px); the pane bleeds through the shell's right
+      // padding to the window edge. The list takes the rest.
+      const shellPadding = await page
+        .locator('.page-content')
+        .locator('..')
+        .evaluate((shell) => Number.parseFloat(getComputedStyle(shell).paddingRight))
+      expect(
+        Math.abs(dock.width - Math.min(600, Math.max(420, width * 0.26)) - shellPadding)
+      ).toBeLessThan(2)
+      expect(Math.abs(dock.x + dock.width - width)).toBeLessThan(2)
       expect(dock.x).toBeGreaterThan(list.x + list.width)
 
       const filters = page.getByRole('search', { name: 'Transaction filters' })
@@ -303,7 +316,7 @@ test.describe('Transactions workspace at 320px', () => {
 
   test('All and Upcoming do not scroll the page sideways', async ({ page }) => {
     await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
-    await expect(page.locator('[data-totals-count]')).toHaveText('125 transactions')
+    await expect(totalsCount(page)).toHaveText('125 transactions')
     expect(await horizontalOverflow(page)).toEqual({ page: 0, main: 0 })
 
     await page.goto('/transactions?tab=upcoming')
@@ -344,26 +357,38 @@ test.describe('Transactions workspace at 320px', () => {
     })
   }
 
-  test('the three totals fold into one card of rows', async ({ page }) => {
+  test('the three totals stack into full-width rows with the chart behind a button', async ({
+    page,
+  }) => {
     await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
-    await expect(page.locator('[data-totals-count]')).toBeVisible()
-    const modules = page.locator('[data-totals-modules]')
-    // The card has a 1px border: its rows fill the padding box inside it.
-    const card = await modules.evaluate((element) => {
-      const box = element.getBoundingClientRect()
-      return { x: box.x + element.clientLeft, width: element.clientWidth }
+    await expect(totalsCount(page)).toBeVisible()
+    const region = page.getByRole('region', {
+      name: 'Totals for the matching transactions',
+      exact: true,
     })
-    const groups = await Promise.all(
-      ['Matching', 'Income', 'Spending'].map(
-        async (name) => (await modules.getByRole('group', { name, exact: true }).boundingBox())!
+    const tabs = await Promise.all(
+      ['Spending', 'Income', 'Matching'].map(
+        async (name) => (await totalsTab(page, name).boundingBox())!
       )
     )
-    for (const [index, group] of groups.entries()) {
-      expect(group.x).toBeCloseTo(card.x, 0)
-      expect(group.width).toBeCloseTo(card.width, 0)
+    for (const [index, tab] of tabs.entries()) {
+      expect(tab.x).toBeCloseTo(tabs[0]!.x, 0)
+      expect(tab.width).toBeCloseTo(tabs[0]!.width, 0)
       if (index > 0)
-        expect(group.y).toBeGreaterThanOrEqual(groups[index - 1]!.y + groups[index - 1]!.height - 1)
+        expect(tab.y).toBeGreaterThanOrEqual(tabs[index - 1]!.y + tabs[index - 1]!.height - 1)
     }
+    const box = (await region.boundingBox())!
+    expect(tabs[0]!.x + tabs[0]!.width).toBeLessThanOrEqual(box.x + box.width)
+    // The chart opens on request; the toggle keeps a 44px target.
+    const toggle = region.getByRole('button', { name: 'Show chart' })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    await toggle.click()
+    await expect(region.getByRole('button', { name: 'Hide chart' })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+    expect(await horizontalOverflow(page)).toEqual({ page: 0, main: 0 })
   })
 
   test('phones reach the next page from the list header', async ({ page }) => {

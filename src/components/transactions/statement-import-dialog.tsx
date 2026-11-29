@@ -169,7 +169,7 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
             ) : null}
 
             {treatment === 'staged_pending' ? (
-              <label className="border-warning/30 bg-warning/5 flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm">
+              <label className="native-inset flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 text-sm">
                 <input
                   type="checkbox"
                   checked={acknowledgePending}
@@ -278,7 +278,7 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                   </p>
                 )}
                 {resolvedStagingBatchId ? (
-                  <p className="text-muted-foreground font-mono text-[11px] break-all">
+                  <p className="text-muted-foreground text-xs break-all">
                     {t('import.resolvedBatch', {
                       batch: resolvedStagingBatchId,
                     })}
@@ -301,7 +301,7 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
               </p>
             ) : null}
             {limitations.length > 0 && (
-              <div className="border-border bg-muted/40 space-y-1 rounded-lg border p-3">
+              <div className="native-inset space-y-1 p-3">
                 <p className="text-sm font-medium">{t('import.legacyLimitations')}</p>
                 <ul className="text-muted-foreground list-disc space-y-1 pl-4 text-xs">
                   {limitations.map((limitation, index) => (
@@ -311,8 +311,8 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
               </div>
             )}
             {showReviewActions && (
-              <div className="border-warning/30 bg-warning/5 space-y-2 rounded-lg border p-3">
-                <p className="text-sm font-medium">{t('import.reviewCandidates')}</p>
+              <div className="border-border space-y-2 border-t pt-3">
+                <p className="text-warning text-sm font-medium">{t('import.reviewCandidates')}</p>
                 <p className="text-muted-foreground text-xs">
                   {t('import.reviewCandidatesDescription')}
                 </p>
@@ -322,13 +322,10 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                       number: details.incoming.rowIndex + 1,
                     })
                     return (
-                      <div
-                        key={key}
-                        className="border-border/70 bg-surface/80 space-y-3 rounded-lg border p-3"
-                      >
+                      <div key={key} className="native-inset space-y-3 p-3">
                         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                           <div className="min-w-0 space-y-1">
-                            <p className="text-muted-foreground font-mono text-[10px] uppercase">
+                            <p className="text-muted-foreground text-xs font-medium uppercase">
                               {t('import.incoming')}
                             </p>
                             <p className="text-muted-foreground text-xs">
@@ -347,7 +344,7 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                                 'font-mono text-sm font-medium tabular-nums',
                                 details.incoming.type === 'income'
                                   ? 'text-success'
-                                  : 'text-destructive'
+                                  : 'text-foreground'
                               )}
                             >
                               {signedMoney(
@@ -358,7 +355,7 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                             </p>
                           </div>
                           <div className="min-w-0 space-y-1">
-                            <p className="text-muted-foreground font-mono text-[10px] uppercase">
+                            <p className="text-muted-foreground text-xs font-medium uppercase">
                               {t('import.existing')}
                             </p>
                             <p className="truncate text-sm font-medium">
@@ -372,7 +369,7 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                                 'font-mono text-sm font-medium tabular-nums',
                                 details.existing.type === 'income'
                                   ? 'text-success'
-                                  : 'text-destructive'
+                                  : 'text-foreground'
                               )}
                             >
                               {signedMoney(
@@ -409,22 +406,22 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
               </div>
             )}
             <ScrollArea className="h-[min(20rem,45vh)]">
-              <div className="space-y-1">
+              <div>
                 <div className="hidden grid-cols-[6.5rem_minmax(0,1fr)_auto] gap-3 px-3 py-1.5 md:grid">
-                  <span className="text-muted-foreground font-mono text-[10px] uppercase">
+                  <span className="text-muted-foreground text-xs font-medium uppercase">
                     {t('import.date')}
                   </span>
-                  <span className="text-muted-foreground font-mono text-[10px] uppercase">
+                  <span className="text-muted-foreground text-xs font-medium uppercase">
                     {t('import.descriptionCol')}
                   </span>
-                  <span className="text-muted-foreground text-right font-mono text-[10px] uppercase">
+                  <span className="text-muted-foreground text-right text-xs font-medium uppercase">
                     {t('import.amount')}
                   </span>
                 </div>
                 {parsedTransactions.map((tx, i) => (
                   <div
                     key={i}
-                    className="bg-muted/45 grid grid-cols-1 gap-1 rounded-lg px-3 py-2 md:grid-cols-[6.5rem_minmax(0,1fr)_auto] md:items-center md:gap-3"
+                    className="border-border grid grid-cols-1 gap-1 border-t px-3 py-2 md:grid-cols-[6.5rem_minmax(0,1fr)_auto] md:items-center md:gap-3"
                   >
                     <span className="text-muted-foreground font-mono text-xs">{tx.date}</span>
                     <span className="min-w-0 truncate text-sm">{tx.description}</span>
@@ -432,7 +429,7 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                       <span
                         className={cn(
                           'font-mono text-sm font-medium tabular-nums',
-                          tx.type === 'income' ? 'text-success' : 'text-destructive'
+                          tx.type === 'income' ? 'text-success' : 'text-foreground'
                         )}
                       >
                         {denomination
@@ -442,10 +439,10 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                       <Badge
                         variant="secondary"
                         className={cn(
-                          'text-[10px]',
+                          'text-xs',
                           tx.type === 'income'
                             ? 'bg-success/10 text-success'
-                            : 'bg-destructive/10 text-destructive'
+                            : 'bg-muted text-muted-foreground'
                         )}
                       >
                         {tx.type}

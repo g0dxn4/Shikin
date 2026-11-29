@@ -1,13 +1,21 @@
 import { StrictMode, useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { flushSync } from 'react-dom'
 import { RouterProvider, createBrowserRouter } from 'react-router'
 import { Transactions } from '../transactions'
-import { transactionDateBounds } from '@/lib/transaction-date-presets'
+import {
+  previousTransactionDateBounds,
+  transactionDateBounds,
+} from '@/lib/transaction-date-presets'
 import { formatNativeMoney } from '@/lib/money'
-import type { TransactionPageResult, TransactionPageRow } from '@/lib/transaction-query'
+import type {
+  TransactionDailyTotals,
+  TransactionPageRequest,
+  TransactionPageResult,
+  TransactionPageRow,
+} from '@/lib/transaction-query'
 
 let uiLanguage = 'en'
 
@@ -122,6 +130,34 @@ vi.mock('@/hooks/use-transaction-page-query', () => ({
 vi.mock('@/lib/transaction-query-events', () => ({
   invalidateTransactionPage: (reason: string) => mockInvalidate(reason),
 }))
+const mockDailyTotals = vi.fn()
+vi.mock('@/hooks/use-transaction-daily-totals', () => ({
+  useTransactionDailyTotals: (request: TransactionPageRequest, enabled = true) =>
+    mockDailyTotals(request, enabled),
+}))
+vi.mock('@/stores/currency-store', () => ({
+  useCurrencyStore: (select: (state: { mainCurrency: string | null }) => unknown) =>
+    select({ mainCurrency: null }),
+}))
+
+/** A settled daily read: one bucket per currency, spending only. */
+function dailyTotals(
+  spending: Record<string, number> = {},
+  date = transactionDateBounds('this-month').dateFrom
+): TransactionDailyTotals {
+  return {
+    granularity: 'day',
+    income: { complete: true, byCurrency: [] },
+    spending: {
+      complete: true,
+      byCurrency: Object.entries(spending).map(([currency, value]) => ({
+        currency,
+        points: [{ date, value }],
+      })),
+    },
+    matching: [],
+  }
+}
 
 function makeRow(overrides: Partial<TransactionPageRow> = {}): TransactionPageRow {
   return {
@@ -257,10 +293,16 @@ describe('Transactions', () => {
     mockFetchCategories.mockResolvedValue(undefined)
     setRows([])
     mockUseQuery.mockImplementation(() => pageResult)
+    mockDailyTotals.mockImplementation((_request: TransactionPageRequest, enabled: boolean) =>
+      enabled
+        ? { data: dailyTotals(), isLoading: false, error: null }
+        : { data: null, isLoading: false, error: null }
+    )
   })
 
   afterEach(() => {
     Reflect.deleteProperty(window, 'matchMedia')
+    vi.unstubAllGlobals()
   })
 
   it('renders one workspace with All and Upcoming tabs, New, and no duplicate h1', () => {
@@ -485,7 +527,7 @@ describe('Transactions', () => {
     push.mockRestore()
   })
 
-  it('shows three equal summary modules with per-currency totals that are never added', () => {
+  it('shows Spending, Income and Matching tabs with per-currency totals that are never added', () => {
     setRows([makeRow()], 74)
     pageResult.money = {
       income: { complete: true, amounts: [{ currency: 'MXN', centavos: 500000 }] },
@@ -500,22 +542,26 @@ describe('Transactions', () => {
     renderPage()
 
     const totals = screen.getByRole('region', { name: 'totals.label' })
-    const modules = within(totals).getAllByRole('group')
-    expect(modules.map((module) => module.getAttribute('aria-label'))).toEqual([
-      'totals.matching',
-      'totals.income',
-      'totals.spending',
+    const tabs = within(totals).getAllByRole('tab')
+    expect(tabs.map((tab) => tab.getAttribute('data-kpi-tab'))).toEqual([
+      'spending',
+      'income',
+      'matching',
     ])
-    // One card of rows on narrow containers; three equal cards once every amount fits.
-    const grid = totals.querySelector('[data-totals-modules]')
-    expect(grid).toHaveClass('grid-cols-1', '@3xl:grid-cols-3')
-    for (const module of modules) expect(grid).toContainElement(module)
-    expect(within(modules[0]).getByText('totals.count')).toBeInTheDocument()
-    const income = within(modules[1]).getByText(`+${native(500000, 'MXN')}`)
-    expect(income).toHaveClass('text-success')
-    expect(within(modules[2]).getByText(`−${native(2500, 'EUR')}`)).toHaveClass('text-foreground')
-    expect(within(modules[2]).getByText(`−${native(1234, 'USD')}`)).toBeInTheDocument()
-    expect(modules[2]).not.toHaveTextContent(native(3734, 'USD'))
+    expect(within(totals).getByRole('tab', { name: 'totals.spending' })).toBe(tabs[0])
+    expect(totals.closest('[data-totals-modules]')).toHaveAttribute('data-totals-count', '74')
+    expect(tabs[2]).toHaveTextContent('74 totals.countUnit')
+    // Income is green and signed; spending stays plain and unsigned.
+    expect(within(tabs[1]).getByText(`+${native(500000, 'MXN')}`)).toHaveClass('text-income')
+    expect(tabs[0]).toHaveTextContent(native(2500, 'EUR'))
+    expect(tabs[0]).toHaveTextContent(native(1234, 'USD'))
+    expect(tabs[0]).not.toHaveTextContent('−')
+    expect(tabs[0]).not.toHaveTextContent(native(3734, 'USD'))
+    // Only the scope matters to the series; paging and sorting do not refetch it.
+    expect(mockDailyTotals).toHaveBeenCalledWith(
+      expect.not.objectContaining({ page: expect.anything() }),
+      true
+    )
   })
 
   it('withholds incomplete totals with their reason and hides figures while loading or failed', () => {
@@ -525,24 +571,93 @@ describe('Transactions', () => {
       spending: { complete: true, amounts: [] },
     }
     renderPage()
-    const income = screen.getByRole('group', { name: 'totals.income' })
-    expect(income).toHaveTextContent('totals.incomplete')
+    const income = screen.getByRole('tab', { name: 'totals.income' })
+    expect(income).toHaveTextContent('kpi.incomplete')
     expect(income).toHaveTextContent('totals.incompleteReason.currency')
     expect(income).not.toHaveTextContent('0.00')
-    expect(screen.getByRole('group', { name: 'totals.spending' })).toHaveTextContent('totals.none')
+    expect(screen.getByRole('tab', { name: 'totals.spending' })).toHaveTextContent('kpi.none')
+    expect(document.querySelector('[data-totals-modules]')).toHaveAttribute(
+      'data-totals-incomplete',
+      'income:currency'
+    )
 
     pageResult = { ...pageResult, isLoading: true }
     rerenderPage()
-    expect(screen.getByRole('region', { name: 'totals.label' })).toHaveAttribute(
-      'aria-busy',
-      'true'
-    )
-    expect(screen.queryByText('totals.count')).not.toBeInTheDocument()
+    expect(screen.getAllByText('kpi.loading')).toHaveLength(3)
+    expect(document.querySelector('[data-totals-modules]')).not.toHaveAttribute('data-totals-count')
+    expect(screen.queryByText('totals.countUnit')).not.toBeInTheDocument()
 
     pageResult = { ...pageResult, isLoading: false, error: 'read failed' }
     rerenderPage()
-    expect(screen.getAllByText('totals.unavailable')).toHaveLength(3)
-    expect(screen.queryByText('totals.count')).not.toBeInTheDocument()
+    expect(screen.getAllByText('kpi.unavailable')).toHaveLength(3)
+    expect(screen.queryByText('totals.countUnit')).not.toBeInTheDocument()
+  })
+
+  it('compares a bounded period with its complete previous period only', () => {
+    // A ready series draws the chart, which measures its container.
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    setRows([makeRow()], 3)
+    pageResult.money = {
+      income: { complete: true, amounts: [] },
+      spending: { complete: true, amounts: [{ currency: 'MXN', centavos: 9000 }] },
+    }
+    const bounds = transactionDateBounds('this-month')
+    const previous = previousTransactionDateBounds('this-month')!
+    mockDailyTotals.mockImplementation((request: TransactionPageRequest, enabled: boolean) => ({
+      data: !enabled
+        ? null
+        : request.dateFrom === previous.dateFrom
+          ? dailyTotals({ MXN: 10000 }, previous.dateFrom)
+          : dailyTotals({ MXN: 9000 }),
+      isLoading: false,
+      error: null,
+    }))
+    renderPage(
+      `/transactions?dateFrom=${bounds.dateFrom}&dateTo=${bounds.dateTo}&datePreset=this-month`
+    )
+    expect(mockDailyTotals).toHaveBeenCalledWith(
+      expect.objectContaining({ dateFrom: previous.dateFrom, dateTo: previous.dateTo }),
+      true
+    )
+    expect(screen.getByRole('tab', { name: 'totals.spending' })).toHaveTextContent(
+      'totals.delta.less'
+    )
+    cleanup()
+
+    // An incomplete previous period is never compared.
+    mockDailyTotals.mockImplementation((request: TransactionPageRequest, enabled: boolean) => ({
+      data: !enabled
+        ? null
+        : request.dateFrom === previous.dateFrom
+          ? { ...dailyTotals(), spending: { complete: false, reason: 'currency' } }
+          : dailyTotals({ MXN: 9000 }),
+      isLoading: false,
+      error: null,
+    }))
+    renderPage(
+      `/transactions?dateFrom=${bounds.dateFrom}&dateTo=${bounds.dateTo}&datePreset=this-month`
+    )
+    expect(screen.getByRole('tab', { name: 'totals.spending' })).not.toHaveTextContent(
+      'totals.delta'
+    )
+    cleanup()
+
+    // All time has no previous period to read.
+    mockDailyTotals.mockClear()
+    renderPage('/transactions')
+    const reads = mockDailyTotals.mock.calls.filter(([, enabled]) => enabled)
+    expect(reads.length).toBeGreaterThan(0)
+    expect(reads.every(([request]) => !(request as TransactionPageRequest).dateFrom)).toBe(true)
+    expect(screen.getByRole('tab', { name: 'totals.spending' })).not.toHaveTextContent(
+      'totals.delta'
+    )
   })
 
   it('points unclassified work to the assistant and filters to it without a bulk action', async () => {
@@ -708,7 +823,8 @@ describe('Transactions', () => {
     expect(cleared.querySelector('[data-transaction-figure]')).toHaveTextContent(
       `+${native(5000, 'MXN')}`
     )
-    expect(cleared.querySelector('[data-transaction-flag="status-cleared"]')).not.toBeNull()
+    // Cleared is the ordinary case: no chip.
+    expect(cleared.querySelector('[data-transaction-flag]')).toBeNull()
     expect(cleared.querySelector('[data-transaction-flag="source"]')).toBeNull()
     expect(within(cleared).queryByText('ofx')).not.toBeInTheDocument()
     // Phones open the detail from the row; the pencil is a wider-screen shortcut.
@@ -1073,7 +1189,7 @@ describe('Transactions', () => {
         'lg:h-[calc(100dvh-3.75rem)]'
       )
       // The list squeezes; the pane never makes the page wider than the window.
-      const panel = screen.getByRole('tabpanel')
+      const panel = screen.getByRole('tabpanel', { name: 'tabs.all' })
       expect(panel).toHaveClass(
         'min-w-0',
         'grid-cols-[minmax(0,1fr)_min(clamp(420px,26vw,600px),60%)]'
@@ -1145,7 +1261,7 @@ describe('Transactions', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(push).not.toHaveBeenCalled()
     // The detail pane is clamped; the list takes the rest of the width.
-    expect(screen.getByRole('tabpanel')).toHaveClass(
+    expect(screen.getByRole('tabpanel', { name: 'tabs.all' })).toHaveClass(
       'grid-cols-[minmax(0,1fr)_clamp(420px,26vw,600px)]'
     )
 
@@ -1328,11 +1444,12 @@ describe('Transactions', () => {
     expect(
       row('es-row').querySelector('[data-transaction-money]')?.textContent?.match(/MXN/g)
     ).toHaveLength(1)
-    const spending = within(screen.getByRole('region', { name: 'totals.label' })).getByRole(
-      'group',
-      { name: 'totals.spending' }
-    )
-    expect(within(spending).getByText(`−${spanish}`)).toBeInTheDocument()
+    // The spending figure stays plain: the UI-language amount without a sign.
+    const spending = within(screen.getByRole('region', { name: 'totals.label' })).getByRole('tab', {
+      name: 'totals.spending',
+    })
+    expect(spending).toHaveTextContent(spanish)
+    expect(spending).not.toHaveTextContent('−')
   })
 
   it('opens a related record and shows all related records through the list filters', async () => {

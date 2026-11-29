@@ -79,12 +79,12 @@ function RuleRow({
         <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
           <span className="min-w-0 break-words">{name}</span>
           {paused ? (
-            <span className="bg-muted text-muted-foreground rounded-full px-2 py-px text-[11px] font-medium">
+            <span className="bg-muted text-muted-foreground rounded-md px-1.5 text-xs leading-5 font-medium">
               {t('rules.paused')}
             </span>
           ) : null}
           {ended ? (
-            <span className="bg-muted text-muted-foreground rounded-full px-2 py-px text-[11px] font-medium">
+            <span className="bg-muted text-muted-foreground rounded-md px-1.5 text-xs leading-5 font-medium">
               {t('rules.ended')}
             </span>
           ) : null}
@@ -338,7 +338,7 @@ export function UpcomingRules({
         </div>
       ) : rules.length === 0 ? (
         <div className="flex flex-col items-start gap-3 py-8">
-          <span className="bg-muted text-accent grid size-10 place-content-center rounded-lg">
+          <span className="native-inset text-accent grid size-10 place-content-center">
             <Repeat aria-hidden="true" className="size-5" />
           </span>
           <div>

@@ -1,11 +1,17 @@
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import {
+  useEffect,
+  useId,
+  useRef,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronLeft, ChevronRight, MessageSquareText, Pencil } from 'lucide-react'
 import dayjs from 'dayjs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { NativePanel } from '@/components/ui/native-layout'
-import { Skeleton } from '@/components/ui/skeleton'
 import { formatNativeMoney } from '@/lib/money'
 import {
   formatTransactionDate,
@@ -15,8 +21,6 @@ import {
 import { cn } from '@/lib/utils'
 import {
   TRANSACTION_PAGE_SIZES,
-  type NativeSum,
-  type TransactionPageResult,
   type TransactionPageRow,
   type TransactionPageSize,
   type TransactionSort,
@@ -42,34 +46,47 @@ function NativeAmountText({
   currency,
   sign,
   figureClassName,
+  codeClassName,
 }: {
   centavos: number
   currency: string
   sign: string
   figureClassName: string
+  codeClassName: string
 }) {
   const locale = useMoneyLocale()
   const formatted = formatNativeMoney(centavos, currency, locale)
   return (
     <>
-      <span data-transaction-figure="" className={cn('font-semibold', figureClassName)}>
+      <span data-transaction-figure="" className={figureClassName}>
         {`${sign}${formatted}`}
       </span>
-      {formatted.includes(currency) ? null : (
-        <span className="text-muted-foreground text-xs font-medium">{currency}</span>
-      )}
+      {formatted.includes(currency) ? null : <span className={codeClassName}>{currency}</span>}
     </>
   )
+}
+
+/**
+ * The hero figure shrinks with its container instead of truncating: the step is the smaller of
+ * the hero size and the width per character the container allows (tabular digits run about
+ * 0.62em). The code is reserved first.
+ */
+function heroFontSize(characters: number): string {
+  return `min(var(--text-hero), calc((100cqi - 3rem) / ${(characters * 0.62).toFixed(2)}))`
 }
 
 /** Income is a green `+`, spending an ordinary `−`, transfers stay neutral and unsigned. */
 export function TransactionAmount({
   transaction,
   className,
+  variant = 'row',
 }: {
   transaction: Pick<TransactionPageRow, 'type' | 'amount' | 'currency'>
   className?: string
+  /** `hero` is the detail's headline figure; it fits its container without truncating. */
+  variant?: 'row' | 'hero'
 }) {
+  const locale = useMoneyLocale()
   const known = Number.isSafeInteger(transaction.amount) && transaction.amount >= 0
   const tone =
     transaction.type === 'income'
@@ -77,31 +94,53 @@ export function TransactionAmount({
       : transaction.type === 'transfer'
         ? 'text-muted-foreground'
         : 'text-foreground'
-  return (
+  const sign = transaction.type === 'income' ? '+' : transaction.type === 'expense' ? '−' : ''
+  const hero = variant === 'hero'
+  const figureClassName = cn(!hero && 'font-medium', tone)
+  const codeClassName = cn(
+    'text-muted-foreground font-medium',
+    hero ? 'text-sm tracking-normal' : 'text-xs'
+  )
+  const money = (
     <span
       data-transaction-money=""
       className={cn(
-        'inline-flex shrink-0 items-baseline gap-1 whitespace-nowrap tabular-nums',
+        'inline-flex shrink-0 items-baseline whitespace-nowrap tabular-nums',
+        hero ? 'text-hero gap-2' : 'gap-1',
         className
       )}
+      style={
+        hero
+          ? {
+              fontSize: heroFontSize(
+                known
+                  ? sign.length +
+                      formatNativeMoney(transaction.amount, transaction.currency, locale).length
+                  : 1
+              ),
+            }
+          : undefined
+      }
     >
       {known ? (
         <NativeAmountText
           centavos={transaction.amount}
           currency={transaction.currency}
-          sign={transaction.type === 'income' ? '+' : transaction.type === 'expense' ? '−' : ''}
-          figureClassName={tone}
+          sign={sign}
+          figureClassName={figureClassName}
+          codeClassName={codeClassName}
         />
       ) : (
         <>
-          <span data-transaction-figure="" className={cn('font-semibold', tone)}>
+          <span data-transaction-figure="" className={figureClassName}>
             —
           </span>
-          <span className="text-muted-foreground text-xs font-medium">{transaction.currency}</span>
+          <span className={codeClassName}>{transaction.currency}</span>
         </>
       )}
     </span>
   )
+  return hero ? <span className="@container block min-w-0">{money}</span> : money
 }
 
 function transactionAccountLabel(transaction: TransactionPageRow): string {
@@ -135,32 +174,29 @@ export function TransactionFlags({
   const { t } = useTranslation('transactions')
   const { t: tConsumption } = useTranslation('consumption')
   const status = transaction.status?.trim()
+  // Exceptions only: a cleared record is the ordinary case and carries no chip.
+  const warning = 'bg-warning/12 text-warning'
   const flags: { id: string; label: string; title?: string; srLabel?: string; tone: string }[] = []
-  if (status === 'pending' || status === 'cleared')
-    flags.push({
-      id: `status-${status}`,
-      label: t(`status.${status}`),
-      tone:
-        status === 'pending' ? 'border-warning/50 text-warning' : 'border-success/50 text-success',
-    })
+  if (status === 'pending')
+    flags.push({ id: 'status-pending', label: t('status.pending'), tone: warning })
   if (transaction.ledger_treatment === 'staged_no_balance_impact')
-    flags.push({ id: 'staged', label: t('review.reasons.staged'), tone: 'border-warning/50' })
+    flags.push({ id: 'staged', label: t('review.reasons.staged'), tone: warning })
   if (isUnresolvedPlaceholder(transaction))
-    flags.push({
-      id: 'placeholder',
-      label: t('review.reasons.placeholder'),
-      tone: 'border-warning/50',
-    })
+    flags.push({ id: 'placeholder', label: t('review.reasons.placeholder'), tone: warning })
   if (showUnclassified && transaction.is_consumption_unclassified)
     flags.push({
       id: 'unclassified',
       label: t('flags.unclassified'),
       title: tConsumption('review.reason'),
       srLabel: tConsumption('review.reason'),
-      tone: 'border-warning/50',
+      tone: warning,
     })
   if (transaction.reporting_treatment === 'exclude_from_cashflow')
-    flags.push({ id: 'excluded', label: t('correction.excluded'), tone: 'text-muted-foreground' })
+    flags.push({
+      id: 'excluded',
+      label: t('correction.excluded'),
+      tone: 'bg-muted text-muted-foreground',
+    })
   if (flags.length === 0) return null
   return (
     <span className={cn('flex max-w-full min-w-0 flex-wrap items-center gap-1', className)}>
@@ -171,7 +207,7 @@ export function TransactionFlags({
           data-transaction-flag={flag.id}
           title={flag.title}
           className={cn(
-            'border-border bg-muted/40 text-foreground max-w-full min-w-0 text-xs font-medium whitespace-normal',
+            'max-w-full min-w-0 rounded-md border-transparent px-1.5 py-0 text-xs leading-5 font-medium whitespace-normal',
             flag.tone
           )}
         >
@@ -205,134 +241,6 @@ function CategoryCell({ transaction }: { transaction: TransactionPageRow }) {
         {name || t('form.categoryNone')}
       </span>
     </span>
-  )
-}
-
-/* ------------------------------------------------------------------ totals */
-
-/**
- * Narrow: one card with a row per module (label left, figures right). From the width where
- * every amount fits on one line, three equal cards.
- */
-function SummaryModule({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div
-      className="@3xl:bg-surface @3xl:border-border flex min-w-0 items-baseline justify-between gap-3 px-3 py-2 @3xl:flex-col @3xl:items-stretch @3xl:justify-start @3xl:gap-1 @3xl:rounded-xl @3xl:border @3xl:px-4 @3xl:py-3 @3xl:shadow-(--shadow-panel)"
-      role="group"
-      aria-label={label}
-    >
-      <span className="text-muted-foreground shrink-0 text-xs font-medium @3xl:truncate">
-        {label}
-      </span>
-      <div className="min-w-0 text-right @3xl:text-left">{children}</div>
-    </div>
-  )
-}
-
-const FIGURE_SIZE = 'text-sm @3xl:text-xl'
-
-function NativeSumFigures({
-  sum,
-  direction,
-}: {
-  sum: NativeSum
-  direction: 'income' | 'spending'
-}) {
-  const { t } = useTranslation('transactions')
-  if (!sum.complete)
-    return (
-      <p className="text-sm" data-totals-incomplete={sum.reason}>
-        <span className="text-warning font-semibold">{t('totals.incomplete')}</span>
-        <span className="text-muted-foreground block text-xs">
-          {t(`totals.incompleteReason.${sum.reason}`)}
-        </span>
-      </p>
-    )
-  if (sum.amounts.length === 0)
-    return (
-      <p className={cn('text-muted-foreground font-semibold', FIGURE_SIZE)}>{t('totals.none')}</p>
-    )
-  return (
-    <ul className="flex flex-col items-end gap-0.5 @3xl:items-start">
-      {sum.amounts.map((amount) => (
-        <li
-          key={amount.currency}
-          className={cn(
-            'flex items-baseline gap-x-1.5 whitespace-nowrap tabular-nums',
-            sum.amounts.length === 1 ? FIGURE_SIZE : 'text-sm @3xl:text-base'
-          )}
-        >
-          <NativeAmountText
-            centavos={amount.centavos}
-            currency={amount.currency}
-            sign={direction === 'income' ? '+' : '−'}
-            figureClassName={direction === 'income' ? 'text-success' : 'text-foreground'}
-          />
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-/**
- * Matching / Income / Spending for the whole filtered scope. Figures appear only for the
- * settled current scope; unlike currencies are listed, never added.
- */
-export function TransactionTotals({
-  result,
-  state,
-}: {
-  result: Pick<TransactionPageResult, 'total' | 'money'>
-  state: 'ready' | 'loading' | 'unavailable'
-}) {
-  const { t } = useTranslation('transactions')
-  const placeholder =
-    state === 'loading' ? (
-      <Skeleton className="h-5 w-20 @3xl:mt-1 @3xl:h-6 @3xl:w-24" />
-    ) : (
-      <p className={cn('text-muted-foreground font-semibold', FIGURE_SIZE)}>
-        <span aria-hidden="true">—</span>
-        <span className="sr-only">{t('totals.unavailable')}</span>
-      </p>
-    )
-  return (
-    <section
-      aria-label={t('totals.label')}
-      aria-busy={state === 'loading' || undefined}
-      className="@container min-w-0"
-    >
-      <div
-        data-totals-modules=""
-        className="bg-surface border-border divide-border grid min-w-0 grid-cols-1 divide-y rounded-xl border shadow-(--shadow-panel) @3xl:grid-cols-3 @3xl:gap-3 @3xl:divide-y-0 @3xl:rounded-none @3xl:border-0 @3xl:bg-transparent @3xl:shadow-none"
-      >
-        <SummaryModule label={t('totals.matching')}>
-          {state === 'ready' ? (
-            <p
-              className={cn('font-semibold whitespace-nowrap tabular-nums', FIGURE_SIZE)}
-              data-totals-count=""
-            >
-              {t('totals.count', { count: result.total })}
-            </p>
-          ) : (
-            placeholder
-          )}
-        </SummaryModule>
-        <SummaryModule label={t('totals.income')}>
-          {state === 'ready' ? (
-            <NativeSumFigures sum={result.money.income} direction="income" />
-          ) : (
-            placeholder
-          )}
-        </SummaryModule>
-        <SummaryModule label={t('totals.spending')}>
-          {state === 'ready' ? (
-            <NativeSumFigures sum={result.money.spending} direction="spending" />
-          ) : (
-            placeholder
-          )}
-        </SummaryModule>
-      </div>
-    </section>
   )
 }
 
@@ -455,6 +363,13 @@ interface TransactionListProps {
   onPageSize: (size: TransactionPageSize) => void
 }
 
+/**
+ * Description, account, category, amount, edit. The amount column is never narrower than its
+ * figure; its 9rem floor keeps the other columns aligned across rows of ordinary amounts.
+ */
+const TABLE_COLUMNS =
+  'minmax(0,1.6fr) minmax(0,1fr) minmax(0,0.9fr) minmax(9rem,max-content) 2.75rem'
+
 export function TransactionList({
   rows,
   total,
@@ -563,22 +478,41 @@ export function TransactionList({
   )
 
   return (
-    <NativePanel
+    <section
       aria-labelledby={headingId}
-      className="flex min-w-0 flex-col overflow-clip min-[1920px]:min-h-0 min-[1920px]:flex-1"
+      className="@container flex min-w-0 flex-col min-[1920px]:min-h-0 min-[1920px]:flex-1"
+      style={{ '--table-columns': TABLE_COLUMNS } as CSSProperties}
     >
-      <div className="border-border flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-2">
+      <div className="flex min-w-0 items-center gap-x-2 px-3 pb-2">
+        {/* Phones already show the route title; the heading stays for focus and landmarks. */}
         <h2
           id={headingId}
           ref={headingRef}
           tabIndex={-1}
-          className="focus-visible:ring-ring min-w-0 flex-1 rounded-sm text-sm font-semibold outline-none focus-visible:ring-2"
+          className="focus-visible:ring-ring min-w-0 flex-1 rounded-sm text-base font-semibold outline-none focus-visible:ring-2 max-sm:sr-only"
         >
           {t('list.heading')}
         </h2>
+        <label className="text-muted-foreground flex min-w-0 items-center gap-2 text-xs max-sm:flex-1">
+          {t('list.sort')}
+          <select
+            value={`${sort}:${direction}`}
+            onChange={(event) => {
+              const option = SORT_OPTIONS.find(({ value }) => value === event.target.value)
+              if (option) onSort(option.sort, option.direction)
+            }}
+            className="native-select text-foreground !h-11 min-w-0 max-sm:flex-1 md:!h-8"
+          >
+            {SORT_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {t(option.label)}
+              </option>
+            ))}
+          </select>
+        </label>
         {totalPages > 1 ? (
           // Phones reach the next page here without scrolling past every row.
-          <nav className="flex items-center sm:hidden" aria-label={t('pagination.quick')}>
+          <nav className="flex shrink-0 items-center sm:hidden" aria-label={t('pagination.quick')}>
             <Button
               variant="ghost"
               size="icon"
@@ -601,28 +535,20 @@ export function TransactionList({
             </Button>
           </nav>
         ) : null}
-        <label className="text-muted-foreground flex min-w-0 items-center gap-2 text-xs max-sm:basis-full">
-          {t('list.sort')}
-          <select
-            value={`${sort}:${direction}`}
-            onChange={(event) => {
-              const option = SORT_OPTIONS.find(({ value }) => value === event.target.value)
-              if (option) onSort(option.sort, option.direction)
-            }}
-            className="native-select text-foreground !h-11 min-w-0 max-sm:flex-1 md:!h-8"
-          >
-            {SORT_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {t(option.label)}
-              </option>
-            ))}
-          </select>
-        </label>
       </div>
+      {rows.length > 0 ? (
+        <div aria-hidden="true" className="native-table-head hidden px-3 @3xl:grid">
+          <span>{t('list.columns.description')}</span>
+          <span>{t('list.columns.account')}</span>
+          <span>{t('list.columns.category')}</span>
+          <span className="text-right">{t('list.columns.amount')}</span>
+          <span />
+        </div>
+      ) : null}
       <div
         ref={scrollRef}
         data-transaction-rows=""
-        className="@container min-w-0 min-[1920px]:min-h-0 min-[1920px]:flex-1 min-[1920px]:overflow-y-auto min-[1920px]:overscroll-contain"
+        className="border-border min-w-0 border-t min-[1920px]:min-h-0 min-[1920px]:flex-1 min-[1920px]:overflow-y-auto min-[1920px]:overscroll-contain @3xl:border-t-0"
         onKeyDown={(event) => moveRowFocus(event, onStep)}
       >
         {rows.length === 0
@@ -630,7 +556,7 @@ export function TransactionList({
           : [...groups.entries()].map(([day, group]) => (
               <section key={day || 'records'}>
                 {day ? (
-                  <h3 className="bg-surface text-muted-foreground border-border sticky top-0 z-[1] border-b px-3 py-1.5 text-xs font-medium tabular-nums">
+                  <h3 className="native-day bg-background sticky top-0 z-[1] px-3 tabular-nums">
                     {transactionDayHeading(day, {
                       locale,
                       today,
@@ -641,7 +567,7 @@ export function TransactionList({
                     })}
                   </h3>
                 ) : null}
-                <ul className="divide-border divide-y">
+                <ul>
                   {group.map((row) => (
                     <TransactionListRow
                       key={row.id}
@@ -661,7 +587,7 @@ export function TransactionList({
           {pager}
         </div>
       ) : null}
-    </NativePanel>
+    </section>
   )
 }
 
@@ -690,64 +616,68 @@ function TransactionListRow({
   const canEdit = !transactionProtection(transaction)
   // Narrow: the title takes the full first line; account · category and the amount share the
   // second, and the row itself opens the detail (which offers Edit). Wide (@3xl): one line of
-  // columns. The stretched title button makes the whole row the target.
+  // table columns, exception chips beside the title. The stretched title button makes the
+  // whole row the target.
   return (
     <li
       data-transaction-item={transaction.id}
+      data-selected={selected ? 'true' : undefined}
       className={cn(
-        'group/row relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 px-3 py-2 transition-colors',
-        '@3xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,0.9fr)_minmax(8rem,auto)_2.75rem] @3xl:gap-x-3 @3xl:py-2.5',
-        selected ? 'bg-muted' : 'hover:bg-muted/45 focus-within:bg-muted/40'
+        'native-row group/row relative min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-0.5 px-3 py-2 transition-colors first:border-t-0',
+        '@3xl:grid-cols-(--table-columns) @3xl:gap-x-4 @3xl:gap-y-0 @3xl:py-1.5',
+        !selected && 'focus-within:bg-row-selected/40 hover:bg-row-selected/55'
       )}
     >
-      <button
-        type="button"
-        data-transaction-row={transaction.id}
-        aria-current={selected ? 'true' : undefined}
-        aria-describedby={metaId}
-        title={transaction.description}
-        onClick={() => onSelect(transaction.id)}
-        className="focus-visible:ring-ring col-span-2 flex w-full min-w-0 items-center rounded-sm pt-0.5 text-left outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-2 @3xl:col-span-1 @3xl:min-h-8"
-      >
-        <span className="line-clamp-2 text-sm leading-5 font-medium break-words">
-          {transaction.description}
-        </span>
-      </button>
-      <div
-        id={metaId}
-        className="text-muted-foreground col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs leading-4"
-      >
-        {showDate ? (
-          <span className="shrink-0 tabular-nums">
-            {formatTransactionDate(transaction.date, i18n.language || 'en', 'medium')}
-          </span>
-        ) : null}
-        {/* Narrow: one line that ellipsizes; the detail shows the full account and category. */}
-        <span
-          data-transaction-meta=""
-          className="min-w-0 flex-1 basis-0 truncate @3xl:hidden"
-          title={`${accountLabel} · ${categoryLabel}`}
+      <div className="contents @3xl:col-start-1 @3xl:row-start-1 @3xl:flex @3xl:min-w-0 @3xl:items-center @3xl:gap-2">
+        <button
+          type="button"
+          data-transaction-row={transaction.id}
+          aria-current={selected ? 'true' : undefined}
+          aria-describedby={metaId}
+          title={transaction.description}
+          onClick={() => onSelect(transaction.id)}
+          className="focus-visible:ring-ring col-span-2 flex w-full min-w-0 items-center rounded-sm pt-0.5 text-left outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-2 @3xl:col-span-1 @3xl:min-h-8 @3xl:w-auto @3xl:pt-0"
         >
-          {showDate ? '· ' : ''}
-          {accountLabel} · {categoryLabel}
-        </span>
-        <TransactionFlags transaction={transaction} />
+          <span className="line-clamp-2 text-sm leading-5 break-words @3xl:line-clamp-1">
+            {transaction.description}
+          </span>
+        </button>
+        <div
+          id={metaId}
+          className="text-muted-foreground col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs leading-4 @3xl:shrink-0 @3xl:flex-nowrap"
+        >
+          {showDate ? (
+            <span className="shrink-0 tabular-nums">
+              {formatTransactionDate(transaction.date, i18n.language || 'en', 'medium')}
+            </span>
+          ) : null}
+          {/* Narrow: one line that ellipsizes; the detail shows the full account and category. */}
+          <span
+            data-transaction-meta=""
+            className="min-w-0 flex-1 basis-0 truncate @3xl:hidden"
+            title={`${accountLabel} · ${categoryLabel}`}
+          >
+            {showDate ? '· ' : ''}
+            {accountLabel} · {categoryLabel}
+          </span>
+          <TransactionFlags transaction={transaction} className="@3xl:flex-nowrap" />
+        </div>
       </div>
       <span
-        className="hidden min-w-0 text-sm break-words @3xl:col-start-2 @3xl:row-span-2 @3xl:row-start-1 @3xl:block"
+        className="text-muted-foreground hidden min-w-0 truncate text-sm @3xl:col-start-2 @3xl:row-start-1 @3xl:block"
         title={accountLabel}
       >
         {accountLabel}
       </span>
-      <span className="hidden min-w-0 text-sm @3xl:col-start-3 @3xl:row-span-2 @3xl:row-start-1 @3xl:block">
+      <span className="hidden min-w-0 text-sm @3xl:col-start-3 @3xl:row-start-1 @3xl:block">
         <CategoryCell transaction={transaction} />
       </span>
       <div className="col-start-2 row-start-2 flex min-w-0 items-center justify-end gap-1 @3xl:contents">
         <TransactionAmount
           transaction={transaction}
-          className="text-sm @3xl:col-start-4 @3xl:row-span-2 @3xl:row-start-1 @3xl:justify-self-end"
+          className="text-sm @3xl:col-start-4 @3xl:row-start-1 @3xl:justify-self-end"
         />
-        <div className="flex justify-end max-md:hidden @3xl:col-start-5 @3xl:row-span-2 @3xl:row-start-1">
+        <div className="flex justify-end max-md:hidden @3xl:col-start-5 @3xl:row-start-1">
           {canEdit ? (
             <Button
               type="button"

@@ -250,7 +250,7 @@ function LegacyImportIdentityDialog({
 
         {transaction ? (
           <div className="min-w-0 space-y-4">
-            <div className="border-border bg-muted/30 min-w-0 rounded-xl border p-3">
+            <div className="native-inset min-w-0 p-3">
               <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-medium break-words">{transaction.description}</p>
@@ -333,10 +333,7 @@ function LegacyImportIdentityDialog({
             </label>
 
             {preview ? (
-              <div
-                role="status"
-                className="border-border bg-muted/40 min-w-0 rounded-lg border p-3 text-sm"
-              >
+              <div role="status" className="native-inset min-w-0 p-3 text-sm">
                 <p className="min-w-0 break-words">
                   <strong className="break-words">{preview.binding.importSource}</strong> ·{' '}
                   <span className="font-mono break-all">{preview.binding.importExternalId}</span>

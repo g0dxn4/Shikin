@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { AlertTriangle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
@@ -186,7 +187,7 @@ export function TransactionDetail({
           {t('detail.loading')}
         </span>
         <Skeleton className="h-6 w-3/4" />
-        <Skeleton className="h-7 w-32" />
+        <Skeleton className="h-12 w-48" />
         <Skeleton className="h-40 w-full" />
       </div>
     )
@@ -343,9 +344,12 @@ function ReadyDetail({
       className="flex min-h-0 min-w-0 flex-1 flex-col"
       data-transaction-detail={transaction.id}
     >
-      <header className={cn('flex min-w-0 shrink-0 flex-col gap-1.5 pb-4', INSET)}>
+      <header
+        data-detail-header=""
+        className={cn('flex min-w-0 shrink-0 flex-col gap-2 pb-5', INSET)}
+      >
         <h3 className="text-base font-semibold break-words">{transaction.description || '—'}</h3>
-        <TransactionAmount transaction={transaction} className="text-2xl" />
+        <TransactionAmount transaction={transaction} variant="hero" />
         <TransactionFlags transaction={transaction} showUnclassified />
       </header>
 
@@ -373,11 +377,15 @@ function ReadyDetail({
             <TransactionFacts transaction={transaction} splits={splits} />
 
             {reviewProtection ? (
-              <p className="border-warning/30 bg-warning/10 text-foreground rounded-lg border p-3 text-xs">
-                {t(reviewProtection)}
+              <p className="native-callout" data-tone="warning">
+                <AlertTriangle aria-hidden="true" />
+                <span>{t(reviewProtection)}</span>
               </p>
             ) : (
-              <section aria-label={t('detail.corrections')} className="grid gap-3 sm:grid-cols-2">
+              <section
+                aria-label={t('detail.corrections')}
+                className="border-border grid gap-3 border-t pt-4 sm:grid-cols-2"
+              >
                 <div className="flex min-w-0 flex-col gap-1">
                   <label htmlFor={categoryId} className="text-muted-foreground text-xs">
                     {t('review.category')}
@@ -437,8 +445,9 @@ function ReadyDetail({
             )}
 
             {protection && protection !== reviewProtection ? (
-              <p className="border-warning/30 bg-warning/10 rounded-lg border p-3 text-xs">
-                {t(protection)}
+              <p className="native-callout" data-tone="warning">
+                <AlertTriangle aria-hidden="true" />
+                <span>{t(protection)}</span>
               </p>
             ) : null}
 
@@ -718,7 +727,7 @@ function RelatedTransactions({
         <>
           <ul
             className={cn(
-              'border-border divide-border divide-y rounded-lg border',
+              'divide-border -mx-2 divide-y',
               // Filling a column, the rows scroll inside, never below about two rows; one or
               // two rows keep their own height.
               fill && 'overflow-y-auto overscroll-contain',
@@ -741,14 +750,14 @@ function RelatedTransactions({
                       type="button"
                       data-related-transaction={row.id}
                       onClick={() => onOpen(row.id)}
-                      className="hover:bg-muted/45 focus-visible:ring-ring flex min-h-11 w-full min-w-0 items-center justify-between gap-3 px-3 py-1.5 text-left outline-none focus-visible:ring-2 md:min-h-9"
+                      className="hover:bg-row-selected/55 focus-visible:ring-ring flex min-h-11 w-full min-w-0 items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 md:min-h-9"
                     >
                       {content}
                     </button>
                   ) : (
                     <div
                       data-related-transaction={row.id}
-                      className="flex min-w-0 items-center justify-between gap-3 px-3 py-1.5"
+                      className="flex min-w-0 items-center justify-between gap-3 px-2 py-1.5"
                     >
                       {content}
                     </div>

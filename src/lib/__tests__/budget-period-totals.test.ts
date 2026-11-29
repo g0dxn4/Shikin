@@ -17,7 +17,7 @@ const snapshot: ScopedSnapshot = {
   categories,
   mainCurrency: 'MXN',
   budgets: [],
-  estimates: { accounts, categories, recurringRules: [], subscriptions: [] },
+  estimates: { accounts, categories, rates: [], recurringRules: [], subscriptions: [] },
   dataset: {
     accounts,
     categories,

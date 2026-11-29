@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useTranslation } from 'react-i18next'
-import { Wallet, Plus, Pencil, Ban, Trash2 } from 'lucide-react'
+import { AlertTriangle, Wallet, Plus, Pencil, Ban, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -681,28 +681,28 @@ export function Receivables() {
       ) : (
         <div className="space-y-4">
           {summary.conversionIssue ? (
-            <div
-              className="border-warning/30 bg-warning/10 text-warning rounded-lg border px-4 py-3 text-sm"
-              role="alert"
-            >
-              <p className="font-semibold">{t('currency.unavailable')}</p>
-              <p className="text-muted-foreground mt-1">
-                {summary.conversionIssue.reason === 'main_currency_unconfigured'
-                  ? t('currency.setupRequired')
-                  : summary.conversionIssue.reason === 'invalid_currency_data'
-                    ? t('currency.invalidData')
-                    : t('currency.missingRates', {
-                        currencies: summary.conversionIssue.missingCurrencies.join(', '),
-                      })}
-              </p>
-              {summary.groupedOutstanding.length > 0 && (
-                <p className="text-muted-foreground mt-2 text-xs">
-                  {t('currency.grouped')}:{' '}
-                  {summary.groupedOutstanding
-                    .map((group) => formatMoney(group.amountCentavos, group.currency))
-                    .join(' · ')}
+            <div className="native-callout" data-tone="warning" role="alert">
+              <AlertTriangle aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="text-warning font-semibold">{t('currency.unavailable')}</p>
+                <p className="text-muted-foreground mt-1">
+                  {summary.conversionIssue.reason === 'main_currency_unconfigured'
+                    ? t('currency.setupRequired')
+                    : summary.conversionIssue.reason === 'invalid_currency_data'
+                      ? t('currency.invalidData')
+                      : t('currency.missingRates', {
+                          currencies: summary.conversionIssue.missingCurrencies.join(', '),
+                        })}
                 </p>
-              )}
+                {summary.groupedOutstanding.length > 0 && (
+                  <p className="text-muted-foreground mt-2 text-sm">
+                    {t('currency.grouped')}:{' '}
+                    {summary.groupedOutstanding
+                      .map((group) => formatMoney(group.amountCentavos, group.currency))
+                      .join(' · ')}
+                  </p>
+                )}
+              </div>
             </div>
           ) : null}
 
@@ -740,7 +740,7 @@ export function Receivables() {
             onShowMore={() => setVisibleCount((count) => count + RECEIVABLES_PAGE_SIZE)}
           />
 
-          <MetricStrip>
+          <MetricStrip className="[&_.metric-value]:[overflow-wrap:anywhere] max-md:[&_.metric-value]:text-xl">
             <MetricItem
               label={t('summary.outstanding')}
               value={formatConverted(summary.outstanding)}

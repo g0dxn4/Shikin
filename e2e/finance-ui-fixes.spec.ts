@@ -6,7 +6,7 @@ import {
 } from './fixtures/gain-layout-holding'
 import { executeE2eSql } from './fixtures/e2e-db'
 import { mockTauri } from './fixtures/tauri-mock'
-import { transactionDetail } from './fixtures/transactions-workspace'
+import { totalsCount, transactionDetail } from './fixtures/transactions-workspace'
 
 const VIEWPORTS = [
   { width: 1280, height: 900 },
@@ -195,7 +195,7 @@ test.describe('finance nested dialog wrapping', () => {
         'data-startup-state',
         'ready'
       )
-      await expect(page.locator('[data-totals-count]')).toHaveText('1 transaction')
+      await expect(totalsCount(page)).toHaveText('1 transaction')
 
       await page.locator(`[data-transaction-row="${FUI_TRANSACTION}"]`).click()
       const detail = transactionDetail(page)

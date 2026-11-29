@@ -1,7 +1,10 @@
 import dayjs, { type Dayjs } from 'dayjs'
 
-/** Same six-month window as account-store `loadBalanceHistory` (months = 6). */
-const ACCOUNT_HISTORY_MONTHS = 6
+/** Chart ranges offered by the Accounts page; six months matches account-store `loadBalanceHistory`. */
+export const ACCOUNT_HISTORY_RANGES = ['3m', '6m', '1y'] as const
+export type AccountHistoryRange = (typeof ACCOUNT_HISTORY_RANGES)[number]
+
+const RANGE_MONTHS: Record<AccountHistoryRange, number> = { '3m': 3, '6m': 6, '1y': 12 }
 
 export type AccountHistoryPoint = {
   date: string
@@ -14,13 +17,20 @@ export type AccountHistoryRow = {
   balance: number
 }
 
-export function accountHistoryWindowStart(now: Dayjs = dayjs()): string {
-  return now.subtract(ACCOUNT_HISTORY_MONTHS, 'month').format('YYYY-MM-DD')
+export function accountHistoryWindowStart(
+  now: Dayjs = dayjs(),
+  range: AccountHistoryRange = '6m'
+): string {
+  return now.subtract(RANGE_MONTHS[range], 'month').format('YYYY-MM-DD')
 }
 
 /**
- * One read-only SELECT for every visible account. Uses `$1` positional params.
- * Does not append the current balance or invent daily points.
+ * One read-only SELECT for every visible account. Uses `$n` positional params in textual order
+ * (the browser data server binds them as `?`), so the window start is bound twice.
+ *
+ * Per account it returns every record on or after `startDate` plus the latest record before it
+ * (the carry-in), which is the evidence of the balance at the window start. It does not append
+ * the current balance or invent daily points.
  */
 export function buildAccountHistoryBatchQuery(
   accountIds: readonly string[],
@@ -29,10 +39,11 @@ export function buildAccountHistoryBatchQuery(
   const ids = [...new Set(accountIds.map((id) => id.trim()).filter(Boolean))].sort()
   if (ids.length === 0 || !startDate) return null
   const placeholders = ids.map((_, index) => `$${index + 1}`).join(', ')
-  const datePlaceholder = `$${ids.length + 1}`
+  const since = `$${ids.length + 1}`
+  const before = `$${ids.length + 2}`
   return {
-    sql: `SELECT account_id, date, balance FROM account_balance_history WHERE account_id IN (${placeholders}) AND date >= ${datePlaceholder} ORDER BY account_id ASC, date ASC`,
-    params: [...ids, startDate],
+    sql: `SELECT h.account_id, h.date, h.balance FROM account_balance_history h WHERE h.account_id IN (${placeholders}) AND (h.date >= ${since} OR h.date = (SELECT MAX(p.date) FROM account_balance_history p WHERE p.account_id = h.account_id AND p.date < ${before})) ORDER BY h.account_id ASC, h.date ASC`,
+    params: [...ids, startDate, startDate],
   }
 }
 
@@ -50,6 +61,17 @@ export function groupAccountHistoryRows(
     series.sort((a, b) => a.date.localeCompare(b.date))
   }
   return grouped
+}
+
+/** Records dated on or after the window start: the carry-in is evidence, not a point in the window. */
+export function accountHistoryInWindow(
+  points: readonly AccountHistoryPoint[],
+  windowStart: string | null
+): readonly AccountHistoryPoint[] {
+  if (!windowStart) return points
+  const first = points.findIndex((point) => point.date >= windowStart)
+  if (first === 0) return points
+  return first < 0 ? [] : points.slice(first)
 }
 
 /**

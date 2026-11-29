@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAccountHistoryBatch } from '../use-account-history-batch'
+import type * as HistoryBatchModule from '../account-history-batch'
 
 const mockQuery = vi.hoisted(() => vi.fn())
 const windowStartMock = vi.hoisted(() => vi.fn())
@@ -10,15 +11,15 @@ vi.mock('@/lib/database', () => ({
 }))
 
 vi.mock('@/components/accounts/account-history-batch', async () => {
-  const actual = await vi.importActual('../account-history-batch')
-  const start = (actual as { accountHistoryWindowStart: (now?: unknown) => string })
-    .accountHistoryWindowStart
+  const actual = await vi.importActual<typeof HistoryBatchModule>('../account-history-batch')
   return {
     ...actual,
-    accountHistoryWindowStart: (now?: unknown) => {
-      const override = windowStartMock()
+    accountHistoryWindowStart: (
+      ...args: Parameters<typeof actual.accountHistoryWindowStart>
+    ): string => {
+      const override = windowStartMock(args[1])
       if (typeof override === 'string' && override.length > 0) return override
-      return start(now)
+      return actual.accountHistoryWindowStart(...args)
     },
   }
 })
@@ -87,8 +88,9 @@ describe('useAccountHistoryBatch', () => {
     )
     await waitFor(() => expect(result.current.status).toBe('ready'))
     expect(result.current.windowStart).toBe('2026-04-18')
-    expect(mockQuery.mock.calls[0][1]).toEqual(['a', '2026-04-18'])
-    expect(String(mockQuery.mock.calls[0][0])).toContain('date >= $2')
+    expect(mockQuery.mock.calls[0][1]).toEqual(['a', '2026-04-18', '2026-04-18'])
+    expect(String(mockQuery.mock.calls[0][0])).toContain('h.date >= $2')
+    expect(String(mockQuery.mock.calls[0][0])).toContain('p.date < $3')
     expect(String(mockQuery.mock.calls[0][0])).not.toMatch(/\bLIMIT\b/i)
 
     mockQuery.mockImplementationOnce(() => new Promise(() => {}))
@@ -122,5 +124,24 @@ describe('useAccountHistoryBatch', () => {
     expect(result.current.status).toBe('loading')
     expect(result.current.series.size).toBe(0)
     expect(result.current.windowStart).toBeNull()
+  })
+
+  it('reads a new window for a new range and never shows the previous range meanwhile', async () => {
+    windowStartMock.mockImplementation((range: unknown) =>
+      range === '1y' ? '2025-09-20' : '2026-03-20'
+    )
+    mockQuery.mockResolvedValueOnce([{ account_id: 'a', date: '2026-04-01', balance: 10 }])
+    const { result, rerender } = renderHook(
+      ({ range }: { range: '6m' | '1y' }) => useAccountHistoryBatch(['a'], '1', 'a:USD', range),
+      { initialProps: { range: '6m' as '6m' | '1y' } }
+    )
+    await waitFor(() => expect(result.current.windowStart).toBe('2026-03-20'))
+
+    mockQuery.mockImplementationOnce(() => new Promise(() => {}))
+    rerender({ range: '1y' })
+    expect(result.current.status).toBe('loading')
+    expect(result.current.windowStart).toBeNull()
+    expect(result.current.series.size).toBe(0)
+    expect(mockQuery.mock.lastCall?.[1]).toEqual(['a', '2025-09-20', '2025-09-20'])
   })
 })

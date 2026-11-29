@@ -5,6 +5,7 @@ import {
   buildAccountHistoryBatchQuery,
   groupAccountHistoryRows,
   type AccountHistoryPoint,
+  type AccountHistoryRange,
   type AccountHistoryRow,
 } from '@/components/accounts/account-history-batch'
 
@@ -12,6 +13,10 @@ export type AccountHistoryBatchStatus = 'loading' | 'ready' | 'error'
 
 export type AccountHistoryBatch = {
   status: AccountHistoryBatchStatus
+  /**
+   * Per account, ascending: the latest record before `windowStart` (carry-in, when one exists)
+   * followed by every record on or after it. Never filled from live balances.
+   */
   series: ReadonlyMap<string, AccountHistoryPoint[]>
   /**
    * Start date actually bound in the query that produced `series`.
@@ -45,20 +50,21 @@ const EMPTY_SNAPSHOT: HistorySnapshot = {
  * One read for the visible account set. The list renders immediately. A newer
  * request ignores older responses; a failed read does not throw into the page.
  *
- * `scopeKey` is the visible account currency identity. A new window or currency
+ * `scopeKey` is the visible account currency identity. A new window, range or currency
  * does not keep the previous series on screen. A balance refresh of the same
  * window and currency may.
  */
 export function useAccountHistoryBatch(
   accountIds: readonly string[],
   refreshKey = '',
-  scopeKey = ''
+  scopeKey = '',
+  range: AccountHistoryRange = '6m'
 ): AccountHistoryBatch {
   const idKey = useMemo(
     () => [...new Set(accountIds.filter(Boolean))].sort().join('\0'),
     [accountIds]
   )
-  const requestedWindow = accountHistoryWindowStart()
+  const requestedWindow = accountHistoryWindowStart(undefined, range)
   const requestKey = `${idKey}#${refreshKey}#${scopeKey}#${requestedWindow}`
   const [snapshot, setSnapshot] = useState<HistorySnapshot>(EMPTY_SNAPSHOT)
 

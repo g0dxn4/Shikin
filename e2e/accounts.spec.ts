@@ -108,26 +108,32 @@ test.describe('Accounts', () => {
 
       await page.goto('/accounts')
       await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
+      const kpi = page.getByRole('region', { name: 'Account balances by group' })
+      await expect(kpi.getByRole('tab', { name: 'Cash and bank' })).toHaveAccessibleDescription(
+        /\$1,234\.56/
+      )
+      await expect(kpi.getByRole('tab', { name: 'Credit cards' })).toHaveAccessibleDescription(
+        /-\$25\.17/
+      )
       const bank = page.getByRole('region', { name: 'Cash and bank' })
       const cards = page.getByRole('region', { name: 'Credit cards' })
       const checking = bank.getByRole('link', { name: CHECKING_NAME })
       const card = cards.getByRole('link', { name: CARD_NAME })
       await expect(checking).toHaveAccessibleDescription(/Checking.*\$1,234\.56.*USD/)
       await expect(card).toHaveAccessibleDescription(/Credit Card.*-\$25\.17.*USD/)
-      await expect(page.getByRole('img', { name: /^Recorded balance/ })).toHaveCount(0)
+      await expect(page.getByRole('img', { name: `Recorded balance ${CARD_NAME}` })).toHaveCount(0)
 
+      // One table below the KPI: groups share its columns and stack in reading order.
+      const kpiBox = await kpi.boundingBox()
       const bankBox = await bank.boundingBox()
       const cardBox = await cards.boundingBox()
+      expect(kpiBox).not.toBeNull()
       expect(bankBox).not.toBeNull()
       expect(cardBox).not.toBeNull()
+      expect(bankBox!.y).toBeGreaterThanOrEqual(kpiBox!.y + kpiBox!.height)
       expect(Math.abs(bankBox!.width - cardBox!.width)).toBeLessThan(2)
-      if ((page.viewportSize()?.width ?? 0) >= 1280) {
-        expect(Math.abs(bankBox!.y - cardBox!.y)).toBeLessThan(2)
-        expect(cardBox!.x).toBeGreaterThanOrEqual(bankBox!.x + bankBox!.width)
-      } else {
-        expect(Math.abs(bankBox!.x - cardBox!.x)).toBeLessThan(2)
-        expect(cardBox!.y).toBeGreaterThanOrEqual(bankBox!.y + bankBox!.height)
-      }
+      expect(Math.abs(bankBox!.x - cardBox!.x)).toBeLessThan(2)
+      expect(cardBox!.y).toBeGreaterThanOrEqual(bankBox!.y + bankBox!.height)
 
       const assets = page.getByRole('button', { name: 'Assets', exact: true })
       await assets.click()
@@ -150,7 +156,10 @@ test.describe('Accounts', () => {
       const row = records.getByRole('row').filter({ hasText: previous })
       await expect(row).toContainText('-$15.72 USD')
 
-      await page.getByRole('button', { name: 'Back to accounts' }).click()
+      await page
+        .getByRole('dialog', { name: 'Account details' })
+        .getByRole('button', { name: 'Close' })
+        .click()
       await expect(card).toBeFocused()
       await expect(debts).toHaveAttribute('aria-pressed', 'true')
       await expect(checking).toHaveCount(0)
@@ -159,7 +168,7 @@ test.describe('Accounts', () => {
     }
   })
 
-  test('browses bounded account activity with transfer directions, filters and inspection', async ({
+  test('shows recent account activity with transfer directions and links to the full ledger', async ({
     page,
   }) => {
     const latest = recentDate(2)
@@ -245,9 +254,10 @@ test.describe('Accounts', () => {
       )
 
       await page.goto(`/accounts?account=${CHECKING_ID}`)
-      const activity = page.getByRole('region', { name: 'Activity' })
+      const activity = page.getByRole('region', { name: 'Recent activity' })
       const transactions = activity.getByRole('button', { name: /^View transaction:/ })
-      await expect(transactions).toHaveCount(25)
+      // The pane shows the latest ten; paging and filters live in the Transactions ledger.
+      await expect(transactions).toHaveCount(10)
       await expect(
         activity.getByRole('button', { name: 'View transaction: Legacy transfer mirror' })
       ).toHaveCount(0)
@@ -274,39 +284,18 @@ test.describe('Accounts', () => {
       await dialog.getByRole('button', { name: 'Close' }).click()
       await expect(outgoing).toBeFocused()
 
-      const next = activity.getByRole('button', { name: 'Next' })
-      const previous = activity.getByRole('button', { name: 'Previous' })
-      await expect(previous).toBeDisabled()
-      await next.click()
-      await expect(transactions).toHaveCount(3)
-      await expect(transactions.first()).toHaveAccessibleName('View transaction: Older expense 22')
-      await expect(next).toBeDisabled()
-      await previous.click()
-      await expect(transactions).toHaveCount(25)
-
-      await next.click()
-      await expect(transactions).toHaveCount(3)
-      await activity.getByRole('combobox', { name: 'Type' }).selectOption('transfer')
-      await expect(incoming).toHaveAccessibleName('View transaction: Incoming transfer')
-      await expect(transactions).toHaveCount(3)
-      await expect(
-        activity.getByRole('navigation', { name: 'Account activity pages' })
-      ).toHaveCount(0)
-
-      await activity.getByLabel('To date').fill(older)
-      await expect(activity.getByText('No transactions match these filters.')).toBeVisible()
-      await activity.getByRole('button', { name: 'Clear filters' }).click()
-      await expect(transactions).toHaveCount(25)
-
-      const search = activity.getByRole('searchbox', { name: 'Search activity' })
-      await search.fill('other account only')
-      await expect(activity.getByText('No transactions match these filters.')).toBeVisible()
-      await page.getByRole('button', { name: 'Back to accounts' }).click()
+      await page
+        .getByRole('dialog', { name: 'Account details' })
+        .getByRole('button', { name: 'Close' })
+        .click()
       await page.getByRole('link', { name: EURO_NAME }).click()
-      await expect(search).toHaveValue('')
       await expect(
         activity.getByRole('button', { name: 'View transaction: Other account only' })
       ).toBeVisible()
+      await expect(activity.getByRole('button', { name: /^View transaction:/ })).toHaveCount(2)
+
+      await activity.getByRole('link', { name: 'All transactions' }).click()
+      await expect(page).toHaveURL(`/transactions?account=${EURO_ID}`)
     } finally {
       await cleanAccountFixture()
     }

@@ -32,6 +32,7 @@ import { fetchAllCurrentPrices, type PriceIdentitySelection } from '@/lib/price-
 import { publishInvestmentPriceRefresh } from '@/lib/investment-price-publication'
 import { isInvestmentPriceStale } from '@/lib/price-scheduler'
 import { CHART_AXIS_COLOR, CHART_TOOLTIP_STYLE } from '@/lib/constants'
+import { axisLabelWidth, readAxisFontSize } from '@/lib/type-scale'
 import {
   QUOTE_HISTORY_FETCH_LIMIT,
   allocationColor,
@@ -437,38 +438,36 @@ export function Investments() {
       />
 
       {(!portfolioSummary.totalsComplete || !portfolioSummary.gainsComplete) && (
-        <div className="border-warning/30 bg-warning/10 rounded-lg border px-4 py-3" role="status">
-          <div className="flex items-start gap-2">
-            <AlertTriangle size={16} className="text-warning mt-0.5" />
-            <div>
-              <p className="text-warning text-sm font-semibold">{t('currencyWarning.title')}</p>
-              {portfolioSummary.preferredCurrency === null ? (
-                <p className="text-muted-foreground mt-1 text-sm">
-                  {t('currencyWarning.setupRequired')}
-                </p>
-              ) : (
-                <details className="mt-1">
-                  <summary className="text-muted-foreground focus-visible:ring-ring min-h-11 cursor-pointer text-xs focus-visible:ring-2 focus-visible:outline-none">
-                    {t('currencyWarning.more')}
-                  </summary>
-                  <p className="text-muted-foreground text-xs">{t('currencyWarning.body')}</p>
-                </details>
-              )}
-              <div className="mt-2 flex flex-wrap gap-2">
-                {portfolioSummary.currencies.map((currency) => {
-                  const data = portfolioSummary.byCurrency[currency]
-                  if (!data) return null
-                  return (
-                    <span
-                      key={currency}
-                      className="border-border bg-muted inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs tabular-nums"
-                    >
-                      <span className="text-muted-foreground">{currency}</span>
-                      <span>{formatMoney(data.marketValue, currency)}</span>
-                    </span>
-                  )
-                })}
-              </div>
+        <div className="native-callout" data-tone="warning" role="status">
+          <AlertTriangle aria-hidden="true" />
+          <div className="min-w-0">
+            <p className="text-warning text-sm font-semibold">{t('currencyWarning.title')}</p>
+            {portfolioSummary.preferredCurrency === null ? (
+              <p className="text-muted-foreground mt-1 text-sm">
+                {t('currencyWarning.setupRequired')}
+              </p>
+            ) : (
+              <details className="mt-1">
+                <summary className="text-muted-foreground focus-visible:ring-ring min-h-11 cursor-pointer text-sm focus-visible:ring-2 focus-visible:outline-none">
+                  {t('currencyWarning.more')}
+                </summary>
+                <p className="text-muted-foreground text-sm">{t('currencyWarning.body')}</p>
+              </details>
+            )}
+            <div className="mt-2 flex flex-wrap gap-2">
+              {portfolioSummary.currencies.map((currency) => {
+                const data = portfolioSummary.byCurrency[currency]
+                if (!data) return null
+                return (
+                  <span
+                    key={currency}
+                    className="border-border bg-muted inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs tabular-nums"
+                  >
+                    <span className="text-muted-foreground">{currency}</span>
+                    <span>{formatMoney(data.marketValue, currency)}</span>
+                  </span>
+                )
+              })}
             </div>
           </div>
         </div>
@@ -536,7 +535,7 @@ export function Investments() {
         </NativePanel>
       ) : null}
 
-      <MetricStrip>
+      <MetricStrip className="[&_.metric-value]:[overflow-wrap:anywhere] max-md:[&_.metric-value]:text-xl">
         <MetricItem
           label={t('summary.portfolioValue')}
           value={
@@ -619,16 +618,24 @@ export function Investments() {
               >
                 <XAxis
                   dataKey="date"
-                  tick={{ fill: CHART_AXIS_COLOR, fontSize: 11 }}
+                  tick={{ fill: CHART_AXIS_COLOR, fontSize: 'var(--text-axis)' }}
                   tickLine={false}
                   axisLine={false}
                   tickFormatter={(d) => dayjs(d).format('MMM D')}
                 />
                 <YAxis
-                  tick={{ fill: CHART_AXIS_COLOR, fontSize: 11 }}
+                  tick={{ fill: CHART_AXIS_COLOR, fontSize: 'var(--text-axis)' }}
                   tickLine={false}
                   axisLine={false}
-                  width={44}
+                  width={Math.max(
+                    44,
+                    axisLabelWidth(
+                      quotePlot.points.map(
+                        (point) => `${(fromCentavos(point.valueCentavos) / 1000).toFixed(1)}k`
+                      ),
+                      readAxisFontSize()
+                    ) + 8
+                  )}
                   tickFormatter={(v) => `${(fromCentavos(Number(v)) / 1000).toFixed(1)}k`}
                 />
                 <Tooltip

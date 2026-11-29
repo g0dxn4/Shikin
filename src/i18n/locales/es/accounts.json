@@ -12,29 +12,18 @@
     "error": "No se pudieron cargar tus cuentas",
     "refreshError": "No se pudieron actualizar los datos de las cuentas"
   },
-  "detail": {
-    "back": "Volver a cuentas"
-  },
   "activity": {
-    "title": "Actividad",
-    "search": "Buscar actividad",
-    "type": "Tipo",
+    "title": "Actividad reciente",
+    "all": "Todas las transacciones",
     "types": {
-      "all": "Todos los tipos",
       "expense": "Gasto",
       "income": "Ingreso",
       "transfer": "Transferencia"
     },
-    "fromDate": "Fecha inicial",
-    "toDate": "Fecha final",
-    "invalidDates": "La fecha final debe ser igual o posterior a la fecha inicial.",
     "loading": "Cargando actividad…",
     "error": "No se pudo cargar la actividad de la cuenta.",
     "retry": "Reintentar",
     "empty": "No hay transacciones registradas en esta cuenta.",
-    "noMatches": "Ninguna transacción coincide con estos filtros.",
-    "emptyPage": "No hay transacciones en esta página. Vuelve a la anterior para ver resultados.",
-    "clear": "Borrar filtros",
     "transferFrom": "Transferencia desde {{account}}",
     "transferTo": "Transferencia a {{account}}",
     "unknownAccount": "cuenta desconocida",
@@ -42,11 +31,7 @@
     "staged": "En preparación (sin efecto en el saldo)",
     "pending": "Pendiente",
     "amountUnavailable": "Importe no disponible en {{currency}}",
-    "openTransaction": "Ver transacción: {{description}}",
-    "pagination": "Páginas de actividad de la cuenta",
-    "previous": "Anterior",
-    "next": "Siguiente",
-    "page": "Página {{page}}"
+    "openTransaction": "Ver transacción: {{description}}"
   },
   "filters": {
     "label": "Filtrar cuentas activas",
@@ -59,10 +44,40 @@
   },
   "groups": {
     "bank": "Efectivo y bancos",
+    "investments": "Inversiones",
     "cards": "Tarjetas de crédito",
     "count_one": "{{count}} cuenta",
-    "count_other": "{{count}} cuentas",
-    "balance": "Saldo"
+    "count_other": "{{count}} cuentas"
+  },
+  "kpi": {
+    "label": "Saldos de cuentas por grupo",
+    "caption": "Saldo registrado · {{group}}",
+    "empty": "No hay saldos registrados en este rango.",
+    "totalUnavailable": "Total no disponible: una cuenta tiene datos de saldo o moneda inválidos.",
+    "historyUnavailable": "No se pudo cargar el historial registrado.",
+    "historyIncomplete": "Historial incompleto en {{currencies}}: una cuenta no tiene saldo registrado al inicio de este rango.",
+    "historyIncompleteShort": "Historial de {{currencies}} incompleto"
+  },
+  "range": {
+    "label": "Rango del historial",
+    "3m": "3 M",
+    "6m": "6 M",
+    "1y": "1 A"
+  },
+  "table": {
+    "account": "Cuenta",
+    "type": "Tipo",
+    "lastRecorded": "Último registro",
+    "balance": "Saldo",
+    "balancesNote": "Saldos en la moneda propia de cada cuenta"
+  },
+  "pane": {
+    "heading": "Detalles de la cuenta",
+    "description": "Saldo, historial registrado, datos y actividad reciente de la cuenta seleccionada.",
+    "type": "Tipo",
+    "currency": "Moneda",
+    "lastRecorded": "Último registro",
+    "notRecorded": "Sin registro"
   },
   "related": {
     "label": "Herramientas de cuentas"
@@ -179,60 +194,12 @@
     "showDetails": "Mostrar detalles de tarjeta",
     "hideDetails": "Ocultar detalles de tarjeta"
   },
-  "viewTransactions": "Ver transacciones",
-  "metrics": {
-    "net": "Saldo neto de bancos y tarjetas",
-    "assets": "Activos",
-    "liabilities": "Deuda de tarjetas",
-    "count": "Cuentas",
-    "active": "Cuentas activas de banco, efectivo y tarjetas",
-    "scope": "Resumen de bancos y tarjetas",
-    "netDetail": "{{currency}} · excluye inversiones",
-    "assetsDetail": "Efectivo y bancos · {{currency}}"
-  },
-  "mix": {
-    "title": "Composición de bancos y tarjetas",
-    "subtitle": "Saldos positivos menos deuda. No es el patrimonio total.",
-    "scopeLabel": "Alcance",
-    "scope": "Solo corriente, ahorros, efectivo, otras y tarjetas. Las inversiones quedan fuera; esto no es el patrimonio total.",
-    "checking": "Corriente",
-    "savings": "Ahorros",
-    "credit": "Tarjetas de crédito",
-    "spendable": "Saldos positivos",
-    "cardDebt": "Deuda de tarjetas",
-    "debt": "Deuda",
-    "otherDebt": "Otra deuda",
-    "net": "Neto de bancos y tarjetas",
-    "stackLabel": "Saldos positivos de bancos y tarjetas",
-    "unreconciled": "No se puede dibujar la composición porque las partes convertidas no concilian con el neto de bancos y tarjetas.",
-    "groupedCaption": "Se muestra por moneda. No hay mezcla convertida mientras falten tipos de cambio.",
-    "emptyStack": "No hay saldos positivos de bancos o tarjetas para graficar.",
-    "segments": {
-      "checking": "Corriente",
-      "savings": "Ahorros",
-      "cash": "Efectivo",
-      "other": "Otro",
-      "creditPositive": "Saldo a favor en tarjeta"
-    }
-  },
   "list": {
-    "active": "Cuentas activas",
-    "investmentsSeparate": "Cuentas de inversión",
-    "investmentsSeparateDescription_one": "{{count}} cuenta de inversión o cripto, excluida de los totales de bancos y tarjetas.",
-    "investmentsSeparateDescription_other": "{{count}} cuentas de inversión o cripto, excluidas de los totales de bancos y tarjetas.",
-    "investmentsShow": "Mostrar cuentas de inversión",
-    "investmentsHide": "Ocultar cuentas de inversión",
-    "investmentsArchived": "Cuentas de inversión archivadas"
+    "active": "Cuentas activas"
   },
   "link": {
     "unknown": "Ninguna cuenta coincide con este enlace.",
     "located": "Se muestran los detalles de la cuenta."
-  },
-  "currency": {
-    "unavailable": "Total no disponible",
-    "missingRates": "Faltan tipos de cambio para {{currencies}}",
-    "invalidData": "Algunas cuentas tienen datos de moneda inválidos",
-    "setupRequired": "Configura una moneda principal en Ajustes antes de mostrar totales convertidos."
   },
   "empty": {
     "title": "Sin cuentas aún",
@@ -244,7 +211,6 @@
   },
   "archived": {
     "title": "Cuentas Archivadas",
-    "description": "Las cuentas cerradas o retiradas permanecen aquí sin afectar los totales activos.",
     "show": "Mostrar archivadas",
     "hide": "Ocultar archivadas",
     "badge": "Archivada"

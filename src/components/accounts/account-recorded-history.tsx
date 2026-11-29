@@ -24,12 +24,15 @@ import {
   type AccountHistoryPoint,
 } from '@/components/accounts/account-history-batch'
 import { CHART_TOOLTIP_STYLE } from '@/lib/constants'
+import { axisLabelWidth, readAxisFontSize } from '@/lib/type-scale'
 import { cn } from '@/lib/utils'
 
 const CHART_BOX_PX = 300
 const AXIS_BAND_PX = 36
 const PLOT_MARGIN_TOP = 16
-const STROKE = 'var(--color-chart-1)'
+const STROKE = 'var(--color-chart-primary)'
+/** Tick text follows the shared axis size token; no per-chart font size. */
+const TICK_STYLE = { fontSize: 'var(--text-axis)', fontVariantNumeric: 'tabular-nums' } as const
 const TICK_FILL = 'var(--color-foreground)'
 const GRID = 'var(--color-chart-grid)'
 
@@ -116,9 +119,8 @@ function DateAxisTick({
       dy={14}
       textAnchor={anchor}
       fill={TICK_FILL}
-      fontSize={12}
       data-history-x-tick=""
-      style={{ fontVariantNumeric: 'tabular-nums' }}
+      style={TICK_STYLE}
     >
       {labels[tickIndex] ?? ''}
     </text>
@@ -145,9 +147,8 @@ function MoneyAxisTick({
       dy={4}
       textAnchor="end"
       fill={TICK_FILL}
-      fontSize={12}
       data-history-y-tick=""
-      style={{ fontVariantNumeric: 'tabular-nums' }}
+      style={TICK_STYLE}
     >
       {Number.isFinite(value) ? format(value) : ''}
     </text>
@@ -347,7 +348,12 @@ export function AccountRecordedHistory({
     step(event.key === 'ArrowLeft' ? -1 : 1)
   }
 
-  const yWidth = plotted ? plotted.suggestedYWidth + 8 : 64
+  const yWidth = plotted
+    ? Math.max(
+        plotted.suggestedYWidth,
+        axisLabelWidth(plotted.yTicks.map(plotted.formatAxis), readAxisFontSize())
+      ) + 8
+    : 64
   const controlClass = 'h-11 min-h-11 min-w-11 px-3 text-xs md:h-8 md:min-h-8 md:min-w-8 md:px-2.5'
 
   let fact: string | null = null

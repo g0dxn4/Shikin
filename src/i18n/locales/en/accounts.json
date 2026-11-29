@@ -12,29 +12,18 @@
     "error": "Couldn’t load your accounts",
     "refreshError": "Couldn’t load account data"
   },
-  "detail": {
-    "back": "Back to accounts"
-  },
   "activity": {
-    "title": "Activity",
-    "search": "Search activity",
-    "type": "Type",
+    "title": "Recent activity",
+    "all": "All transactions",
     "types": {
-      "all": "All types",
       "expense": "Expense",
       "income": "Income",
       "transfer": "Transfer"
     },
-    "fromDate": "From date",
-    "toDate": "To date",
-    "invalidDates": "The end date must be on or after the start date.",
     "loading": "Loading activity…",
     "error": "Account activity could not be loaded.",
     "retry": "Try again",
     "empty": "No transactions recorded for this account.",
-    "noMatches": "No transactions match these filters.",
-    "emptyPage": "No transactions on this page. Return to the previous page.",
-    "clear": "Clear filters",
     "transferFrom": "Transfer from {{account}}",
     "transferTo": "Transfer to {{account}}",
     "unknownAccount": "unknown account",
@@ -42,11 +31,7 @@
     "staged": "Staged (no balance impact)",
     "pending": "Pending",
     "amountUnavailable": "Amount unavailable in {{currency}}",
-    "openTransaction": "View transaction: {{description}}",
-    "pagination": "Account activity pages",
-    "previous": "Previous",
-    "next": "Next",
-    "page": "Page {{page}}"
+    "openTransaction": "View transaction: {{description}}"
   },
   "filters": {
     "label": "Filter active accounts",
@@ -59,10 +44,40 @@
   },
   "groups": {
     "bank": "Cash and bank",
+    "investments": "Investments",
     "cards": "Credit cards",
     "count_one": "{{count}} account",
-    "count_other": "{{count}} accounts",
-    "balance": "Balance"
+    "count_other": "{{count}} accounts"
+  },
+  "kpi": {
+    "label": "Account balances by group",
+    "caption": "Recorded balance · {{group}}",
+    "empty": "No recorded balances in this range.",
+    "totalUnavailable": "Total unavailable: an account has invalid balance or currency data.",
+    "historyUnavailable": "Recorded history could not be loaded.",
+    "historyIncomplete": "History incomplete for {{currencies}}: an account has no recorded balance at the start of this range.",
+    "historyIncompleteShort": "{{currencies}} history incomplete"
+  },
+  "range": {
+    "label": "History range",
+    "3m": "3M",
+    "6m": "6M",
+    "1y": "1Y"
+  },
+  "table": {
+    "account": "Account",
+    "type": "Type",
+    "lastRecorded": "Last recorded",
+    "balance": "Balance",
+    "balancesNote": "Balances in each account’s own currency"
+  },
+  "pane": {
+    "heading": "Account details",
+    "description": "Balance, recorded history, facts and recent activity for the selected account.",
+    "type": "Type",
+    "currency": "Currency",
+    "lastRecorded": "Last recorded",
+    "notRecorded": "No record"
   },
   "related": {
     "label": "Related account tools"
@@ -179,60 +194,12 @@
     "showDetails": "Show card details",
     "hideDetails": "Hide card details"
   },
-  "viewTransactions": "View transactions",
-  "metrics": {
-    "net": "Net bank and card balance",
-    "assets": "Assets",
-    "liabilities": "Card debt",
-    "count": "Accounts",
-    "active": "Active bank, cash and cards",
-    "scope": "Bank and card summary",
-    "netDetail": "{{currency}} · excludes investments",
-    "assetsDetail": "Cash and bank balances · {{currency}}"
-  },
-  "mix": {
-    "title": "Bank and card composition",
-    "subtitle": "Positive balances minus debt. Not total wealth.",
-    "scopeLabel": "Scope",
-    "scope": "Checking, savings, cash, other, and cards only. Investments are excluded; this is not total wealth.",
-    "checking": "Checking",
-    "savings": "Savings",
-    "credit": "Credit cards",
-    "spendable": "Positive balances",
-    "cardDebt": "Card debt",
-    "debt": "Debt",
-    "otherDebt": "Other debt",
-    "net": "Net bank and cards",
-    "stackLabel": "Positive bank and card balances",
-    "unreconciled": "Composition can’t be drawn because the converted parts do not reconcile to the bank and card net.",
-    "groupedCaption": "Shown by currency. No converted mix while rates are incomplete.",
-    "emptyStack": "No positive bank or card balances to chart.",
-    "segments": {
-      "checking": "Checking",
-      "savings": "Savings",
-      "cash": "Cash",
-      "other": "Other",
-      "creditPositive": "Positive card balance"
-    }
-  },
   "list": {
-    "active": "Active accounts",
-    "investmentsSeparate": "Investment accounts",
-    "investmentsSeparateDescription_one": "{{count}} investment or crypto account, excluded from bank and card totals.",
-    "investmentsSeparateDescription_other": "{{count}} investment or crypto accounts, excluded from bank and card totals.",
-    "investmentsShow": "Show investment accounts",
-    "investmentsHide": "Hide investment accounts",
-    "investmentsArchived": "Archived investment accounts"
+    "active": "Active accounts"
   },
   "link": {
     "unknown": "No account matches this link.",
     "located": "Showing account details."
-  },
-  "currency": {
-    "unavailable": "Total unavailable",
-    "missingRates": "Missing exchange rates for {{currencies}}",
-    "invalidData": "Some accounts have invalid currency data",
-    "setupRequired": "Configure a main currency in Settings before showing converted totals."
   },
   "empty": {
     "title": "No accounts yet",
@@ -244,7 +211,6 @@
   },
   "archived": {
     "title": "Archived Accounts",
-    "description": "Closed or retired accounts stay here without affecting active totals.",
     "show": "Show archived",
     "hide": "Hide archived",
     "badge": "Archived"

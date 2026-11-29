@@ -1,24 +1,31 @@
-import { useMemo, useState, type Ref } from 'react'
-import { useNavigate } from 'react-router'
+import { useState, type ReactNode, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 import { EllipsisVertical } from 'lucide-react'
 import { ActionDisclosure, type ActionDisclosureItem } from '@/components/ui/action-disclosure'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { AccountMaintenanceDialog } from '@/components/accounts/account-maintenance-dialog'
+import { AccountRecentActivity } from '@/components/accounts/account-recent-activity'
 import { AccountRecordedHistory } from '@/components/accounts/account-recorded-history'
 import { CardStatementsDialog } from '@/components/accounts/card-statements-dialog'
-import { useAccountHistoryBatch } from '@/components/accounts/use-account-history-batch'
-import type { AccountHistoryPoint } from '@/components/accounts/account-history-batch'
+import type { AccountHistoryBatch } from '@/components/accounts/use-account-history-batch'
+import {
+  accountHistoryInWindow,
+  type AccountHistoryPoint,
+} from '@/components/accounts/account-history-batch'
 import { AccountIdentity } from '@/components/accounts/account-identity'
 import { useAccountStore } from '@/stores/account-store'
 import { formatNativeMoney } from '@/lib/money'
+import { cn } from '@/lib/utils'
 import type { Account } from '@/types/database'
 
 const EMPTY_HISTORY: readonly AccountHistoryPoint[] = []
 
+/** The selected-account pane: balance, recorded history, facts, recent activity and actions. */
 export function AccountDetail({
   account,
   archived,
+  history,
+  lastRecorded,
   panelRef,
   onEdit,
   onSetPrimary,
@@ -28,6 +35,10 @@ export function AccountDetail({
 }: {
   account: Account
   archived: boolean
+  /** The page's shared batch; this pane plots only the records inside its window. */
+  history: AccountHistoryBatch
+  /** Latest recorded balance date, or null when there is none or history is not settled. */
+  lastRecorded: string | null
   panelRef: Ref<HTMLElement>
   onEdit: () => void
   onSetPrimary: () => void
@@ -35,7 +46,6 @@ export function AccountDetail({
   onArchive: () => void
   onDelete: () => void
 }) {
-  const navigate = useNavigate()
   const { t, i18n } = useTranslation('accounts')
   const { t: tHistory } = useTranslation('accountHistory')
   const { t: tStatements } = useTranslation('cardPayments')
@@ -45,12 +55,6 @@ export function AccountDetail({
   const [showExact, setShowExact] = useState(false)
   const [showCreditDetails, setShowCreditDetails] = useState(false)
 
-  const accountIds = useMemo(() => [account.id], [account.id])
-  const history = useAccountHistoryBatch(
-    accountIds,
-    `${account.balance}:${account.updated_at}`,
-    account.currency
-  )
   const isCreditCard = account.type === 'credit_card'
   const canSetPrimary =
     !archived && !isCreditCard && account.type !== 'investment' && account.type !== 'crypto'
@@ -58,12 +62,16 @@ export function AccountDetail({
   const creditLimit = isCreditCard && account.credit_limit ? account.credit_limit : null
   const nameId = `account-${account.id}-name`
   const locatedId = `account-${account.id}-located`
-  const actions: ActionDisclosureItem[] = [
-    {
-      label: t('viewTransactions'),
-      onSelect: () => navigate(`/transactions?account=${encodeURIComponent(account.id)}`),
-    },
-  ]
+  const points = accountHistoryInWindow(
+    history.series.get(account.id) ?? EMPTY_HISTORY,
+    history.windowStart
+  )
+  const dateFormat = new Intl.DateTimeFormat(i18n.language, {
+    dateStyle: 'medium',
+    timeZone: 'UTC',
+  })
+
+  const actions: ActionDisclosureItem[] = []
   if (isCreditCard) {
     actions.push({ label: tStatements('action'), onSelect: () => setStatementsOpen(true) })
   }
@@ -103,12 +111,12 @@ export function AccountDetail({
       aria-labelledby={nameId}
       aria-describedby={locatedId}
       aria-current="true"
-      className="native-panel focus-visible:ring-ring flex min-w-0 scroll-mt-4 flex-col outline-none focus-visible:ring-2 lg:max-h-full lg:min-h-0 lg:self-start"
+      className="focus-visible:ring-ring flex min-w-0 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset"
     >
       <span id={locatedId} className="sr-only">
         {t('link.located')}
       </span>
-      <div className="flex min-w-0 shrink-0 items-start justify-between gap-3 px-4 pt-4 sm:px-5 sm:pt-5">
+      <div className="flex min-w-0 items-start justify-between gap-3 px-4 pt-4 sm:px-5 sm:pt-5">
         <AccountIdentity account={account} archived={archived} nameId={nameId} heading />
         <ActionDisclosure
           label={t('actions.more')}
@@ -119,31 +127,54 @@ export function AccountDetail({
           triggerClassName="min-h-11 min-w-11 px-2"
         />
       </div>
-      <div className="min-w-0 px-4 pt-5 pb-4 sm:px-5 sm:pb-5 lg:min-h-0 lg:overflow-auto lg:overscroll-contain">
-        <div className="min-w-0">
-          <p className="text-muted-foreground text-xs">{t('history.current')}</p>
-          <div className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-            <p
-              data-account-balance=""
-              className="text-3xl font-semibold wrap-anywhere tabular-nums"
-            >
-              {formatNativeMoney(account.balance, account.currency, i18n.language, 'separate')}
-            </p>
-            <p className="text-muted-foreground text-xs tabular-nums">{account.currency}</p>
-          </div>
+
+      <div className="min-w-0 px-4 pt-5 pb-6 sm:px-5">
+        <p className="text-muted-foreground text-sm">{t('history.current')}</p>
+        <div className="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <p
+            data-account-balance=""
+            className="text-panel-figure sm:text-hero wrap-anywhere tabular-nums"
+          >
+            {formatNativeMoney(account.balance, account.currency, i18n.language, 'separate')}
+          </p>
+          <p className="text-muted-foreground text-sm tabular-nums">{account.currency}</p>
         </div>
-        {creditLimit !== null ? (
-          <CreditDetails account={account} creditLimit={creditLimit} expanded={showCreditDetails} />
-        ) : null}
+
         <AccountRecordedHistory
           accountName={account.name}
-          points={history.series.get(account.id) ?? EMPTY_HISTORY}
+          points={points}
           currency={account.currency}
           windowStart={history.windowStart}
           status={history.status}
           locale={i18n.language}
           showExact={showExact}
         />
+
+        <dl className="border-border mt-5 grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 border-t pt-4">
+          <Fact label={t('pane.type')}>{t(`types.${account.type}`)}</Fact>
+          <Fact label={t('pane.currency')}>{account.currency}</Fact>
+          <Fact label={t('pane.lastRecorded')}>
+            {lastRecorded ? (
+              <time dateTime={lastRecorded}>
+                {dateFormat.format(new Date(`${lastRecorded}T00:00:00Z`))}
+              </time>
+            ) : history.status === 'ready' ? (
+              t('pane.notRecorded')
+            ) : (
+              '—'
+            )}
+          </Fact>
+          {creditLimit !== null ? (
+            <CreditFacts account={account} creditLimit={creditLimit} expanded={showCreditDetails} />
+          ) : null}
+        </dl>
+        {creditLimit !== null ? (
+          <Utilization account={account} creditLimit={creditLimit} expanded={showCreditDetails} />
+        ) : null}
+
+        <div className="border-border mt-5 border-t pt-4">
+          <AccountRecentActivity account={account.id} currency={account.currency} />
+        </div>
       </div>
 
       {account.account_mode !== 'snapshot_only' ? (
@@ -165,7 +196,24 @@ export function AccountDetail({
   )
 }
 
-function CreditDetails({
+function Fact({
+  label,
+  className,
+  children,
+}: {
+  label: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-muted-foreground text-sm">{label}</dt>
+      <dd className={cn('mt-0.5 font-medium wrap-anywhere tabular-nums', className)}>{children}</dd>
+    </div>
+  )
+}
+
+function CreditFacts({
   account,
   creditLimit,
   expanded,
@@ -176,47 +224,49 @@ function CreditDetails({
 }) {
   const { t, i18n } = useTranslation('accounts')
   const available = creditLimit - Math.abs(account.balance)
+  return (
+    <>
+      <Fact label={t('credit.limit')}>
+        {formatNativeMoney(creditLimit, account.currency, i18n.language)}
+      </Fact>
+      <Fact
+        label={t('credit.available')}
+        className={available < 0 ? 'text-destructive' : undefined}
+      >
+        {formatNativeMoney(available, account.currency, i18n.language)}
+      </Fact>
+      {expanded ? (
+        <>
+          <Fact label={t('form.statementClosingDay')}>{account.statement_closing_day ?? '—'}</Fact>
+          <Fact label={t('form.paymentDueDay')}>{account.payment_due_day ?? '—'}</Fact>
+        </>
+      ) : null}
+    </>
+  )
+}
+
+function Utilization({
+  account,
+  creditLimit,
+  expanded,
+}: {
+  account: Account
+  creditLimit: number
+  expanded: boolean
+}) {
+  const { t } = useTranslation('accounts')
   const utilization = Math.min(100, Math.round((Math.abs(account.balance) / creditLimit) * 100))
   const tone = utilization > 75 ? 'destructive' : utilization > 50 ? 'warning' : 'success'
-
   return (
-    <div className="border-border mt-4 border-t pt-4">
-      <dl className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="min-w-0">
-          <dt className="text-muted-foreground text-xs">{t('credit.limit')}</dt>
-          <dd className="mt-1 text-sm font-medium wrap-anywhere tabular-nums">
-            {formatNativeMoney(creditLimit, account.currency, i18n.language)}
-          </dd>
-        </div>
-        <div className="min-w-0">
-          <dt className="text-muted-foreground text-xs">{t('credit.available')}</dt>
-          <dd
-            className={`mt-1 text-sm font-medium wrap-anywhere tabular-nums ${available < 0 ? 'text-destructive' : 'text-success'}`}
-          >
-            {formatNativeMoney(available, account.currency, i18n.language)}
-          </dd>
-        </div>
-        {expanded ? (
-          <>
-            <div className="min-w-0">
-              <dt className="text-muted-foreground text-xs">{t('form.statementClosingDay')}</dt>
-              <dd className="mt-1 text-sm font-medium tabular-nums">
-                {account.statement_closing_day ?? '—'}
-              </dd>
-            </div>
-            <div className="min-w-0">
-              <dt className="text-muted-foreground text-xs">{t('form.paymentDueDay')}</dt>
-              <dd className="mt-1 text-sm font-medium tabular-nums">
-                {account.payment_due_day ?? '—'}
-              </dd>
-            </div>
-          </>
-        ) : null}
-      </dl>
-      <div className="my-3 flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
+    <div className="mt-4">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
         <span className="text-muted-foreground">{t('utilization.label')}</span>
         <span
-          className={`font-medium tabular-nums ${tone === 'destructive' ? 'text-destructive' : tone === 'warning' ? 'text-warning' : 'text-success'}`}
+          className={cn(
+            'font-medium tabular-nums',
+            tone === 'destructive' && 'text-destructive',
+            tone === 'warning' && 'text-warning'
+          )}
         >
           {expanded
             ? `${t(`utilization.${tone === 'destructive' ? 'high' : tone === 'warning' ? 'moderate' : 'low'}`)} · `

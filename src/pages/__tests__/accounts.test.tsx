@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
@@ -23,8 +23,12 @@ function renderAccounts(path = '/accounts') {
 async function openAccount(user: ReturnType<typeof userEvent.setup>, name: string) {
   const detail = screen.queryByRole('article', { name })
   if (detail) return detail
-  const back = screen.queryByRole('button', { name: 'detail.back' })
-  if (back) await user.click(back)
+  // Below 1920px the pane is a modal sheet; close it to reach the table again.
+  const close = screen.queryByRole('button', { name: 'actions.close' })
+  if (close) {
+    await user.click(close)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  }
   await user.click(screen.getByRole('link', { name }))
   return screen.findByRole('article', { name })
 }
@@ -102,6 +106,10 @@ vi.mock('recharts', () => ({
       data-width={props.width}
     />
   ),
+  ComposedChart: ({ children }: { children?: React.ReactNode }) => (
+    <div data-testid="kpi-composed-chart">{children}</div>
+  ),
+  Bar: () => null,
   CartesianGrid: () => <div data-testid="h-grid" />,
   Tooltip: () => null,
   ReferenceLine: (props: { y?: number }) => <div data-testid="zero-line" data-y={props.y} />,
@@ -289,6 +297,16 @@ describe('Accounts', () => {
     mockActivity.mockReset()
     mockActivity.mockResolvedValue({ rows: [], hasNext: false })
     useCurrencyStore.setState({ mainCurrency: 'USD', preferredCurrency: 'USD', manualRates: [] })
+    // History windows count back from today; pin the clock so recorded dates stay in range.
+    vi.useFakeTimers({
+      toFake: ['Date'],
+      now: new Date('2026-09-21T12:00:00Z'),
+      shouldAdvanceTime: true,
+    })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('calls fetch on mount', () => {
@@ -306,7 +324,7 @@ describe('Accounts', () => {
     expect(screen.queryByText('empty.title')).not.toBeInTheDocument()
     expect(container.querySelector('.skeleton')).toBeInTheDocument()
     expect(container.querySelector('[class*="xl:grid-cols-"]')).not.toBeInTheDocument()
-    expect(container.querySelector('.metric-strip')).toBeInTheDocument()
+    expect(container.querySelector('[data-kpi-chart]')).not.toBeInTheDocument()
   })
 
   it('keeps the account rows visible during background refresh', async () => {
@@ -323,12 +341,15 @@ describe('Accounts', () => {
     ]
     mockIsLoading = true
 
-    const { container } = renderAccounts()
+    renderAccounts()
 
     expect(screen.getByRole('link', { name: 'Checking' })).toBeInTheDocument()
-    expect(container.querySelector('.skeleton')).not.toBeInTheDocument()
+    // The page skeleton is gone; only the KPI may still be loading its history.
+    expect(screen.queryByText('load.loading')).not.toBeInTheDocument()
     await chooseAccountAction(user, 'Checking', 'action')
-    expect(screen.getByRole('status')).toHaveTextContent('errors.savedRefreshFailed')
+    expect(
+      within(screen.getByRole('dialog', { name: 'Maintain Checking' })).getByRole('status')
+    ).toHaveTextContent('errors.savedRefreshFailed')
   })
 
   it('renders empty state with add button', () => {
@@ -348,7 +369,7 @@ describe('Accounts', () => {
     expect(screen.queryByText('empty.title')).not.toBeInTheDocument()
   })
 
-  it('renders grouped account rows with native balances and currency codes', () => {
+  it('renders grouped account rows with native balances and currency codes', async () => {
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 250000 },
       { id: 'acc-2', name: 'Savings', type: 'savings', currency: 'EUR', balance: 100000 },
@@ -364,8 +385,13 @@ describe('Accounts', () => {
     expect(within(checking).getByText('$2,500.00')).not.toHaveClass('truncate')
     expect(within(savings).getByText('€1,000.00')).not.toHaveClass('truncate')
     expect(bankGroup).toHaveTextContent('groups.count')
-    expect(bankGroup).toHaveTextContent('currency.unavailable')
-    expect(mockQuery).not.toHaveBeenCalled()
+    // Group totals stay per native currency: never converted, never added across currencies.
+    expect(bankGroup).toHaveTextContent('€1,000.00 EUR · $2,500.00 USD')
+    expect(bankGroup).not.toHaveTextContent('$3,500.00')
+    await waitFor(() => expect(checking).toHaveAccessibleDescription(/pane.notRecorded/))
+    // One history read covers every listed account.
+    expect(mockQuery).toHaveBeenCalledTimes(1)
+    expect(mockQuery.mock.calls[0][1]).toEqual(['acc-1', 'acc-2', '2026-03-21', '2026-03-21'])
   })
 
   it('tints type marks from persisted color without inventing account metadata', () => {
@@ -415,35 +441,62 @@ describe('Accounts', () => {
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
   })
 
-  it('aligns the two account groups before the supporting composition', () => {
+  it('shows one KPI tab per group with native totals above the grouped account table', async () => {
+    const user = userEvent.setup()
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 250000 },
       { id: 'acc-2', name: 'Travel Card', type: 'credit_card', currency: 'USD', balance: -10000 },
     ]
+    mockQuery.mockResolvedValue([
+      { account_id: 'acc-1', date: '2026-02-28', balance: 200000 },
+      { account_id: 'acc-1', date: '2026-06-01', balance: 250000 },
+      { account_id: 'acc-2', date: '2026-01-31', balance: -5000 },
+    ])
 
     renderAccounts()
-    const list = screen.getByRole('region', { name: 'list.active' })
-    const bank = within(list).getByRole('region', { name: 'groups.bank' })
-    const cards = within(list).getByRole('region', { name: 'groups.cards' })
-    const mixHeading = screen.getByRole('heading', { name: 'mix.title' })
-    const checking = within(bank).getByRole('link', { name: 'Checking' })
+    const kpi = screen.getByRole('region', { name: 'kpi.label' })
+    const bankTab = within(kpi).getByRole('tab', { name: 'groups.bank' })
+    const cardsTab = within(kpi).getByRole('tab', { name: 'groups.cards' })
+    expect(within(kpi).queryByRole('tab', { name: 'groups.investments' })).not.toBeInTheDocument()
+    expect(bankTab).toHaveAttribute('aria-selected', 'true')
+    expect(bankTab).toHaveAccessibleDescription(/\$2,500\.00.*groups\.count/)
+    expect(cardsTab).toHaveAccessibleDescription(/-\$100\.00.*groups\.count/)
+    expect(kpi).not.toHaveTextContent('$2,400.00')
+    expect(await within(kpi).findByRole('img', { name: /kpi\.caption/ })).toBeInTheDocument()
 
-    expect(bank.parentElement).toBe(cards.parentElement)
-    expect(bank.parentElement).toHaveClass('xl:grid-cols-2')
-    expect(bank).toHaveTextContent('$2,500.00')
-    expect(within(cards).getByText('$100.00')).toBeInTheDocument()
+    const table = screen.getByRole('region', { name: 'list.active' })
+    const bank = within(table).getByRole('region', { name: 'groups.bank' })
+    const cards = within(table).getByRole('region', { name: 'groups.cards' })
+    expect(within(bank).getByRole('link', { name: 'Checking' })).toHaveAccessibleDescription(
+      /types.checking.*Jun 1, 2026.*\$2,500\.00.*USD/
+    )
     expect(within(cards).getByRole('link', { name: 'Travel Card' })).toHaveTextContent('-$100.00')
-    expect(mixHeading.closest('.native-panel')).toBeTruthy()
-    expect(
-      checking.compareDocumentPosition(mixHeading) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy()
-    const mix = mixHeading.closest('section')!
-    expect(within(mix).getByText('mix.scopeLabel')).toBeInTheDocument()
-    expect(within(mix).getByText('mix.scope')).toBeInTheDocument()
-    expect(within(mix).getByText('mix.spendable')).toBeInTheDocument()
-    expect(within(mix).getByText('mix.cardDebt')).toBeInTheDocument()
-    expect(screen.getByText('metrics.net')).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: 'metrics.scope' })).toHaveTextContent('$2,400.00')
+    expect(kpi.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    await user.click(within(kpi).getByRole('button', { name: 'range.1y' }))
+    await waitFor(() => expect(mockQuery).toHaveBeenCalledTimes(2))
+    expect(mockQuery.mock.calls[1][1]).toEqual(['acc-1', 'acc-2', '2025-09-21', '2025-09-21'])
+  })
+
+  it('names a currency without opening evidence instead of plotting or zero-filling it', async () => {
+    mockAccounts = [
+      { id: 'usd', name: 'Checking', type: 'checking', currency: 'USD', balance: 250000 },
+      { id: 'eur', name: 'Euro Savings', type: 'savings', currency: 'EUR', balance: 100000 },
+      { id: 'eur-2', name: 'Euro Cash', type: 'cash', currency: 'EUR', balance: 0 },
+    ]
+    mockQuery.mockResolvedValue([
+      { account_id: 'usd', date: '2026-02-28', balance: 200000 },
+      { account_id: 'eur', date: '2026-02-28', balance: 90000 },
+      // Euro Cash has no record at the window start: EUR stays out of the plot.
+      { account_id: 'eur-2', date: '2026-05-01', balance: 0 },
+    ])
+
+    renderAccounts()
+    const kpi = screen.getByRole('region', { name: 'kpi.label' })
+    const bankTab = within(kpi).getByRole('tab', { name: 'groups.bank' })
+    await waitFor(() => expect(bankTab).toHaveAccessibleDescription(/kpi\.historyIncompleteShort/))
+    expect(bankTab).toHaveAccessibleDescription(/\$2,500\.00.*€1,000\.00/)
+    expect(kpi).toHaveAttribute('data-chart-currency', 'USD')
   })
 
   it('filters account groups and returns keyboard focus to the selected account row', async () => {
@@ -468,14 +521,14 @@ describe('Accounts', () => {
     expect(screen.queryByRole('link', { name: 'Daily Checking' })).not.toBeInTheDocument()
     const row = screen.getByRole('link', { name: 'Travel Card' })
     expect(row).toHaveTextContent('-$25.00')
-    expect(mockQuery).not.toHaveBeenCalled()
+    expect(mockQuery).toHaveBeenCalledTimes(1)
     row.focus()
     await user.keyboard('{Enter}')
 
     const detail = await screen.findByRole('article', { name: 'Travel Card' })
     expect(detail).toHaveFocus()
     expect(screen.getByTestId('location')).toHaveTextContent('/accounts?account=card%26travel')
-    await user.click(screen.getByRole('button', { name: 'detail.back' }))
+    await user.click(screen.getByRole('button', { name: 'actions.close' }))
 
     expect(screen.getByRole('link', { name: 'Travel Card' })).toHaveFocus()
     expect(screen.queryByRole('link', { name: 'Daily Checking' })).not.toBeInTheDocument()
@@ -845,8 +898,6 @@ describe('Accounts', () => {
     await user.keyboard('{Enter}')
     expect(more).toHaveAttribute('aria-expanded', 'true')
     await user.tab()
-    expect(screen.getByRole('button', { name: 'viewTransactions' })).toHaveFocus()
-    await user.tab()
     expect(screen.getByRole('button', { name: 'history.show' })).toHaveFocus()
     await user.tab()
     expect(screen.getByRole('button', { name: 'actions.edit' })).toHaveFocus()
@@ -857,7 +908,9 @@ describe('Accounts', () => {
     expect(more).toHaveAttribute('aria-expanded', 'false')
     await user.keyboard('{Escape}')
     await waitFor(() => expect(more).toHaveFocus())
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('dialog', { name: 'Maintain Keyboard Checking' })
+    ).not.toBeInTheDocument()
   })
 
   it.each([
@@ -902,8 +955,12 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    expect(screen.getByText('archived.title')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'archived.title' })).not.toBeInTheDocument()
     expect(screen.queryByText('Old Account')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /archived.show/i })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
 
     await user.click(screen.getByRole('button', { name: /archived.show/i }))
 
@@ -956,7 +1013,7 @@ describe('Accounts', () => {
     expect(within(card).getByRole('button', { name: 'actions.delete' })).toBeVisible()
   })
 
-  it('shows a converted same-currency net instead of mixing display currencies', () => {
+  it('shows same-currency group totals natively in the KPI', () => {
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 250000 },
       { id: 'acc-2', name: 'Savings', type: 'savings', currency: 'USD', balance: 100000 },
@@ -964,53 +1021,30 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    expect(screen.getByText('metrics.net')).toBeInTheDocument()
-    expect(screen.getAllByText('$3,500.00').length).toBeGreaterThan(0)
+    expect(
+      within(screen.getByRole('region', { name: 'kpi.label' })).getByRole('tab', {
+        name: 'groups.bank',
+      })
+    ).toHaveAccessibleDescription(/\$3,500\.00/)
   })
 
-  it('reacts to deferred rates, preferred-currency switches, and invalid-rate updates', async () => {
-    mockAccounts = [
-      { id: 'acc-usd', name: 'Checking', type: 'checking', currency: 'USD', balance: 10000 },
-      { id: 'acc-eur', name: 'Savings', type: 'savings', currency: 'EUR', balance: 10000 },
-    ]
-
-    renderAccounts()
-    expect(screen.getByText('currency.missingRates')).toBeInTheDocument()
-
-    act(() => useCurrencyStore.setState({ manualRates: [fxRate('EUR', 'USD', '2')] }))
-    expect(screen.getAllByText('$300.00').length).toBeGreaterThan(0)
-
-    act(() =>
-      useCurrencyStore.setState({
-        mainCurrency: 'EUR',
-        preferredCurrency: 'EUR',
-        manualRates: [fxRate('USD', 'EUR', '0.5')],
-      })
-    )
-    expect(screen.getAllByText('€150.00').length).toBeGreaterThan(0)
-
-    act(() =>
-      useCurrencyStore.setState({
-        manualRates: [fxRate('USD', 'EUR', '0')],
-      })
-    )
-    expect(screen.getByText('currency.invalidData')).toBeInTheDocument()
-    expect(screen.queryByText('€150.00')).not.toBeInTheDocument()
-  })
-
-  it('does not raw-sum mixed currencies when a rate is missing', () => {
+  it('never converts or raw-sums mixed currencies, with or without exchange rates', () => {
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 250000 },
       { id: 'acc-2', name: 'Savings', type: 'savings', currency: 'EUR', balance: 100000 },
     ]
 
     renderAccounts()
-
-    expect(screen.getAllByText('currency.unavailable').length).toBeGreaterThan(0)
-    expect(screen.getByText('currency.missingRates')).toBeInTheDocument()
+    const bankTab = within(screen.getByRole('region', { name: 'kpi.label' })).getByRole('tab', {
+      name: 'groups.bank',
+    })
+    expect(bankTab).toHaveAccessibleDescription(/\$2,500\.00.*USD.*€1,000\.00.*EUR/)
     expect(screen.queryByText('$3,500.00')).not.toBeInTheDocument()
-    expect(screen.getAllByText('$2,500.00').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('EUR').length).toBeGreaterThan(0)
+
+    act(() => useCurrencyStore.setState({ manualRates: [fxRate('EUR', 'USD', '2')] }))
+    expect(screen.queryByText('$4,500.00')).not.toBeInTheDocument()
+    expect(screen.queryByText('$2,000.00')).not.toBeInTheDocument()
+    expect(bankTab).toHaveAccessibleDescription(/\$2,500\.00.*USD.*€1,000\.00.*EUR/)
   })
 
   it('navigates from the disclosure to the encoded account ledger filter', async () => {
@@ -1021,7 +1055,7 @@ describe('Accounts', () => {
     renderAccounts()
     const card = await openAccount(user, 'Daily Checking')
     expect(within(card).getAllByRole('button')).toHaveLength(1)
-    await chooseAccountAction(user, 'Daily Checking', 'viewTransactions')
+    await user.click(within(card).getByRole('link', { name: 'activity.all' }))
     expect(screen.getByTestId('location')).toHaveTextContent('/transactions?account=acc%26ledger')
   })
 
@@ -1199,7 +1233,7 @@ describe('Accounts', () => {
       },
     ]
     renderAccounts()
-    expect(mockQuery).not.toHaveBeenCalled()
+    await waitFor(() => expect(mockQuery).toHaveBeenCalledTimes(1))
     const checking = await openAccount(user, 'Checking')
     const more = within(checking).getByRole('button', { name: 'actions.more — Checking' })
     expect(await within(checking).findByText('history.slotEmpty')).toBeInTheDocument()
@@ -1223,11 +1257,13 @@ describe('Accounts', () => {
     expect(mockQuery).toHaveBeenCalledTimes(1)
     const sql = String(mockQuery.mock.calls[0][0])
     expect(sql).toContain('account_balance_history')
-    expect(sql).toContain('account_id IN ($1)')
-    expect(sql).toContain('date >= $2')
+    expect(sql).toContain('account_id IN ($1, $2)')
+    expect(sql).toContain('h.date >= $3')
     expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i)
     expect(mockQuery.mock.calls[0][1]).toEqual([
       'acc-1',
+      'acc-card',
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
     ])
   })
@@ -1338,7 +1374,7 @@ describe('Accounts', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('keeps investment accounts out of liquidity figures and provides access to their records', async () => {
+  it('keeps investment accounts in their own group and KPI tab, never added to cash', async () => {
     const user = userEvent.setup()
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 10000 },
@@ -1354,16 +1390,22 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    expect(screen.getByText('list.investmentsSeparate')).toBeInTheDocument()
+    const kpi = screen.getByRole('region', { name: 'kpi.label' })
+    expect(within(kpi).getByRole('tab', { name: 'groups.bank' })).toHaveAccessibleDescription(
+      /\$100\.00/
+    )
+    expect(
+      within(kpi).getByRole('tab', { name: 'groups.investments' })
+    ).toHaveAccessibleDescription(/\$99,900\.00/)
+    expect(screen.queryByText('$100,000.00')).not.toBeInTheDocument()
+    const investments = screen.getByRole('region', { name: 'groups.investments' })
+    expect(within(investments).getByRole('link', { name: 'Brokerage' })).toHaveTextContent(
+      '$99,900.00'
+    )
+    await user.click(screen.getByRole('button', { name: 'filters.debts' }))
     expect(screen.queryByRole('link', { name: 'Brokerage' })).not.toBeInTheDocument()
-    expect(screen.getAllByText('$100.00').length).toBeGreaterThan(0)
-    expect(screen.queryByText('$99,900.00')).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: /list.investmentsShow/i }))
-    expect(screen.getByRole('link', { name: 'Brokerage' })).toHaveTextContent('$99,900.00')
-    const summary = screen.getByRole('group', { name: 'metrics.scope' })
-    expect(summary).not.toHaveTextContent('$99,900.00')
-    expect(summary).toHaveTextContent('$100.00')
+    await user.click(screen.getByRole('button', { name: 'filters.assets' }))
+    expect(screen.getByRole('link', { name: 'Brokerage' })).toBeInTheDocument()
     const related = screen.getByRole('navigation', { name: 'related.label' })
     expect(within(related).getByRole('link', { name: 'nav.investments' })).toHaveAttribute(
       'href',
@@ -1398,7 +1440,7 @@ describe('Accounts', () => {
     expect(screen.queryByRole('button', { name: 'action' })).not.toBeInTheDocument()
   })
 
-  it('exposes archived investment accounts in the separate list, not the cash archive', async () => {
+  it('lists archived investment accounts with the other archived accounts', () => {
     mockArchivedAccounts = [
       {
         id: 'acc-old-broker',
@@ -1412,9 +1454,9 @@ describe('Accounts', () => {
     renderAccounts()
 
     expect(screen.getByText('noActive.title')).toBeInTheDocument()
-    expect(screen.queryByText('archived.title')).not.toBeInTheDocument()
-    const investments = screen.getByRole('region', { name: 'list.investmentsSeparate' })
-    expect(within(investments).getByRole('link', { name: 'Old Brokerage' })).toHaveTextContent(
+    expect(screen.queryByRole('region', { name: 'kpi.label' })).not.toBeInTheDocument()
+    const archived = screen.getByRole('region', { name: 'archived.title' })
+    expect(within(archived).getByRole('link', { name: 'Old Brokerage' })).toHaveTextContent(
       'archived.badge'
     )
   })
@@ -1468,12 +1510,9 @@ describe('Accounts', () => {
     const card = await screen.findByRole('article', { name: 'Brokerage' })
     await waitFor(() => expect(card).toHaveFocus())
     expect(card).toHaveAttribute('aria-current', 'true')
-    await user.click(screen.getByRole('button', { name: 'detail.back' }))
-    expect(screen.getByRole('link', { name: 'Brokerage' })).toHaveFocus()
-    expect(screen.getByRole('button', { name: /list.investmentsHide/i })).toHaveAttribute(
-      'aria-expanded',
-      'true'
-    )
+    await user.click(screen.getByRole('button', { name: 'actions.close' }))
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Brokerage' })).toHaveFocus())
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/accounts$/)
   })
 
   it('reveals and focuses an archived cash account from the account query', async () => {
@@ -1491,8 +1530,8 @@ describe('Accounts', () => {
     await waitFor(() => expect(card).toHaveFocus())
     expect(card).toHaveAttribute('aria-current', 'true')
     expect(card).toHaveTextContent('archived.badge')
-    await user.click(screen.getByRole('button', { name: 'detail.back' }))
-    expect(screen.getByRole('link', { name: 'Old Account' })).toHaveFocus()
+    await user.click(screen.getByRole('button', { name: 'actions.close' }))
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Old Account' })).toHaveFocus())
   })
 
   it('does not guess a different account when the linked id is unknown', async () => {
@@ -1509,7 +1548,7 @@ describe('Accounts', () => {
     expect(screen.queryByText('link.located')).not.toBeInTheDocument()
   })
 
-  it('loads only the selected history with native centavos and its real query window', async () => {
+  it('reads every listed account once and plots only the selected window in native centavos', async () => {
     const user = userEvent.setup()
     mockAccounts = [
       {
@@ -1521,7 +1560,7 @@ describe('Accounts', () => {
       },
       { id: 'acc-eur', name: 'Euro Cash', type: 'cash', currency: 'EUR', balance: 5000 },
       {
-        id: 'acc-hidden',
+        id: 'acc-broker',
         name: 'Brokerage',
         type: 'investment',
         currency: 'USD',
@@ -1531,35 +1570,37 @@ describe('Accounts', () => {
     mockQuery.mockResolvedValue([
       { account_id: 'acc-usd', date: '2026-03-23', balance: 2578212 },
       { account_id: 'acc-usd', date: '2026-09-20', balance: 4084885 },
-      { account_id: 'acc-eur', date: '2026-01-01', balance: 100 },
-      { account_id: 'acc-eur', date: '2026-02-01', balance: 250 },
+      // The carry-in: evidence of the balance at the window start, not a point inside it.
+      { account_id: 'acc-eur', date: '2026-02-01', balance: 50 },
+      { account_id: 'acc-eur', date: '2026-04-01', balance: 100 },
+      { account_id: 'acc-eur', date: '2026-05-01', balance: 250 },
     ])
 
     renderAccounts()
 
-    expect(mockQuery).not.toHaveBeenCalled()
-    expect(screen.queryByRole('link', { name: 'Brokerage' })).not.toBeInTheDocument()
-    expect(screen.queryByText('$99,900.00')).not.toBeInTheDocument()
+    await waitFor(() => expect(mockQuery).toHaveBeenCalledTimes(1))
+    const [sql, params] = mockQuery.mock.calls[0]
+    expect(String(sql)).toContain('account_id IN ($1, $2, $3)')
+    expect(String(sql)).toContain('MAX(p.date)')
+    expect(String(sql)).not.toMatch(/\b(INSERT|UPDATE|DELETE|LIMIT)\b/i)
+    expect(params).toEqual(['acc-broker', 'acc-eur', 'acc-usd', '2026-03-21', '2026-03-21'])
+
     const euro = await openAccount(user, 'Euro Cash')
     const history = await within(euro).findByRole('img', { name: 'history.title Euro Cash' })
     expect(mockQuery).toHaveBeenCalledTimes(1)
-    const [sql, params] = mockQuery.mock.calls[0]
-    expect(String(sql)).toContain('account_id IN ($1)')
-    expect(String(sql)).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i)
-    expect(params).toEqual(['acc-eur', expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)])
     expect(history).toHaveTextContent('€1.00')
     expect(history).toHaveTextContent('€2.50')
+    expect(history).not.toHaveTextContent('€0.50')
     expect(history).not.toHaveTextContent('$1.00')
     const root = euro.querySelector('[data-account-history]')
     expect(root).toHaveAttribute('data-balances', '100,250')
     expect(root).toHaveAttribute('data-currency', 'EUR')
-    const windowStart = String(mockQuery.mock.calls[0][1].at(-1))
-    expect(windowStart).toMatch(/^\d{4}-\d{2}-\d{2}$/)
-    expect(root).toHaveAttribute('data-window-start', windowStart)
-    expect(within(euro).getByText(windowStart)).toBeInTheDocument()
+    expect(root).toHaveAttribute('data-window-start', '2026-03-21')
+    expect(within(euro).getByText('2026-03-21')).toBeInTheDocument()
     expect(euro).toHaveTextContent('history.coverageLead')
-    expect(String(mockQuery.mock.calls[0][0])).not.toMatch(/\b(LIMIT|MAX)\b/i)
-    expect(String(mockQuery.mock.calls[0][0])).not.toMatch(/date\s*(<=|<)/)
+    expect(within(euro).getByText('pane.lastRecorded').parentElement).toHaveTextContent(
+      'May 1, 2026'
+    )
     expect(screen.queryByRole('article', { name: 'Everyday Checking' })).not.toBeInTheDocument()
   })
 
@@ -1615,13 +1656,13 @@ describe('Accounts', () => {
     expect(checking.querySelector('[data-account-balance]')).toHaveTextContent('$2,500.00')
   })
 
-  it('does not query hidden investments or turn a failed history read into a zero line', async () => {
+  it('does not turn a failed history read into a zero line or a zero KPI series', async () => {
     const user = userEvent.setup()
     mockQuery.mockRejectedValue(new Error('history read failed'))
     mockAccounts = [
       { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 250000 },
       {
-        id: 'acc-hidden',
+        id: 'acc-broker',
         name: 'Brokerage',
         type: 'investment',
         currency: 'USD',
@@ -1631,17 +1672,22 @@ describe('Accounts', () => {
 
     renderAccounts()
 
-    expect(mockQuery).not.toHaveBeenCalled()
-    expect(screen.queryByRole('link', { name: 'Brokerage' })).not.toBeInTheDocument()
+    const kpi = screen.getByRole('region', { name: 'kpi.label' })
+    expect(await within(kpi).findByText('kpi.historyUnavailable')).toBeInTheDocument()
+    expect(within(kpi).queryByRole('img')).not.toBeInTheDocument()
+    expect(within(kpi).getByRole('tab', { name: 'groups.bank' })).toHaveAccessibleDescription(
+      /\$2,500\.00/
+    )
+    expect(screen.getByRole('link', { name: 'Checking' })).not.toHaveAccessibleDescription(
+      /pane.notRecorded/
+    )
     const checking = await openAccount(user, 'Checking')
     expect(await within(checking).findByText('history.slotUnavailable')).toBeInTheDocument()
     expect(mockQuery).toHaveBeenCalledTimes(1)
-    expect(mockQuery.mock.calls[0][1][0]).toBe('acc-1')
     expect(within(checking).queryByTestId('line-chart')).not.toBeInTheDocument()
     expect(within(checking).queryByTestId('zero-line')).not.toBeInTheDocument()
     expect(checking.querySelector('[data-account-history]')).toHaveAttribute('data-balances', '')
     expect(checking.querySelector('[data-account-balance]')).toHaveTextContent('$2,500.00')
-    expect(screen.queryByText('$99,900.00')).not.toBeInTheDocument()
   })
 
   it('keeps a flat recorded balance as a fact and does not replace the current headline', async () => {
@@ -1651,7 +1697,7 @@ describe('Accounts', () => {
     ]
     mockQuery.mockResolvedValue([
       { account_id: 'acc-1', date: '2026-04-30', balance: 18000 },
-      { account_id: 'acc-1', date: '2026-10-18', balance: 18000 },
+      { account_id: 'acc-1', date: '2026-09-18', balance: 18000 },
     ])
 
     renderAccounts()
@@ -1668,66 +1714,5 @@ describe('Accounts', () => {
     expect(selected?.querySelector('time')).toHaveAttribute('datetime', '2026-04-30')
     expect(selected).toHaveTextContent('$180.00')
     expect(selected).toHaveTextContent('USD')
-  })
-
-  it('puts cash and a positive card balance in the composition without an 8% floor', () => {
-    mockAccounts = [
-      { id: 'cash', name: 'Wallet', type: 'cash', currency: 'USD', balance: 1 },
-      { id: 'checking', name: 'Checking', type: 'checking', currency: 'USD', balance: 999 },
-      {
-        id: 'card',
-        name: 'Rewards',
-        type: 'credit_card',
-        currency: 'USD',
-        balance: 50,
-      },
-    ]
-
-    renderAccounts()
-
-    expect(screen.getByText('mix.segments.cash')).toBeInTheDocument()
-    expect(screen.getByText('mix.segments.creditPositive')).toBeInTheDocument()
-    const stack = screen.getByTestId('mix-stack')
-    expect(stack).toHaveClass('h-3')
-    expect(stack).not.toHaveClass('h-2')
-    const cash = screen.getByTestId('mix-segment-cash')
-    expect(cash.getAttribute('style')).toContain(`${(1 / 1050) * 100}%`)
-    expect(cash.getAttribute('style')).not.toContain('8%')
-    expect(cash.getAttribute('style')).not.toContain('2px')
-    expect(cash.getAttribute('style')).not.toContain('min-width')
-    expect(cash.getAttribute('style')).not.toContain('minWidth')
-    expect(cash.className).not.toMatch(/min-w-/)
-    const checkingSegment = screen.getByTestId('mix-segment-checking')
-    const cardSegment = screen.getByTestId('mix-segment-creditPositive')
-    expect(cash.getAttribute('style')).not.toEqual(checkingSegment.getAttribute('style'))
-    expect(cardSegment.getAttribute('style')).not.toEqual(checkingSegment.getAttribute('style'))
-    expect(cash.getAttribute('style')).not.toContain('opacity')
-    const cashSwatch = screen.getByTestId('mix-swatch-cash')
-    expect(cashSwatch).toHaveStyle({ width: '8px', height: '8px' })
-    expect(cashSwatch.getAttribute('style')).toContain(
-      cash.getAttribute('style')?.match(/background-color:\s*[^;]+/)?.[0] ?? 'missing'
-    )
-    expect(stack.querySelector('[data-testid="mix-segment-debt"]')).toBeNull()
-    expect(screen.getByText('mix.debt')).toBeInTheDocument()
-    const assets = screen.getByText('metrics.assets').closest('.metric-item')
-    expect(assets).toHaveTextContent('metrics.assetsDetail')
-    expect(assets).not.toHaveTextContent('Checking')
-    expect(assets).not.toHaveTextContent('Wallet')
-  })
-
-  it('does not draw a converted composition when exchange rates are incomplete', () => {
-    mockAccounts = [
-      { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 250000 },
-      { id: 'acc-2', name: 'Savings', type: 'savings', currency: 'EUR', balance: 100000 },
-    ]
-
-    renderAccounts()
-
-    expect(screen.queryByTestId('mix-stack')).not.toBeInTheDocument()
-    expect(screen.getByText('mix.groupedCaption')).toBeInTheDocument()
-    expect(screen.queryByText('$3,500.00')).not.toBeInTheDocument()
-    expect(screen.queryByText('€3,500.00')).not.toBeInTheDocument()
-    expect(screen.getAllByText('$2,500.00').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('€1,000.00').length).toBeGreaterThan(0)
   })
 })

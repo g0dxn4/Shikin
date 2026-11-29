@@ -1,107 +1,219 @@
+import { useId, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { ChevronRight, CreditCard, Landmark } from 'lucide-react'
-import { AccountIdentity } from '@/components/accounts/account-identity'
-import { accountRowId, formatConverted } from '@/components/accounts/account-visuals'
-import { NativePanel } from '@/components/ui/native-layout'
+import { Landmark } from 'lucide-react'
+import {
+  ACCOUNT_TYPE_ICONS,
+  accountIconAccentStyle,
+  accountRowId,
+} from '@/components/accounts/account-visuals'
+import { nativeGroupTotals } from '@/components/accounts/account-groups'
 import { formatNativeMoney } from '@/lib/money'
 import { cn } from '@/lib/utils'
-import type { ConvertedTotal } from '@/lib/accounts-group-converted-totals'
 import type { Account } from '@/types/database'
 
-export function AccountGroup({
-  kind,
-  accounts,
-  total,
-  stacked,
-}: {
-  kind: 'bank' | 'cards'
+/**
+ * Account, type, last recorded and balance on wide containers; account and balance on phones,
+ * with the type and date under the name. The amount and date columns size to their content.
+ */
+const TABLE_COLUMNS =
+  '[--table-columns:minmax(0,1fr)_max-content] @3xl:[--table-columns:minmax(0,2fr)_minmax(0,1fr)_max-content_max-content]'
+
+export interface AccountTableGroup {
+  key: string
+  title: string
   accounts: readonly Account[]
-  total: ConvertedTotal
-  stacked: boolean
+  archived?: boolean
+}
+
+/** Hairline account table grouped by type. Each row selects the account into the pane. */
+export function AccountTable({
+  groups,
+  selectedId,
+  lastRecorded,
+  historySettled,
+  toolbar,
+  footer,
+  className,
+}: {
+  groups: readonly AccountTableGroup[]
+  selectedId: string | null
+  /** Latest recorded balance date per account id. */
+  lastRecorded: ReadonlyMap<string, string>
+  /** True when a missing date means "no record", not "still loading" or "unreadable". */
+  historySettled: boolean
+  toolbar?: ReactNode
+  footer?: ReactNode
+  className?: string
 }) {
   const { t } = useTranslation('accounts')
-  const titleId = `accounts-group-${kind}`
-  const Icon = kind === 'cards' ? CreditCard : Landmark
+  const headingId = useId()
   return (
-    <NativePanel aria-labelledby={titleId} className="min-w-0">
-      <div className="border-border flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b px-4 py-3">
-        <div className="min-w-0">
-          <h3 id={titleId} className="flex items-center gap-2 text-sm font-semibold">
-            <Icon size={16} className="text-muted-foreground shrink-0" aria-hidden="true" />
-            {t(`groups.${kind}`)}
-          </h3>
-          <p className="text-muted-foreground mt-0.5 text-xs">
-            {t('groups.count', { count: accounts.length })}
-          </p>
-        </div>
-        <div className="min-w-0 text-right">
-          <p className="text-sm font-semibold wrap-anywhere tabular-nums">
-            {formatConverted(total)}
-          </p>
-          <p className="text-muted-foreground mt-0.5 text-xs">
-            {total.complete
-              ? `${t(kind === 'cards' ? 'mix.cardDebt' : 'groups.balance')} · ${total.preferredCurrency}`
-              : t('currency.unavailable')}
-          </p>
-        </div>
+    <section
+      aria-labelledby={headingId}
+      className={cn('native-panel @container flex min-w-0 flex-col', TABLE_COLUMNS, className)}
+    >
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 pt-4 pb-3">
+        <h2 id={headingId} className="text-base font-semibold">
+          {t('list.active')}
+        </h2>
+        {toolbar}
       </div>
-      <AccountRows accounts={accounts} columns={stacked && accounts.length >= 4} />
-    </NativePanel>
+      <div className="native-table-head hidden @3xl:grid" aria-hidden="true">
+        <span>{t('table.account')}</span>
+        <span>{t('table.type')}</span>
+        <span>{t('table.lastRecorded')}</span>
+        <span className="text-right">{t('table.balance')}</span>
+      </div>
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        {groups.map((group) => (
+          <AccountGroupRows
+            key={group.key}
+            group={group}
+            selectedId={selectedId}
+            lastRecorded={lastRecorded}
+            historySettled={historySettled}
+          />
+        ))}
+      </div>
+      {footer}
+    </section>
   )
 }
 
-export function AccountRows({
-  accounts,
-  archived = false,
-  columns = false,
+function AccountGroupRows({
+  group,
+  selectedId,
+  lastRecorded,
+  historySettled,
 }: {
-  accounts: readonly Account[]
-  archived?: boolean
-  columns?: boolean
+  group: AccountTableGroup
+  selectedId: string | null
+  lastRecorded: ReadonlyMap<string, string>
+  historySettled: boolean
 }) {
-  const { i18n } = useTranslation('accounts')
+  const { t, i18n } = useTranslation('accounts')
+  const titleId = `accounts-group-${group.key}`
+  const totals = group.archived ? null : nativeGroupTotals(group.accounts)
+  const dateFormat = new Intl.DateTimeFormat(i18n.language, {
+    dateStyle: 'medium',
+    timeZone: 'UTC',
+  })
   return (
-    <ul role="list" className={cn('grid min-w-0', columns && 'xl:grid-cols-2')}>
-      {accounts.map((account) => {
-        const id = accountRowId(account.id)
-        const nameId = `${id}-name`
-        const metadataId = `${id}-metadata`
-        const balanceId = `${id}-balance`
-        return (
-          <li
-            key={account.id}
-            className={cn(
-              'border-border min-w-0 border-b last:border-b-0',
-              columns &&
-                'xl:odd:not-last:border-r xl:last:odd:col-span-2 xl:nth-last-2:odd:border-b-0'
-            )}
-          >
-            <Link
-              id={id}
-              to={`?account=${encodeURIComponent(account.id)}`}
-              state={{ fromAccountList: true }}
-              aria-labelledby={nameId}
-              aria-describedby={`${metadataId} ${balanceId}`}
-              className="hover:bg-muted/60 active:bg-muted focus-visible:ring-ring grid min-h-14 min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_auto] items-center gap-2 rounded-sm px-4 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset sm:gap-3"
-            >
-              <AccountIdentity
-                account={account}
-                archived={archived}
-                nameId={nameId}
-                metadataId={metadataId}
-              />
-              <span id={balanceId} className="min-w-0 text-right tabular-nums">
-                <span data-account-balance="" className="block text-sm font-semibold wrap-anywhere">
-                  {formatNativeMoney(account.balance, account.currency, i18n.language, 'separate')}
+    <section aria-labelledby={titleId} className="min-w-0">
+      <div className="native-day flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h3 id={titleId} className="text-foreground text-sm font-semibold">
+            {group.title}
+          </h3>
+          <span className="font-normal">{t('groups.count', { count: group.accounts.length })}</span>
+        </div>
+        {group.archived ? null : (
+          <p className="tabular-nums">
+            {totals === null
+              ? t('kpi.totalUnavailable')
+              : totals
+                  .map(
+                    (total) =>
+                      `${formatNativeMoney(total.centavos, total.currency, i18n.language, 'separate')} ${total.currency}`
+                  )
+                  .join(' · ')}
+          </p>
+        )}
+      </div>
+      <ul role="list" className="min-w-0">
+        {group.accounts.map((account) => {
+          const id = accountRowId(account.id)
+          const nameId = `${id}-name`
+          const typeId = `${id}-type`
+          const recordedId = `${id}-recorded`
+          const balanceId = `${id}-balance`
+          const recorded = lastRecorded.get(account.id)
+          const TypeIcon = ACCOUNT_TYPE_ICONS[account.type] ?? Landmark
+          const iconStyle = accountIconAccentStyle(account.color)
+          const recordedText = recorded ? (
+            <time dateTime={recorded}>{dateFormat.format(new Date(`${recorded}T00:00:00Z`))}</time>
+          ) : historySettled ? (
+            t('pane.notRecorded')
+          ) : (
+            '—'
+          )
+          return (
+            <li key={account.id} className="min-w-0">
+              <Link
+                id={id}
+                to={`?account=${encodeURIComponent(account.id)}`}
+                state={{ fromAccountList: true }}
+                aria-labelledby={nameId}
+                aria-describedby={`${typeId} ${recordedId} ${balanceId}`}
+                aria-current={selectedId === account.id ? 'true' : undefined}
+                className="native-row min-w-0 outline-none"
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <span
+                    className={cn(
+                      'account-type-mark flex size-8 shrink-0 items-center justify-center rounded-md',
+                      !iconStyle && 'bg-muted text-accent'
+                    )}
+                    style={iconStyle}
+                    aria-hidden="true"
+                  >
+                    <TypeIcon size={16} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="flex min-w-0 items-baseline gap-2">
+                      <span id={nameId} className="truncate font-medium" title={account.name}>
+                        {account.name}
+                      </span>
+                      {account.is_primary === 1 && !group.archived ? (
+                        <span className="text-muted-foreground shrink-0 text-xs">
+                          {t('actions.primaryBadge')}
+                        </span>
+                      ) : null}
+                      {group.archived ? (
+                        <span className="text-muted-foreground shrink-0 text-xs">
+                          {t('archived.badge')}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span
+                      className="text-muted-foreground block truncate text-sm @3xl:hidden"
+                      aria-hidden="true"
+                    >
+                      {t(`types.${account.type}`)}
+                      {' · '}
+                      {recordedText}
+                    </span>
+                  </span>
                 </span>
-                <span className="text-muted-foreground block text-xs">{account.currency}</span>
-              </span>
-              <ChevronRight size={16} aria-hidden="true" className="text-muted-foreground" />
-            </Link>
-          </li>
-        )
-      })}
-    </ul>
+                <span
+                  id={typeId}
+                  className="text-muted-foreground hidden truncate text-sm @3xl:block"
+                >
+                  {t(`types.${account.type}`)}
+                </span>
+                <span
+                  id={recordedId}
+                  className="text-muted-foreground hidden text-sm whitespace-nowrap tabular-nums @3xl:block"
+                >
+                  {recordedText}
+                </span>
+                <span id={balanceId} className="text-right whitespace-nowrap tabular-nums">
+                  <span data-account-balance="" className="font-medium">
+                    {formatNativeMoney(
+                      account.balance,
+                      account.currency,
+                      i18n.language,
+                      'separate'
+                    )}
+                  </span>
+                  <span className="text-muted-foreground ml-1.5 text-xs">{account.currency}</span>
+                </span>
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
   )
 }

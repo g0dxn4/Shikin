@@ -9,16 +9,10 @@ import {
   Wallet,
   type LucideIcon,
 } from 'lucide-react'
-import { formatNativeMoney } from '@/lib/money'
-import type { ConvertedTotal } from '@/lib/accounts-group-converted-totals'
 import type { AccountType } from '@/types/common'
 
 export function accountRowId(id: string): string {
   return `account-row-${id}`
-}
-
-export function formatConverted(total: ConvertedTotal): string {
-  return total.complete ? formatNativeMoney(total.amountCentavos, total.preferredCurrency) : '—'
 }
 
 export const ACCOUNT_TYPE_ICONS: Record<AccountType, LucideIcon> = {

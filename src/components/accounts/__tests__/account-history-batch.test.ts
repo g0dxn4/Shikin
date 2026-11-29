@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import dayjs from 'dayjs'
 import {
+  accountHistoryInWindow,
   accountHistoryMaxDateTicks,
   accountHistoryWindowStart,
   buildAccountHistoryBatchQuery,
@@ -8,22 +9,40 @@ import {
 } from '../account-history-batch'
 
 describe('account history batch', () => {
-  it('builds one read-only $1 query for every visible account in the six-month window', () => {
-    const start = accountHistoryWindowStart(dayjs('2026-09-20'))
-    expect(start).toBe('2026-03-20')
-    expect(start).toBe(dayjs('2026-09-20').subtract(6, 'month').format('YYYY-MM-DD'))
+  it('starts each range the stated number of months before today, six by default', () => {
+    const today = dayjs('2026-09-20')
+    expect(accountHistoryWindowStart(today)).toBe('2026-03-20')
+    expect(accountHistoryWindowStart(today, '6m')).toBe('2026-03-20')
+    expect(accountHistoryWindowStart(today, '3m')).toBe('2026-06-20')
+    expect(accountHistoryWindowStart(today, '1y')).toBe('2025-09-20')
+  })
 
+  it('builds one read-only $n query with the window records and each account’s carry-in', () => {
+    const start = accountHistoryWindowStart(dayjs('2026-09-20'))
     const built = buildAccountHistoryBatchQuery(['acc-b', 'acc-a', 'acc-b', '  '], start)
     expect(built).not.toBeNull()
     expect(built?.sql).toBe(
-      'SELECT account_id, date, balance FROM account_balance_history WHERE account_id IN ($1, $2) AND date >= $3 ORDER BY account_id ASC, date ASC'
+      'SELECT h.account_id, h.date, h.balance FROM account_balance_history h WHERE h.account_id IN ($1, $2) AND (h.date >= $3 OR h.date = (SELECT MAX(p.date) FROM account_balance_history p WHERE p.account_id = h.account_id AND p.date < $4)) ORDER BY h.account_id ASC, h.date ASC'
     )
-    expect(built?.params).toEqual(['acc-a', 'acc-b', start])
-    expect(built?.sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|REPLACE|LIMIT|MAX)\b/i)
-    expect(built?.sql).not.toMatch(/date\s*(<=|<)/i)
+    // The browser data server binds `$n` in textual order, so the start is bound twice.
+    expect(built?.params).toEqual(['acc-a', 'acc-b', start, start])
+    expect(built?.sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|REPLACE|LIMIT)\b/i)
+    expect(built?.sql).not.toMatch(/\baccounts\b/)
     expect(built?.sql).not.toContain('?')
     expect(buildAccountHistoryBatchQuery([], start)).toBeNull()
     expect(buildAccountHistoryBatchQuery(['acc-a'], '')).toBeNull()
+  })
+
+  it('plots only records inside the window and keeps the carry-in out of it', () => {
+    const points = [
+      { date: '2026-01-31', balance: 100 },
+      { date: '2026-03-20', balance: 200 },
+      { date: '2026-05-01', balance: 300 },
+    ]
+    expect(accountHistoryInWindow(points, '2026-03-20')).toEqual(points.slice(1))
+    expect(accountHistoryInWindow(points, '2026-01-01')).toBe(points)
+    expect(accountHistoryInWindow(points, '2026-06-01')).toEqual([])
+    expect(accountHistoryInWindow(points, null)).toBe(points)
   })
 
   it('keeps recorded centavos, including a single or flat row, and drops non-integers', () => {

@@ -660,6 +660,39 @@ describe('Transactions', () => {
     )
   })
 
+  it.each([
+    ['no reason', '', true],
+    ['the pending reason', '?reviewReason=pending', true],
+    ['another reason', '?reviewReason=placeholder', false],
+  ])(
+    'notes uncounted pending rows under %s only when they are among the shown rows',
+    (_name, query, shown) => {
+      setRows([makeRow()], 5)
+      pageResult.reviewCounts = { ...pageResult.reviewCounts, all: 5, pending: 5, placeholder: 2 }
+      renderPage(`/transactions${query}`)
+      const matching = screen.getByRole('tab', { name: 'totals.matching' })
+      expect(matching.textContent?.includes('totals.pendingDetail')).toBe(shown)
+    }
+  )
+
+  it('marks the chart unavailable after a failed series read, keeping the page figures', () => {
+    setRows([makeRow()], 1)
+    pageResult.money = {
+      income: { complete: true, amounts: [] },
+      spending: { complete: true, amounts: [{ currency: 'MXN', centavos: 500000 }] },
+    }
+    mockDailyTotals.mockImplementation((_request: TransactionPageRequest, enabled: boolean) => ({
+      data: enabled ? dailyTotals({ MXN: 50000 }) : null,
+      isLoading: false,
+      error: enabled ? 'read failed' : null,
+    }))
+    renderPage()
+    expect(screen.getByText('kpi.chartUnavailable')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'totals.spending' })).toHaveTextContent(
+      native(500000, 'MXN')
+    )
+  })
+
   it('points unclassified work to the assistant and filters to it without a bulk action', async () => {
     setRows([makeRow({ is_consumption_unclassified: 1 })], 10)
     pageResult.reviewCounts = { ...pageResult.reviewCounts, all: 4, unclassified: 3 }

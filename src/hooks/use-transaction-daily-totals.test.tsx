@@ -60,4 +60,13 @@ describe('useTransactionDailyTotals', () => {
     })
     expect(state.current.data).toEqual(result)
   })
+
+  it('drops the earlier series when a re-read after an edit fails', async () => {
+    const { result: state } = renderHook(() => useTransactionDailyTotals({ category: 'food' }))
+    await waitFor(() => expect(state.current.data).toEqual(result))
+    query.mockRejectedValueOnce(new Error('read failed'))
+    act(() => invalidateTransactionPage('edit'))
+    await waitFor(() => expect(state.current.error).not.toBeNull())
+    expect(state.current).toMatchObject({ data: null, isLoading: false })
+  })
 })

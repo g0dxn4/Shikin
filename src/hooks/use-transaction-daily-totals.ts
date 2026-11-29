@@ -46,14 +46,8 @@ export function useTransactionDailyTotals(request: TransactionPageRequest, enabl
         const data = await queryTransactionDailyTotals(JSON.parse(scope) as TransactionQueryScope)
         if (!cancelled) setSettled({ scope, revision, data, error: null })
       } catch (error) {
-        if (!cancelled) {
-          setSettled((previous) => ({
-            scope,
-            revision,
-            data: previous?.scope === scope ? previous.data : null,
-            error: getErrorMessage(error),
-          }))
-        }
+        // A failed re-read never leaves the earlier series on screen as if it were current.
+        if (!cancelled) setSettled({ scope, revision, data: null, error: getErrorMessage(error) })
       }
     })
     return () => {

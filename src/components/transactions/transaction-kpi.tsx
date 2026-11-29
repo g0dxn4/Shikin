@@ -74,13 +74,14 @@ function moneyFigure(
   return sum.amounts.length === 0 ? { status: 'none' } : { status: 'amounts', amounts: sum.amounts }
 }
 
-/** The read's state; data already on screen stays while the same scope refreshes. */
+/** The read's state; data already on screen stays while the same scope refreshes, never after a failed read. */
 function seriesState(
   read: DailyTotalsRead,
   money: MoneySeries | null,
   incompleteReason: (reason: Extract<MoneySeries, { complete: false }>['reason']) => string
 ): KpiSeries['state'] {
-  if (!read.data) return read.error ? { status: 'unavailable' } : { status: 'loading' }
+  if (read.error) return { status: 'unavailable' }
+  if (!read.data) return { status: 'loading' }
   if (money && !money.complete)
     return { status: 'incomplete', reason: incompleteReason(money.reason) }
   return { status: 'ready' }

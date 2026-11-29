@@ -604,7 +604,13 @@ function AllTransactions({
             state={totalsState}
             request={scopeRequest}
             preset={transactionPeriodPreset(location)}
-            pending={reviewCounts?.pending ?? null}
+            // Review counts ignore the review reason: under another reason the pending count
+            // would describe rows that are not shown.
+            pending={
+              location.reviewReason === null || location.reviewReason === 'pending'
+                ? (reviewCounts?.pending ?? null)
+                : null
+            }
           />
           <ClassificationPointer
             count={reviewCounts?.unclassified ?? null}

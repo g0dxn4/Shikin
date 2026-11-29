@@ -437,4 +437,30 @@ describe('KpiChart in Spanish', () => {
       /^-21\.408,95\sMXN -61,97\sUS\$ USD /
     )
   })
+
+  it('formats in the trimmed resolved language, then the trimmed language', () => {
+    i18n.resolvedLanguage = ' es-MX '
+    i18n.language = 'en'
+    const { unmount } = renderChart()
+    expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAccessibleDescription(
+      /^-\$21,408\.95 MXN /
+    )
+    unmount()
+
+    i18n.resolvedLanguage = '  '
+    i18n.language = ' es '
+    renderChart()
+    expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAccessibleDescription(
+      /^-21\.408,95\sMXN /
+    )
+  })
+
+  it('falls back to English when both languages are blank', () => {
+    i18n.resolvedLanguage = '  '
+    i18n.language = ''
+    renderChart()
+    expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAccessibleDescription(
+      /^-MX\$21,408\.95 MXN /
+    )
+  })
 })

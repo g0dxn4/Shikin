@@ -30,6 +30,7 @@ import {
   type KpiTone,
 } from '@/components/charts/kpi-chart-model'
 import { CHART_TOOLTIP_STYLE } from '@/lib/constants'
+import { overviewChartLocale } from '@/components/dashboard/overview-chart-policy'
 import { cn } from '@/lib/utils'
 
 export interface KpiTab {
@@ -570,7 +571,8 @@ export function KpiChart<T extends string = string>({
   range,
 }: KpiChartProps<T>) {
   const { t, i18n } = useTranslation('common')
-  const locale = i18n.language || 'en'
+  // Same locale as the overview charts beside it; a blank or padded language never reaches Intl.
+  const locale = overviewChartLocale(i18n.resolvedLanguage?.trim() || i18n.language)
   const baseId = useId()
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
   const [selectedId, setSelectedId] = useState(initialTab ?? tabs[0]?.id)

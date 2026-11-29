@@ -47,14 +47,24 @@ export function buildAccountHistoryBatchQuery(
   }
 }
 
+/**
+ * Groups rows per account in date order. A record with no date or a balance that is not safe
+ * integer centavos stays in its account's series as an unusable point (`balance: NaN`), so every
+ * reader reports that account's history as unavailable instead of carrying the previous balance
+ * across it.
+ */
 export function groupAccountHistoryRows(
   rows: readonly AccountHistoryRow[]
 ): Map<string, AccountHistoryPoint[]> {
   const grouped = new Map<string, AccountHistoryPoint[]>()
   for (const row of rows) {
-    if (!row?.account_id || !row.date || !Number.isSafeInteger(row.balance)) continue
+    if (!row?.account_id) continue
+    const date = typeof row.date === 'string' ? row.date : ''
     const series = grouped.get(row.account_id) ?? []
-    series.push({ date: row.date, balance: row.balance })
+    series.push({
+      date,
+      balance: date && Number.isSafeInteger(row.balance) ? row.balance : Number.NaN,
+    })
     grouped.set(row.account_id, series)
   }
   for (const series of grouped.values()) {
@@ -63,12 +73,16 @@ export function groupAccountHistoryRows(
   return grouped
 }
 
-/** Records dated on or after the window start: the carry-in is evidence, not a point in the window. */
+/**
+ * Records dated on or after the window start: the carry-in is evidence, not a point in the window.
+ * An unusable record anywhere keeps the whole series, so the chart rejects it rather than drawing
+ * a line through it.
+ */
 export function accountHistoryInWindow(
   points: readonly AccountHistoryPoint[],
   windowStart: string | null
 ): readonly AccountHistoryPoint[] {
-  if (!windowStart) return points
+  if (!windowStart || points.some((point) => !Number.isSafeInteger(point.balance))) return points
   const first = points.findIndex((point) => point.date >= windowStart)
   if (first === 0) return points
   return first < 0 ? [] : points.slice(first)

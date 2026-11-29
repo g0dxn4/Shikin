@@ -6,7 +6,7 @@ type HistoryWindow = { start: string; end: string }
 
 type AccountGroupHistory = { currency: string } & (
   | { complete: true; points: DatedCentavos[] }
-  | { complete: false; reason: 'coverage' | 'overflow' }
+  | { complete: false; reason: 'coverage' | 'invalid' | 'overflow' }
 )
 
 function currencyHistory(
@@ -23,9 +23,10 @@ function currencyHistory(
     let opening: HistoryPoint | undefined
     const later: HistoryPoint[] = []
     for (const record of records) {
+      // A corrupt record means the balance is unknown from that date on: never carry the last one.
+      if (!record.date || !Number.isSafeInteger(record.balance))
+        return { currency, complete: false, reason: 'invalid' }
       if (record.date > end) continue
-      if (!Number.isSafeInteger(record.balance))
-        return { currency, complete: false, reason: 'coverage' }
       if (record.date <= start) {
         if (!opening || record.date > opening.date) opening = record
       } else {

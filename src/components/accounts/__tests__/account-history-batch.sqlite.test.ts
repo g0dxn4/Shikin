@@ -88,4 +88,16 @@ describe('account history batch against SQLite', () => {
     expect(usd?.complete && usd.points[0]).toEqual({ date: '2026-03-01', value: 1200 })
     expect(eur?.complete).toBe(false)
   })
+
+  it('makes a corrupt in-window balance unavailable, never a flat line from the prior balance', () => {
+    db.prepare(
+      'INSERT INTO account_balance_history (id, account_id, date, balance) VALUES (?, ?, ?, ?)'
+    ).run('a-corrupt', 'a', '2026-04-01', 10.5)
+    const window = { start: '2026-03-01', end: '2026-06-01' }
+    const series = read(['a'], window.start)
+    expect(series.get('a')).toContainEqual({ date: '2026-04-01', balance: Number.NaN })
+    expect(accountGroupHistory([{ id: 'a', currency: 'USD' }], series, window)).toEqual([
+      { currency: 'USD', complete: false, reason: 'invalid' },
+    ])
+  })
 })

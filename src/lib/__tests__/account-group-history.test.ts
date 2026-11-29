@@ -55,6 +55,24 @@ describe('account group recorded history', () => {
     ])
   })
 
+  it('marks a currency invalid when a record is corrupt instead of carrying the prior balance', () => {
+    const recorded = new Map([
+      [
+        'cash',
+        [
+          { date: '2025-12-30', balance: 1000 },
+          { date: '2026-01-15', balance: Number.NaN },
+        ],
+      ],
+      ['card', [{ date: '2026-01-01', balance: -500 }]],
+      ['foreign', [{ date: '', balance: Number.NaN }]],
+    ])
+    expect(accountGroupHistory(accounts, recorded, window)).toEqual([
+      { currency: 'EUR', complete: false, reason: 'invalid' },
+      { currency: 'MXN', complete: false, reason: 'invalid' },
+    ])
+  })
+
   it('withholds unsafe totals while summing simultaneous positive and negative balances exactly', () => {
     const max = Number.MAX_SAFE_INTEGER
     const mixed = [...accounts.slice(0, 2), { id: 'loan', currency: 'MXN' }]

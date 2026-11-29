@@ -98,5 +98,31 @@
     "dark": "Dark",
     "custom": "Custom",
     "switch": "Switch to {{appearance}} appearance"
+  },
+  "kpi": {
+    "loading": "Loading",
+    "unavailable": "Unavailable",
+    "incomplete": "Incomplete",
+    "none": "Nothing recorded",
+    "showChart": "Show chart",
+    "hideChart": "Hide chart",
+    "chartCurrency": "Chart currency",
+    "range": "Chart range",
+    "caption": "{{caption}} · {{currency}}",
+    "chartLoading": "Loading chart",
+    "chartUnavailable": "Chart unavailable",
+    "chartIncomplete": "Some data is incomplete, so no chart is drawn.",
+    "single": "Only {{date}} has a value.",
+    "thisPeriod": "This period",
+    "previousPeriod": "Previous period",
+    "evenPace": "Even pace",
+    "date": "Date",
+    "amount": "Amount",
+    "count": "Count",
+    "balance": "Balance",
+    "total": "Running total",
+    "exactCaption": "{{caption}}: exact values",
+    "previousCaption": "{{caption}}: previous period, {{range}}",
+    "guideCaption": "{{caption}}: even pace"
   }
 }

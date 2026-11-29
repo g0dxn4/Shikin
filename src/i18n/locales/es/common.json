@@ -98,5 +98,31 @@
     "dark": "Oscura",
     "custom": "Personalizada",
     "switch": "Cambiar a apariencia {{appearance}}"
+  },
+  "kpi": {
+    "loading": "Cargando",
+    "unavailable": "No disponible",
+    "incomplete": "Incompleto",
+    "none": "Sin registros",
+    "showChart": "Mostrar gráfico",
+    "hideChart": "Ocultar gráfico",
+    "chartCurrency": "Moneda del gráfico",
+    "range": "Periodo del gráfico",
+    "caption": "{{caption}} · {{currency}}",
+    "chartLoading": "Cargando gráfico",
+    "chartUnavailable": "Gráfico no disponible",
+    "chartIncomplete": "Hay datos incompletos, así que no se dibuja el gráfico.",
+    "single": "Solo {{date}} tiene un valor.",
+    "thisPeriod": "Este periodo",
+    "previousPeriod": "Periodo anterior",
+    "evenPace": "Ritmo parejo",
+    "date": "Fecha",
+    "amount": "Importe",
+    "count": "Cantidad",
+    "balance": "Saldo",
+    "total": "Total acumulado",
+    "exactCaption": "{{caption}}: valores exactos",
+    "previousCaption": "{{caption}}: periodo anterior, {{range}}",
+    "guideCaption": "{{caption}}: ritmo parejo"
   }
 }

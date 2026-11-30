@@ -176,11 +176,14 @@ export class RouteReadSettlement {
 /** Only the intentional read/shell surveys opt into this document-disposal contract. */
 export const test = base.extend<{ routeReads: RouteReadSettlement }>({
   routeReads: [
-    async ({ page }, use) => {
+    async ({ page }, use, testInfo) => {
       const reads = new RouteReadSettlement(page)
       try {
         await use(reads)
-        await reads.wait() // Also drain the final route before context teardown.
+        // A skipped test never navigated, so there is no final route to drain.
+        if (testInfo.expectedStatus !== 'skipped') {
+          await reads.wait() // Also drain the final route before context teardown.
+        }
       } finally {
         reads.dispose()
       }

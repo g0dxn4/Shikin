@@ -10,6 +10,7 @@ import { sampleTextContrast } from './helpers/contrast'
  */
 
 const ACCOUNT_ID = 'e2e-look-account'
+const CARD_ID = 'e2e-look-card'
 const BUDGET_ID = 'e2e-look-budget'
 
 const ROUTES = [
@@ -47,10 +48,12 @@ const KPI_VIEWPORTS = VIEWPORTS.filter((viewport) => viewport.width >= 1366)
 type Appearance = (typeof APPEARANCES)[number]
 
 async function seedSelections() {
+  // Two account groups (Cash and bank, Credit cards) so the Accounts KPI has tabs to compare.
   await executeE2eSql(
     `INSERT OR REPLACE INTO accounts (id, name, type, currency, balance)
-     VALUES (?, 'QA Look Checking', 'checking', 'USD', 254310)`,
-    [ACCOUNT_ID]
+     VALUES (?, 'QA Look Checking', 'checking', 'USD', 254310),
+            (?, 'QA Look Card', 'credit_card', 'USD', -2517)`,
+    [ACCOUNT_ID, CARD_ID]
   )
   await executeE2eSql(
     `INSERT OR REPLACE INTO budgets (id, name, category_id, amount, currency, period)
@@ -61,11 +64,18 @@ async function seedSelections() {
 
 async function cleanSelections() {
   await executeE2eSql('DELETE FROM budgets WHERE id = ?', [BUDGET_ID])
-  await executeE2eSql('DELETE FROM account_balance_history WHERE account_id = ?', [ACCOUNT_ID])
-  await executeE2eSql('DELETE FROM accounts WHERE id = ?', [ACCOUNT_ID])
+  await executeE2eSql('DELETE FROM account_balance_history WHERE account_id IN (?, ?)', [
+    ACCOUNT_ID,
+    CARD_ID,
+  ])
+  await executeE2eSql('DELETE FROM accounts WHERE id IN (?, ?)', [ACCOUNT_ID, CARD_ID])
 }
 
-/** Document-only appearance, like overlay-appearance.spec: never persisted through settings. */
+/**
+ * Document-only appearance, like overlay-appearance.spec: never persisted through settings.
+ * Returns once the page shows the target theme's final colours: the canvas equals the target
+ * token and no colour transition is still running (surfaces fade for ~150ms after the switch).
+ */
 async function applyAppearance(page: Page, appearance: Appearance) {
   await page.evaluate((next) => {
     const root = document.documentElement
@@ -74,17 +84,59 @@ async function applyAppearance(page: Page, appearance: Appearance) {
     root.classList.toggle('dark', next === 'native-dark')
   }, appearance)
   await expect(page.locator('html')).toHaveAttribute('data-appearance', appearance)
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const probe = document.createElement('div')
+          probe.style.backgroundColor = 'var(--color-background)'
+          document.body.append(probe)
+          const target = getComputedStyle(probe).backgroundColor
+          probe.remove()
+          // A transition that has just been created is still "pending" until the next frame.
+          const running = document
+            .getAnimations()
+            .filter((animation) => animation instanceof CSSTransition)
+            .filter(
+              (animation) => animation.playState === 'running' || animation.playState === 'pending'
+            ).length
+          return {
+            canvasSettled: getComputedStyle(document.body).backgroundColor === target,
+            running,
+          }
+        }),
+      { message: `the ${appearance} colours settle` }
+    )
+    .toEqual({ canvasSettled: true, running: 0 })
 }
 
 async function settleLayout(page: Page, viewport: { width: number; height: number }) {
   await page.setViewportSize(viewport)
-  // Two frames: one for the resize, one for container queries and ResizeObserver charts.
+  // Two frames: one for the resize, one for container queries and ResizeObserver.
   await page.evaluate(
     () =>
       new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
       )
   )
+  // Charts re-measure after a debounce: wait until every drawn chart matches its container.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() =>
+          [...document.querySelectorAll<SVGElement>('svg.recharts-surface')]
+            .filter((svg) => svg.getClientRects().length > 0)
+            .filter((svg) => {
+              const box = svg.closest<HTMLElement>('.recharts-responsive-container')
+              return (
+                box !== null &&
+                Math.abs(svg.getBoundingClientRect().width - box.getBoundingClientRect().width) > 1
+              )
+            }).length
+        ),
+      { message: 'every chart matches its container width' }
+    )
+    .toBe(0)
 }
 
 async function readLayoutFindings(page: Page) {
@@ -204,6 +256,9 @@ async function readKpiGeometry(page: Page) {
           columnWidth:
             parent.clientWidth - px(parentStyle.paddingLeft) - px(parentStyle.paddingRight),
           figureRatio: figureSize / bodySize,
+          figureKind: selectedFigure?.getAttribute('data-kpi-figure') ?? null,
+          figureText: selectedFigure?.textContent?.trim() ?? '',
+          figureVisible: selectedFigure ? selectedFigure.getClientRects().length > 0 : false,
         }
       })
   })
@@ -281,7 +336,17 @@ test.describe('look', () => {
                 Math.abs(module.moduleWidth - module.columnWidth),
                 'module spans its column'
               ).toBeLessThanOrEqual(1)
-              expect(module.figureRatio, 'selected figure vs body size').toBeGreaterThanOrEqual(1.8)
+              if (module.figureKind === 'figure') {
+                expect(module.figureRatio, 'selected figure vs body size').toBeGreaterThanOrEqual(
+                  1.8
+                )
+              } else {
+                // "Nothing recorded" and the other placeholders are words, not figures: they are
+                // sized as text, but they must be shown and readable.
+                expect(module.figureVisible, 'the placeholder is visible').toBe(true)
+                expect(module.figureText, 'the placeholder says something').not.toBe('')
+                expect(await sampleTextContrast(page), 'text below WCAG AA').toEqual([])
+              }
             }
           })
         }

@@ -25,7 +25,10 @@ test.describe('Dashboard', () => {
     )
   })
 
-  test('switches between numbers, net-worth history, and account comparison', async ({ page }) => {
+  test('switches between numbers, net-worth history, and account comparison', async ({
+    page,
+    isMobile,
+  }) => {
     await page.goto('/')
     await page.waitForLoadState('networkidle')
 
@@ -40,6 +43,8 @@ test.describe('Dashboard', () => {
       'aria-selected',
       'true'
     )
+    // On a phone the plot and its range sit behind "Show chart"; wider modules show them directly.
+    if (isMobile) await totals.getByRole('button', { name: 'Show chart' }).click()
     await expect(totals.getByRole('group', { name: 'Chart range' })).toBeVisible()
     await expect(totals.getByRole('button', { name: '6 months', exact: true })).toHaveAttribute(
       'aria-pressed',

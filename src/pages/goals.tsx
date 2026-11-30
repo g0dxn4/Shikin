@@ -11,6 +11,7 @@ import { useUIStore } from '@/stores/ui-store'
 import { useGoalStore } from '@/stores/goal-store'
 import { useCurrencyStore } from '@/stores/currency-store'
 import { getErrorMessage } from '@/lib/errors'
+import { isTauri } from '@/lib/runtime'
 import { GoalCollection } from '@/components/goals/goal-collection'
 import { GoalHero } from '@/components/goals/goal-hero'
 import {
@@ -26,6 +27,8 @@ const ConfirmDialog = lazy(() =>
 )
 
 const GOALS_PAGE_SIZE = 20
+/** Desktop: the page fills the window so the featured goal and the list share both edges. */
+const GOALS_PAGE_HEIGHT = isTauri ? 'xl:h-[calc(100dvh-6.25rem)]' : 'xl:h-[calc(100dvh-3.75rem)]'
 
 export function Goals() {
   const { t } = useTranslation('goals')
@@ -63,11 +66,11 @@ export function Goals() {
   }, [fetch])
 
   return (
-    <div className="page-content min-w-0">
+    <div className={`page-content min-w-0 ${GOALS_PAGE_HEIGHT}`}>
       <PageToolbar
         leading={
           <div className="flex min-w-0 items-center gap-1">
-            <p className="bg-surface-recessed text-muted-foreground max-w-full overflow-x-auto rounded-md px-2 py-0.5 text-xs font-medium whitespace-nowrap">
+            <p className="bg-surface-recessed text-muted-foreground max-w-full min-w-0 rounded-md px-2 py-0.5 text-xs font-medium [overflow-wrap:anywhere]">
               {mainCurrency ?? t('currency.unconfigured')} · {t('scopeChip')}
             </p>
             <details className="group shrink-0">
@@ -137,7 +140,7 @@ export function Goals() {
           </Button>
         </div>
       ) : selectedGoal ? (
-        <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xl:items-start">
+        <div className="grid min-w-0 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xl:grid-rows-[minmax(0,1fr)]">
           <GoalHero goal={selectedGoal} onEdit={() => openGoalDialog(selectedGoal.id)} />
           <GoalCollection
             goals={visibleOrderedGoals}

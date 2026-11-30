@@ -41,16 +41,19 @@ export function GoalCollection({
   const { t: tCommon } = useTranslation('common')
 
   return (
-    <div className="min-w-0">
-      <NativePanel aria-label={t('hero.collection')} className="min-w-0">
-        <div className="flex flex-wrap items-end justify-between gap-2 px-4 py-3">
+    <div className="min-w-0 xl:flex xl:min-h-0 xl:flex-col">
+      <NativePanel
+        aria-label={t('hero.collection')}
+        className="min-w-0 xl:flex xl:min-h-0 xl:flex-1 xl:flex-col"
+      >
+        <div className="flex shrink-0 flex-wrap items-end justify-between gap-2 px-4 py-3">
           <h2 className="text-foreground text-base font-medium">{t('hero.collection')}</h2>
           <p className="text-muted-foreground text-xs tabular-nums">
             {total} {t('hero.goalCount')}
           </p>
         </div>
         {summary.complete ? (
-          <div data-testid="goals-aggregate-summary" className="min-w-0 px-4 pb-3">
+          <div data-testid="goals-aggregate-summary" className="min-w-0 shrink-0 px-4 pb-3">
             <div
               className="bg-border h-2 overflow-hidden rounded-full"
               data-goal-summary-track=""
@@ -81,11 +84,11 @@ export function GoalCollection({
             </p>
           </div>
         ) : (
-          <p role="status" className="text-warning px-4 pb-3 text-xs">
+          <p role="status" className="text-warning shrink-0 px-4 pb-3 text-xs">
             {t('currency.unavailable')}
           </p>
         )}
-        <ul className="border-border divide-border divide-y border-t">
+        <ul className="border-border divide-border divide-y border-t xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain">
           {goals.map((goal) => {
             const selected = goal.id === selectedId
             const status = goalStatus(goal)
@@ -194,20 +197,20 @@ export function GoalCollection({
             )
           })}
         </ul>
+        <ShowMorePagination
+          shown={goals.length}
+          total={total}
+          summaryLabel={tCommon('pagination.summary', {
+            shown: goals.length,
+            total,
+          })}
+          showMoreLabel={tCommon('pagination.showMore', {
+            count: Math.min(pageSize, total - goals.length),
+          })}
+          onShowMore={onShowMore}
+          className="shrink-0 px-4 py-3"
+        />
       </NativePanel>
-      <ShowMorePagination
-        shown={goals.length}
-        total={total}
-        summaryLabel={tCommon('pagination.summary', {
-          shown: goals.length,
-          total,
-        })}
-        showMoreLabel={tCommon('pagination.showMore', {
-          count: Math.min(pageSize, total - goals.length),
-        })}
-        onShowMore={onShowMore}
-        className="mt-3"
-      />
     </div>
   )
 }

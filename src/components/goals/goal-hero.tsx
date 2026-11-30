@@ -1,5 +1,6 @@
 import dayjs from 'dayjs'
 import { AlertCircle, ChevronRight, Clock, Landmark, Pencil } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { NativePanel } from '@/components/ui/native-layout'
@@ -61,6 +62,9 @@ interface GoalHeroProps {
   onEdit: () => void
 }
 
+/** Desktop windows have room for the method, so it starts open there; phones keep it folded. */
+const WIDE_QUERY = '(min-width: 1280px)'
+
 export function GoalHero({ goal, onEdit }: GoalHeroProps) {
   const { t, i18n } = useTranslation('goals')
   const status = goalStatus(goal)
@@ -84,12 +88,15 @@ export function GoalHero({ goal, onEdit }: GoalHeroProps) {
   const progressLabel = `${goal.name} ${t('card.progressLabel')}`
   const valueText = `${currentText} ${t('card.of')} ${targetText}, ${Number.isFinite(goal.progress) ? Math.round(goal.progress) : 0}%`
   const detailKey = status.key === 'daysLeft' ? null : STATUS_DETAIL[status.key]
+  const [methodOpen, setMethodOpen] = useState(
+    () => typeof window !== 'undefined' && (window.matchMedia?.(WIDE_QUERY).matches ?? false)
+  )
 
   return (
     <NativePanel
       aria-label={`${t('hero.featuredGoal')}: ${goal.name}`}
       data-goal-id={goal.id}
-      className="min-w-0 p-3 sm:p-4"
+      className="min-w-0 p-3 sm:p-4 xl:h-full xl:overflow-y-auto xl:overscroll-contain"
     >
       <div
         data-goal-hero-layout
@@ -171,7 +178,12 @@ export function GoalHero({ goal, onEdit }: GoalHeroProps) {
           <dd className="text-foreground mt-0.5 text-sm font-medium break-words">{deadlineText}</dd>
         </div>
       </dl>
-      <details data-goal-method className="group border-border mt-3 min-w-0 border-t">
+      <details
+        data-goal-method
+        open={methodOpen}
+        onToggle={(event) => setMethodOpen(event.currentTarget.open)}
+        className="group border-border mt-3 min-w-0 border-t"
+      >
         <summary className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex min-h-11 w-fit cursor-pointer list-none items-center gap-1.5 rounded-md text-sm font-medium focus-visible:ring-2 focus-visible:outline-none [&::-webkit-details-marker]:hidden">
           <ChevronRight
             size={16}

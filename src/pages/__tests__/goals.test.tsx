@@ -334,6 +334,38 @@ describe('Goals', () => {
     })
   })
 
+  it('opens the featured goal method on desktop windows and keeps it toggleable', async () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({ matches: query === '(min-width: 1280px)', media: query }))
+    )
+    mockGoals = [
+      {
+        id: 'goal-1',
+        name: 'Wide Goal',
+        target_amount: 10000,
+        current_amount: 5000,
+        progress: 50,
+        daysRemaining: 0,
+        deadline: '2026-06-01',
+        monthlyNeeded: 500,
+        accountName: null,
+        color: null,
+        icon: null,
+        notes: null,
+      },
+    ]
+    try {
+      render(<Goals />)
+      const method = document.querySelector('[data-goal-method]')
+      expect(method).toHaveAttribute('open')
+      await userEvent.setup().click(screen.getByText('hero.method'))
+      expect(method).not.toHaveAttribute('open')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   describe('due date states', () => {
     it('shows due today text for goals with 0 days remaining', () => {
       mockGoals = [

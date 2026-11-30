@@ -477,7 +477,7 @@ describe('KpiChart plot', () => {
 })
 
 describe('KpiChart narrow layout', () => {
-  it('stacks tabs as rows and keeps the plot behind "Show chart" below 36rem', async () => {
+  it('stacks tabs as rows and keeps the plot behind "Show chart" below 36rem or 900px tall', async () => {
     const user = userEvent.setup()
     renderChart()
     const region = screen.getByRole('region', { name: 'Totals for the filtered scope' })
@@ -485,11 +485,14 @@ describe('KpiChart narrow layout', () => {
     expect(screen.getByRole('tablist').className).toMatch(/(^| )grid-cols-1( |$)/)
 
     const toggle = screen.getByRole('button', { name: 'Show chart' })
-    expect(toggle.className).toContain('@xl:hidden')
+    // Wide and tall modules show the chart; narrow or short ones keep the toggle.
+    expect(toggle.className).toContain('@xl:[@media(min-height:900px)]:hidden')
+    expect(toggle.className).not.toMatch(/(^| )@xl:hidden( |$)/)
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     const body = document.getElementById(toggle.getAttribute('aria-controls') ?? '')
     expect(body?.className).toMatch(/(^| )hidden( |$)/)
-    expect(body?.className).toContain('@xl:block')
+    expect(body?.className).toContain('@xl:[@media(min-height:900px)]:block')
+    expect(body?.className).not.toMatch(/(^| )@xl:block( |$)/)
     expect(body).toContainElement(screen.getByRole('img'))
     // The exact table stays outside the collapsed body for screen readers.
     expect(body).not.toContainElement(screen.getByRole('table', { name: /exact values/ }))
@@ -500,6 +503,11 @@ describe('KpiChart narrow layout', () => {
       'true'
     )
     expect(body?.className).toMatch(/(^| )block( |$)/)
+    // Once opened, the caption and currency switch show at every width and height.
+    expect(screen.getByText('Cumulative spending · MXN').className).not.toMatch(/(^| )hidden( |$)/)
+    expect(screen.getByRole('group', { name: 'Chart currency' }).className).not.toMatch(
+      /(^| )hidden( |$)/
+    )
   })
 })
 

@@ -608,7 +608,8 @@ function tableCells(
 /**
  * KPI tabs joined to one dated chart. Figures list one line per currency (never summed); the
  * chart plots one currency at a time with currency chips when there are several. Below a 36rem
- * container the tabs stack as rows and the plot sits behind "Show chart".
+ * container the tabs stack as rows; there and in windows under 900px tall the plot sits behind
+ * "Show chart".
  *
  * @example
  * <KpiChart
@@ -807,10 +808,13 @@ export function KpiChart<T extends string = string>({
         role="tabpanel"
         id={panelId}
         aria-labelledby={`${baseId}-label-${selectedIndex}`}
+        // The chart sits behind "Show chart" on phones and on short windows (under 900px tall),
+        // so the list below keeps its rows; wide, tall modules always show it.
         className={cn(
-          'px-4 @xl:px-[22px] @xl:pt-2.5 @xl:pb-1.5',
-          // Phones show only the "Show chart" toggle until it opens: no caption, no padding.
-          chartOpen && 'pt-1 pb-2'
+          'px-4 @xl:px-[22px]',
+          chartOpen
+            ? 'pt-1 pb-2 @xl:pt-2.5 @xl:pb-1.5'
+            : '@xl:py-1 @xl:[@media(min-height:900px)]:pt-2.5 @xl:[@media(min-height:900px)]:pb-1.5'
         )}
       >
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
@@ -818,13 +822,18 @@ export function KpiChart<T extends string = string>({
             id={captionId}
             className={cn(
               'text-muted-foreground min-w-0 text-xs',
-              !chartOpen && 'hidden @xl:block'
+              !chartOpen && 'hidden @xl:[@media(min-height:900px)]:block'
             )}
           >
             {caption}
           </p>
           {showLegend && plot ? (
-            <ul className="text-muted-foreground hidden flex-wrap items-center gap-x-4 gap-y-1 text-xs @xl:flex">
+            <ul
+              className={cn(
+                'text-muted-foreground hidden flex-wrap items-center gap-x-4 gap-y-1 text-xs',
+                chartOpen ? '@xl:flex' : '@xl:[@media(min-height:900px)]:flex'
+              )}
+            >
               <li className="flex items-center gap-1.5">
                 <Swatch />
                 {plot.legend.current}
@@ -849,7 +858,7 @@ export function KpiChart<T extends string = string>({
               aria-label={t('kpi.chartCurrency')}
               className={cn(
                 'ml-auto inline-flex flex-wrap justify-end gap-1',
-                !chartOpen && 'hidden @xl:inline-flex'
+                !chartOpen && 'hidden @xl:[@media(min-height:900px)]:inline-flex'
               )}
             >
               {currencies.map((code) => (
@@ -870,7 +879,7 @@ export function KpiChart<T extends string = string>({
             onClick={() => setChartOpen((open) => !open)}
             className={cn(
               CONTROL,
-              'text-accent focus-visible:ring-ring inline-flex items-center gap-1 rounded-md px-2 text-xs font-medium focus-visible:ring-2 focus-visible:outline-none @xl:hidden',
+              'text-accent focus-visible:ring-ring inline-flex items-center gap-1 rounded-md px-2 text-xs font-medium focus-visible:ring-2 focus-visible:outline-none @xl:[@media(min-height:900px)]:hidden',
               chartOpen ? '-mr-2 ml-auto' : '-ml-2'
             )}
           >
@@ -881,7 +890,11 @@ export function KpiChart<T extends string = string>({
 
         <div
           id={bodyId}
-          className={cn('mt-1 min-w-0', chartOpen ? 'block' : 'hidden', '@xl:block')}
+          className={cn(
+            'mt-1 min-w-0',
+            chartOpen ? 'block' : 'hidden',
+            '@xl:[@media(min-height:900px)]:block'
+          )}
           data-kpi-chart-body=""
         >
           {plot ? (

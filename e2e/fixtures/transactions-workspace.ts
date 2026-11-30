@@ -383,7 +383,9 @@ export function totalsTab(page: Page, label: string): Locator {
 
 /**
  * Matching count plus native income and spending figures for the settled current scope. Each
- * currency is its own line; income is signed, spending stays plain.
+ * currency is its own entry and the figure shows exactly those entries, nothing more: the
+ * currency code is omitted because "$" and "€" already identify USD and EUR; income is signed,
+ * spending stays plain.
  */
 export async function expectWorkspaceTotals(page: Page, figures: WorkspaceFigures): Promise<void> {
   await expect(totalsCount(page)).toHaveText(
@@ -398,9 +400,14 @@ export async function expectWorkspaceTotals(page: Page, figures: WorkspaceFigure
     if (entries.length === 0) await expect(tab).toContainText('Nothing recorded')
     else {
       const figure = tab.locator('[data-kpi-figure="figure"]')
-      for (const [currency, centavos] of entries) {
-        await expect(figure).toContainText(`${sign}${figureText(centavos, currency)} ${currency}`)
-      }
+      const expected = entries.map(
+        ([currency, centavos]) => `${sign}${figureText(centavos, currency)}`
+      )
+      await expect
+        .poll(async () => (await figure.innerText()).trim().split(/\s+/).sort(), {
+          message: `${label} lists exactly ${expected.join(' ')}`,
+        })
+        .toEqual(expected.sort())
       if (sign === '') await expect(figure).not.toContainText('\u2212')
     }
   }

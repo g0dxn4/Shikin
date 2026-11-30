@@ -9,6 +9,8 @@
  *
  * Window anchors, the flat run to the window end, padding and ticks are chart geometry, not
  * records. They are never listed in `table`, which holds only the buckets the reader returned.
+ * Cumulative month buckets are plotted and listed at their last covered day (the month's end, or
+ * the window end for the running month), so a straight segment never reads as all spent on the 1st.
  * Y-axis maths for money reuse `buildRecordedBalanceModel`, so tick precision, compact labels and
  * the Y band width follow the recorded-balance conventions.
  *
@@ -319,6 +321,25 @@ function monthIndex(timestamp: number): number {
   return date.getUTCFullYear() * 12 + date.getUTCMonth()
 }
 
+/** Last day of the month of `timestamp`, UTC midnight. */
+function monthEnd(timestamp: number): number {
+  const date = new Date(timestamp)
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)
+}
+
+/** Same day `months` later, clamped to the target month's length (Aug 31 + 1 → Sep 30). */
+function addMonthsClamped(timestamp: number, months: number): number {
+  const date = new Date(timestamp)
+  const target = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, 1)
+  return Math.min(target + (date.getUTCDate() - 1) * DAY_MS, monthEnd(target))
+}
+
+/** A month bucket moved to its last covered day: the month end, or `cap` if sooner. */
+function atMonthEnd(bucket: Bucket, cap: number): Bucket {
+  const utcTimestamp = Math.min(monthEnd(bucket.utcTimestamp), cap)
+  return { ...bucket, date: kpiIsoDate(utcTimestamp), utcTimestamp }
+}
+
 /** Validated ascending buckets. Month buckets must fall on the first of the month. */
 function readBuckets(points: readonly KpiPoint[], granularity: 'day' | 'month'): Bucket[] {
   if (!Array.isArray(points)) throw new InvalidSeries()
@@ -364,7 +385,8 @@ function tableRows(
 }
 
 /**
- * Cumulative line positions: 0 at the start, a step at each bucket, then flat to `end`.
+ * Cumulative line positions: 0 at the start, straight segments between bucket totals, then flat to
+ * `end`. Totals after `end` are dropped, never interpolated: they include later buckets.
  * The anchors are positions, not records.
  */
 function cumulativeLine(
@@ -655,19 +677,25 @@ function buildPlotted(
   if (!entry || buckets.length === 0) return { status: 'empty', text: series.emptyText }
 
   const cumulative = series.shape === 'cumulative'
-  const totals = cumulative ? runningTotals(buckets) : null
-  const formatDate = longDateFormatter(granularity, locale)
+  // A month's running total is reached by its last covered day, not on the 1st.
+  const endDated = cumulative && granularity === 'month'
+  const rawEnd = series.window ? parseDate(series.window.end) : Infinity
+  const positioned = endDated ? buckets.map((bucket) => atMonthEnd(bucket, rawEnd)) : buckets
+  const totals = cumulative ? runningTotals(positioned) : null
+  const formatDate = longDateFormatter(endDated ? 'day' : granularity, locale)
   const unitCurrency = series.unit === 'money' ? currency : null
   if (series.unit === 'money' && unitCurrency === null) throw new InvalidSeries()
 
-  const first = buckets[0].utcTimestamp
-  const last = buckets[buckets.length - 1].utcTimestamp
+  const lineStart = window?.start ?? buckets[0].utcTimestamp
+  const first = positioned[0].utcTimestamp
+  const last = positioned[positioned.length - 1].utcTimestamp
+  const span = window ? { start: window.start, end: endDated ? rawEnd : window.end } : null
 
   if (buckets.length === 1) {
     const bucketSpan = granularity === 'month' ? 15 * DAY_MS : DAY_MS
     const xDomain: readonly [number, number] =
-      window && window.start !== window.end
-        ? [window.start, window.end]
+      span && span.start !== span.end
+        ? [span.start, span.end]
         : [first - bucketSpan, first + bucketSpan]
     const yAxis = axisFor(series, unitCurrency, [buckets[0].value], locale)
     return {
@@ -684,24 +712,28 @@ function buildPlotted(
       hasPrevious: false,
       hasGuide: false,
       legend: { current: formatRange(first, first, granularity, locale), previous: null },
-      table: { current: tableRows(buckets, totals), previous: [], guide: [] },
+      table: { current: tableRows(positioned, totals), previous: [], guide: [] },
       formatDate,
     }
   }
 
-  const guideBuckets = entry.guide ? readBuckets(entry.guide, granularity) : []
-  const start = Math.min(window?.start ?? first, guideBuckets[0]?.utcTimestamp ?? Infinity)
-  const dataEnd = window?.end ?? last
+  // Guide points are expectations by the end of each bucket, so they are never capped.
+  const guideBuckets = (entry.guide ? readBuckets(entry.guide, granularity) : []).map((bucket) =>
+    endDated ? atMonthEnd(bucket, Infinity) : bucket
+  )
+  const start = Math.min(span?.start ?? lineStart, guideBuckets[0]?.utcTimestamp ?? Infinity)
+  const dataEnd = span?.end ?? last
   const end = Math.max(dataEnd, guideBuckets[guideBuckets.length - 1]?.utcTimestamp ?? -Infinity)
 
-  const valueLine = totals ? cumulativeLine(totals, window?.start ?? first, dataEnd) : buckets
+  const valueLine = totals ? cumulativeLine(totals, span?.start ?? lineStart, dataEnd) : positioned
 
   let previousLine: { utcTimestamp: number; value: number }[] = []
   let previousTable: KpiTableRow[] = []
   let previousLegend: string | null = null
   if (entry.previous && window) {
     const previousStart = bucketOf(parseDate(entry.previous.start), granularity)
-    const previousEnd = bucketOf(parseDate(entry.previous.end), granularity)
+    const previousRawEnd = parseDate(entry.previous.end)
+    const previousEnd = bucketOf(previousRawEnd, granularity)
     if (previousEnd < previousStart) throw new InvalidSeries()
     const previousBuckets = readBuckets(entry.previous.points, granularity)
     if (
@@ -716,22 +748,28 @@ function buildPlotted(
       granularity === 'month'
         ? addMonths(timestamp, months)
         : timestamp + (window.start - previousStart)
-    const alignedEnd = Math.min(align(previousEnd), dataEnd)
+    const alignedCap = endDated ? addMonthsClamped(previousRawEnd, months) : align(previousEnd)
+    const alignedEnd = Math.min(alignedCap, dataEnd)
     const unalign = (timestamp: number) =>
       granularity === 'month'
-        ? addMonths(timestamp, -months)
+        ? addMonthsClamped(timestamp, -months)
         : timestamp - (window.start - previousStart)
-    const previousTotals = cumulative ? runningTotals(previousBuckets) : null
-    const aligned = (previousTotals ?? previousBuckets).map((bucket) => ({
-      utcTimestamp: align(bucket.utcTimestamp),
-      value: bucket.value,
-    }))
+    const previousPositioned = endDated
+      ? previousBuckets.map((bucket) => atMonthEnd(bucket, previousRawEnd))
+      : previousBuckets
+    const previousTotals = cumulative ? runningTotals(previousPositioned) : null
+    const aligned = (previousTotals ?? previousBuckets).map((bucket, index) => {
+      const alignedStart = align(previousBuckets[index].utcTimestamp)
+      return {
+        utcTimestamp: endDated ? Math.min(monthEnd(alignedStart), alignedCap) : alignedStart,
+        value: bucket.value,
+      }
+    })
     previousLine = cumulative
       ? cumulativeLine(aligned, window.start, alignedEnd)
       : aligned.filter((point) => point.utcTimestamp <= alignedEnd)
-    const shown = (bucket: Bucket) => align(bucket.utcTimestamp) <= alignedEnd
-    previousTable = tableRows(previousBuckets, previousTotals).filter((_, index) =>
-      shown(previousBuckets[index])
+    previousTable = tableRows(previousPositioned, previousTotals).filter(
+      (_, index) => aligned[index].utcTimestamp <= alignedEnd
     )
     previousLegend = formatRange(previousStart, unalign(alignedEnd), granularity, locale)
   }
@@ -769,11 +807,11 @@ function buildPlotted(
     hasPrevious: previousLine.length > 0,
     hasGuide: guideLine.length > 0,
     legend: {
-      current: formatRange(window?.start ?? first, dataEnd, granularity, locale),
+      current: formatRange(span?.start ?? lineStart, dataEnd, granularity, locale),
       previous: previousLegend,
     },
     table: {
-      current: tableRows(buckets, totals),
+      current: tableRows(positioned, totals),
       previous: previousTable,
       guide: guideBuckets.map((bucket) => ({
         date: bucket.date,

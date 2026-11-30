@@ -78,7 +78,9 @@ export interface KpiChartProps<T extends string = string> {
   readonly onTabChange?: (id: string) => void
 }
 
-const PLOT_HEIGHT = 'h-[clamp(150px,15vh,220px)]'
+// Follows the window height: ~120px at 1080 tall (the whole module stays near 300px), 220px from
+// ~1480 tall; never below 112px.
+const PLOT_HEIGHT = 'h-[clamp(112px,calc(25dvh-150px),220px)]'
 const PRIMARY = 'var(--color-chart-primary)'
 const PREVIOUS = 'var(--color-chart-previous)'
 const AXIS_TEXT = { fontSize: 'var(--text-axis)', fontVariantNumeric: 'tabular-nums' } as const
@@ -374,7 +376,8 @@ function Plot({ plot, width }: { plot: KpiPlotted; width: number }) {
     (last, row, index) => (row.value === null ? last : index),
     -1
   )
-  const step = plot.shape === 'bars' ? undefined : ('stepAfter' as const)
+  // A recorded balance holds until the next record; running totals are joined straight.
+  const curve = plot.shape === 'balance' ? ('stepAfter' as const) : ('linear' as const)
   const bucketMs = plot.granularity === 'month' ? 30 * DAY_MS : DAY_MS
   const buckets = Math.max(1, Math.round((plot.xDomain[1] - plot.xDomain[0]) / bucketMs))
   const barSize =
@@ -442,7 +445,7 @@ function Plot({ plot, width }: { plot: KpiPlotted; width: number }) {
         {plot.hasPrevious ? (
           <Line
             dataKey="previous"
-            type={step ?? 'linear'}
+            type={curve}
             stroke={PREVIOUS}
             strokeWidth={1.5}
             strokeDasharray="4 4"
@@ -471,7 +474,7 @@ function Plot({ plot, width }: { plot: KpiPlotted; width: number }) {
         ) : (
           <Area
             dataKey="value"
-            type={step}
+            type={curve}
             stroke={PRIMARY}
             strokeWidth={2}
             fill="var(--color-chart-area)"
@@ -722,7 +725,6 @@ export function KpiChart<T extends string = string>({
       ]
     : []
   const showLegend = plot !== null && (plot.hasPrevious || plot.hasGuide)
-  const showControls = range !== undefined || currencies.length > 1
 
   return (
     <section
@@ -770,7 +772,7 @@ export function KpiChart<T extends string = string>({
                 // Phones: one compact row per tab (label left, figure right), 44px target.
                 'focus-visible:ring-ring relative grid min-h-11 min-w-0 grid-cols-[minmax(0,1fr)_auto] content-center items-baseline gap-x-3 px-4 py-2 text-left focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset @xl:content-start',
                 'border-border border-t first:border-t-0',
-                '@xl:grid-cols-1 @xl:border-t-0 @xl:border-b @xl:border-l @xl:px-[22px] @xl:pt-4 @xl:pb-3.5 @xl:first:border-l-0',
+                '@xl:grid-cols-1 @xl:border-t-0 @xl:border-b @xl:border-l @xl:px-[22px] @xl:pt-3 @xl:pb-2.5 @xl:first:border-l-0',
                 isSelected
                   ? 'bg-surface before:bg-foreground before:absolute before:inset-y-0 before:left-0 before:w-0.5 @xl:border-b-transparent @xl:before:inset-x-0 @xl:before:top-0 @xl:before:bottom-auto @xl:before:h-0.5 @xl:before:w-auto'
                   : 'hover:bg-row-selected'
@@ -785,7 +787,7 @@ export function KpiChart<T extends string = string>({
               >
                 {tab.label}
               </span>
-              <span id={figureId} className="min-w-0 text-right @xl:mt-1.5 @xl:text-left">
+              <span id={figureId} className="min-w-0 text-right @xl:mt-1 @xl:text-left">
                 <Figure view={view} tone={tab.tone ?? 'plain'} selected={isSelected} />
               </span>
               {tab.detail ? (
@@ -806,12 +808,12 @@ export function KpiChart<T extends string = string>({
         id={panelId}
         aria-labelledby={`${baseId}-label-${selectedIndex}`}
         className={cn(
-          'px-4 @xl:px-[22px] @xl:pt-3 @xl:pb-2',
+          'px-4 @xl:px-[22px] @xl:pt-2.5 @xl:pb-1.5',
           // Phones show only the "Show chart" toggle until it opens: no caption, no padding.
           chartOpen && 'pt-1 pb-2'
         )}
       >
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
           <p
             id={captionId}
             className={cn(
@@ -841,6 +843,26 @@ export function KpiChart<T extends string = string>({
               ) : null}
             </ul>
           ) : null}
+          {currencies.length > 1 ? (
+            <div
+              role="group"
+              aria-label={t('kpi.chartCurrency')}
+              className={cn(
+                'ml-auto inline-flex flex-wrap justify-end gap-1',
+                !chartOpen && 'hidden @xl:inline-flex'
+              )}
+            >
+              {currencies.map((code) => (
+                <SegmentButton
+                  key={code}
+                  pressed={code === currency}
+                  onClick={() => setPickedCurrency(code)}
+                >
+                  {code}
+                </SegmentButton>
+              ))}
+            </div>
+          ) : null}
           <button
             type="button"
             aria-expanded={chartOpen}
@@ -849,7 +871,7 @@ export function KpiChart<T extends string = string>({
             className={cn(
               CONTROL,
               'text-accent focus-visible:ring-ring inline-flex items-center gap-1 rounded-md px-2 text-xs font-medium focus-visible:ring-2 focus-visible:outline-none @xl:hidden',
-              chartOpen ? '-mr-2' : '-ml-2'
+              chartOpen ? '-mr-2 ml-auto' : '-ml-2'
             )}
           >
             {chartOpen ? t('kpi.hideChart') : t('kpi.showChart')}
@@ -886,43 +908,24 @@ export function KpiChart<T extends string = string>({
             <PlotMessage model={model} />
           )}
 
-          {showControls ? (
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-2 pb-1">
-              {range ? (
-                <div
-                  role="group"
-                  aria-label={range.label ?? t('kpi.range')}
-                  className="bg-surface-recessed inline-flex gap-0.5 rounded-lg p-0.5"
-                >
-                  {range.options.map((option) => (
-                    <SegmentButton
-                      key={option.value}
-                      pressed={option.value === range.value}
-                      onClick={() => range.onChange(option.value)}
-                      ariaLabel={option.accessibleLabel}
-                    >
-                      {option.label}
-                    </SegmentButton>
-                  ))}
-                </div>
-              ) : null}
-              {currencies.length > 1 ? (
-                <div
-                  role="group"
-                  aria-label={t('kpi.chartCurrency')}
-                  className="ml-auto inline-flex flex-wrap justify-end gap-1"
-                >
-                  {currencies.map((code) => (
-                    <SegmentButton
-                      key={code}
-                      pressed={code === currency}
-                      onClick={() => setPickedCurrency(code)}
-                    >
-                      {code}
-                    </SegmentButton>
-                  ))}
-                </div>
-              ) : null}
+          {range ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-2 pt-2 pb-1">
+              <div
+                role="group"
+                aria-label={range.label ?? t('kpi.range')}
+                className="bg-surface-recessed inline-flex gap-0.5 rounded-lg p-0.5"
+              >
+                {range.options.map((option) => (
+                  <SegmentButton
+                    key={option.value}
+                    pressed={option.value === range.value}
+                    onClick={() => range.onChange(option.value)}
+                    ariaLabel={option.accessibleLabel}
+                  >
+                    {option.label}
+                  </SegmentButton>
+                ))}
+              </div>
             </div>
           ) : null}
         </div>

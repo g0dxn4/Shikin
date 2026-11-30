@@ -308,6 +308,60 @@ describe('KPI plot model', () => {
     })
   })
 
+  it('dates cumulative month totals at each month end and lists them on the same days', () => {
+    const model = plotted(
+      buildKpiPlotModel(
+        series({
+          granularity: 'month',
+          window: { start: '2026-09-01', end: '2026-11-22' },
+          byCurrency: [
+            {
+              currency: 'MXN',
+              points: [
+                { date: '2026-09-01', value: 50_000 },
+                { date: '2026-10-01', value: 30_000 },
+                { date: '2026-11-01', value: 20_000 },
+              ],
+              previous: {
+                start: '2026-06-01',
+                end: '2026-08-22',
+                points: [
+                  { date: '2026-06-01', value: 1_000 },
+                  { date: '2026-07-01', value: 2_000 },
+                  { date: '2026-08-01', value: 3_000 },
+                ],
+              },
+            },
+          ],
+        }),
+        'MXN',
+        options
+      )
+    )
+    // 0 on Sep 1, then each running total by its month's last covered day: never all on the 1st.
+    expect(model.rows.map((row) => [row.utcTimestamp, row.value, row.previous])).toEqual([
+      [utc('2026-09-01'), 0, 0],
+      [utc('2026-09-30'), 50_000, 1_000],
+      [utc('2026-10-31'), 80_000, 3_000],
+      [utc('2026-11-22'), 100_000, 6_000],
+    ])
+    expect(model.xDomain).toEqual([utc('2026-09-01'), utc('2026-11-22')])
+    expect(model.dateTicks).toEqual([utc('2026-09-01'), utc('2026-10-01'), utc('2026-11-01')])
+    // The table lists the same dated totals the line draws.
+    expect(model.table.current).toEqual([
+      { date: '2026-09-30', value: 50_000, total: 50_000 },
+      { date: '2026-10-31', value: 30_000, total: 80_000 },
+      { date: '2026-11-22', value: 20_000, total: 100_000 },
+    ])
+    expect(model.table.previous.map((row) => row.date)).toEqual([
+      '2026-06-30',
+      '2026-07-31',
+      '2026-08-22',
+    ])
+    expect(model.formatDate(utc('2026-09-30'))).toBe('Sep 30, 2026')
+    expect(model.legend.previous).toMatch(/^Jun\s–\sAug 2026$/)
+  })
+
   it('aligns the previous period to the window start and clips it to the same days', () => {
     const model = plotted(
       buildKpiPlotModel(

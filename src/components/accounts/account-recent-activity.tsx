@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { ArrowRight } from 'lucide-react'
@@ -16,7 +16,6 @@ import { useUIStore } from '@/stores/ui-store'
 
 /** The pane shows the newest few; search, filters and paging live in the Transactions ledger. */
 const RECENT_LIMIT = 10
-const ROW_COLUMNS = { '--table-columns': '4.25rem minmax(0,1fr) max-content' } as CSSProperties
 
 type ActivityResult = {
   account: string
@@ -125,7 +124,7 @@ export function AccountRecentActivity({
       ) : activity.rows.length === 0 ? (
         <p className="text-muted-foreground py-3 text-sm">{t('activity.empty')}</p>
       ) : (
-        <ul role="list" className="-mx-4 mt-1 sm:-mx-5" style={ROW_COLUMNS}>
+        <ul role="list" className="@container -mx-4 mt-1 sm:-mx-5">
           {activity.rows.slice(0, RECENT_LIMIT).map((row) => {
             const rowId = `${id}-${row.id}`
             const amount = nativeActivityAmount(row, account, currency)
@@ -146,7 +145,11 @@ export function AccountRecentActivity({
                   type="button"
                   aria-label={t('activity.openTransaction', { description })}
                   aria-describedby={`${rowId}-date ${rowId}-info ${rowId}-amount`}
-                  className="native-row w-full text-left sm:px-5"
+                  className={cn(
+                    'native-row w-full text-left sm:px-5',
+                    // Narrow panes put the amount under the description, never squeezing it.
+                    '[--table-columns:4.25rem_minmax(0,1fr)] @sm:[--table-columns:4.25rem_minmax(8rem,1fr)_max-content]'
+                  )}
                   onClick={() => openTransactionDialog(row.id)}
                 >
                   <span id={`${rowId}-date`} className="text-muted-foreground text-sm tabular-nums">
@@ -166,7 +169,7 @@ export function AccountRecentActivity({
                       id={`${rowId}-info`}
                       className="text-muted-foreground flex min-w-0 flex-wrap gap-x-2 text-xs"
                     >
-                      <span className="wrap-anywhere">{detail}</span>
+                      <span className="min-w-0 break-words">{detail}</span>
                       {row.ledger_treatment === 'staged_no_balance_impact' ? (
                         <span className="text-warning font-medium">{t('activity.staged')}</span>
                       ) : normalizePostingStatus(row.status) === 'pending' ? (
@@ -174,16 +177,19 @@ export function AccountRecentActivity({
                       ) : null}
                     </span>
                   </span>
-                  <span id={`${rowId}-amount`} className="max-w-36 text-right tabular-nums">
+                  <span
+                    id={`${rowId}-amount`}
+                    className="col-start-2 flex min-w-0 flex-wrap items-baseline gap-x-1.5 tabular-nums @sm:col-start-auto @sm:block @sm:max-w-36 @sm:text-right"
+                  >
                     {amount === null ? (
-                      <span className="text-muted-foreground block text-xs wrap-anywhere">
+                      <span className="text-muted-foreground block text-xs break-words">
                         {t('activity.amountUnavailable', { currency })}
                       </span>
                     ) : (
                       <>
                         <span
                           className={cn(
-                            'block font-semibold wrap-anywhere',
+                            'block font-semibold break-words',
                             amount > 0 && 'text-income'
                           )}
                         >

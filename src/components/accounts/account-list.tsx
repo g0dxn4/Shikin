@@ -51,7 +51,7 @@ export function AccountTable({
   return (
     <section
       aria-labelledby={headingId}
-      className={cn('native-panel @container flex min-w-0 flex-col', TABLE_COLUMNS, className)}
+      className={cn('native-panel @container flex min-w-0 flex-col', className)}
     >
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 pt-4 pb-3">
         <h2 id={headingId} className="text-base font-semibold">
@@ -59,22 +59,25 @@ export function AccountTable({
         </h2>
         {toolbar}
       </div>
-      <div className="native-table-head hidden @3xl:grid" aria-hidden="true">
-        <span>{t('table.account')}</span>
-        <span>{t('table.type')}</span>
-        <span>{t('table.lastRecorded')}</span>
-        <span className="text-right">{t('table.balance')}</span>
-      </div>
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-        {groups.map((group) => (
-          <AccountGroupRows
-            key={group.key}
-            group={group}
-            selectedId={selectedId}
-            lastRecorded={lastRecorded}
-            historySettled={historySettled}
-          />
-        ))}
+      {/* The column rule sits inside the container: a container query never matches itself. */}
+      <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', TABLE_COLUMNS)}>
+        <div className="native-table-head hidden @3xl:grid" aria-hidden="true">
+          <span>{t('table.account')}</span>
+          <span>{t('table.type')}</span>
+          <span>{t('table.lastRecorded')}</span>
+          <span className="text-right">{t('table.balance')}</span>
+        </div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          {groups.map((group) => (
+            <AccountGroupRows
+              key={group.key}
+              group={group}
+              selectedId={selectedId}
+              lastRecorded={lastRecorded}
+              historySettled={historySettled}
+            />
+          ))}
+        </div>
       </div>
       {footer}
     </section>

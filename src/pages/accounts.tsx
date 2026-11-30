@@ -311,7 +311,7 @@ export function Accounts() {
   }
 
   const addAccount = (
-    <Button className="min-h-11" onClick={() => openAccountDialog()}>
+    <Button className="min-h-11 md:min-h-9" onClick={() => openAccountDialog()}>
       <Plus aria-hidden="true" />
       {t('addAccount')}
     </Button>
@@ -320,115 +320,122 @@ export function Accounts() {
   const dockedPane = docked && shownAccount ? shownAccount : null
 
   return (
-    <div
-      className={cn(
-        'min-w-0',
-        dockedPane
-          ? `grid grid-cols-[minmax(0,1fr)_clamp(440px,24vw,640px)] grid-rows-[minmax(0,1fr)] gap-4 ${DOCKED_PAGE_HEIGHT}`
-          : 'page-content'
-      )}
-    >
-      <div className={cn('flex min-w-0 flex-col gap-3', dockedPane && 'min-h-0')}>
-        <PageToolbar
-          leading={
-            <h2
-              ref={landingRef}
-              tabIndex={-1}
-              className="focus-visible:ring-ring rounded-sm text-2xl font-semibold tracking-tight outline-none focus-visible:ring-2"
-            >
-              {t('title')}
-            </h2>
-          }
-          actions={addAccount}
-        />
+    <div className={cn('page-content min-w-0', DOCKED_PAGE_HEIGHT)}>
+      <PageToolbar
+        leading={
+          <h2
+            ref={landingRef}
+            tabIndex={-1}
+            className="text-2xl font-semibold tracking-tight outline-none"
+          >
+            {t('title')}
+          </h2>
+        }
+        actions={addAccount}
+      />
 
-        <ErrorBanner
-          title={t('load.refreshError')}
-          message={initialLoadError ? null : fetchError}
-          onRetry={retry}
-        />
+      <div
+        className={
+          dockedPane
+            ? 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(420px,26vw,600px)] grid-rows-[minmax(0,1fr)] gap-5'
+            : 'flex min-w-0 flex-col min-[1920px]:min-h-0 min-[1920px]:flex-1'
+        }
+      >
+        <div className="flex min-w-0 flex-col gap-3 min-[1920px]:min-h-0 min-[1920px]:flex-1 min-[1920px]:overflow-y-auto min-[1920px]:overscroll-contain">
+          <ErrorBanner
+            title={t('load.refreshError')}
+            message={initialLoadError ? null : fetchError}
+            onRetry={retry}
+          />
 
-        {missingLink ? (
-          <p className="native-callout" data-tone="warning" role="alert">
-            {t('link.unknown')}
-          </p>
-        ) : null}
+          {missingLink ? (
+            <p className="native-callout" data-tone="warning" role="alert">
+              {t('link.unknown')}
+            </p>
+          ) : null}
 
-        {(isLoading && !hasAccounts) || waitingForLink ? (
-          <AccountsSkeleton label={t('load.loading')} />
-        ) : initialLoadError ? (
-          <ErrorState title={t('load.error')} description={initialLoadError} onRetry={retry} />
-        ) : !hasAccounts ? (
-          <NativePanel className="flex flex-col items-center justify-center px-6 py-16 text-center">
-            <div className="bg-accent-muted mb-4 flex h-14 w-14 items-center justify-center rounded-xl">
-              <Landmark size={28} className="text-accent" aria-hidden="true" />
-            </div>
-            <h2 className="mb-2 text-lg font-semibold">{t('empty.title')}</h2>
-            <p className="text-muted-foreground mb-4 max-w-sm text-sm">{t('empty.description')}</p>
-            {addAccount}
-          </NativePanel>
-        ) : (
-          <>
-            {accounts.length > 0 ? (
-              <AccountsKpi
-                accounts={accounts}
-                history={history}
-                range={range}
-                onRangeChange={setRange}
-              />
-            ) : (
-              <NativePanel className="px-4 py-5">
-                <h2 className="text-base font-semibold">{t('noActive.title')}</h2>
-                <p className="text-muted-foreground mt-1 text-sm">{t('noActive.description')}</p>
-              </NativePanel>
-            )}
-            <AccountTable
-              groups={tableGroups}
-              selectedId={shownAccount?.id ?? null}
-              lastRecorded={lastRecorded}
-              historySettled={historySettled}
-              className={dockedPane ? 'min-h-0 flex-1' : undefined}
-              toolbar={
-                accounts.length > 0 ? (
-                  <div
-                    role="group"
-                    aria-label={t('filters.label')}
-                    className="native-segmented max-md:[&>button]:min-h-11"
-                  >
-                    {ACCOUNT_FILTERS.map((value) => (
-                      <button
-                        key={value}
-                        type="button"
-                        aria-pressed={filter === value}
-                        onClick={() => setFilter(value)}
-                      >
-                        {t(`filters.${value}`)}
-                      </button>
-                    ))}
-                  </div>
-                ) : null
-              }
-              footer={
-                <TableFooter
-                  emptyFilter={filteredEmpty ? filter : null}
-                  archivedCount={archivedAccounts.length}
-                  archivedOpen={archivedOpen}
-                  onToggleArchived={() => setShowArchived(!archivedOpen)}
+          {(isLoading && !hasAccounts) || waitingForLink ? (
+            <AccountsSkeleton label={t('load.loading')} />
+          ) : initialLoadError ? (
+            <ErrorState title={t('load.error')} description={initialLoadError} onRetry={retry} />
+          ) : !hasAccounts ? (
+            <NativePanel className="flex flex-col items-center justify-center px-6 py-16 text-center">
+              <div className="bg-accent-muted mb-4 flex h-14 w-14 items-center justify-center rounded-xl">
+                <Landmark size={28} className="text-accent" aria-hidden="true" />
+              </div>
+              <h2 className="mb-2 text-lg font-semibold">{t('empty.title')}</h2>
+              <p className="text-muted-foreground mb-4 max-w-sm text-sm">
+                {t('empty.description')}
+              </p>
+              {addAccount}
+            </NativePanel>
+          ) : (
+            <>
+              {accounts.length > 0 ? (
+                <AccountsKpi
+                  accounts={accounts}
+                  history={history}
+                  range={range}
+                  onRangeChange={setRange}
                 />
-              }
-            />
-          </>
-        )}
-      </div>
+              ) : (
+                <NativePanel className="px-4 py-5">
+                  <h2 className="text-base font-semibold">{t('noActive.title')}</h2>
+                  <p className="text-muted-foreground mt-1 text-sm">{t('noActive.description')}</p>
+                </NativePanel>
+              )}
+              <AccountTable
+                groups={tableGroups}
+                selectedId={shownAccount?.id ?? null}
+                lastRecorded={lastRecorded}
+                historySettled={historySettled}
+                className={dockedPane ? 'min-h-0 flex-1' : undefined}
+                toolbar={
+                  accounts.length > 0 ? (
+                    <div
+                      role="group"
+                      aria-label={t('filters.label')}
+                      className="native-segmented max-md:[&>button]:min-h-11"
+                    >
+                      {ACCOUNT_FILTERS.map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-pressed={filter === value}
+                          onClick={() => setFilter(value)}
+                        >
+                          {t(`filters.${value}`)}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null
+                }
+                footer={
+                  <TableFooter
+                    emptyFilter={filteredEmpty ? filter : null}
+                    archivedCount={archivedAccounts.length}
+                    archivedOpen={archivedOpen}
+                    onToggleArchived={() => setShowArchived(!archivedOpen)}
+                  />
+                }
+              />
+            </>
+          )}
+        </div>
 
-      {dockedPane ? (
-        <aside
-          aria-label={t('pane.heading')}
-          className="native-panel min-h-0 min-w-0 overflow-y-auto overscroll-contain"
-        >
-          {renderDetail(dockedPane)}
-        </aside>
-      ) : null}
+        {dockedPane ? (
+          // Pinned to the window's right and bottom edges like the Transactions pane: the bleed
+          // cancels the shell's padding there (lg:pb-8, 2xl:px-10, then px-12 from 160rem).
+          <aside
+            aria-label={t('pane.heading')}
+            className="native-pane -mr-10 -mb-8 flex h-auto flex-col overflow-hidden rounded-tl-xl border-t min-[160rem]:-mr-12"
+          >
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-8">
+              {renderDetail(dockedPane)}
+            </div>
+          </aside>
+        ) : null}
+      </div>
 
       {!docked ? (
         <Sheet

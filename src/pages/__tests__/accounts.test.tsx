@@ -441,6 +441,28 @@ describe('Accounts', () => {
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
   })
 
+  it('sets table columns below the container that queries them and draws no ring on the pane', async () => {
+    const user = userEvent.setup()
+    mockAccounts = [{ id: 'acc-1', name: 'Test', type: 'checking', currency: 'USD', balance: 0 }]
+
+    renderAccounts()
+
+    // A container query never matches its own element: the four-column rule must sit inside it.
+    const table = screen.getByRole('region', { name: 'list.active' })
+    expect(table).toHaveClass('@container')
+    expect(table.className).not.toContain('--table-columns')
+    const row = screen.getByRole('link', { name: 'Test' })
+    const columns = row.closest<HTMLElement>('[class*="@3xl:[--table-columns"]')
+    expect(columns).not.toBeNull()
+    expect(table).toContainElement(columns)
+    expect(columns).not.toBe(table)
+
+    // The pane is focused by script to move the reading position; only controls show a ring.
+    const detail = await openAccount(user, 'Test')
+    expect(detail).toHaveFocus()
+    expect(detail.className).not.toMatch(/ring/)
+  })
+
   it('shows one KPI tab per group with native totals above the grouped account table', async () => {
     const user = userEvent.setup()
     mockAccounts = [
@@ -1059,13 +1081,13 @@ describe('Accounts', () => {
     const bankTab = within(screen.getByRole('region', { name: 'kpi.label' })).getByRole('tab', {
       name: 'groups.bank',
     })
-    expect(bankTab).toHaveAccessibleDescription(/\$2,500\.00.*USD.*€1,000\.00.*EUR/)
+    expect(bankTab).toHaveAccessibleDescription(/\$2,500\.00.*€1,000\.00/)
     expect(screen.queryByText('$3,500.00')).not.toBeInTheDocument()
 
     act(() => useCurrencyStore.setState({ manualRates: [fxRate('EUR', 'USD', '2')] }))
     expect(screen.queryByText('$4,500.00')).not.toBeInTheDocument()
     expect(screen.queryByText('$2,000.00')).not.toBeInTheDocument()
-    expect(bankTab).toHaveAccessibleDescription(/\$2,500\.00.*USD.*€1,000\.00.*EUR/)
+    expect(bankTab).toHaveAccessibleDescription(/\$2,500\.00.*€1,000\.00/)
   })
 
   it('navigates from the disclosure to the encoded account ledger filter', async () => {

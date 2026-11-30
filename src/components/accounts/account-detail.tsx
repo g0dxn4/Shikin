@@ -111,7 +111,8 @@ export function AccountDetail({
       aria-labelledby={nameId}
       aria-describedby={locatedId}
       aria-current="true"
-      className="focus-visible:ring-ring flex min-w-0 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset"
+      // Focused by script to move the reading position; no ring on a whole container.
+      className="flex min-w-0 flex-col outline-none"
     >
       <span id={locatedId} className="sr-only">
         {t('link.located')}

@@ -311,7 +311,7 @@ export function Accounts() {
   }
 
   const addAccount = (
-    <Button className="min-h-11 md:min-h-9" onClick={() => openAccountDialog()}>
+    <Button className="min-h-11 md:h-9 md:min-h-9" onClick={() => openAccountDialog()}>
       <Plus aria-hidden="true" />
       {t('addAccount')}
     </Button>
@@ -320,8 +320,11 @@ export function Accounts() {
   const dockedPane = docked && shownAccount ? shownAccount : null
 
   return (
-    <div className={cn('page-content min-w-0', DOCKED_PAGE_HEIGHT)}>
+    // Same toolbar row as Transactions (its tab track is 2.375rem from md, gap-2/sm:gap-3), so the
+    // docked pane starts at the same height on every page.
+    <div className={cn('page-content min-w-0 gap-2 sm:gap-3', DOCKED_PAGE_HEIGHT)}>
       <PageToolbar
+        className="md:min-h-[2.375rem]"
         leading={
           <h2
             ref={landingRef}

@@ -211,9 +211,11 @@ export function Budgets() {
   const isDocked = docked && selected !== null
 
   return (
-    <div className={`page-content min-w-0 ${DOCKED_PAGE_HEIGHT}`}>
+    // Same toolbar row as Transactions (its tab track is 2.375rem from md, gap-2/sm:gap-3), so the
+    // docked pane starts at the same height on every page.
+    <div className={`page-content min-w-0 gap-2 sm:gap-3 ${DOCKED_PAGE_HEIGHT}`}>
       <PageToolbar
-        className="min-w-0"
+        className="min-w-0 md:min-h-[2.375rem]"
         leading={
           <>
             <label className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-2 text-xs">
@@ -248,12 +250,12 @@ export function Budgets() {
           <>
             <Button
               variant="outline"
-              className="min-h-11 md:min-h-9"
+              className="min-h-11 md:h-9 md:min-h-9"
               onClick={() => invalidateTransactionPage('store-refresh')}
             >
               {t('scoped.refresh')}
             </Button>
-            <Button className="min-h-11 md:min-h-9" onClick={() => openBudgetDialog()}>
+            <Button className="min-h-11 md:h-9 md:min-h-9" onClick={() => openBudgetDialog()}>
               <Plus size={16} aria-hidden="true" />
               {t('addBudget')}
             </Button>

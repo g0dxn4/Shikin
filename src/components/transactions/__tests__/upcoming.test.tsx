@@ -83,7 +83,21 @@ describe('Upcoming', () => {
     const { container } = renderUpcoming()
     const due = await dueList()
 
-    expect(container.firstElementChild).toHaveClass('grid', 'xl:grid-cols-2')
+    // From xl one full-height row: both panels share its edges and only their lists scroll.
+    expect(container.firstElementChild).toHaveClass(
+      'grid',
+      'xl:grid-cols-2',
+      'xl:h-full',
+      'xl:grid-rows-[minmax(0,1fr)]'
+    )
+    const duePanel = screen.getByRole('region', { name: 'Due schedule' })
+    const rulesPanel = screen.getByRole('region', { name: 'Repeating' })
+    for (const panel of [duePanel, rulesPanel]) expect(panel).toHaveClass('h-full', 'xl:min-h-0')
+    // The due rows hold no controls: the scroller itself takes keyboard focus.
+    const dueScroller = within(duePanel).getByRole('group', { name: 'Due schedule' })
+    expect(dueScroller).toHaveAttribute('tabindex', '0')
+    expect(dueScroller).toHaveClass('xl:flex-1', 'xl:overflow-y-auto')
+    expect(dueScroller).toContainElement(due)
     expect(screen.getByRole('heading', { level: 2, name: 'Due schedule' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 2, name: 'Repeating' })).toBeInTheDocument()
 

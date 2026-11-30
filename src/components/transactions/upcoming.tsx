@@ -30,7 +30,8 @@ export function Upcoming() {
   }, [hash, repeatingHeadingId])
 
   return (
-    <div className="grid min-w-0 gap-3 xl:grid-cols-2 xl:items-stretch">
+    // From `xl` one full-height row: both panels share its top and bottom edges.
+    <div className="grid min-w-0 gap-3 xl:h-full xl:min-h-0 xl:grid-cols-2 xl:grid-rows-[minmax(0,1fr)] xl:items-stretch">
       <UpcomingDue
         schedule={schedule.data}
         loading={schedule.loading}

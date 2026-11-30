@@ -181,7 +181,10 @@ export function UpcomingDue({
   const remaining = windowItems.length - shown.length
 
   return (
-    <NativePanel aria-labelledby={headingId} className="flex h-full min-w-0 flex-col p-4 sm:p-5">
+    <NativePanel
+      aria-labelledby={headingId}
+      className="flex h-full min-w-0 flex-col p-4 sm:p-5 xl:min-h-0"
+    >
       <header className="border-border flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b pb-3">
         <h2 id={headingId} className="text-base font-semibold">
           {t('due.title')}
@@ -250,17 +253,40 @@ export function UpcomingDue({
               <span>{t('due.incomplete')}</span>
             </p>
           ) : null}
-          {overdue.length > 0 ? (
-            <section aria-labelledby={overdueHeadingId} className="mt-3">
-              <h3
-                id={overdueHeadingId}
-                className="text-warning flex items-center gap-1.5 text-xs font-semibold"
-              >
-                <AlertTriangle aria-hidden="true" className="size-3.5" />
-                {t('due.overdueTitle')}
-              </h3>
-              <ul className="border-warning/40 mt-1 border-l-2 pl-3">
-                {overdue.map((item) => (
+          {/* From `xl` the panel fills the window and only its records scroll; the rows hold no
+              controls, so the scroller takes focus itself for keyboard scrolling. */}
+          <div
+            role="group"
+            aria-labelledby={headingId}
+            tabIndex={0}
+            data-upcoming-scroll=""
+            className="focus-visible:ring-ring min-w-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain"
+          >
+            {overdue.length > 0 ? (
+              <section aria-labelledby={overdueHeadingId} className="mt-3">
+                <h3
+                  id={overdueHeadingId}
+                  className="text-warning flex items-center gap-1.5 text-xs font-semibold"
+                >
+                  <AlertTriangle aria-hidden="true" className="size-3.5" />
+                  {t('due.overdueTitle')}
+                </h3>
+                <ul className="border-warning/40 mt-1 border-l-2 pl-3">
+                  {overdue.map((item) => (
+                    <DueRow
+                      key={item.id}
+                      item={item}
+                      today={today}
+                      rule={item.ruleId ? rulesById.get(item.ruleId) : undefined}
+                      locale={locale}
+                    />
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+            {windowItems.length > 0 ? (
+              <ul aria-label={t('due.list')} className="mt-1 min-w-0">
+                {shown.map((item) => (
                   <DueRow
                     key={item.id}
                     item={item}
@@ -270,26 +296,15 @@ export function UpcomingDue({
                   />
                 ))}
               </ul>
-            </section>
-          ) : null}
-          {windowItems.length > 0 ? (
-            <ul aria-label={t('due.list')} className="mt-1 min-w-0">
-              {shown.map((item) => (
-                <DueRow
-                  key={item.id}
-                  item={item}
-                  today={today}
-                  rule={item.ruleId ? rulesById.get(item.ruleId) : undefined}
-                  locale={locale}
-                />
-              ))}
-            </ul>
-          ) : (
-            <div className="py-8">
-              <p className="text-sm font-medium">{t('due.empty')}</p>
-              <p className="text-muted-foreground mt-1 max-w-prose text-xs">{t('due.emptyHint')}</p>
-            </div>
-          )}
+            ) : (
+              <div className="py-8">
+                <p className="text-sm font-medium">{t('due.empty')}</p>
+                <p className="text-muted-foreground mt-1 max-w-prose text-xs">
+                  {t('due.emptyHint')}
+                </p>
+              </div>
+            )}
+          </div>
           {remaining > 0 ? (
             <footer className="border-border mt-auto flex flex-wrap items-center justify-between gap-2 border-t pt-2">
               <p className="text-muted-foreground text-xs tabular-nums">

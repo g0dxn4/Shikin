@@ -280,7 +280,7 @@ export function UpcomingRules({
     <NativePanel
       id="repeating"
       aria-labelledby={headingId}
-      className="flex h-full min-w-0 scroll-mt-4 flex-col p-4 sm:p-5"
+      className="flex h-full min-w-0 scroll-mt-4 flex-col p-4 sm:p-5 xl:min-h-0"
     >
       <header className="border-border flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b pb-3">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
@@ -348,18 +348,25 @@ export function UpcomingRules({
         </div>
       ) : (
         <>
-          <ul aria-label={t('rules.list')} className="mt-1 min-w-0">
-            {shown.map((rule) => (
-              <RuleRow
-                key={rule.id}
-                rule={rule}
-                today={today}
-                locale={locale}
-                busy={busyId === rule.id}
-                onToggle={() => toggle(rule.id)}
-              />
-            ))}
-          </ul>
+          {/* From `xl` the panel fills the window and only the rules scroll; each row's
+              buttons keep it reachable by keyboard. */}
+          <div
+            data-upcoming-scroll=""
+            className="min-w-0 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain"
+          >
+            <ul aria-label={t('rules.list')} className="mt-1 min-w-0">
+              {shown.map((rule) => (
+                <RuleRow
+                  key={rule.id}
+                  rule={rule}
+                  today={today}
+                  locale={locale}
+                  busy={busyId === rule.id}
+                  onToggle={() => toggle(rule.id)}
+                />
+              ))}
+            </ul>
+          </div>
           {remaining > 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
               <p className="text-muted-foreground text-xs tabular-nums">

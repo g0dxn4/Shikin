@@ -190,7 +190,9 @@ test.describe('Transactions workspace geometry', () => {
       expect(totals.x + totals.width).toBeCloseTo(list.x + list.width, 0)
     })
 
-    test(`the two Upcoming panels are equal and aligned at ${width}px`, async ({ page }) => {
+    test(`the two Upcoming panels are equal and reach the window bottom at ${width}px`, async ({
+      page,
+    }) => {
       await page.setViewportSize({ width, height: 1000 })
       await page.goto('/transactions?tab=upcoming')
       await expect(page.locator('#transactions-upcoming-panel dl')).toBeVisible()
@@ -205,6 +207,16 @@ test.describe('Transactions workspace geometry', () => {
       expect(rules.y).toBeCloseTo(due.y, 0)
       expect(rules.x).toBeGreaterThan(due.x + due.width)
       expect(rules.height).toBeCloseTo(due.height, 0)
+      // Both end at the shell's bottom padding; nothing scrolls the page, only their lists.
+      const padding = await page
+        .locator('.page-content')
+        .locator('..')
+        .evaluate((shell) => Number.parseFloat(getComputedStyle(shell).paddingBottom))
+      expect(Math.abs(due.y + due.height - (1000 - padding))).toBeLessThanOrEqual(1)
+      expect(Math.abs(rules.y + rules.height - (1000 - padding))).toBeLessThanOrEqual(1)
+      expect(
+        await page.locator('main').evaluate((main) => main.scrollHeight - main.clientHeight)
+      ).toBeLessThanOrEqual(1)
     })
   }
 

@@ -364,6 +364,26 @@ describe('Transactions', () => {
     )
   })
 
+  it('fills the window on Upcoming from xl so both panels reach its bottom edge', () => {
+    renderPage('/transactions?tab=upcoming')
+    const panel = document.getElementById('transactions-upcoming-panel')!
+    expect(panel).toHaveClass('xl:min-h-0', 'xl:flex-1')
+    expect(panel.parentElement).toHaveClass('xl:h-[calc(100dvh-3.75rem)]', 'xl:min-h-[36rem]')
+    expect(panel.parentElement).not.toHaveClass('min-[1920px]:h-[calc(100dvh-3.75rem)]')
+  })
+
+  it('stops a row scrolled into view below the sticky day heading', () => {
+    setRows([makeRow({ id: 'first' }), makeRow({ id: 'second' })])
+    renderPage()
+    // The day heading is 2.5rem tall; the title button sits 0.5rem (narrow) or 0.625rem (wide)
+    // below its row's top.
+    expect(row('second')).toHaveClass('scroll-mt-10')
+    expect(row('second').querySelector('[data-transaction-row]')).toHaveClass(
+      'scroll-mt-12',
+      '@3xl:scroll-mt-[3.125rem]'
+    )
+  })
+
   it('opens the bank-file import from ?action=import and removes only that parameter on close', async () => {
     const user = userEvent.setup()
     renderPage('/transactions?type=expense&action=import')

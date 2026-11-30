@@ -70,6 +70,14 @@ const DOCKED_PAGE_HEIGHT = isTauri
   : 'min-[1920px]:h-[calc(100dvh-3.75rem)]'
 
 /**
+ * Upcoming's two panels sit side by side from `xl`; the page fills the viewport the same way so
+ * both reach its bottom and their lists scroll inside. Short windows keep a usable floor.
+ */
+const UPCOMING_PAGE_HEIGHT = isTauri
+  ? 'xl:h-[calc(100dvh-6.25rem)] xl:min-h-[36rem]'
+  : 'xl:h-[calc(100dvh-3.75rem)] xl:min-h-[36rem]'
+
+/**
  * A pane kept docked by an edit that outlived a resize below 1920px: it sticks to the top of the
  * scrolling page, bounded by the viewport less the shell's chrome and padding (phone header and
  * bottom bar, then wider padding, plus the desktop title bar), so its actions stay in view.
@@ -242,7 +250,7 @@ export function Transactions() {
 
   return (
     <div
-      className={`page-content animate-fade-in-up flex min-w-0 flex-col gap-2 sm:gap-3 ${DOCKED_PAGE_HEIGHT}`}
+      className={`page-content animate-fade-in-up flex min-w-0 flex-col gap-2 sm:gap-3 ${location.tab === 'upcoming' ? UPCOMING_PAGE_HEIGHT : DOCKED_PAGE_HEIGHT}`}
     >
       <div className="flex min-w-0 items-center justify-between gap-1.5 sm:gap-2">
         <TransactionViewTabs
@@ -290,7 +298,7 @@ export function Transactions() {
           id="transactions-upcoming-panel"
           role="tabpanel"
           aria-labelledby="transactions-upcoming-tab"
-          className="min-w-0 min-[1920px]:min-h-0 min-[1920px]:flex-1"
+          className="min-w-0 xl:min-h-0 xl:flex-1"
         >
           <Upcoming />
         </div>

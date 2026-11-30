@@ -617,13 +617,14 @@ function TransactionListRow({
   // Narrow: the title takes the full first line; account · category and the amount share the
   // second, and the row itself opens the detail (which offers Edit). Wide (@3xl): one line of
   // table columns, exception chips beside the title. The stretched title button makes the
-  // whole row the target.
+  // whole row the target. Scrolled into view, a row stops below the sticky day heading
+  // (2.5rem: 1rem + 0.375rem padding, 18px line), never half under it.
   return (
     <li
       data-transaction-item={transaction.id}
       data-selected={selected ? 'true' : undefined}
       className={cn(
-        'native-row group/row relative min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-0.5 px-3 py-2 transition-colors first:border-t-0',
+        'native-row group/row relative min-w-0 scroll-mt-10 grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-0.5 px-3 py-2 transition-colors first:border-t-0',
         '@3xl:grid-cols-(--table-columns) @3xl:gap-x-4 @3xl:gap-y-0 @3xl:py-1.5',
         !selected && 'focus-within:bg-row-selected/40 hover:bg-row-selected/55'
       )}
@@ -636,7 +637,7 @@ function TransactionListRow({
           aria-describedby={metaId}
           title={transaction.description}
           onClick={() => onSelect(transaction.id)}
-          className="focus-visible:ring-ring col-span-2 flex w-full min-w-0 items-center rounded-sm pt-0.5 text-left outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-2 @3xl:col-span-1 @3xl:min-h-8 @3xl:w-auto @3xl:pt-0"
+          className="focus-visible:ring-ring col-span-2 flex w-full min-w-0 scroll-mt-12 items-center rounded-sm pt-0.5 text-left outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-2 @3xl:col-span-1 @3xl:min-h-8 @3xl:w-auto @3xl:scroll-mt-[3.125rem] @3xl:pt-0"
         >
           <span className="line-clamp-2 text-sm leading-5 break-words @3xl:line-clamp-1">
             {transaction.description}

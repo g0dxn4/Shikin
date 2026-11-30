@@ -122,7 +122,7 @@ export function ThemeSettings() {
   return (
     <div className="space-y-4">
       <div
-        className="grid max-w-4xl grid-cols-1 gap-2 sm:grid-cols-3"
+        className="grid grid-cols-1 gap-2 sm:grid-cols-3"
         role="radiogroup"
         aria-label={t('theme.appearance')}
       >
@@ -347,7 +347,7 @@ function AppearancePreview({
 
   return (
     <span
-      className="appearance-preview max-sm:!h-11 max-sm:w-[4.5rem] max-sm:shrink-0"
+      className="appearance-preview max-sm:!h-11 max-sm:w-[4.5rem] max-sm:shrink-0 sm:aspect-[3/1] sm:!h-auto sm:max-h-48 sm:min-h-[60px]"
       data-appearance-preview={variant}
       data-preview-source={variant === 'custom' ? 'saved' : 'native'}
       data-saved-background={variant === 'custom' ? savedTheme?.background : undefined}

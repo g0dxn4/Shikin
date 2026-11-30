@@ -14,7 +14,10 @@ const ROW_PADDING = 'px-4 sm:px-6'
 const ROW_FOCUS =
   'focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset'
 
-/** One settings section: a route-level `h2` above one hairline panel of rows. */
+/**
+ * One settings section: a route-level `h2` above one hairline panel of rows. The panel fills the
+ * section, so sections sharing a grid row end on the same line.
+ */
 export function SettingsSection({
   id,
   title,
@@ -29,12 +32,12 @@ export function SettingsSection({
       id={id}
       tabIndex={-1}
       aria-labelledby={`${id}-title`}
-      className="min-w-0 scroll-mt-4 space-y-3 focus:outline-none"
+      className="flex min-w-0 scroll-mt-4 flex-col gap-3 focus:outline-none"
     >
       <h2 id={`${id}-title`} className="px-1 text-base font-semibold break-words">
         {title}
       </h2>
-      <div className="native-panel divide-border min-w-0 divide-y">{children}</div>
+      <div className="native-panel divide-border min-w-0 flex-1 divide-y">{children}</div>
     </section>
   )
 }

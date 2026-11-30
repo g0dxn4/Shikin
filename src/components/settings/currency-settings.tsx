@@ -37,11 +37,10 @@ export function CurrencySettings({
     saveExchangeRate,
   } = useCurrencyStore()
   const today = dayjs().format('YYYY-MM-DD')
-  const [mainDraft, setMainDraft] = useState(preferredCurrency)
+  const savedOrSuggested = mainCurrency ?? preferredCurrency
+  const [mainDraft, setMainDraft] = useState(savedOrSuggested)
   const [fromCurrency, setFromCurrency] = useState('USD')
-  const [toCurrency, setToCurrency] = useState(() =>
-    defaultTarget('USD', mainCurrency ?? preferredCurrency)
-  )
+  const [toCurrency, setToCurrency] = useState(() => defaultTarget('USD', savedOrSuggested))
   const [rateDecimal, setRateDecimal] = useState('')
   const [effectiveFrom, setEffectiveFrom] = useState(today)
   const [sourceNote, setSourceNote] = useState('')
@@ -51,7 +50,7 @@ export function CurrencySettings({
   const [isSavingMain, setIsSavingMain] = useState(false)
   const [isSavingRate, setIsSavingRate] = useState(false)
 
-  useEffect(() => setMainDraft(preferredCurrency), [preferredCurrency])
+  useEffect(() => setMainDraft(savedOrSuggested), [savedOrSuggested])
 
   useEffect(() => {
     if (!correction && mainCurrency && mainCurrency !== fromCurrency) {

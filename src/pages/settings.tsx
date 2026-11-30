@@ -5,7 +5,6 @@ import { toast } from 'sonner'
 import {
   AlertTriangle,
   CheckCircle2,
-  ChevronRight,
   Download,
   Info,
   Loader2,
@@ -134,8 +133,6 @@ export function SettingsPage() {
   const importDbInputRef = useRef<HTMLInputElement>(null)
 
   const loadRates = useCurrencyStore((state) => state.loadRates)
-  const mainCurrency = useCurrencyStore((state) => state.mainCurrency)
-  const preferredCurrency = useCurrencyStore((state) => state.preferredCurrency)
   const activeSection = getSettingsSection(location.search, location.hash)
   const webServerDisplayPort = isValidWebServerPort(Number(webServerPort))
     ? webServerPort
@@ -438,546 +435,554 @@ export function SettingsPage() {
         </Link>
       </div>
 
-      <SettingsSection id="settings-general" title={t('navigation.general')}>
-        <SettingsRow title={t('theme.appearance')}>
-          <ThemeSettings />
-        </SettingsRow>
-        <SettingsRow title={t('language.label')} titleFor="language-select">
-          <select
-            id="language-select"
-            value={i18n.resolvedLanguage ?? i18n.language}
-            onChange={(e) => i18n.changeLanguage(e.target.value)}
-            className="native-select w-full max-w-xs"
-          >
-            {SUPPORTED_LANGUAGES.map((lang) => (
-              <option key={lang.code} value={lang.code}>
-                {lang.name}
-              </option>
-            ))}
-          </select>
-        </SettingsRow>
-        <SettingsRow title={t('general.mainCurrencyTitle')}>
-          <SavedCurrencyStatus
-            mainCurrency={mainCurrency}
-            suggestion={t('general.suggestedCurrency', { currency: preferredCurrency })}
-            notConfiguredLabel={t('general.notConfigured')}
-            manageLabel={t('general.manageCurrency')}
-          />
-        </SettingsRow>
-      </SettingsSection>
+      {/* Wide windows place the four sections two by two instead of stretching every row. */}
+      <div className="@container">
+        <div className="grid grid-cols-1 gap-x-6 gap-y-8 @[112rem]:grid-cols-2">
+          <SettingsSection id="settings-general" title={t('navigation.general')}>
+            <SettingsRow title={t('theme.appearance')}>
+              <ThemeSettings />
+            </SettingsRow>
+            <SettingsRow title={t('language.label')} titleFor="language-select">
+              <select
+                id="language-select"
+                value={i18n.resolvedLanguage ?? i18n.language}
+                onChange={(e) => i18n.changeLanguage(e.target.value)}
+                className="native-select w-full max-w-xs"
+              >
+                {SUPPORTED_LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.code}>
+                    {lang.name}
+                  </option>
+                ))}
+              </select>
+            </SettingsRow>
+          </SettingsSection>
 
-      <SettingsSection id="settings-money" title={t('navigation.money')}>
-        <CurrencySettings
-          manualRatesOpen={openTasks.has('manual-rates')}
-          onManualRatesOpenChange={(open) => setTaskOpen('manual-rates', open)}
-        />
-        <SettingsDisclosureRow
-          id="classification-types"
-          title={t('sections.classificationTypes')}
-          summary={t('classificationTypes.summary')}
-          open={openTasks.has('classification-types')}
-          onOpenChange={(open) => setTaskOpen('classification-types', open)}
-        >
-          <MethodNote label={t('methodDetails')}>
-            {t('classificationTypes.sectionDescription')}
-          </MethodNote>
-          <ClassificationTypesSettings />
-        </SettingsDisclosureRow>
-        <SettingsDisclosureRow
-          id="category-rules"
-          title={t('sections.categoryRules')}
-          summary={t('categoryRules.summary', { count: rules.length })}
-          open={openTasks.has('category-rules')}
-          onOpenChange={(open) => setTaskOpen('category-rules', open)}
-        >
-          <MethodNote label={t('methodDetails')}>{tTransactions('rules.description')}</MethodNote>
-          {isLoadingRules ? (
-            <div className="flex items-center gap-2 py-2" role="status">
-              <Loader2
-                size={16}
-                className="text-muted-foreground animate-spin"
-                aria-hidden="true"
-              />
-              <span className="text-muted-foreground text-sm">{tCommon('status.loading')}</span>
-            </div>
-          ) : rules.length === 0 ? (
-            <p className="text-muted-foreground text-sm">{tTransactions('rules.empty')}</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-muted-foreground border-border-hover border-b text-left text-xs font-medium">
-                    <th scope="col" className="pr-4 pb-2 font-medium">
-                      {tTransactions('rules.pattern')}
-                    </th>
-                    <th scope="col" className="pr-4 pb-2 font-medium">
-                      {tTransactions('rules.category')}
-                    </th>
-                    <th scope="col" className="pr-4 pb-2 text-right font-medium">
-                      {tTransactions('rules.hits')}
-                    </th>
-                    <th scope="col" className="w-11 pb-2 font-medium">
-                      <span className="sr-only">{tTransactions('rules.actions')}</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rules.map((rule) => (
-                    <tr key={rule.id} className="border-border border-t first:border-t-0">
-                      <td className="py-1.5 pr-4 font-mono text-sm break-all">{rule.pattern}</td>
-                      <td className="py-1.5 pr-4">
-                        <span className="inline-flex items-center gap-2">
-                          {rule.category_color ? (
-                            <span
-                              className="inline-block size-2.5 shrink-0 rounded-full"
-                              style={{ backgroundColor: rule.category_color }}
-                              aria-hidden="true"
-                            />
-                          ) : null}
-                          <span className="break-words">
-                            {rule.category_name ?? rule.category_id}
-                          </span>
-                        </span>
-                      </td>
-                      <td className="text-muted-foreground py-1.5 pr-4 text-right tabular-nums">
-                        {rule.hit_count}
-                      </td>
-                      <td className="py-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            deleteRule(rule.id)
-                            toast.success(tTransactions('rules.delete'))
-                          }}
-                          className="text-muted-foreground hover:text-destructive hover:bg-muted focus-visible:ring-ring grid size-11 place-items-center rounded-lg transition-colors focus-visible:ring-2 focus-visible:outline-none"
-                          aria-label={`${tTransactions('rules.delete')}: ${rule.pattern}`}
-                          title={tTransactions('rules.delete')}
-                        >
-                          <Trash2 size={16} aria-hidden="true" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </SettingsDisclosureRow>
-      </SettingsSection>
-
-      <SettingsSection id="settings-data" title={t('navigation.data')}>
-        <SettingsRow
-          id="updates"
-          title={t('sections.updates')}
-          aside={<MethodNote label={t('methodDetails')}>{t('updates.description')}</MethodNote>}
-        >
-          {isTauri ? (
-            <div className="space-y-4">
-              <dl className="grid grid-cols-1 gap-x-12 gap-y-3 sm:grid-cols-[repeat(2,minmax(0,max-content))]">
-                <div className="min-w-0">
-                  <dt className="text-muted-foreground text-xs">{t('updates.currentVersion')}</dt>
-                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">
-                    {currentVersion ?? t('updates.loadingVersion')}
-                  </dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="text-muted-foreground text-xs">{t('updates.status')}</dt>
-                  <dd className="mt-0.5 text-sm font-medium break-words">
-                    {readyUpdateVersion
-                      ? t('updates.readyShort')
-                      : availableUpdate
-                        ? t('updates.available', { version: availableUpdate.version })
-                        : t('updates.idle')}
-                  </dd>
-                  {updateCheckedAt && (
-                    <dd className="text-muted-foreground mt-0.5 text-xs">
-                      {t('updates.lastChecked', {
-                        timestamp: new Date(updateCheckedAt).toLocaleString(),
-                      })}
-                    </dd>
-                  )}
-                </div>
-              </dl>
-
-              {/* Live status announcements for screen readers */}
-              <div aria-live="polite" aria-atomic="true" className="sr-only">
-                {isCheckingUpdates && t('updates.checking')}
-                {!isCheckingUpdates &&
-                  lastCheckResult === 'available' &&
-                  availableUpdate &&
-                  t('updates.availableToast', { version: availableUpdate.version })}
-                {!isCheckingUpdates && lastCheckResult === 'none' && t('updates.noneToast')}
-                {isInstallingUpdate &&
-                  downloadTotalBytes &&
-                  t('updates.downloadProgress', {
-                    downloaded: formatBytes(downloadedBytes),
-                    total: formatBytes(downloadTotalBytes),
-                  })}
-                {readyUpdateVersion && t('updates.readyTitle', { version: readyUpdateVersion })}
-                {updateError && t('updates.errorTitle')}
-              </div>
-
-              {downloadTotalBytes && isInstallingUpdate && (
-                <div className="max-w-xl space-y-2">
-                  <ProgressBar
-                    value={(downloadedBytes / downloadTotalBytes) * 100}
-                    color="accent"
-                    showLabel
-                    size="md"
-                    ariaLabel={t('updates.downloadProgressAria')}
+          <SettingsSection id="settings-money" title={t('navigation.money')}>
+            <CurrencySettings
+              manualRatesOpen={openTasks.has('manual-rates')}
+              onManualRatesOpenChange={(open) => setTaskOpen('manual-rates', open)}
+            />
+            <SettingsDisclosureRow
+              id="classification-types"
+              title={t('sections.classificationTypes')}
+              summary={t('classificationTypes.summary')}
+              open={openTasks.has('classification-types')}
+              onOpenChange={(open) => setTaskOpen('classification-types', open)}
+            >
+              <MethodNote label={t('methodDetails')}>
+                {t('classificationTypes.sectionDescription')}
+              </MethodNote>
+              <ClassificationTypesSettings />
+            </SettingsDisclosureRow>
+            <SettingsDisclosureRow
+              id="category-rules"
+              title={t('sections.categoryRules')}
+              summary={t('categoryRules.summary', { count: rules.length })}
+              open={openTasks.has('category-rules')}
+              onOpenChange={(open) => setTaskOpen('category-rules', open)}
+            >
+              <MethodNote label={t('methodDetails')}>
+                {tTransactions('rules.description')}
+              </MethodNote>
+              {isLoadingRules ? (
+                <div className="flex items-center gap-2 py-2" role="status">
+                  <Loader2
+                    size={16}
+                    className="text-muted-foreground animate-spin"
+                    aria-hidden="true"
                   />
-                  <p className="text-muted-foreground text-xs">
-                    {t('updates.downloadProgress', {
-                      downloaded: formatBytes(downloadedBytes),
-                      total: formatBytes(downloadTotalBytes),
-                    })}
+                  <span className="text-muted-foreground text-sm">{tCommon('status.loading')}</span>
+                </div>
+              ) : rules.length === 0 ? (
+                <p className="text-muted-foreground text-sm">{tTransactions('rules.empty')}</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-muted-foreground border-border-hover border-b text-left text-xs font-medium">
+                        <th scope="col" className="pr-4 pb-2 font-medium">
+                          {tTransactions('rules.pattern')}
+                        </th>
+                        <th scope="col" className="pr-4 pb-2 font-medium">
+                          {tTransactions('rules.category')}
+                        </th>
+                        <th scope="col" className="pr-4 pb-2 text-right font-medium">
+                          {tTransactions('rules.hits')}
+                        </th>
+                        <th scope="col" className="w-11 pb-2 font-medium">
+                          <span className="sr-only">{tTransactions('rules.actions')}</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rules.map((rule) => (
+                        <tr key={rule.id} className="border-border border-t first:border-t-0">
+                          <td className="py-1.5 pr-4 font-mono text-sm break-all">
+                            {rule.pattern}
+                          </td>
+                          <td className="py-1.5 pr-4">
+                            <span className="inline-flex items-center gap-2">
+                              {rule.category_color ? (
+                                <span
+                                  className="inline-block size-2.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: rule.category_color }}
+                                  aria-hidden="true"
+                                />
+                              ) : null}
+                              <span className="break-words">
+                                {rule.category_name ?? rule.category_id}
+                              </span>
+                            </span>
+                          </td>
+                          <td className="text-muted-foreground py-1.5 pr-4 text-right tabular-nums">
+                            {rule.hit_count}
+                          </td>
+                          <td className="py-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                deleteRule(rule.id)
+                                toast.success(tTransactions('rules.delete'))
+                              }}
+                              className="text-muted-foreground hover:text-destructive hover:bg-muted focus-visible:ring-ring grid size-11 place-items-center rounded-lg transition-colors focus-visible:ring-2 focus-visible:outline-none"
+                              aria-label={`${tTransactions('rules.delete')}: ${rule.pattern}`}
+                              title={tTransactions('rules.delete')}
+                            >
+                              <Trash2 size={16} aria-hidden="true" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </SettingsDisclosureRow>
+          </SettingsSection>
+
+          <SettingsSection id="settings-data" title={t('navigation.data')}>
+            <SettingsRow
+              id="updates"
+              title={t('sections.updates')}
+              aside={<MethodNote label={t('methodDetails')}>{t('updates.description')}</MethodNote>}
+            >
+              {isTauri ? (
+                <div className="space-y-4">
+                  <dl className="grid grid-cols-1 gap-x-12 gap-y-3 sm:grid-cols-[repeat(2,minmax(0,max-content))]">
+                    <div className="min-w-0">
+                      <dt className="text-muted-foreground text-xs">
+                        {t('updates.currentVersion')}
+                      </dt>
+                      <dd className="mt-0.5 text-sm font-semibold tabular-nums">
+                        {currentVersion ?? t('updates.loadingVersion')}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-muted-foreground text-xs">{t('updates.status')}</dt>
+                      <dd className="mt-0.5 text-sm font-medium break-words">
+                        {readyUpdateVersion
+                          ? t('updates.readyShort')
+                          : availableUpdate
+                            ? t('updates.available', { version: availableUpdate.version })
+                            : t('updates.idle')}
+                      </dd>
+                      {updateCheckedAt && (
+                        <dd className="text-muted-foreground mt-0.5 text-xs">
+                          {t('updates.lastChecked', {
+                            timestamp: new Date(updateCheckedAt).toLocaleString(),
+                          })}
+                        </dd>
+                      )}
+                    </div>
+                  </dl>
+
+                  {/* Live status announcements for screen readers */}
+                  <div aria-live="polite" aria-atomic="true" className="sr-only">
+                    {isCheckingUpdates && t('updates.checking')}
+                    {!isCheckingUpdates &&
+                      lastCheckResult === 'available' &&
+                      availableUpdate &&
+                      t('updates.availableToast', { version: availableUpdate.version })}
+                    {!isCheckingUpdates && lastCheckResult === 'none' && t('updates.noneToast')}
+                    {isInstallingUpdate &&
+                      downloadTotalBytes &&
+                      t('updates.downloadProgress', {
+                        downloaded: formatBytes(downloadedBytes),
+                        total: formatBytes(downloadTotalBytes),
+                      })}
+                    {readyUpdateVersion && t('updates.readyTitle', { version: readyUpdateVersion })}
+                    {updateError && t('updates.errorTitle')}
+                  </div>
+
+                  {downloadTotalBytes && isInstallingUpdate && (
+                    <div className="max-w-xl space-y-2">
+                      <ProgressBar
+                        value={(downloadedBytes / downloadTotalBytes) * 100}
+                        color="accent"
+                        showLabel
+                        size="md"
+                        ariaLabel={t('updates.downloadProgressAria')}
+                      />
+                      <p className="text-muted-foreground text-xs">
+                        {t('updates.downloadProgress', {
+                          downloaded: formatBytes(downloadedBytes),
+                          total: formatBytes(downloadTotalBytes),
+                        })}
+                      </p>
+                    </div>
+                  )}
+
+                  {updateError && (
+                    <ErrorBanner
+                      title={t('updates.errorTitle')}
+                      message={updateError}
+                      retryLabel={t('updates.retry')}
+                      onRetry={() => {
+                        // Retry the explicitly tracked last action
+                        if (lastUpdateAction === 'install') {
+                          void handleInstallUpdate()
+                        } else if (lastUpdateAction === 'restart') {
+                          void handleRestartToApplyUpdate()
+                        } else {
+                          void handleCheckForUpdates()
+                        }
+                      }}
+                    />
+                  )}
+
+                  {readyUpdateVersion && !updateError && (
+                    <div className="native-callout" data-tone="income">
+                      <CheckCircle2 aria-hidden="true" />
+                      <div className="min-w-0">
+                        <p className="font-medium">
+                          {t('updates.readyTitle', { version: readyUpdateVersion })}
+                        </p>
+                        <p className="text-muted-foreground mt-0.5 text-xs">
+                          {t('updates.readyDescription')}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        void handleCheckForUpdates()
+                      }}
+                      disabled={isCheckingUpdates || isInstallingUpdate || isRestartingForUpdate}
+                    >
+                      {isCheckingUpdates ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <RefreshCw size={14} />
+                      )}
+                      {isCheckingUpdates ? t('updates.checking') : t('updates.check')}
+                    </Button>
+
+                    {availableUpdate && (
+                      <Button
+                        onClick={() => {
+                          void handleInstallUpdate()
+                        }}
+                        disabled={isInstallingUpdate || isRestartingForUpdate}
+                      >
+                        {isInstallingUpdate ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          <Download size={14} />
+                        )}
+                        {isInstallingUpdate ? t('updates.installing') : t('updates.install')}
+                      </Button>
+                    )}
+
+                    {readyUpdateVersion && (
+                      <Button
+                        onClick={() => {
+                          void handleRestartToApplyUpdate()
+                        }}
+                        disabled={isRestartingForUpdate}
+                      >
+                        {isRestartingForUpdate ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          <RotateCcw size={14} />
+                        )}
+                        {isRestartingForUpdate ? t('updates.restarting') : t('updates.restart')}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-muted-foreground text-sm">{t('updates.desktopOnly')}</p>
+              )}
+            </SettingsRow>
+
+            <SettingsRow id="backups" title={t('sections.data')}>
+              <div className="space-y-4">
+                <p className="native-callout max-w-3xl" data-tone="warning">
+                  <AlertTriangle aria-hidden="true" />
+                  <span className="min-w-0">{t('data.description')}</span>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    onClick={handleExportData}
+                    disabled={isExportingData || isImportingData}
+                  >
+                    {isExportingData ? '...' : t('data.export')}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => importDbInputRef.current?.click()}
+                    disabled={isExportingData || isImportingData}
+                  >
+                    {isImportingData ? '...' : t('data.import')}
+                  </Button>
+                  <input
+                    ref={importDbInputRef}
+                    type="file"
+                    accept=".db,.sqlite,application/octet-stream"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0]
+                      if (file) {
+                        void handleImportClick(file)
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={t('appData.desktopTitle')}
+              aside={
+                isTauri ? (
+                  <MethodNote label={t('methodDetails')}>
+                    <p>{t('appData.desktopDescription')}</p>
+                    <p className="mt-2">{t('desktop.closeToTrayDescription')}</p>
+                  </MethodNote>
+                ) : null
+              }
+            >
+              {isTauri ? (
+                <div className="flex max-w-xl min-w-0 items-center justify-between gap-4">
+                  <Label htmlFor="close-to-tray-switch" className="leading-6 break-words">
+                    {t('desktop.closeToTrayLabel')}
+                  </Label>
+                  <SettingsSwitch
+                    id="close-to-tray-switch"
+                    label={t('desktop.closeToTrayLabel')}
+                    checked={closeToTrayEnabled}
+                    disabled={isSavingDesktopSettings}
+                    onToggle={() => {
+                      void handleCloseToTrayToggle()
+                    }}
+                  />
+                </div>
+              ) : (
+                <p className="text-muted-foreground text-sm">{t('desktop.desktopOnly')}</p>
+              )}
+            </SettingsRow>
+          </SettingsSection>
+
+          <SettingsSection id="settings-integrations" title={t('navigation.integrations')}>
+            <SettingsDisclosureRow
+              id="market-data"
+              title={t('sections.dataApis')}
+              summary={t('dataApis.summary')}
+              open={openTasks.has('market-data')}
+              onOpenChange={(open) => setTaskOpen('market-data', open)}
+            >
+              <MethodNote label={t('methodDetails')}>{t('dataApis.description')}</MethodNote>
+              <div className="grid max-w-5xl gap-x-6 gap-y-5 xl:grid-cols-2">
+                <div className="min-w-0 space-y-2">
+                  <Label htmlFor="alpha-vantage-key">Alpha Vantage</Label>
+                  <Input
+                    id="alpha-vantage-key"
+                    type="password"
+                    placeholder="Alpha Vantage API key"
+                    value={alphaVantageKey}
+                    onChange={(e) => setAlphaVantageKey(e.target.value)}
+                    aria-describedby="alpha-vantage-key-hint"
+                  />
+                  <p id="alpha-vantage-key-hint" className="text-muted-foreground text-xs">
+                    {t('dataApis.alphaVantageHint')}
                   </p>
                 </div>
-              )}
 
-              {updateError && (
-                <ErrorBanner
-                  title={t('updates.errorTitle')}
-                  message={updateError}
-                  retryLabel={t('updates.retry')}
-                  onRetry={() => {
-                    // Retry the explicitly tracked last action
-                    if (lastUpdateAction === 'install') {
-                      void handleInstallUpdate()
-                    } else if (lastUpdateAction === 'restart') {
-                      void handleRestartToApplyUpdate()
-                    } else {
-                      void handleCheckForUpdates()
-                    }
-                  }}
-                />
-              )}
+                <div className="min-w-0 space-y-2">
+                  <Label htmlFor="finnhub-key">Finnhub</Label>
+                  <Input
+                    id="finnhub-key"
+                    type="password"
+                    placeholder="Finnhub API key"
+                    value={finnhubKey}
+                    onChange={(e) => setFinnhubKey(e.target.value)}
+                    aria-describedby="finnhub-key-hint"
+                  />
+                  <p id="finnhub-key-hint" className="text-muted-foreground text-xs">
+                    {t('dataApis.finnhubHint')}
+                  </p>
+                </div>
+              </div>
 
-              {readyUpdateVersion && !updateError && (
-                <div className="native-callout" data-tone="income">
-                  <CheckCircle2 aria-hidden="true" />
-                  <div className="min-w-0">
-                    <p className="font-medium">
-                      {t('updates.readyTitle', { version: readyUpdateVersion })}
+              <Button
+                onClick={async () => {
+                  setIsSavingDataKeys(true)
+                  try {
+                    const store = await load('settings.json')
+                    await store.set('alpha_vantage_key', alphaVantageKey)
+                    await store.set('finnhub_key', finnhubKey)
+                    await store.save()
+                    toast.success(tCommon('status.success'))
+                  } catch (error) {
+                    toast.error(getErrorMessage(error, tCommon('status.error')))
+                  } finally {
+                    setIsSavingDataKeys(false)
+                  }
+                }}
+                disabled={isSavingDataKeys}
+              >
+                {isSavingDataKeys ? '...' : tCommon('actions.save')}
+              </Button>
+            </SettingsDisclosureRow>
+
+            <SettingsDisclosureRow
+              id="hosted-access"
+              title={t('desktop.webServer.label')}
+              summary={
+                isTauri
+                  ? webServerStatus.running
+                    ? t('desktop.webServer.running')
+                    : t('desktop.webServer.stopped')
+                  : t('desktop.webServer.webSummary')
+              }
+              open={openTasks.has('hosted-access')}
+              onOpenChange={(open) => setTaskOpen('hosted-access', open)}
+            >
+              <MethodNote label={t('methodDetails')}>
+                {t('desktop.webServer.description')}
+              </MethodNote>
+              {isTauri ? (
+                <div className="space-y-5">
+                  <div className="flex max-w-xl min-w-0 items-center justify-between gap-4">
+                    <Label htmlFor="web-server-switch" className="leading-6 break-words">
+                      {t('desktop.webServer.label')}
+                    </Label>
+                    <SettingsSwitch
+                      id="web-server-switch"
+                      label={t('desktop.webServer.label')}
+                      checked={webServerEnabled}
+                      disabled={isLoadingWebServerSettings || isApplyingWebServer}
+                      onToggle={() => setWebServerEnabled((enabled) => !enabled)}
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-start gap-3">
+                    <div className="w-full max-w-[14rem] min-w-0 space-y-2">
+                      <Label htmlFor="web-server-port">{t('desktop.webServer.port')}</Label>
+                      <Input
+                        id="web-server-port"
+                        type="number"
+                        inputMode="numeric"
+                        min={MIN_WEB_SERVER_PORT}
+                        max={MAX_WEB_SERVER_PORT}
+                        step={1}
+                        value={webServerPort}
+                        onChange={(event) => setWebServerPort(event.target.value)}
+                        disabled={isLoadingWebServerSettings || isApplyingWebServer}
+                        aria-describedby="web-server-port-hint"
+                      />
+                      <p id="web-server-port-hint" className="text-muted-foreground text-xs">
+                        {t('desktop.webServer.portHint', {
+                          min: MIN_WEB_SERVER_PORT,
+                          max: MAX_WEB_SERVER_PORT,
+                        })}
+                      </p>
+                    </div>
+                    <Button
+                      className="sm:mt-6"
+                      onClick={() => {
+                        void handleApplyWebServer()
+                      }}
+                      disabled={isLoadingWebServerSettings || isApplyingWebServer}
+                    >
+                      {isApplyingWebServer ? <Loader2 size={14} className="animate-spin" /> : null}
+                      {isApplyingWebServer
+                        ? t('desktop.webServer.applying')
+                        : t('desktop.webServer.apply')}
+                    </Button>
+                  </div>
+
+                  <div
+                    aria-live="polite"
+                    aria-atomic="true"
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+                  >
+                    <span
+                      className={
+                        webServerStatus.running
+                          ? 'text-success font-semibold'
+                          : 'text-muted-foreground font-semibold'
+                      }
+                    >
+                      {webServerStatus.running
+                        ? t('desktop.webServer.running')
+                        : t('desktop.webServer.stopped')}
+                    </span>
+                    {webServerStatus.running && webServerStatus.port !== null && (
+                      <span className="text-muted-foreground tabular-nums">
+                        {t('desktop.webServer.statusPort', { port: webServerStatus.port })}
+                      </span>
+                    )}
+                  </div>
+
+                  {webServerMessage && (
+                    <ErrorBanner
+                      title={t('desktop.webServer.errorTitle')}
+                      message={webServerMessage}
+                    />
+                  )}
+
+                  <div className="native-inset max-w-4xl min-w-0 space-y-3 p-4">
+                    <p className="text-sm font-medium">{t('desktop.webServer.tailscaleTitle')}</p>
+                    <code className="bg-surface block overflow-x-auto rounded-md px-3 py-2 font-mono text-xs whitespace-nowrap">
+                      tailscale serve --bg http://127.0.0.1:{webServerDisplayPort}
+                    </code>
+                    <p className="text-muted-foreground text-sm">
+                      {t('desktop.webServer.tailscaleHostIntro')}
                     </p>
-                    <p className="text-muted-foreground mt-0.5 text-xs">
-                      {t('updates.readyDescription')}
+                    <code className="bg-surface block overflow-x-auto rounded-md px-3 py-2 font-mono text-xs whitespace-nowrap">
+                      SHIKIN_WEB_ALLOWED_HOSTS=&lt;your-machine&gt;.&lt;tailnet&gt;.ts.net
+                    </code>
+                    <p className="text-muted-foreground text-sm">
+                      {t('desktop.webServer.tailscaleHostOutro')}
+                    </p>
+                    <p className="text-muted-foreground text-sm">
+                      {t('desktop.webServer.tailscaleWarning')}
                     </p>
                   </div>
                 </div>
+              ) : (
+                <p className="text-muted-foreground text-sm">{t('desktop.desktopOnly')}</p>
               )}
+            </SettingsDisclosureRow>
 
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    void handleCheckForUpdates()
-                  }}
-                  disabled={isCheckingUpdates || isInstallingUpdate || isRestartingForUpdate}
-                >
-                  {isCheckingUpdates ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : (
-                    <RefreshCw size={14} />
-                  )}
-                  {isCheckingUpdates ? t('updates.checking') : t('updates.check')}
-                </Button>
-
-                {availableUpdate && (
-                  <Button
-                    onClick={() => {
-                      void handleInstallUpdate()
-                    }}
-                    disabled={isInstallingUpdate || isRestartingForUpdate}
-                  >
-                    {isInstallingUpdate ? (
-                      <Loader2 size={14} className="animate-spin" />
-                    ) : (
-                      <Download size={14} />
-                    )}
-                    {isInstallingUpdate ? t('updates.installing') : t('updates.install')}
-                  </Button>
-                )}
-
-                {readyUpdateVersion && (
-                  <Button
-                    onClick={() => {
-                      void handleRestartToApplyUpdate()
-                    }}
-                    disabled={isRestartingForUpdate}
-                  >
-                    {isRestartingForUpdate ? (
-                      <Loader2 size={14} className="animate-spin" />
-                    ) : (
-                      <RotateCcw size={14} />
-                    )}
-                    {isRestartingForUpdate ? t('updates.restarting') : t('updates.restart')}
-                  </Button>
-                )}
-              </div>
-            </div>
-          ) : (
-            <p className="text-muted-foreground text-sm">{t('updates.desktopOnly')}</p>
-          )}
-        </SettingsRow>
-
-        <SettingsRow id="backups" title={t('sections.data')}>
-          <div className="space-y-4">
-            <p className="native-callout max-w-3xl" data-tone="warning">
-              <AlertTriangle aria-hidden="true" />
-              <span className="min-w-0">{t('data.description')}</span>
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                onClick={handleExportData}
-                disabled={isExportingData || isImportingData}
-              >
-                {isExportingData ? '...' : t('data.export')}
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => importDbInputRef.current?.click()}
-                disabled={isExportingData || isImportingData}
-              >
-                {isImportingData ? '...' : t('data.import')}
-              </Button>
-              <input
-                ref={importDbInputRef}
-                type="file"
-                accept=".db,.sqlite,application/octet-stream"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0]
-                  if (file) {
-                    void handleImportClick(file)
-                  }
-                }}
-              />
-            </div>
-          </div>
-        </SettingsRow>
-
-        <SettingsRow
-          title={t('appData.desktopTitle')}
-          aside={
-            isTauri ? (
-              <MethodNote label={t('methodDetails')}>
-                <p>{t('appData.desktopDescription')}</p>
-                <p className="mt-2">{t('desktop.closeToTrayDescription')}</p>
-              </MethodNote>
-            ) : null
-          }
-        >
-          {isTauri ? (
-            <div className="flex max-w-xl min-w-0 items-center justify-between gap-4">
-              <Label htmlFor="close-to-tray-switch" className="leading-6 break-words">
-                {t('desktop.closeToTrayLabel')}
-              </Label>
-              <SettingsSwitch
-                id="close-to-tray-switch"
-                label={t('desktop.closeToTrayLabel')}
-                checked={closeToTrayEnabled}
-                disabled={isSavingDesktopSettings}
-                onToggle={() => {
-                  void handleCloseToTrayToggle()
-                }}
-              />
-            </div>
-          ) : (
-            <p className="text-muted-foreground text-sm">{t('desktop.desktopOnly')}</p>
-          )}
-        </SettingsRow>
-      </SettingsSection>
-
-      <SettingsSection id="settings-integrations" title={t('navigation.integrations')}>
-        <SettingsDisclosureRow
-          id="market-data"
-          title={t('sections.dataApis')}
-          summary={t('dataApis.summary')}
-          open={openTasks.has('market-data')}
-          onOpenChange={(open) => setTaskOpen('market-data', open)}
-        >
-          <MethodNote label={t('methodDetails')}>{t('dataApis.description')}</MethodNote>
-          <div className="grid max-w-5xl gap-x-6 gap-y-5 xl:grid-cols-2">
-            <div className="min-w-0 space-y-2">
-              <Label htmlFor="alpha-vantage-key">Alpha Vantage</Label>
-              <Input
-                id="alpha-vantage-key"
-                type="password"
-                placeholder="Alpha Vantage API key"
-                value={alphaVantageKey}
-                onChange={(e) => setAlphaVantageKey(e.target.value)}
-                aria-describedby="alpha-vantage-key-hint"
-              />
-              <p id="alpha-vantage-key-hint" className="text-muted-foreground text-xs">
-                {t('dataApis.alphaVantageHint')}
-              </p>
-            </div>
-
-            <div className="min-w-0 space-y-2">
-              <Label htmlFor="finnhub-key">Finnhub</Label>
-              <Input
-                id="finnhub-key"
-                type="password"
-                placeholder="Finnhub API key"
-                value={finnhubKey}
-                onChange={(e) => setFinnhubKey(e.target.value)}
-                aria-describedby="finnhub-key-hint"
-              />
-              <p id="finnhub-key-hint" className="text-muted-foreground text-xs">
-                {t('dataApis.finnhubHint')}
-              </p>
-            </div>
-          </div>
-
-          <Button
-            onClick={async () => {
-              setIsSavingDataKeys(true)
-              try {
-                const store = await load('settings.json')
-                await store.set('alpha_vantage_key', alphaVantageKey)
-                await store.set('finnhub_key', finnhubKey)
-                await store.save()
-                toast.success(tCommon('status.success'))
-              } catch (error) {
-                toast.error(getErrorMessage(error, tCommon('status.error')))
-              } finally {
-                setIsSavingDataKeys(false)
-              }
-            }}
-            disabled={isSavingDataKeys}
-          >
-            {isSavingDataKeys ? '...' : tCommon('actions.save')}
-          </Button>
-        </SettingsDisclosureRow>
-
-        <SettingsDisclosureRow
-          id="hosted-access"
-          title={t('desktop.webServer.label')}
-          summary={
-            isTauri
-              ? webServerStatus.running
-                ? t('desktop.webServer.running')
-                : t('desktop.webServer.stopped')
-              : t('desktop.webServer.webSummary')
-          }
-          open={openTasks.has('hosted-access')}
-          onOpenChange={(open) => setTaskOpen('hosted-access', open)}
-        >
-          <MethodNote label={t('methodDetails')}>{t('desktop.webServer.description')}</MethodNote>
-          {isTauri ? (
-            <div className="space-y-5">
-              <div className="flex max-w-xl min-w-0 items-center justify-between gap-4">
-                <Label htmlFor="web-server-switch" className="leading-6 break-words">
-                  {t('desktop.webServer.label')}
-                </Label>
-                <SettingsSwitch
-                  id="web-server-switch"
-                  label={t('desktop.webServer.label')}
-                  checked={webServerEnabled}
-                  disabled={isLoadingWebServerSettings || isApplyingWebServer}
-                  onToggle={() => setWebServerEnabled((enabled) => !enabled)}
-                />
-              </div>
-
-              <div className="flex flex-wrap items-start gap-3">
-                <div className="w-full max-w-[14rem] min-w-0 space-y-2">
-                  <Label htmlFor="web-server-port">{t('desktop.webServer.port')}</Label>
-                  <Input
-                    id="web-server-port"
-                    type="number"
-                    inputMode="numeric"
-                    min={MIN_WEB_SERVER_PORT}
-                    max={MAX_WEB_SERVER_PORT}
-                    step={1}
-                    value={webServerPort}
-                    onChange={(event) => setWebServerPort(event.target.value)}
-                    disabled={isLoadingWebServerSettings || isApplyingWebServer}
-                    aria-describedby="web-server-port-hint"
-                  />
-                  <p id="web-server-port-hint" className="text-muted-foreground text-xs">
-                    {t('desktop.webServer.portHint', {
-                      min: MIN_WEB_SERVER_PORT,
-                      max: MAX_WEB_SERVER_PORT,
-                    })}
-                  </p>
-                </div>
-                <Button
-                  className="sm:mt-6"
-                  onClick={() => {
-                    void handleApplyWebServer()
-                  }}
-                  disabled={isLoadingWebServerSettings || isApplyingWebServer}
-                >
-                  {isApplyingWebServer ? <Loader2 size={14} className="animate-spin" /> : null}
-                  {isApplyingWebServer
-                    ? t('desktop.webServer.applying')
-                    : t('desktop.webServer.apply')}
-                </Button>
-              </div>
-
-              <div
-                aria-live="polite"
-                aria-atomic="true"
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
-              >
-                <span
-                  className={
-                    webServerStatus.running
-                      ? 'text-success font-semibold'
-                      : 'text-muted-foreground font-semibold'
-                  }
-                >
-                  {webServerStatus.running
-                    ? t('desktop.webServer.running')
-                    : t('desktop.webServer.stopped')}
-                </span>
-                {webServerStatus.running && webServerStatus.port !== null && (
-                  <span className="text-muted-foreground tabular-nums">
-                    {t('desktop.webServer.statusPort', { port: webServerStatus.port })}
-                  </span>
-                )}
-              </div>
-
-              {webServerMessage && (
-                <ErrorBanner title={t('desktop.webServer.errorTitle')} message={webServerMessage} />
-              )}
-
-              <div className="native-inset max-w-4xl min-w-0 space-y-3 p-4">
-                <p className="text-sm font-medium">{t('desktop.webServer.tailscaleTitle')}</p>
-                <code className="bg-surface block overflow-x-auto rounded-md px-3 py-2 font-mono text-xs whitespace-nowrap">
-                  tailscale serve --bg http://127.0.0.1:{webServerDisplayPort}
-                </code>
-                <p className="text-muted-foreground text-sm">
-                  {t('desktop.webServer.tailscaleHostIntro')}
-                </p>
-                <code className="bg-surface block overflow-x-auto rounded-md px-3 py-2 font-mono text-xs whitespace-nowrap">
-                  SHIKIN_WEB_ALLOWED_HOSTS=&lt;your-machine&gt;.&lt;tailnet&gt;.ts.net
-                </code>
-                <p className="text-muted-foreground text-sm">
-                  {t('desktop.webServer.tailscaleHostOutro')}
-                </p>
-                <p className="text-muted-foreground text-sm">
-                  {t('desktop.webServer.tailscaleWarning')}
-                </p>
-              </div>
-            </div>
-          ) : (
-            <p className="text-muted-foreground text-sm">{t('desktop.desktopOnly')}</p>
-          )}
-        </SettingsDisclosureRow>
-
-        <SettingsDisclosureRow
-          id="data-identity"
-          title={t('diagnostics.title')}
-          summary={t('integrations.diagnosticsDescription')}
-          open={openTasks.has('data-identity')}
-          onOpenChange={(open) => setTaskOpen('data-identity', open)}
-        >
-          <RuntimeDiagnosticsPanel />
-        </SettingsDisclosureRow>
-      </SettingsSection>
+            <SettingsDisclosureRow
+              id="data-identity"
+              title={t('diagnostics.title')}
+              summary={t('integrations.diagnosticsDescription')}
+              open={openTasks.has('data-identity')}
+              onOpenChange={(open) => setTaskOpen('data-identity', open)}
+            >
+              <RuntimeDiagnosticsPanel />
+            </SettingsDisclosureRow>
+          </SettingsSection>
+        </div>
+      </div>
 
       <ConfirmDialog
         open={importConfirmOpen}
@@ -1044,41 +1049,6 @@ function MethodNote({ label, children }: { label: string; children: React.ReactN
       </summary>
       <div className="text-muted-foreground max-w-prose pb-1 text-sm">{children}</div>
     </details>
-  )
-}
-
-function SavedCurrencyStatus({
-  mainCurrency,
-  suggestion,
-  notConfiguredLabel,
-  manageLabel,
-}: {
-  mainCurrency: string | null
-  suggestion: string
-  notConfiguredLabel: string
-  manageLabel: string
-}) {
-  return (
-    <div id="main-currency-summary" className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
-      {mainCurrency ? (
-        <p className="text-sm font-semibold tabular-nums">{mainCurrency}</p>
-      ) : (
-        <div className="native-callout max-w-3xl" data-tone="warning">
-          <AlertTriangle aria-hidden="true" />
-          <p className="min-w-0 break-words">
-            <strong className="text-warning font-semibold">{notConfiguredLabel}</strong>{' '}
-            <span className="text-muted-foreground">{suggestion}</span>
-          </p>
-        </div>
-      )}
-      <Link
-        to="/settings?section=money#main-currency"
-        className="text-accent focus-visible:ring-ring inline-flex min-h-11 items-center gap-1 rounded-md px-1 text-sm font-medium hover:underline focus-visible:ring-2 focus-visible:outline-none"
-      >
-        {manageLabel}
-        <ChevronRight size={14} aria-hidden="true" />
-      </Link>
-    </div>
   )
 }
 

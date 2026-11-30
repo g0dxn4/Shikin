@@ -355,11 +355,6 @@
   },
   "general": {
     "languageTitle": "Language",
-    "mainCurrencyTitle": "Main currency",
-    "mainCurrencyDescription": "Your saved reporting target. Source amounts and records keep their original currencies.",
-    "notConfigured": "Not configured",
-    "suggestedCurrency": "Setup suggestion: {{currency}} (not saved)",
-    "manageCurrency": "Manage currency",
     "description": "Everyday preferences for your workspace and reporting."
   },
   "money": {

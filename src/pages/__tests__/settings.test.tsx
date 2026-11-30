@@ -185,11 +185,21 @@ describe('SettingsPage', () => {
     expect(screen.queryByText('settingsDescription')).not.toBeInTheDocument()
     expect(screen.queryByText('general.description')).not.toBeInTheDocument()
     expect(screen.queryByText('language.description')).not.toBeInTheDocument()
-    expect(screen.getByText('general.notConfigured')).toBeVisible()
-    expect(screen.getByRole('link', { name: 'general.manageCurrency' })).toHaveAttribute(
-      'href',
-      '/settings?section=money#main-currency'
+    expect(screen.getByText('currency.setupRequiredTitle')).toBeVisible()
+    expect(screen.getAllByLabelText('currency.mainCurrency')).toHaveLength(1)
+    expect(document.getElementById('main-currency-summary')).toBeNull()
+    expect(document.getElementById('main-currency')?.closest('section')).toHaveAttribute(
+      'id',
+      'settings-money'
     )
+    const sectionGrid = document.getElementById('settings-general')?.parentElement
+    expect(sectionGrid).toHaveClass('grid-cols-1', '@[112rem]:grid-cols-2')
+    expect(sectionGrid?.parentElement).toHaveClass('@container')
+    expect(
+      ['settings-general', 'settings-money', 'settings-data', 'settings-integrations'].map(
+        (id) => document.getElementById(id)?.parentElement
+      )
+    ).toEqual(Array(4).fill(sectionGrid))
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'navigation.general' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'navigation.money' })).toBeVisible()
@@ -216,11 +226,8 @@ describe('SettingsPage', () => {
     currencyState.preferredCurrency = 'USD'
     renderSettings()
 
-    const status = document.getElementById('main-currency-summary')
-    expect(status).toHaveTextContent('MXN')
-    expect(status).not.toHaveTextContent('USD')
-    expect(status).not.toHaveTextContent('general.notConfigured')
-    expect(screen.queryByText('general.notConfigured')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('currency.mainCurrency')).toHaveValue('MXN')
+    expect(screen.queryByText('currency.setupRequiredTitle')).not.toBeInTheDocument()
 
     const method = screen.getByText('updates.description').closest('details')
     expect(method).not.toHaveAttribute('open')

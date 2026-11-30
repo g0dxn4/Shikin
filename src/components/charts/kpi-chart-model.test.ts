@@ -64,10 +64,50 @@ describe('KPI figures', () => {
     )
     expect(view).toEqual({
       kind: 'figure',
-      primary: { key: 'MXN', text: '-MX$21,408.95', unit: 'MXN' },
-      others: [{ key: 'USD', text: '-$61.97', unit: 'USD' }],
+      primary: { key: 'MXN', text: '-MX$21,408.95', unit: '' },
+      others: [{ key: 'USD', text: '-$61.97', unit: '' }],
     })
     expect(JSON.stringify(view)).not.toMatch(/21,470|21,347/)
+  })
+
+  it('shows the currency once, adding the code only when the symbol does not identify it', () => {
+    const context = { mainCurrency: 'USD', locale: 'es', tone: 'plain' } as const
+    // Spanish spells USD as "US$": never "US$ USD".
+    expect(
+      buildKpiFigureView(
+        { status: 'amounts', amounts: [{ currency: 'USD', centavos: 251_793 }] },
+        context
+      )
+    ).toEqual({
+      kind: 'figure',
+      primary: { key: 'USD', text: '2517,93\u00a0US$', unit: '' },
+      others: [],
+    })
+    // Two currencies drawn with the same symbol ("FCFA") are told apart by their codes.
+    const shared = buildKpiFigureView(
+      {
+        status: 'amounts',
+        amounts: [
+          { currency: 'XAF', centavos: -100_000 },
+          { currency: 'XOF', centavos: 250_000 },
+        ],
+      },
+      { mainCurrency: 'XAF', locale: 'en', tone: 'plain' }
+    )
+    expect(shared.kind === 'figure' && [shared.primary.unit, shared.others[0].unit]).toEqual([
+      'XAF',
+      'XOF',
+    ])
+    // An asset code Intl cannot format leaves a bare number, so the code is the only mark.
+    const asset = buildKpiFigureView(
+      { status: 'amounts', amounts: [{ currency: 'USDT', centavos: 1_050 }] },
+      { mainCurrency: 'USDT', locale: 'en', tone: 'plain' }
+    )
+    expect(asset.kind === 'figure' && asset.primary).toEqual({
+      key: 'USDT',
+      text: '10.50',
+      unit: 'USDT',
+    })
   })
 
   it('keeps reader order after the main currency and refuses repeated or broken amounts', () => {

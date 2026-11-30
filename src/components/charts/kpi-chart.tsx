@@ -2,6 +2,7 @@ import {
   Fragment,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -117,6 +118,37 @@ function usePlotWidth() {
   return { setNode, width }
 }
 
+/** Font-size steps a money figure takes, largest first, until it fits its tab. */
+const FIT_STEPS = [1, 0.9, 0.8, 0.7, 0.6, 0.5] as const
+
+/**
+ * Steps the figure down until it fits its line, so money is never clipped or ellipsised at any
+ * width, theme or language. Re-fits when the tab resizes and when the figure's own box changes
+ * (font load, theme switch).
+ */
+function useFitFigure(text: string) {
+  const lineRef = useRef<HTMLSpanElement>(null)
+  const innerRef = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const line = lineRef.current
+    const inner = innerRef.current
+    if (!line || !inner) return
+    const fit = () => {
+      for (const step of FIT_STEPS) {
+        inner.style.fontSize = step === 1 ? '' : `${step}em`
+        if (line.scrollWidth <= line.clientWidth) return
+      }
+    }
+    fit()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(fit)
+    observer.observe(line)
+    observer.observe(inner)
+    return () => observer.disconnect()
+  }, [text])
+  return { lineRef, innerRef }
+}
+
 function Figure({
   view,
   tone,
@@ -128,6 +160,11 @@ function Figure({
 }) {
   const { t } = useTranslation('common')
   const size = 'text-lg leading-tight @xl:text-kpi @xl:leading-[1.15]'
+  const fitText =
+    view.kind === 'figure'
+      ? [view.primary.text, view.primary.unit, ...view.others.map((line) => line.text)].join(' ')
+      : ''
+  const { lineRef, innerRef } = useFitFigure(fitText)
   if (view.kind === 'loading') {
     return (
       <span className={cn('block', size)}>
@@ -179,23 +216,25 @@ function Figure({
         : 'text-[color-mix(in_srgb,var(--color-foreground)_78%,var(--color-background))]'
   return (
     <span className="block" data-kpi-figure="figure">
-      <span className={cn('block whitespace-nowrap', size)}>
-        <span
-          className={cn(
-            'font-figure tracking-[-0.02em] tabular-nums dark:tracking-[-0.03em]',
-            colour
-          )}
-        >
-          {view.primary.text}
+      <span ref={lineRef} className={cn('block whitespace-nowrap', size)}>
+        <span ref={innerRef} className="inline-block max-w-none">
+          <span
+            className={cn(
+              'font-figure tracking-[-0.02em] tabular-nums dark:tracking-[-0.03em]',
+              colour
+            )}
+          >
+            {view.primary.text}
+          </span>
+          {view.primary.unit ? (
+            <>
+              {' '}
+              <span className="text-muted-foreground dark:text-subtle ml-1 text-xs font-normal tracking-normal">
+                {view.primary.unit}
+              </span>
+            </>
+          ) : null}
         </span>
-        {view.primary.unit ? (
-          <>
-            {' '}
-            <span className="text-muted-foreground dark:text-subtle ml-1 text-xs font-normal tracking-normal">
-              {view.primary.unit}
-            </span>
-          </>
-        ) : null}
       </span>
       {view.others.map((line) => (
         <Fragment key={line.key}>
@@ -728,7 +767,8 @@ export function KpiChart<T extends string = string>({
               onKeyDown={(event) => onTabKey(event, index)}
               data-kpi-tab={tab.id}
               className={cn(
-                'focus-visible:ring-ring relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] content-start items-baseline gap-x-3 px-4 py-3 text-left focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset',
+                // Phones: one compact row per tab (label left, figure right), 44px target.
+                'focus-visible:ring-ring relative grid min-h-11 min-w-0 grid-cols-[minmax(0,1fr)_auto] content-center items-baseline gap-x-3 px-4 py-2 text-left focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset @xl:content-start',
                 'border-border border-t first:border-t-0',
                 '@xl:grid-cols-1 @xl:border-t-0 @xl:border-b @xl:border-l @xl:px-[22px] @xl:pt-4 @xl:pb-3.5 @xl:first:border-l-0',
                 isSelected
@@ -751,7 +791,7 @@ export function KpiChart<T extends string = string>({
               {tab.detail ? (
                 <span
                   id={detailId}
-                  className="text-muted-foreground col-span-2 mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs @xl:col-span-1"
+                  className="text-muted-foreground col-span-2 mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs @xl:col-span-1 @xl:mt-1"
                 >
                   {tab.detail}
                 </span>
@@ -765,10 +805,20 @@ export function KpiChart<T extends string = string>({
         role="tabpanel"
         id={panelId}
         aria-labelledby={`${baseId}-label-${selectedIndex}`}
-        className="px-4 pt-3 pb-2 @xl:px-[22px]"
+        className={cn(
+          'px-4 @xl:px-[22px] @xl:pt-3 @xl:pb-2',
+          // Phones show only the "Show chart" toggle until it opens: no caption, no padding.
+          chartOpen && 'pt-1 pb-2'
+        )}
       >
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
-          <p id={captionId} className="text-muted-foreground min-w-0 text-xs">
+          <p
+            id={captionId}
+            className={cn(
+              'text-muted-foreground min-w-0 text-xs',
+              !chartOpen && 'hidden @xl:block'
+            )}
+          >
             {caption}
           </p>
           {showLegend && plot ? (
@@ -798,7 +848,8 @@ export function KpiChart<T extends string = string>({
             onClick={() => setChartOpen((open) => !open)}
             className={cn(
               CONTROL,
-              'text-accent focus-visible:ring-ring -mr-2 inline-flex items-center gap-1 rounded-md px-2 text-xs font-medium focus-visible:ring-2 focus-visible:outline-none @xl:hidden'
+              'text-accent focus-visible:ring-ring inline-flex items-center gap-1 rounded-md px-2 text-xs font-medium focus-visible:ring-2 focus-visible:outline-none @xl:hidden',
+              chartOpen ? '-mr-2' : '-ml-2'
             )}
           >
             {chartOpen ? t('kpi.hideChart') : t('kpi.showChart')}

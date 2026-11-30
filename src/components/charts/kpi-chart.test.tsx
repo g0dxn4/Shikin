@@ -151,7 +151,8 @@ describe('KpiChart tabs', () => {
 
     const spending = screen.getByRole('tab', { name: 'Spending' })
     expect(spending).toHaveAttribute('aria-selected', 'true')
-    expect(spending).toHaveAccessibleDescription(/-MX\$21,408\.95 MXN.*-\$61\.97 USD.*6% less/)
+    // One currency mark per amount: the symbol names it, so no code is repeated.
+    expect(spending).toHaveAccessibleDescription(/^-MX\$21,408\.95 -\$61\.97 .*6% less/)
     expect(screen.getByRole('tab', { name: 'Matching' })).toHaveAccessibleDescription(
       '74 transactions'
     )
@@ -509,7 +510,7 @@ describe('KpiChart in Spanish', () => {
     expect(screen.getByRole('button', { name: 'Mostrar gráfico' })).toBeInTheDocument()
     expect(screen.getByRole('group', { name: 'Moneda del gráfico' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAccessibleDescription(
-      /^-21\.408,95\sMXN -61,97\sUS\$ USD /
+      /^-21\.408,95\sMXN -61,97\sUS\$ (?!USD)/
     )
   })
 
@@ -518,7 +519,7 @@ describe('KpiChart in Spanish', () => {
     i18n.language = 'en'
     const { unmount } = renderChart()
     expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAccessibleDescription(
-      /^-\$21,408\.95 MXN /
+      /^-\$21,408\.95 -USD\s61\.97 /
     )
     unmount()
 
@@ -535,7 +536,7 @@ describe('KpiChart in Spanish', () => {
     i18n.language = ''
     renderChart()
     expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAccessibleDescription(
-      /^-MX\$21,408\.95 MXN /
+      /^-MX\$21,408\.95 -\$61\.97 /
     )
   })
 })

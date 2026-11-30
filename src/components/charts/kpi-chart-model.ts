@@ -139,6 +139,11 @@ function formatKpiMoney(centavos: number, currency: string, locale: string, tone
   return tone === 'income' && centavos > 0 ? `+${text}` : text
 }
 
+/** The currency mark Intl put around the digits: "MX$", "US$", "€", "MXN"; "" for a bare number. */
+function currencyMark(text: string): string {
+  return text.replace(/[\d\s.,'’+\-\u2212]/g, '')
+}
+
 export function buildKpiFigureView(
   figure: KpiFigure,
   options: { readonly mainCurrency: string | null; readonly locale: string; readonly tone: KpiTone }
@@ -170,14 +175,19 @@ export function buildKpiFigureView(
       const ordered = orderKpiAmounts(figure.amounts, options.mainCurrency)
       if (ordered === null) return { kind: 'unavailable', reason: null }
       if (ordered.length === 0) return { kind: 'none' }
-      const lines = ordered.map((amount) => {
-        const text = formatKpiMoney(amount.centavos, amount.currency, options.locale, options.tone)
-        // Some locales already spell the code ("21.408,95 MXN"); never print it twice.
-        return {
-          key: amount.currency,
-          text,
-          unit: text.includes(amount.currency) ? '' : amount.currency,
-        }
+      const texts = ordered.map((amount) =>
+        formatKpiMoney(amount.centavos, amount.currency, options.locale, options.tone)
+      )
+      const marks = texts.map(currencyMark)
+      const lines = ordered.map((amount, index) => {
+        const text = texts[index]
+        const mark = marks[index]
+        // The currency shows once: the symbol alone, unless it is missing (asset codes Intl cannot
+        // format) or another line of this figure carries the same symbol. Never "US$ USD".
+        const needsCode =
+          !text.includes(amount.currency) &&
+          (mark === '' || marks.filter((other) => other === mark).length > 1)
+        return { key: amount.currency, text, unit: needsCode ? amount.currency : '' }
       })
       return { kind: 'figure', primary: lines[0], others: lines.slice(1) }
     }

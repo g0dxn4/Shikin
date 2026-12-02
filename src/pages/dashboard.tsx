@@ -449,7 +449,7 @@ export function Dashboard() {
               {t('goals.title', { ns: 'goals', defaultValue: 'Savings Goals' })}
             </h2>
             <Button variant="ghost" size="sm" asChild>
-              <Link to="/goals">
+              <Link to="/budgets?tab=goals">
                 {t('goals.viewAll', { ns: 'goals', defaultValue: 'View All' })}
                 <ArrowRight size={14} />
               </Link>

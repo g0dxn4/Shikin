@@ -183,7 +183,7 @@ test.describe('Transactions', () => {
       await expect(page.locator('[data-totals-count]')).toBeVisible()
       await more.click()
       await menu.getByRole('button', { name: 'Categories', exact: true }).click()
-      await expect(page).toHaveURL('/categories')
+      await expect(page).toHaveURL('/settings?section=categories')
       // Categories lives in Settings; the link lands on its section, focused for keyboard users.
       const categories = page.getByRole('region', { name: 'Categories', exact: true })
       await expect(categories).toBeFocused()

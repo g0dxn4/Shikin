@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next'
 import { PRIMARY_PLACES, SETTINGS_PLACE, type NavigationLocation } from './navigation-model'
-import { MoreNavigation } from './more-navigation'
 import { PlaceLink } from './place-link'
 
 export function Sidebar({ current }: { current: NavigationLocation }) {
@@ -21,7 +20,6 @@ export function Sidebar({ current }: { current: NavigationLocation }) {
         ))}
       </nav>
       <div className="mt-auto grid gap-1 pt-3">
-        <MoreNavigation current={current} side="left" triggerClassName="rail-link" />
         <PlaceLink item={SETTINGS_PLACE} current={current} className="rail-link" />
       </div>
     </aside>

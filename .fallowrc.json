@@ -33,7 +33,6 @@
       { "name": "ui-adapter-users", "patterns": [
         "src/components/accounts/use-account-history-batch.ts",
         "src/components/dashboard/use-overview-account-comparison.ts",
-        "src/pages/forecast.tsx",
         "src/pages/settings.tsx"
       ] },
       { "name": "adapter", "patterns": ["src/lib/database.ts"] },
@@ -48,7 +47,6 @@
         "cli/src/import-review-parity.sqlite.test.ts",
         "cli/src/migration-copy-parity.sqlite.test.ts",
         "cli/src/plain-transfer-parity.sqlite.test.ts",
-        "cli/src/receivable-maintenance-parity.sqlite.test.ts",
         "cli/src/recurring-occurrence-parity.sqlite.test.ts",
         "cli/src/scoped-adapter-parity.sqlite.test.ts",
         "cli/src/strict-ledger-parity.sqlite.test.ts",

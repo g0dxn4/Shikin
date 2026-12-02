@@ -92,11 +92,10 @@ test.describe('desktop layout', () => {
     await settings.click()
     await expect(page).toHaveURL('/settings')
     await expect(settings).toHaveAttribute('aria-current', 'page')
-    await rail.getByRole('button', { name: 'More pages' }).click()
-    const more = page.getByRole('dialog', { name: 'More pages' })
-    const section = more.getByRole('region', { name: 'Settings' })
-    await expect(section.getByRole('link', { name: 'Categories' })).toBeVisible()
-    await expect(section.getByRole('link', { name: 'Extensions' })).toBeVisible()
+    await expect(rail.getByRole('button', { name: 'More pages' })).toHaveCount(0)
+    await page.goto('/settings?section=categories')
+    await expect(page.getByRole('region', { name: 'Categories', exact: true })).toBeVisible()
+    await expect(settings).toHaveAttribute('aria-current', 'page')
   })
 
   test('page content renders in scrollable main area', async ({ page }) => {

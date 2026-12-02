@@ -239,15 +239,6 @@ vi.mock('@/stores/currency-store', () => ({
   },
 }))
 
-vi.mock('@/stores/spending-insights-store', () => ({
-  useSpendingInsightsStore: () => ({
-    insights: [],
-    momComparisons: [],
-    isLoading: false,
-    loadComparisons: vi.fn(),
-  }),
-}))
-
 vi.mock('@/stores/net-worth-store', () => ({
   useNetWorthStore: () => ({
     history: mockNetWorthHistory,
@@ -527,7 +518,7 @@ describe('Dashboard', () => {
     const liabilities = balance.getByRole('button', { name: /balance\.liabilities/ })
     expect(liabilities).toHaveTextContent('-$250.00')
     expect(balance.queryByText('Checking')).not.toBeInTheDocument()
-    expect(balance.getByRole('link')).toHaveAttribute('href', '/net-worth')
+    expect(balance.getByRole('link')).toHaveAttribute('href', '/reports?tab=net-worth')
     expect(document.getElementById('overview-summary-recorded-snapshots')).toBeNull()
 
     await user.click(liabilities)

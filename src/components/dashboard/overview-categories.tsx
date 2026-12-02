@@ -57,7 +57,7 @@ export function OverviewCategories({
       metricDetail={
         hasExpenses ? t('summarySupport.outflows.spent', { currency: displayCurrency }) : undefined
       }
-      link={{ to: '/spending-insights', label: t('summarySupport.outflows.details') }}
+      link={{ to: '/reports', label: t('summarySupport.outflows.details') }}
       footerAction={
         hasExpenses ? (
           <Sheet>

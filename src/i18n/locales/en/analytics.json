@@ -60,40 +60,6 @@
       "all": "ALL"
     }
   },
-  "spendingInsights": {
-    "title": "Spending Insights",
-    "description": "Patterns without cloud analytics",
-    "tabs": {
-      "insights": "Highlights",
-      "mom": "Month / Month",
-      "yoy": "Year / Year"
-    },
-    "insightsEmpty": "No notable spending changes this month. Keep it up!",
-    "quietNextSteps": "Review monthly totals in Reports, or inspect daily spending on the Heatmap.",
-    "openReports": "Open Reports",
-    "openHeatmap": "Open Spending Heatmap",
-    "totalChange": "Total Change",
-    "category": "Category",
-    "current": "Current",
-    "previous": "Previous",
-    "change": "Change",
-    "noData": "No spending data for this comparison.",
-    "vs3MonthAvg": "vs 3-month avg",
-    "incompleteTotals": "Spending insights are unavailable until exchange rates are available for: {{currencies}}.",
-    "invalidData": "Spending insights are unavailable because of invalid currency data for {{details}}.",
-    "loadError": "Couldn’t load spending insights",
-    "severity": {
-      "alert": "Alert",
-      "warning": "Warning",
-      "info": "Info"
-    },
-    "comparisonChart": "Month comparison",
-    "comparisonChartYear": "Year comparison",
-    "comparisonChartCaption": "Current and previous category spending",
-    "comparisonChartCaptionYear": "Current and year-ago category spending",
-    "comparisonTableCaption": "Month comparison by category",
-    "mode": "Comparison"
-  },
   "spendingHeatmap": {
     "dailyActivity": "Daily Spending Activity",
     "noData": "No spending data for this period.",

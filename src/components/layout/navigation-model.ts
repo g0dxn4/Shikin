@@ -1,18 +1,10 @@
 import {
   ArrowLeftRight,
   BarChart3,
-  ChartNoAxesCombined,
-  CircleDollarSign,
-  HandCoins,
   House,
   Landmark,
-  LayoutDashboard,
-  ListTree,
   PiggyBank,
-  Puzzle,
   Settings,
-  Tags,
-  Target,
   TrendingUp,
   type LucideIcon,
 } from 'lucide-react'
@@ -25,6 +17,7 @@ interface NavigationPage {
 }
 
 interface NavigationPlace extends NavigationPage {
+  /** Pages reached from inside the place (never listed in navigation); the place stays current. */
   pages?: readonly NavigationPage[]
 }
 
@@ -50,61 +43,10 @@ export const PRIMARY_PLACES: readonly NavigationPlace[] = [
         fallbackLabel: 'Investments',
         icon: TrendingUp,
       },
-      {
-        path: '/receivables',
-        labelKey: 'nav.receivables',
-        fallbackLabel: 'Receivables',
-        icon: HandCoins,
-      },
     ],
   },
-  {
-    path: '/budgets',
-    labelKey: 'nav.budgets',
-    fallbackLabel: 'Budgets',
-    icon: PiggyBank,
-    pages: [
-      { path: '/goals', labelKey: 'nav.goals', fallbackLabel: 'Goals', icon: Target },
-      {
-        path: '/debt-payoff',
-        labelKey: 'nav.debtPayoff',
-        fallbackLabel: 'Debt Payoff',
-        icon: CircleDollarSign,
-      },
-      {
-        path: '/forecast',
-        labelKey: 'nav.forecast',
-        fallbackLabel: 'Forecast',
-        icon: ChartNoAxesCombined,
-      },
-    ],
-  },
-  {
-    path: '/reports',
-    labelKey: 'nav.reports',
-    fallbackLabel: 'Reports',
-    icon: BarChart3,
-    pages: [
-      {
-        path: '/net-worth',
-        labelKey: 'nav.netWorth',
-        fallbackLabel: 'Net Worth',
-        icon: TrendingUp,
-      },
-      {
-        path: '/spending-insights',
-        labelKey: 'nav.spendingInsights',
-        fallbackLabel: 'Spending Insights',
-        icon: ListTree,
-      },
-      {
-        path: '/spending-heatmap',
-        labelKey: 'nav.spendingHeatmap',
-        fallbackLabel: 'Heatmap',
-        icon: LayoutDashboard,
-      },
-    ],
-  },
+  { path: '/budgets', labelKey: 'nav.budgets', fallbackLabel: 'Budgets', icon: PiggyBank },
+  { path: '/reports', labelKey: 'nav.reports', fallbackLabel: 'Reports', icon: BarChart3 },
 ]
 
 export const SETTINGS_PLACE = {
@@ -112,26 +54,7 @@ export const SETTINGS_PLACE = {
   labelKey: 'nav.settings',
   fallbackLabel: 'Settings',
   icon: Settings,
-  pages: [
-    {
-      path: '/categories',
-      labelKey: 'nav.categories',
-      fallbackLabel: 'Categories',
-      icon: Tags,
-    },
-    {
-      path: '/extensions',
-      labelKey: 'nav.extensions',
-      fallbackLabel: 'Extensions',
-      icon: Puzzle,
-    },
-  ],
 } satisfies NavigationPlace
-
-export const SECONDARY_SECTIONS = [...PRIMARY_PLACES, SETTINGS_PLACE].filter(
-  (place): place is NavigationPlace & { pages: readonly NavigationPage[] } =>
-    place.pages !== undefined
-)
 
 export interface NavigationLocation {
   page: NavigationPage
@@ -139,7 +62,7 @@ export interface NavigationLocation {
 }
 
 const pagesByPath = new Map<string, NavigationLocation>()
-for (const place of [...PRIMARY_PLACES, SETTINGS_PLACE]) {
+for (const place of [...PRIMARY_PLACES, SETTINGS_PLACE] as readonly NavigationPlace[]) {
   const { path: placePath } = place
   pagesByPath.set(placePath, { page: place, placePath })
   for (const page of place.pages ?? []) {

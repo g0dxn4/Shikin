@@ -48,8 +48,6 @@ import { builtInTools as tools } from './tools/index.js'
 // @ts-expect-error CLI tsconfig has no '@' alias; Vitest root config resolves this import.
 import { readScopedReport } from '@/lib/scoped-report-read'
 // @ts-expect-error CLI tsconfig has no '@' alias; Vitest root config resolves this import.
-import { generateCashFlowForecast } from '@/lib/forecast-service'
-// @ts-expect-error CLI tsconfig has no '@' alias; Vitest root config resolves this import.
 import { useCurrencyStore } from '@/stores/currency-store'
 
 type Row = {
@@ -96,6 +94,29 @@ const MIXED: Row[] = [
   { id: 'usd-quarterly', amount: 1000, currency: 'USD', cycle: 'quarterly', active: 1 },
   { id: 'cancelled', amount: 1000, currency: 'MXN', cycle: 'monthly', active: 0 },
 ]
+/**
+ * MXN main-currency projection in centavos, days 0-30, pinned from the retired app forecast
+ * (`generateCashFlowForecast(30)`), which the CLI main projection used to be compared against.
+ */
+const MAIN_PROJECTIONS: Record<string, number[]> = {
+  'probe P': [
+    1000000, 999810, 999620, 999430, 999240, 999050, 998860, 998670, 998480, 998290, 998100, 997910,
+    997720, 997529, 997339, 997149, 996959, 996769, 996579, 996389, 996199, 996009, 995819, 995629,
+    995439, 995249, 995059, 994869, 994679, 994489, 994299,
+  ],
+  'probe Q': [
+    1000000, 999967, 999933, 999900, 999867, 999833, 999800, 999767, 999733, 999700, 999667, 999633,
+    999600, 999567, 999533, 999500, 999467, 999433, 999400, 999367, 999333, 999300, 999267, 999233,
+    999200, 999167, 999133, 999100, 999067, 999033, 999000,
+  ],
+  'two currencies and a cancelled subscription': [
+    1000000, 997118, 994236, 991354, 988472, 985590, 982708, 979826, 976944, 974061, 971179, 968297,
+    965415, 962533, 959651, 956769, 953887, 951005, 948123, 945241, 942359, 939477, 936595, 933713,
+    930831, 927949, 925067, 922184, 919302, 916420, 913538,
+  ],
+}
+const mainProjection = (forecast: { mainConversion: { forecast: { points: ForecastPoint[] } } }) =>
+  forecast.mainConversion.forecast.points.map((point) => Math.round(point.projected * 100))
 
 let tempHome = ''
 const run = (name: string, input: Record<string, unknown> = {}) => {
@@ -224,7 +245,7 @@ describe('one subscription cost rule on every surface', () => {
     ['probe P', P],
     ['probe Q', Q],
     ['two currencies and a cancelled subscription', MIXED],
-  ] as const)('agrees to the centavo per currency on %s', async (_label, rows) => {
+  ] as const)('agrees to the centavo per currency on %s', async (label, rows) => {
     seed(rows)
     const { active, native, main } = expectedCosts(rows)
     const nativeTotals = native.map((total) => ({
@@ -368,17 +389,7 @@ describe('one subscription cost rule on every surface', () => {
         projected.points.map((point: ForecastPoint) => Math.round(point.projected * 100))
       ).toEqual(expectedPoints)
     }
-    const app = await generateCashFlowForecast(30)
-    expect(app).toMatchObject({
-      complete: true,
-      currentBalance: BALANCE,
-      dailyBurnRate: Math.round(main.dailyRateCentavos),
-    })
-    expect(app.points.map((point: ForecastPoint) => point.projected)).toEqual(
-      forecast.mainConversion.forecast.points.map((point: ForecastPoint) =>
-        Math.round(point.projected * 100)
-      )
-    )
+    expect(mainProjection(forecast)).toEqual(MAIN_PROJECTIONS[label])
   })
 
   it('reports an invalid stored subscription as unknown on every surface, never 0 or an error', async () => {
@@ -479,25 +490,14 @@ describe('one subscription cost rule on every surface', () => {
       forecastsByCurrency: [],
       mainConversion: { complete: false, forecast: null },
     })
-    expect(await generateCashFlowForecast(30)).toMatchObject({
-      complete: false,
-      dailyBurnRate: null,
-      points: [],
-    })
   })
 
-  it('withholds every currency projection for one invalid row, like the app forecast', async () => {
+  it('withholds every currency projection for one invalid row', async () => {
     seed([
       ...MIXED,
       { id: 'corrupt-usd', amount: -500, currency: 'USD', cycle: 'monthly', active: 1 },
     ])
-    // The app has one main-currency projection and withholds all of it.
-    expect(await generateCashFlowForecast(30)).toMatchObject({
-      complete: false,
-      dailyBurnRate: null,
-      points: [],
-    })
-    // The CLI matches that scope: the valid MXN projection is withheld too, not shown partially.
+    // The valid MXN projection is withheld too, not shown partially.
     expect(await run('get-forecasted-cash-flow', { days: 30 })).toMatchObject({
       success: true,
       complete: false,
@@ -509,7 +509,7 @@ describe('one subscription cost rule on every surface', () => {
     })
   })
 
-  it('leaves active subscriptions on an archived account out of both forecasts', async () => {
+  it('leaves active subscriptions on an archived account out of the forecast', async () => {
     seed(P)
     state.db.exec(`
       INSERT INTO accounts (id, name, type, currency, balance, account_mode, is_archived)
@@ -520,9 +520,6 @@ describe('one subscription cost rule on every surface', () => {
                ('closed-usd', 'Closed USD', 999, 'USD', 'weekly', '2026-02-01', 'closed', 'food', 1);
     `)
     const { main } = expectedCosts(P)
-    const app = await generateCashFlowForecast(30)
-    expect(app).toMatchObject({ complete: true, dailyBurnRate: Math.round(main.dailyRateCentavos) })
-
     const forecast = await run('get-forecasted-cash-flow', { days: 30 })
     expect(forecast.forecastsByCurrency).toBeUndefined()
     expect(forecast.forecast.dailyBurnRate).toBe(decimal(Math.round(main.dailyRateCentavos)))
@@ -533,10 +530,7 @@ describe('one subscription cost rule on every surface', () => {
     expect(
       forecast.mainConversion.subscriptions.estimates.map((row: { id: string }) => row.id).sort()
     ).toEqual(P.map((row) => row.id).sort())
-    expect(app.points.map((point: ForecastPoint) => point.projected)).toEqual(
-      forecast.mainConversion.forecast.points.map((point: ForecastPoint) =>
-        Math.round(point.projected * 100)
-      )
-    )
+    // Same as probe P alone: the archived account's subscriptions add nothing.
+    expect(mainProjection(forecast)).toEqual(MAIN_PROJECTIONS['probe P'])
   })
 })

@@ -12,7 +12,6 @@ const snapshotPage = 'src/pages/settings.tsx'
 const frozenAdapterUsers = [
   'src/components/accounts/use-account-history-batch.ts',
   'src/components/dashboard/use-overview-account-comparison.ts',
-  'src/pages/forecast.tsx',
   snapshotPage,
 ]
 const adapterUsers = config.boundaries.zones.find(({ name }) => name === 'ui-adapter-users').patterns

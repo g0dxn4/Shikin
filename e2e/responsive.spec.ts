@@ -22,7 +22,8 @@ test.describe('mobile viewport', () => {
       expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
     }
     const header = page.getByRole('banner')
-    await expect(header.getByRole('button', { name: 'More pages' })).toBeVisible()
+    await expect(header.getByRole('link')).toHaveCount(1)
+    await expect(page.getByRole('button', { name: 'More pages' })).toHaveCount(0)
     await expect(header.getByRole('link', { name: 'Settings' })).toBeVisible()
   })
 
@@ -63,7 +64,7 @@ test.describe('mobile viewport', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveClass(/sr-only/)
   })
 
-  test('mobile: More remains bounded and scrollable at narrow, short, large-text sizes', async ({
+  test('mobile: the shell stays inside the viewport at narrow, short, large-text sizes', async ({
     page,
   }) => {
     for (const width of [320, 390]) {
@@ -72,20 +73,13 @@ test.describe('mobile viewport', () => {
       await page.evaluate(() => {
         document.documentElement.style.fontSize = '20px'
       })
-
-      await page.getByRole('button', { name: 'More pages' }).click()
-      const more = page.getByRole('dialog', { name: 'More pages' })
-      await expect(more.getByRole('link')).toHaveCount(10)
-      await expect(more.getByRole('link', { name: 'Spending Insights' })).toBeVisible()
+      await expect(page.getByRole('banner').getByRole('link', { name: 'Settings' })).toBeVisible()
 
       const overflow = await page.evaluate(() => ({
         documentWidth: document.documentElement.scrollWidth,
         viewportWidth: document.documentElement.clientWidth,
       }))
       expect(overflow.documentWidth).toBeLessThanOrEqual(overflow.viewportWidth)
-      await expect(more).toHaveCSS('overflow-y', 'auto')
-
-      await page.keyboard.press('Escape')
     }
   })
 })

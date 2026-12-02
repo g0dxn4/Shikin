@@ -316,7 +316,7 @@ test.describe('read-only app data preservation', () => {
     expect(after.fixtures).toEqual(before.fixtures)
   })
 
-  test('every route, both retired addresses, reload and appearance preserve finance rows exactly', async ({
+  test('every route, tab, old address, reload and appearance preserve finance rows exactly', async ({
     page,
     routeReads,
   }) => {
@@ -327,11 +327,13 @@ test.describe('read-only app data preservation', () => {
       '/',
       '/transactions',
       '/transactions?tab=upcoming',
+      '/settings?section=categories',
       '/categories',
       '/accounts',
       '/investments',
       '/receivables',
       '/budgets',
+      '/budgets?tab=goals',
       '/goals',
       '/bills',
       '/bill-calendar',
@@ -339,9 +341,11 @@ test.describe('read-only app data preservation', () => {
       '/forecast',
       '/insights',
       '/reports',
+      '/reports?tab=net-worth',
       '/net-worth',
-      '/spending-insights',
+      '/reports?tab=heatmap',
       '/spending-heatmap',
+      '/spending-insights',
       '/settings',
       '/extensions',
       '/transactions',
@@ -372,11 +376,10 @@ test.describe('read-only app data preservation', () => {
     await (wasDark ? lightAppearance : darkAppearance).click()
     await expect(page.locator('html')).toHaveAttribute('data-appearance', appearanceValue)
 
-    await page.getByRole('button', { name: 'More pages' }).click()
-    const more = page.getByRole('dialog', { name: 'More pages' })
-    await expect(more.getByRole('link', { name: 'Categories' })).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(more).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'More pages' })).toHaveCount(0)
+    await page.goto('/settings?section=categories')
+    await expect(page.getByRole('region', { name: 'Categories', exact: true })).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('data-appearance', appearanceValue)
     await routeReads.wait()
 
     // A selected record survives a reload, and the chosen appearance outlives both.

@@ -552,12 +552,6 @@ function TableFooter({
               <ChevronRight aria-hidden="true" />
             </Link>
           </Button>
-          <Button asChild variant="ghost" size="sm" className="min-h-11 md:min-h-9">
-            <Link to="/receivables">
-              {tCommon('nav.receivables')}
-              <ChevronRight aria-hidden="true" />
-            </Link>
-          </Button>
         </nav>
       </div>
     </>

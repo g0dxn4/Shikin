@@ -25,7 +25,6 @@ vi.mock('@/lib/database', () => ({
     }
   },
 }))
-import { useSpendingInsightsStore } from '@/stores/spending-insights-store'
 import { useBudgetStore } from '@/stores/budget-store'
 import { useCurrencyStore } from '@/stores/currency-store'
 import { assertReportingReadComplete } from '../reporting-read'
@@ -93,29 +92,6 @@ it('executes budget-store split allocation without duplicating the parent', asyn
   ])
 })
 
-it('executes the frontend category allocation read with centavo and staging parity', async () => {
-  await useSpendingInsightsStore.getState().loadComparisons()
-  expect(useSpendingInsightsStore.getState()).toMatchObject({
-    complete: true,
-    momCurrentTotal: 1200,
-    momComparisons: expect.arrayContaining([
-      expect.objectContaining({ categoryName: 'Food', current: 401 }),
-      expect.objectContaining({ categoryName: 'Other Expenses', current: 799 }),
-    ]),
-  })
-})
-
-it('marks malformed splits incomplete rather than showing partial category totals', async () => {
-  state.db!.exec("UPDATE transaction_splits SET amount = 400 WHERE id = 'food-split'")
-  await useSpendingInsightsStore.getState().loadComparisons()
-  expect(useSpendingInsightsStore.getState()).toMatchObject({
-    complete: false,
-    reason: 'invalid_category_allocations',
-    momComparisons: [],
-    momCurrentTotal: null,
-  })
-})
-
 it.each([
   "UPDATE transactions SET amount = 'not-centavos' WHERE id = 'unsplit'",
   "UPDATE transactions SET amount = 9007199254740992 WHERE id = 'unsplit'",
@@ -123,12 +99,9 @@ it.each([
   "UPDATE transactions SET currency = '' WHERE id = 'unsplit'",
 ])('withholds malformed eligible parent evidence: %s', async (sql) => {
   state.db!.exec(sql)
-  await useSpendingInsightsStore.getState().loadComparisons()
-  expect(useSpendingInsightsStore.getState()).toMatchObject({
-    complete: false,
+  await expect(assertReportingReadComplete('2026-06-01', '2026-06-30')).rejects.toMatchObject({
     reason: expect.stringMatching(/invalid_category_allocations|invalid_currency_data/),
-    momComparisons: [],
-    momCurrentTotal: null,
+    transactionIds: ['unsplit'],
   })
   // Unrelated Other-category evidence does not poison a Food scope.
   await useBudgetStore.getState().fetch()
@@ -205,11 +178,12 @@ it('actual frontend validation withholds malformed split evidence', async () => 
 
 it('does not let excluded staged malformed rows poison eligible category reads', async () => {
   state.db!.exec("UPDATE transactions SET amount = 'bad' WHERE id = 'staged'")
-  await useSpendingInsightsStore.getState().loadComparisons()
-  expect(useSpendingInsightsStore.getState()).toMatchObject({
-    complete: true,
-    momCurrentTotal: 1200,
-  })
+  await expect(assertReportingReadComplete('2026-06-01', '2026-06-30')).resolves.toBeUndefined()
+  const heatmap = aggregateHeatmapSpending(
+    await fetchHeatmapLedgerRows('2026-06-01', '2026-06-30'),
+    { mainCurrency: 'USD', manualRates: [], today: '2026-06-18' }
+  )
+  expect(heatmap).toMatchObject({ complete: true, totalSpent: 1200 })
 })
 
 it('reads heatmap split categories with SQLite while preserving parent counts and daily totals', async () => {
@@ -233,7 +207,6 @@ it('reads heatmap split categories with SQLite while preserving parent counts an
 // These are actual SQLite source reads, not pre-aggregated mock results.
 import { captureReportingContext, readGrossProjection } from '../dated-reporting-read'
 import { readBudgetSpending } from '../budget-dated-read'
-import { generateCashFlowForecast } from '../forecast-service'
 import type { DatedExchangeRate } from '@shikin/finance-core/fx'
 vi.mock('@/lib/storage', () => ({
   load: async () => ({ get: async () => null, set: async () => {} }),
@@ -273,13 +246,6 @@ function seedDatedRows() {
     ],
   })
 }
-function seedServiceTables() {
-  state.db!
-    .exec(`CREATE TABLE IF NOT EXISTS accounts (id TEXT, name TEXT, type TEXT, balance INTEGER, currency TEXT, is_archived INTEGER);
-    CREATE TABLE IF NOT EXISTS subscriptions (id TEXT, amount INTEGER, currency TEXT, billing_cycle TEXT, account_id TEXT, is_active INTEGER, next_billing_date TEXT);
-    INSERT INTO accounts VALUES ('usd','USD cash','savings',10000,'USD',0);
-    UPDATE transactions SET account_id = 'usd';`)
-}
 
 it('converts every dated parent before category/day/month grouping across a midmonth change', async () => {
   seedDatedRows()
@@ -298,11 +264,6 @@ it('converts every dated parent before category/day/month grouping across a midm
   expect([...heatmap.dailyTotals.values()]).toEqual([170000, 180000])
   expect(heatmap.eligibleTransactions.map((p) => p.convertedAmount)).toEqual([170000, 180000])
   expect(heatmap.categoryTotals[0].total).toBe(350000)
-  await useSpendingInsightsStore.getState().loadComparisons()
-  expect(useSpendingInsightsStore.getState()).toMatchObject({
-    complete: true,
-    momCurrentTotal: 350000,
-  })
   const native = await readGrossProjection('2026-06-01', '2026-06-30', {
     ...context,
     mainCurrency: 'USD',
@@ -364,122 +325,6 @@ it.each(['unset', 'future-only', 'inverse-only', 'triangulation-only'] as const)
   }
 )
 
-it('uses local today for current stocks and future subscription estimates, but historical dates for realized inputs', async () => {
-  seedDatedRows()
-  seedServiceTables()
-  state.db!.exec(
-    `INSERT INTO subscriptions VALUES ('sub',30000,'USD','monthly','usd',1,'2026-07-20');`
-  )
-  const result = await generateCashFlowForecast(90, 0, { accountId: 'usd' })
-  expect(result).toMatchObject({
-    complete: true,
-    currency: 'MXN',
-    currentBalance: 180000,
-    dailyBurnRate: 18000,
-    estimateAsOf: '2026-06-18',
-  })
-  expect(result.evidence.totalCentavos).toBe(350000)
-  expect(result.points).toHaveLength(91)
-  expect(result.points[1].projected).toBe(162000)
-  expect(result.points[result.points.length - 1]?.date).toBe('2026-09-16')
-  const empty = await generateCashFlowForecast(30, 0, { accountId: 'other' })
-  expect(empty).toMatchObject({ complete: true, currentBalance: 0, dailyBurnRate: 0 })
-  useCurrencyStore.setState({ mainCurrency: null })
-  expect(await generateCashFlowForecast()).toMatchObject({
-    complete: false,
-    currentBalance: null,
-    dailyBurnRate: null,
-    dailyIncome: null,
-    points: [],
-  })
-})
-
-it.each([
-  { change: 'unchanged', publishes: true },
-  { change: 'equivalent reload', publishes: true },
-  { change: 'appended correction', publishes: false },
-  { change: 'reordered history', publishes: false },
-  { change: 'main currency', publishes: false },
-  { change: 'lost authority', publishes: false },
-])('pins delayed SQLite forecast and insights after $change', async ({ change, publishes }) => {
-  seedDatedRows()
-  seedServiceTables()
-  state.db!.exec(
-    `INSERT INTO subscriptions VALUES ('sub',30000,'USD','monthly','usd',1,'2026-07-20');`
-  )
-  let release!: () => void
-  state.readGate = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  const forecast = generateCashFlowForecast(1, 0, { accountId: 'usd' })
-  const insights = useSpendingInsightsStore.getState().loadComparisons()
-  const rates = useCurrencyStore.getState().manualRates
-  if (change === 'equivalent reload')
-    useCurrencyStore.setState({ manualRates: rates.map((rate) => ({ ...rate })) })
-  if (change === 'appended correction')
-    useCurrencyStore.setState({
-      manualRates: [
-        ...rates,
-        { ...manualRate('r19', '19', '2026-06-15'), supersedesRateId: 'r18' },
-      ],
-    })
-  if (change === 'reordered history')
-    useCurrencyStore.setState({ manualRates: [...rates].reverse() })
-  if (change === 'main currency') useCurrencyStore.setState({ mainCurrency: 'USD' })
-  if (change === 'lost authority')
-    useCurrencyStore.setState({ mainCurrency: null, manualRates: [] })
-  vi.setSystemTime(new Date(2026, 6, 1, 12))
-  release()
-
-  if (publishes) {
-    await expect(forecast).resolves.toMatchObject({
-      complete: true,
-      currency: 'MXN',
-      currentBalance: 180000,
-      dailyBurnRate: 18000,
-      dailyIncome: 0,
-      estimateAsOf: '2026-06-18',
-      evidence: { totalCentavos: 350000 },
-      points: [
-        { date: '2026-06-18', projected: 180000, optimistic: 180000, pessimistic: 180000 },
-        { date: '2026-06-19', projected: 162000, optimistic: 165600, pessimistic: 158400 },
-      ],
-    })
-  } else {
-    await expect(forecast).rejects.toThrow('Currency authority changed; refresh the report.')
-  }
-  await insights
-  if (publishes) {
-    expect(useSpendingInsightsStore.getState()).toMatchObject({
-      complete: true,
-      isLoading: false,
-      currency: 'MXN',
-      authority: { today: '2026-06-18' },
-      momCurrentTotal: 350000,
-      momPreviousTotal: 0,
-      momComparisons: [{ categoryName: 'Food', current: 350000, previous: 0 }],
-      reason: null,
-      error: null,
-    })
-  } else {
-    expect(useSpendingInsightsStore.getState()).toMatchObject({
-      complete: false,
-      isLoading: false,
-      authority: null,
-      momCurrentTotal: null,
-      momComparisons: [],
-      reason: null,
-      error: null,
-    })
-  }
-  expect(
-    state.db!.prepare('SELECT id, amount, currency FROM transactions ORDER BY id').all()
-  ).toEqual([
-    { id: 'after', amount: 10000, currency: 'USD' },
-    { id: 'before', amount: 10000, currency: 'USD' },
-  ])
-})
-
 it('returns nullable full totals for unsafe converted aggregates and malformed dated source, never complete zero', async () => {
   seedDatedRows()
   state.db!.exec(`UPDATE transactions SET amount = 9007199254740991`)
@@ -540,10 +385,5 @@ it('leaves an actively linked card payment out of every all-accounts read but ke
     'unsplit',
     'voided-payment',
   ])
-  await useSpendingInsightsStore.getState().loadComparisons()
-  expect(useSpendingInsightsStore.getState()).toMatchObject({
-    complete: true,
-    momCurrentTotal: 1700,
-  })
   expect(await getDashboardLinkedPaymentIds()).toEqual(new Set(['card-payment']))
 })

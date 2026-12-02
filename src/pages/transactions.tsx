@@ -278,7 +278,10 @@ export function Transactions() {
               },
               {
                 label: t('actions.categories'),
-                onSelect: () => leaveAfterAsking(() => navigateOwn(() => navigate('/categories'))),
+                onSelect: () =>
+                  leaveAfterAsking(() =>
+                    navigateOwn(() => navigate('/settings?section=categories'))
+                  ),
               },
             ]}
           />

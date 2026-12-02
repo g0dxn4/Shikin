@@ -122,7 +122,7 @@
   "summarySupport": {
     "outflows": {
       "title": "Salidas",
-      "details": "Análisis de gastos",
+      "details": "Ver en Informes",
       "period": "{{month}} hasta hoy",
       "coverage": "{{month}} · {{currency}}",
       "spent": "Total gastado · {{currency}}",

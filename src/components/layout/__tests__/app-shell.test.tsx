@@ -52,18 +52,18 @@ describe('AppShell', () => {
     expect(screen.getByTestId('outlet')).toBeInTheDocument()
   })
 
-  it('does not render shell cross-page tabs on single or multi-route sections', () => {
+  it('names the page without shell cross-page tabs on places and unlisted pages', () => {
     const { rerender } = render(<AppShell />)
     expect(document.querySelector('.native-topbar')).not.toBeInTheDocument()
     expect(document.querySelector('.native-subnav')).not.toBeInTheDocument()
 
-    mockPathname = '/categories'
+    mockPathname = '/investments'
     rerender(<AppShell />)
 
-    const heading = screen.getByRole('heading', { level: 1, name: 'Categories' })
+    const heading = screen.getByRole('heading', { level: 1, name: 'Investments' })
     expect(heading).toHaveClass('sr-only')
     expect(document.querySelector('.native-subnav')).not.toBeInTheDocument()
-    expect(screen.getByRole('main')).toHaveAccessibleName('Categories')
+    expect(screen.getByRole('main')).toHaveAccessibleName('Investments')
   })
 
   it('keeps the skip link available before route focus moves to main', () => {

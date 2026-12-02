@@ -1,5 +1,4 @@
 import { useTranslation } from 'react-i18next'
-import { MoreNavigation } from './more-navigation'
 import { PRIMARY_PLACES, SETTINGS_PLACE, type NavigationLocation } from './navigation-model'
 import { PlaceLink } from './place-link'
 
@@ -19,11 +18,6 @@ export function MobileHeader({ current }: { current: NavigationLocation }) {
         />
         {t('app.name')}
       </div>
-      <MoreNavigation
-        current={current}
-        side="bottom"
-        triggerClassName="mobile-shell-action [&>span]:sr-only"
-      />
       <PlaceLink
         item={SETTINGS_PLACE}
         current={current}

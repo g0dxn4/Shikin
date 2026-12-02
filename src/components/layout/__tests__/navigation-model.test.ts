@@ -3,31 +3,11 @@ import {
   getNavigationCurrent,
   getNavigationLocation,
   PRIMARY_PLACES,
-  SECONDARY_SECTIONS,
   SETTINGS_PLACE,
 } from '../navigation-model'
 
-const EXPECTED_ROUTES = [
-  '/',
-  '/transactions',
-  '/accounts',
-  '/investments',
-  '/receivables',
-  '/budgets',
-  '/goals',
-  '/debt-payoff',
-  '/forecast',
-  '/reports',
-  '/net-worth',
-  '/spending-insights',
-  '/spending-heatmap',
-  '/settings',
-  '/categories',
-  '/extensions',
-]
-
 describe('navigation model', () => {
-  it('lists every production route exactly once without promoting secondary pages', () => {
+  it('lists the five places and Settings, and nothing else', () => {
     expect(PRIMARY_PLACES.map((place) => place.path)).toEqual([
       '/',
       '/transactions',
@@ -36,29 +16,31 @@ describe('navigation model', () => {
       '/reports',
     ])
     expect(SETTINGS_PLACE.path).toBe('/settings')
-    const visiblePaths = [
-      ...PRIMARY_PLACES.map((place) => place.path),
-      SETTINGS_PLACE.path,
-      ...SECONDARY_SECTIONS.flatMap((place) => place.pages.map((page) => page.path)),
-    ]
-    expect(visiblePaths.sort()).toEqual([...EXPECTED_ROUTES].sort())
+  })
+
+  it('keeps Investments unlisted but inside Accounts', () => {
+    const current = getNavigationLocation('/investments')
+    expect(current).toMatchObject({
+      page: { path: '/investments', fallbackLabel: 'Investments' },
+      placePath: '/accounts',
+    })
+    expect(getNavigationCurrent('/investments', current)).toBe('page')
+    expect(getNavigationCurrent('/accounts', current)).toBe('location')
+    expect(getNavigationCurrent('/', current)).toBeUndefined()
   })
 
   it.each([
-    ['/investments', '/accounts', 'Investments'],
-    ['/receivables', '/accounts', 'Receivables'],
-    ['/debt-payoff', '/budgets', 'Debt Payoff'],
-    ['/forecast', '/budgets', 'Forecast'],
-    ['/net-worth', '/reports', 'Net Worth'],
-    ['/spending-heatmap', '/reports', 'Heatmap'],
-    ['/categories', '/settings', 'Categories'],
-    ['/extensions', '/settings', 'Extensions'],
-  ])('resolves %s to its page and containing place', (path, placePath, label) => {
-    const current = getNavigationLocation(path)
-    expect(current).toMatchObject({ page: { path, fallbackLabel: label }, placePath })
-    expect(getNavigationCurrent(path, current)).toBe('page')
-    expect(getNavigationCurrent(placePath, current)).toBe('location')
-    expect(getNavigationCurrent('/', current)).toBeUndefined()
+    '/goals',
+    '/net-worth',
+    '/spending-heatmap',
+    '/categories',
+    '/spending-insights',
+    '/forecast',
+    '/debt-payoff',
+    '/receivables',
+    '/extensions',
+  ])('no longer knows the retired page %s', (path) => {
+    expect(getNavigationLocation(path).page.path).toBe('/')
   })
 
   it('matches the router’s case-insensitive URLs and optional trailing slash', () => {

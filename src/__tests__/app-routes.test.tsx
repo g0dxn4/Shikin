@@ -16,21 +16,35 @@ function LocationProbe() {
 vi.mock('@/components/layout/app-shell', () => ({ AppShell: () => <Outlet /> }))
 vi.mock('@/pages/transactions', () => ({ Transactions: LocationProbe }))
 vi.mock('@/pages/dashboard', () => ({ Dashboard: LocationProbe }))
+vi.mock('@/pages/accounts', () => ({ Accounts: LocationProbe }))
+vi.mock('@/pages/budgets', () => ({ Budgets: LocationProbe }))
+vi.mock('@/pages/reports', () => ({ ReportsPage: LocationProbe }))
+vi.mock('@/pages/settings', () => ({ SettingsPage: LocationProbe }))
 
 describe('AppRoutes', () => {
-  it.each(['/bills', '/bill-calendar'])(
-    'replaces %s with the Transactions Upcoming tab',
-    async (path) => {
-      render(
-        <MemoryRouter initialEntries={[path]}>
-          <Suspense fallback={null}>
-            <AppRoutes />
-          </Suspense>
-        </MemoryRouter>
-      )
-      const location = await screen.findByTestId('location')
-      expect(location).toHaveTextContent('/transactions?tab=upcoming')
-      expect(location).toHaveAttribute('data-navigation', 'REPLACE')
-    }
-  )
+  it.each([
+    ['/bills', '/transactions?tab=upcoming'],
+    ['/bill-calendar', '/transactions?tab=upcoming'],
+    ['/insights', '/reports'],
+    ['/goals', '/budgets?tab=goals'],
+    ['/net-worth', '/reports?tab=net-worth'],
+    ['/spending-heatmap', '/reports?tab=heatmap'],
+    ['/categories', '/settings?section=categories'],
+    ['/spending-insights', '/reports'],
+    ['/forecast', '/'],
+    ['/debt-payoff', '/budgets'],
+    ['/receivables', '/accounts'],
+    ['/extensions', '/settings'],
+  ])('replaces the old address %s with %s', async (path, destination) => {
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <Suspense fallback={null}>
+          <AppRoutes />
+        </Suspense>
+      </MemoryRouter>
+    )
+    const location = await screen.findByTestId('location')
+    expect(location.textContent).toBe(destination)
+    expect(location).toHaveAttribute('data-navigation', 'REPLACE')
+  })
 })

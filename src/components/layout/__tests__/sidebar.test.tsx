@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { getNavigationLocation } from '../navigation-model'
 import { Sidebar } from '../sidebar'
@@ -12,7 +11,6 @@ vi.mock('react-i18next', () => ({
       ({
         'navigation.primary': 'Primary navigation',
         'navigation.main': 'Main navigation',
-        'navigation.more': 'More pages',
         'app.name': 'Shikin',
       }[key] ||
         key),
@@ -28,7 +26,7 @@ function renderSidebar(pathname = '/') {
 }
 
 describe('Sidebar', () => {
-  it('shows only the five direct places in main navigation and keeps Settings separate', () => {
+  it('shows the five places and Settings, with no More pages menu', () => {
     renderSidebar()
 
     const sidebar = screen.getByRole('complementary', { name: 'Primary navigation' })
@@ -48,33 +46,18 @@ describe('Sidebar', () => {
       'href',
       '/settings'
     )
-    expect(within(sidebar).queryByRole('link', { name: 'Investments' })).not.toBeInTheDocument()
-    expect(within(sidebar).queryByRole('button', { name: /appearance/i })).not.toBeInTheDocument()
+    expect(within(sidebar).getAllByRole('link')).toHaveLength(6)
+    expect(within(sidebar).queryByRole('button')).not.toBeInTheDocument()
   })
 
-  it('marks the containing place as a location and the secondary page as current', async () => {
-    const user = userEvent.setup()
-    renderSidebar('/categories')
+  it('keeps Accounts as the current place on the unlisted Investments page', () => {
+    renderSidebar('/investments')
 
-    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Accounts' })).toHaveAttribute(
       'aria-current',
       'location'
     )
     expect(screen.getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current')
-
-    const more = screen.getByRole('button', { name: 'More pages' })
-    expect(more).toHaveAttribute('aria-expanded', 'false')
-    more.focus()
-    await user.keyboard('{Enter}')
-
-    const dialog = screen.getByRole('dialog', { name: 'More pages' })
-    const settings = within(dialog).getByRole('region', { name: 'Settings' })
-    expect(within(settings).getByRole('link', { name: 'Categories' })).toHaveAttribute(
-      'aria-current',
-      'page'
-    )
-    await user.keyboard('{Escape}')
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    await waitFor(() => expect(more).toHaveFocus())
+    expect(screen.queryByRole('link', { name: 'Investments' })).not.toBeInTheDocument()
   })
 })

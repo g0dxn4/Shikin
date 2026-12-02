@@ -60,40 +60,6 @@
       "all": "TODO"
     }
   },
-  "spendingInsights": {
-    "title": "Analisis de Gastos",
-    "description": "Patrones sin analiticas en la nube",
-    "tabs": {
-      "insights": "Destacados",
-      "mom": "Mes / Mes",
-      "yoy": "Ano / Ano"
-    },
-    "insightsEmpty": "Sin cambios notables de gastos este mes. Sigue asi!",
-    "quietNextSteps": "Revisa los totales mensuales en Informes, o el gasto diario en el Mapa de calor.",
-    "openReports": "Abrir informes",
-    "openHeatmap": "Abrir mapa de calor de gastos",
-    "totalChange": "Cambio Total",
-    "category": "Categoria",
-    "current": "Actual",
-    "previous": "Anterior",
-    "change": "Cambio",
-    "noData": "Sin datos de gastos para esta comparacion.",
-    "vs3MonthAvg": "vs promedio 3 meses",
-    "incompleteTotals": "El analisis de gastos no está disponible hasta que haya tipos de cambio para: {{currencies}}.",
-    "invalidData": "El analisis de gastos no está disponible por datos de moneda no válidos para {{details}}.",
-    "loadError": "No se pudo cargar el analisis de gastos",
-    "severity": {
-      "alert": "Alerta",
-      "warning": "Advertencia",
-      "info": "Info"
-    },
-    "comparisonChart": "Comparación del mes",
-    "comparisonChartYear": "Comparación del año",
-    "comparisonChartCaption": "Gasto actual y anterior por categoría",
-    "comparisonChartCaptionYear": "Gasto actual y de hace un año por categoría",
-    "comparisonTableCaption": "Comparación del mes por categoría",
-    "mode": "Comparación"
-  },
   "spendingHeatmap": {
     "dailyActivity": "Actividad diaria de gastos",
     "noData": "Sin datos de gastos para este periodo.",

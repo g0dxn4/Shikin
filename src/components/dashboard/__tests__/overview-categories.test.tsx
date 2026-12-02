@@ -60,7 +60,7 @@ describe('OverviewCategories', () => {
     expect(screen.queryByText('$25.00')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'summarySupport.outflows.details' })).toHaveAttribute(
       'href',
-      '/spending-insights'
+      '/reports'
     )
   })
 

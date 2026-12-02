@@ -24,49 +24,11 @@ vi.mock('./database.js', () => ({
     return state.db.transaction(fn).immediate()
   },
 }))
-vi.mock('@/lib/database', () => {
-  const query = async (sql: string, params: unknown[] = []) => state.db.prepare(sql).all(...params)
-  const execute = async (sql: string, params: unknown[] = []) => {
-    const hook = state.beforeWrite
-    state.beforeWrite = null
-    hook?.()
-    return { rowsAffected: state.db.prepare(sql).run(...params).changes }
-  }
-  return {
-    query,
-    withTransaction: async (fn: (tx: unknown) => Promise<unknown>) => {
-      const hook = state.beforeTransaction
-      state.beforeTransaction = null
-      hook?.()
-      state.db.exec('BEGIN IMMEDIATE')
-      try {
-        const result = await fn({ query, execute })
-        state.db.exec('COMMIT')
-        return result
-      } catch (error) {
-        state.db.exec('ROLLBACK')
-        throw error
-      }
-    },
-  }
-})
 import { receivablesTools } from './tools/receivables.js'
-// @ts-expect-error CLI tsconfig has no '@' alias; Vitest resolves this import.
-import { useReceivableStore } from '@/stores/receivable-store'
 
 const run = (input: Record<string, unknown>, name = 'manage-receivable') => {
   const tool = receivablesTools.find((item) => item.name === name)!
   return tool.execute(tool.schema.parse(input))
-}
-const form = {
-  payer: 'Edited',
-  amount: 1,
-  currency: 'USD',
-  dueDate: '2026-12-31',
-  projectReference: null,
-  invoiceReference: null,
-  accountId: null,
-  notes: null,
 }
 const row = () =>
   state.db.prepare("SELECT * FROM receivables WHERE id='r'").get() as Record<string, unknown>
@@ -92,7 +54,6 @@ beforeEach(() => {
   `)
   state.beforeTransaction = null
   state.beforeWrite = null
-  useReceivableStore.setState({ error: null, fetch: async () => {} })
 })
 afterEach(() => state.db.close())
 
@@ -122,7 +83,6 @@ describe('receivable maintenance literal parent pins', () => {
       success: true,
       changed: false,
     })
-    await useReceivableStore.getState().cancel('r')
     expect(snapshot()).toEqual(before)
   })
   it('pins cancelled receipt guard precedence', async () => {
@@ -134,17 +94,11 @@ describe('receivable maintenance literal parent pins', () => {
       success: false,
       reason: 'receivable_has_receipts',
     })
-    await expect(useReceivableStore.getState().cancel('r')).rejects.toThrow(
-      'A receivable with recorded receipts cannot be cancelled.'
-    )
     expect(snapshot()).toEqual(before)
   })
   it('pins linked zero-receipt cancellation', async () => {
     state.db.exec("UPDATE receivables SET matched_transaction_id='t'")
     const before = snapshot()
-    await expect(useReceivableStore.getState().cancel('r')).rejects.toThrow(
-      'A receivable with recorded receipts cannot be cancelled.'
-    )
     expect(await run({ action: 'cancel', receivableId: 'r', apply: true })).toMatchObject({
       success: false,
       reason: 'receivable_has_receipts',
@@ -161,9 +115,6 @@ describe('receivable maintenance literal parent pins', () => {
     expect(
       await run({ action: 'update', receivableId: 'r', currency: 'EUR', apply: true })
     ).toMatchObject({ success: false, reason: 'receivable_has_receipts' })
-    await expect(
-      useReceivableStore.getState().update('r', { ...form, amount: 0.25, accountId: 'bank' })
-    ).rejects.toThrow('Amount, currency, and account cannot change after a receipt is recorded.')
     expect(snapshot()).toEqual(before)
   })
   it('pins legacy currency metadata updates without receipt loss', async () => {
@@ -171,7 +122,6 @@ describe('receivable maintenance literal parent pins', () => {
     expect(
       await run({ action: 'update', receivableId: 'r', payer: 'Edited', apply: true })
     ).toMatchObject({ success: true })
-    await useReceivableStore.getState().update('r', form)
     expect(row()).toMatchObject({
       payer: 'Edited',
       currency: ' usd ',
@@ -186,9 +136,6 @@ describe('receivable maintenance literal parent pins', () => {
       state.db.pragma('foreign_keys = OFF')
       state.db.exec('DELETE FROM accounts')
     }
-    await expect(
-      useReceivableStore.getState().update('r', { ...form, accountId: 'bank' })
-    ).rejects.toThrow('The linked account is unavailable or archived.')
     const before = snapshot()
     expect(
       await run({ action: 'update', receivableId: 'r', payer: 'Edited', apply: true })
@@ -203,9 +150,6 @@ describe('receivable maintenance literal parent pins', () => {
     expect(
       await run({ action: 'update', receivableId: 'r', payer: 'Edited', apply: true })
     ).toMatchObject({ success: false, reason: 'invalid_receivable_amount' })
-    await expect(useReceivableStore.getState().update('r', { ...form, amount: 0 })).rejects.toThrow(
-      'Receivable amount must be a positive safe integer number of centavos.'
-    )
     expect(row().status).toBe('open')
     expect(snapshot()).toEqual(before)
   })
@@ -245,13 +189,6 @@ describe('receivable maintenance literal parent pins', () => {
     expect(
       await run({ action: 'update', receivableId: 'r', payer: 'Edited', apply: true })
     ).toMatchObject({ success: true })
-    await useReceivableStore.getState().update('r', form)
-    await expect(useReceivableStore.getState().cancel('r')).rejects.toThrow(
-      'A receivable with recorded receipts cannot be cancelled.'
-    )
-    await expect(useReceivableStore.getState().remove('r')).rejects.toThrow(
-      'Receivables with recorded receipts cannot be deleted.'
-    )
     expect(await run({ receivableId: 'r', apply: true }, 'unmatch-receivable')).toMatchObject({
       success: true,
     })
@@ -316,22 +253,6 @@ describe('receivable maintenance literal parent pins', () => {
       expect(auditCount()).toBe(0)
     }
   )
-  it.each(['update', 'cancel', 'delete'] as const)(
-    'keeps frontend %s stale-link checks and rollback atomic',
-    async (action) => {
-      const before = snapshot()
-      state.beforeWrite = () => state.db.exec("UPDATE receivables SET matched_transaction_id='t'")
-      const store = useReceivableStore.getState()
-      await expect(
-        action === 'update'
-          ? store.update('r', form)
-          : action === 'cancel'
-            ? store.cancel('r')
-            : store.remove('r')
-      ).rejects.toThrow('Receivable changed')
-      expect(snapshot()).toEqual(before)
-    }
-  )
   it.each(['update', 'cancel', 'delete'])(
     'rolls back %s when audit insertion fails',
     async (action) => {
@@ -366,11 +287,6 @@ describe('receivable maintenance literal parent pins', () => {
         success: false,
         reason: 'receivable_has_receipts',
       })
-      await expect(
-        action === 'cancel'
-          ? useReceivableStore.getState().cancel('r')
-          : useReceivableStore.getState().remove('r')
-      ).rejects.toThrow('recorded receipts')
       expect(snapshot()).toEqual(before)
     }
   )
@@ -390,12 +306,6 @@ describe('receivable maintenance literal parent pins', () => {
           })
         ).toMatchObject({ success: false, reason: 'invalid_receivable_amount' })
       }
-      await expect(useReceivableStore.getState().create({ ...form, amount })).rejects.toThrow(
-        'positive safe integer'
-      )
-      await expect(useReceivableStore.getState().update('r', { ...form, amount })).rejects.toThrow(
-        'positive safe integer'
-      )
       expect(snapshot()).toEqual(before)
     }
   )
@@ -417,11 +327,10 @@ describe('receivable maintenance literal parent pins', () => {
       tool.schema.parse({ action: 'update', receivableId: ' r ', accountId: ' ', notes: ' note ' })
     ).toMatchObject({ receivableId: 'r', accountId: '', notes: 'note', apply: false })
   })
-  it('persists the same metadata, financial evidence and revision in both clients', async () => {
+  it('persists metadata, financial evidence, revision and audit for an update', async () => {
     state.db.exec(
       "UPDATE receivables SET currency=' usd ',received_amount=50,status='partial',matched_transaction_id='t'"
     )
-    const baseline = state.db.serialize()
     state.db.function('strftime', { varargs: true }, () => '2026-01-20T12:00:00.000Z')
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-20T12:00:00.000Z'))
@@ -429,8 +338,6 @@ describe('receivable maintenance literal parent pins', () => {
       expect(
         await run({ action: 'update', receivableId: 'r', payer: 'Edited', apply: true })
       ).toMatchObject({ success: true, receivable: { currency: ' usd ' } })
-      const cliRow = row()
-      const cliRevision = snapshot().revision
       const audit = state.db
         .prepare<
           [],
@@ -450,36 +357,36 @@ describe('receivable maintenance literal parent pins', () => {
         receivedAmountCentavos: 50,
         matchedTransactionId: 't',
       })
-      state.db.close()
-      state.db = new Database(baseline)
-      state.db.function('strftime', { varargs: true }, () => '2026-01-20T12:00:00.000Z')
-      await useReceivableStore.getState().update('r', form)
-      expect(row()).toEqual(cliRow)
-      expect(snapshot().revision).toEqual(cliRevision)
-      expect(auditCount()).toBe(0)
+      // Pinned from the retired app store, which wrote the identical row and revision (no audit).
+      expect(row()).toEqual({
+        id: 'r',
+        payer: 'Edited',
+        amount: 100,
+        received_amount: 50,
+        currency: ' usd ',
+        due_date: '2026-12-31',
+        project_reference: null,
+        invoice_reference: null,
+        status: 'partial',
+        account_id: null,
+        matched_transaction_id: 't',
+        notes: null,
+        source: null,
+        note: null,
+        created_at: '2020-01-01',
+        updated_at: '2026-01-20T12:00:00.000Z',
+      })
+      expect(snapshot().revision).toEqual([
+        {
+          id: 1,
+          database_id: expect.any(String),
+          data_revision: 5,
+          last_financial_write_at: '2026-01-20T12:00:00.000Z',
+        },
+      ])
+      expect(auditCount()).toBe(1)
     } finally {
       vi.useRealTimers()
     }
   })
-
-  it.each(['update', 'cancel', 'remove'] as const)(
-    'keeps a committed frontend %s successful when refresh fails',
-    async (action) => {
-      useReceivableStore.setState({
-        fetch: async () => {
-          throw new Error('Refresh failed')
-        },
-      })
-      const store = useReceivableStore.getState()
-      await expect(
-        action === 'update' ? store.update('r', form) : store[action]('r')
-      ).resolves.toBeUndefined()
-      expect(useReceivableStore.getState().error).toBeNull()
-      if (action === 'remove') expect(row()).toBeUndefined()
-      else
-        expect(row()).toMatchObject(
-          action === 'update' ? { payer: 'Edited' } : { status: 'cancelled' }
-        )
-    }
-  )
 })

@@ -22,17 +22,12 @@ const ROUTES = [
   { name: 'budgets', path: '/budgets', kpi: true },
   { name: 'budget selection', path: `/budgets?budget=${BUDGET_ID}`, kpi: false },
   { name: 'reports', path: '/reports', kpi: true },
-  { name: 'goals', path: '/goals', kpi: false },
-  { name: 'debt payoff', path: '/debt-payoff', kpi: false },
+  { name: 'goals', path: '/budgets?tab=goals', kpi: false },
   { name: 'investments', path: '/investments', kpi: false },
-  { name: 'receivables', path: '/receivables', kpi: false },
-  { name: 'forecast', path: '/forecast', kpi: false },
-  { name: 'net worth', path: '/net-worth', kpi: false },
-  { name: 'spending insights', path: '/spending-insights', kpi: false },
-  { name: 'spending heatmap', path: '/spending-heatmap', kpi: false },
+  { name: 'net worth', path: '/reports?tab=net-worth', kpi: false },
+  { name: 'spending heatmap', path: '/reports?tab=heatmap', kpi: false },
   { name: 'settings', path: '/settings', kpi: false },
-  { name: 'categories', path: '/categories', kpi: false },
-  { name: 'extensions', path: '/extensions', kpi: false },
+  { name: 'categories', path: '/settings?section=categories', kpi: false },
 ] as const
 
 const APPEARANCES = ['native-light', 'native-dark'] as const

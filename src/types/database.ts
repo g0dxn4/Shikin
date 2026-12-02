@@ -88,25 +88,6 @@ export interface Transaction {
   updated_at: DateTimeStr
 }
 
-export interface Receivable {
-  id: ULID
-  payer: string
-  amount: Money
-  received_amount: Money
-  currency: CurrencyCode
-  due_date: DateStr
-  project_reference: string | null
-  invoice_reference: string | null
-  status: 'open' | 'partial' | 'received' | 'cancelled'
-  account_id: ULID | null
-  matched_transaction_id: ULID | null
-  notes: string | null
-  source: string | null
-  note: string | null
-  created_at: DateTimeStr
-  updated_at: DateTimeStr
-}
-
 export interface TransactionSplit {
   id: ULID
   transaction_id: ULID

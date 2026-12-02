@@ -38,33 +38,28 @@ const Budgets = lazy(() => import('@/pages/budgets').then((m) => ({ default: m.B
 const Investments = lazy(() =>
   import('@/pages/investments').then((m) => ({ default: m.Investments }))
 )
-const Goals = lazy(() => import('@/pages/goals').then((m) => ({ default: m.Goals })))
-const DebtPayoff = lazy(() =>
-  import('@/pages/debt-payoff').then((m) => ({ default: m.DebtPayoff }))
-)
-const Receivables = lazy(() =>
-  import('@/pages/receivables').then((m) => ({ default: m.Receivables }))
-)
-const Forecast = lazy(() => import('@/pages/forecast').then((m) => ({ default: m.Forecast })))
-const NetWorth = lazy(() => import('@/pages/net-worth').then((m) => ({ default: m.NetWorth })))
-const SpendingHeatmap = lazy(() =>
-  import('@/pages/spending-heatmap').then((m) => ({ default: m.SpendingHeatmap }))
-)
-const SpendingInsights = lazy(() =>
-  import('@/pages/spending-insights').then((m) => ({ default: m.SpendingInsights }))
-)
 const SettingsPage = lazy(() =>
   import('@/pages/settings').then((m) => ({ default: m.SettingsPage }))
 )
 const ReportsPage = lazy(() => import('@/pages/reports').then((m) => ({ default: m.ReportsPage })))
-const ExtensionsPage = lazy(() =>
-  import('@/pages/extensions').then((m) => ({ default: m.ExtensionsPage }))
-)
-const CategoryManagement = lazy(() =>
-  import('@/pages/category-management').then((m) => ({ default: m.CategoryManagement }))
-)
 
-/** Route table; `/bills` and `/bill-calendar` now live in the Transactions Upcoming tab. */
+/** Old addresses of pages that became tabs or sections, or were retired, and where they land now. */
+const REDIRECTS = [
+  ['/insights', '/reports'],
+  ['/bills', '/transactions?tab=upcoming'],
+  ['/bill-calendar', '/transactions?tab=upcoming'],
+  ['/goals', '/budgets?tab=goals'],
+  ['/net-worth', '/reports?tab=net-worth'],
+  ['/spending-heatmap', '/reports?tab=heatmap'],
+  ['/categories', '/settings?section=categories'],
+  ['/spending-insights', '/reports'],
+  ['/forecast', '/'],
+  ['/debt-payoff', '/budgets'],
+  ['/receivables', '/accounts'],
+  ['/extensions', '/settings'],
+] as const
+
+/** Route table: five places, Settings, and Investments (reached from Accounts and Home). */
 export function AppRoutes() {
   return (
     <Routes>
@@ -72,25 +67,13 @@ export function AppRoutes() {
         <Route path="/" element={<Dashboard />} />
         <Route path="/transactions" element={<Transactions />} />
         <Route path="/accounts" element={<Accounts />} />
-        <Route path="/budgets" element={<Budgets />} />
-        <Route path="/goals" element={<Goals />} />
-        <Route path="/insights" element={<Navigate to="/reports" replace />} />
         <Route path="/investments" element={<Investments />} />
-        <Route path="/debt-payoff" element={<DebtPayoff />} />
-        <Route path="/receivables" element={<Receivables />} />
-        <Route path="/forecast" element={<Forecast />} />
-        <Route path="/net-worth" element={<NetWorth />} />
-        <Route path="/spending-insights" element={<SpendingInsights />} />
-        <Route path="/spending-heatmap" element={<SpendingHeatmap />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="/bills" element={<Navigate replace to="/transactions?tab=upcoming" />} />
-        <Route
-          path="/bill-calendar"
-          element={<Navigate replace to="/transactions?tab=upcoming" />}
-        />
+        <Route path="/budgets" element={<Budgets />} />
         <Route path="/reports" element={<ReportsPage />} />
-        <Route path="/extensions" element={<ExtensionsPage />} />
-        <Route path="/categories" element={<CategoryManagement />} />
+        <Route path="/settings" element={<SettingsPage />} />
+        {REDIRECTS.map(([from, to]) => (
+          <Route key={from} path={from} element={<Navigate replace to={to} />} />
+        ))}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

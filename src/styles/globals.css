@@ -370,8 +370,7 @@ html[data-appearance='custom'].dark {
 
 .rail-link,
 .bottom-nav-link,
-.mobile-shell-action,
-.secondary-page-link {
+.mobile-shell-action {
   display: flex;
   min-width: 0;
   align-items: center;
@@ -400,7 +399,7 @@ html[data-appearance='custom'].dark {
   color: color-mix(in srgb, var(--color-muted-foreground) 75%, var(--color-sidebar-foreground));
 }
 
-.rail-link:is([aria-current], [aria-expanded='true']) {
+.rail-link[aria-current] {
   border-color: var(--color-border-hover);
   background: var(--color-sidebar-accent);
   color: var(--color-sidebar-foreground);
@@ -415,30 +414,21 @@ html[data-appearance='custom'].dark {
   hyphens: manual;
 }
 
-.secondary-page-link > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  hyphens: auto;
-}
-
 .rail-link > svg,
-.bottom-nav-link > svg,
-.secondary-page-link > svg {
+.bottom-nav-link > svg {
   flex: none;
 }
 
 .rail-link:focus-visible,
 .bottom-nav-link:focus-visible,
-.mobile-shell-action:focus-visible,
-.secondary-page-link:focus-visible {
+.mobile-shell-action:focus-visible {
   outline: 2px solid var(--color-ring);
   outline-offset: -2px;
 }
 
-.rail-link:not([aria-current], [aria-expanded='true']):hover,
+.rail-link:not([aria-current]):hover,
 .bottom-nav-link:not([aria-current]):hover,
-.mobile-shell-action:not([aria-current], [aria-expanded='true']):hover,
-.secondary-page-link:not([aria-current]):hover {
+.mobile-shell-action:not([aria-current]):hover {
   background: color-mix(in srgb, var(--color-foreground) 6%, transparent);
   color: var(--color-foreground);
 }
@@ -451,7 +441,7 @@ html[data-appearance='custom'].dark {
   border-radius: 10px;
 }
 
-.mobile-shell-action:is([aria-current], [aria-expanded='true']) {
+.mobile-shell-action[aria-current] {
   background: var(--color-muted);
   color: var(--color-accent);
 }
@@ -482,26 +472,6 @@ html[data-appearance='custom'].dark {
 
 .bottom-nav-link[aria-current] > svg {
   stroke-width: 2.25;
-}
-
-.secondary-page-link {
-  min-height: 44px;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  font-size: var(--text-sm);
-  line-height: 1.25;
-}
-
-.secondary-page-link > svg {
-  width: 16px;
-  height: 16px;
-}
-
-.secondary-page-link[aria-current='page'] {
-  background: var(--color-muted);
-  color: var(--color-accent);
-  font-weight: 600;
 }
 
 @media (width < 360px) {

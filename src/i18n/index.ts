@@ -9,14 +9,10 @@ import enAccounts from './locales/en/accounts.json'
 import enTransactions from './locales/en/transactions.json'
 import enBudgets from './locales/en/budgets.json'
 import enInvestments from './locales/en/investments.json'
-import enDebtPayoff from './locales/en/debtPayoff.json'
-import enReceivables from './locales/en/receivables.json'
-import enForecast from './locales/en/forecast.json'
 import enGoals from './locales/en/goals.json'
 import enAnalytics from './locales/en/analytics.json'
 import enUpcoming from './locales/en/upcoming.json'
 import enCategories from './locales/en/categories.json'
-import enExtensions from './locales/en/extensions.json'
 import enConsumption from './locales/en/consumption.json'
 import enAccountHistory from './locales/en/accountHistory.json'
 import enCardPayments from './locales/en/cardPayments.json'
@@ -28,14 +24,10 @@ import esAccounts from './locales/es/accounts.json'
 import esTransactions from './locales/es/transactions.json'
 import esBudgets from './locales/es/budgets.json'
 import esInvestments from './locales/es/investments.json'
-import esDebtPayoff from './locales/es/debtPayoff.json'
-import esReceivables from './locales/es/receivables.json'
-import esForecast from './locales/es/forecast.json'
 import esGoals from './locales/es/goals.json'
 import esAnalytics from './locales/es/analytics.json'
 import esUpcoming from './locales/es/upcoming.json'
 import esCategories from './locales/es/categories.json'
-import esExtensions from './locales/es/extensions.json'
 import esConsumption from './locales/es/consumption.json'
 import esAccountHistory from './locales/es/accountHistory.json'
 import esCardPayments from './locales/es/cardPayments.json'
@@ -49,14 +41,10 @@ export const resources = {
     transactions: enTransactions,
     budgets: enBudgets,
     investments: enInvestments,
-    debtPayoff: enDebtPayoff,
-    receivables: enReceivables,
-    forecast: enForecast,
     goals: enGoals,
     analytics: enAnalytics,
     upcoming: enUpcoming,
     categories: enCategories,
-    extensions: enExtensions,
     consumption: enConsumption,
     accountHistory: enAccountHistory,
     cardPayments: enCardPayments,
@@ -69,14 +57,10 @@ export const resources = {
     transactions: esTransactions,
     budgets: esBudgets,
     investments: esInvestments,
-    debtPayoff: esDebtPayoff,
-    receivables: esReceivables,
-    forecast: esForecast,
     goals: esGoals,
     analytics: esAnalytics,
     upcoming: esUpcoming,
     categories: esCategories,
-    extensions: esExtensions,
     consumption: esConsumption,
     accountHistory: esAccountHistory,
     cardPayments: esCardPayments,
@@ -98,14 +82,10 @@ i18n
       'transactions',
       'budgets',
       'investments',
-      'debtPayoff',
-      'receivables',
-      'forecast',
       'goals',
       'analytics',
       'upcoming',
       'categories',
-      'extensions',
       'consumption',
       'accountHistory',
       'cardPayments',

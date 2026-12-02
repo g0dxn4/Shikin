@@ -15,6 +15,7 @@ All notable changes to Shikin are documented in this file.
 - Every CLI and MCP tool now declares what it reads and writes, and MCP clients receive read-only and destructive hints derived from those declarations, so an AI app can warn before a destructive call. A hint applies to the whole tool: `manage-investment`, `manage-recurring-transaction`, `manage-category-rules`, and `manage-receivable` are marked destructive even when used to list or add. `restore-database`, `write-notebook`, `generate-portfolio-review`, and `finance-profile` are marked destructive as well. The command catalog version changed with this (see Fixed for the current value).
 - `import-transactions` only reads a regular UTF-8 file of up to 20 MB; folders, pipes, devices, larger files, and invalid text are refused. When the required columns are missing, the result gives a `headerCellCount` and no text from the file, so the tool cannot be used to read other files. For a valid CSV, extra columns with unusual names are counted (`unnamedIgnoredColumnCount`) instead of listed.
 - The local data bridge used by hosted web access and development now accepts only the statements the app sends: reads and row changes, plus the one column check and column addition the Accounts screen needs. `ATTACH`, `VACUUM INTO`, other `PRAGMA`s and pragma functions, raw transaction control, and other structure changes are refused.
+- Updated `cross-spawn`, used by the MCP library and development tools, to 7.1.0 to close a critical advisory (GHSA-ghv9-86vm-4v8m). Shikin's own MCP server does not use the affected Windows code path.
 
 ### Fixed
 
@@ -43,9 +44,14 @@ All notable changes to Shikin are documented in this file.
 - Settings showed "Main currency" twice; it now appears once.
 - Transactions: pressing Edit right after clicking another row could edit the previous row; it now edits only the row you selected. Back, a link, or resizing the window while you were editing in the side panel could silently drop your unsaved changes; Shikin now asks "Discard changes?" for Back and keeps your edits when you resize.
 - Importing a bank file now requires the account to have a known currency, and the import says which formats it reads (OFX, QFX, and QIF; CSV goes through the assistant).
+- Heatmap: the "Current streak · Under $50/day" figure assumed US dollars and is removed; "Active days" now shows how many days the range has. Spanish Reports text has its accents back, and Heatmap and Net worth dates and weekdays follow the app language.
+- Goals shows "1 goal" / "2 goals" ("1 meta" / "2 metas") instead of "2 goal(s)".
 
 ### Changed
 
+- The "More pages" menu is gone; the sidebar and phone menu hold Home, Transactions, Accounts, Budgets, Reports and Settings. Goals is now a tab on Budgets, Net worth and Heatmap are tabs on Reports, and Categories is a section in Settings. The Extensions, Forecast, Debt payoff, Spending insights and Receivables screens are removed; their data stays, and the CLI and MCP tools for them are unchanged. Old addresses open the new place (for example `/goals` opens Budgets › Goals; `/receivables` opens Accounts). Investments is opened from the link at the bottom of Accounts.
+- On wide windows, Reports' Net worth chart and Heatmap calendar grow to fill the window; the Heatmap day panel opens on the range's highest-spending day.
+- The app shows the real Shikin logo in the sidebar, the phone header and the browser tab.
 - The app’s main navigation now goes directly to Home, Transactions, Accounts, Budgets and Reports. Accounts has its own page rather than a second sidebar. Home groups Outflows, Balance sheet and Coming up into one aligned row on wide screens.
 - Transactions is now one list instead of the Timeline, Ledger, and Review modes. Above it you see how many entries match, plus their income and spending, for the whole result rather than just the page shown, kept separate for each currency. You can search and filter by type, category, account, and a period with typed From and To dates, and show 25, 50, or 100 entries per page.
 - Click a transaction to see its details in a side panel, including up to 20 earlier entries with the same name in the same account. "Edit Transaction" turns the panel into the edit form with Save and Cancel, with no pop-up; on a very wide window the panel sits beside the list at full height. If you have unsaved changes, clicking another row, a filter, a tab, or a link, pressing Escape, or using the browser's Back button asks "Discard changes?" first.

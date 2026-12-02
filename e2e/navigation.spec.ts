@@ -54,7 +54,9 @@ async function expectDesktopRoute(page: Page, title: string, link: string, conte
   await expect(
     page
       .getByRole('main')
-      .locator('.page-content:not([aria-busy="true"]):not(:has(.skeleton, [aria-busy="true"]))')
+      .locator(
+        '.page-content:not([aria-busy="true"], .page-content .page-content):not(:has(.skeleton, [aria-busy="true"]))'
+      )
   ).toBeVisible()
 }
 

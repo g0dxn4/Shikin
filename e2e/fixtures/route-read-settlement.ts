@@ -109,7 +109,8 @@ export class RouteReadSettlement {
         // have completed before the destination can be judged.
         await expect(this.page).toHaveURL(/\/transactions\?tab=upcoming$/)
       }
-      const route = new URL(this.page.url()).pathname
+      const { pathname: route, searchParams } = new URL(this.page.url())
+      const tab = searchParams.get('tab')
       if (route === '/') {
         await expect(this.page.locator('#overview-finance-heading')).toBeVisible()
         await expect(this.page.locator('#spending-pace-tab')).toBeEnabled()
@@ -118,23 +119,49 @@ export class RouteReadSettlement {
         await expect(this.page.locator('#classification-type-treatment')).toBeEnabled()
         await expect(this.page.locator('#classification-types article h4').first()).toBeAttached()
         await expect(this.page.locator('#classification-types [role="alert"]')).toHaveCount(0)
+      } else if (route === '/reports' && tab === 'net-worth') {
+        const panel = this.page.locator('#reports-net-worth-panel')
+        await expect(panel.getByText(/^(Live|En vivo)$/)).toBeVisible()
+        await expect(
+          panel.getByRole('status').filter({
+            hasText: /Net worth history is loading|El historial de patrimonio neto se está cargando/,
+          })
+        ).toHaveCount(0)
+      } else if (route === '/reports' && tab === 'heatmap') {
+        const panel = this.page.locator('#reports-heatmap-panel')
+        const activity = panel.getByRole('heading', {
+          name: /^(Daily Spending Activity|Actividad diaria de gastos)$/,
+        })
+        // An explicit missing-rate result is settled too; a read error is not.
+        const missingRates = panel.getByRole('alert').filter({
+          hasText:
+            /Spending totals are unavailable until exchange rates are available for:|Los totales de gastos no están disponibles hasta que haya tipos de cambio para:/,
+        })
+        await expect(activity.or(missingRates)).toBeVisible()
       } else if (route === '/reports') {
-        const result = this.page.locator('.native-panel[aria-busy]')
+        const panel = this.page.locator('#reports-overview-panel')
+        const result = panel.locator('.native-panel[aria-busy]')
         await expect(result).toHaveAttribute('aria-busy', 'false')
         // A rendered incomplete financial result is valid; a loading/error state is not.
         // The request-owned evidence can follow the chart in its own panel.
         // Assert that breakdown, not a chart's additional accessible table.
-        await expect(
-          this.page.locator('.page-content').getByRole('region').getByRole('table').first()
-        ).toBeVisible()
+        await expect(panel.getByRole('region').getByRole('table').first()).toBeVisible()
         await expect(result.getByRole('alert')).toHaveCount(0)
+      } else if (route === '/budgets' && tab === 'goals') {
+        const panel = this.page.locator('#budgets-goals-panel')
+        await expect(
+          panel.getByRole('heading', {
+            name: /^(All goals|No savings goals yet|Todas las metas|Sin metas de ahorro aún)$/,
+          })
+        ).toBeVisible()
+        await expect(panel.getByRole('alert')).toHaveCount(0)
       } else if (route === '/budgets') {
         // This report mounts even when its containing category panel is hidden.
         await expect(this.page.locator('#category-actuals-title')).toBeAttached()
         await expect(this.page.locator('.page-content [aria-busy="true"]')).toHaveCount(0)
         await expect(this.page.locator('.page-content [role="alert"]')).toHaveCount(0)
       } else if (route === '/transactions') {
-        if (new URL(this.page.url()).searchParams.get('tab') === 'upcoming') {
+        if (tab === 'upcoming') {
           // The due counts render only after the schedule read settled; the rules summary
           // only after the rule list settled (with or without rules). Skeletons and errors
           // have neither.

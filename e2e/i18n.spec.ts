@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { executeE2eSql } from './fixtures/e2e-db'
 import { mockTauri } from './fixtures/tauri-mock'
 import {
   WORKSPACE_RULES,
@@ -43,11 +44,26 @@ test.describe('i18n', () => {
       'aria-current',
       'page'
     )
-    await page.getByRole('button', { name: 'Más páginas' }).click()
-    const more = page.getByRole('dialog', { name: 'Más páginas' })
-    await expect(more.getByRole('link', { name: 'Inversiones' })).toBeVisible()
-    await more.getByRole('button', { name: 'Cerrar' }).click()
-    await expect(more).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Más páginas' })).toHaveCount(0)
+
+    const accountId = 'e2e-i18n-investments-link-account'
+    await executeE2eSql(
+      `INSERT INTO accounts (id, name, type, currency, balance) VALUES (?, ?, 'checking', 'USD', 0)`,
+      [accountId, 'Cuenta de prueba']
+    )
+    try {
+      await nav.getByRole('link', { name: 'Cuentas', exact: true }).click()
+      await expect(page).toHaveURL('/accounts')
+      const related = page.getByRole('navigation', { name: 'Herramientas de cuentas' })
+      await related.getByRole('link', { name: 'Inversiones', exact: true }).click()
+      await expect(page).toHaveURL('/investments')
+      await expect(
+        page.getByRole('heading', { level: 1, name: 'Inversiones', exact: true })
+      ).toBeVisible()
+    } finally {
+      await executeE2eSql('DELETE FROM account_balance_history WHERE account_id = ?', [accountId])
+      await executeE2eSql('DELETE FROM accounts WHERE id = ?', [accountId])
+    }
 
     await nav.getByRole('link', { name: 'Transacciones' }).click()
     await expect(page).toHaveURL('/transactions')

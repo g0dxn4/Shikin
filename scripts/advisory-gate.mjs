@@ -15,6 +15,7 @@ const targets = [
 const levels = ['unscored', 'info', 'low', 'medium', 'high', 'critical']
 const scopes = ['shipped', 'shipped-linux', 'dev-only', 'lock-only']
 const ghsaId = /^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/
+const githubRepository = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)(?:[/?#]|$)/i
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const rustDir = resolve(root, 'src-tauri')
 
@@ -165,14 +166,36 @@ function collect({ npmProd, npmDev, cargoAudit, graphs }) {
 }
 
 function applyGhsa(finding, ghsa) {
-  for (const alias of finding.aliases.filter((a) => a.startsWith('GHSA-'))) {
+  let active = false
+  let withdrawn = false
+  for (const alias of finding.aliases) {
+    if (!alias.startsWith('GHSA-')) continue
     const result = ghsa?.[alias]
     requireValue(
       ghsaId.test(alias) && result?.ghsa_id === alias && Object.hasOwn(result, 'severity'),
       `Missing or invalid GHSA response: ${alias}`
     )
+    if (result.withdrawn_at != null) {
+      requireValue(
+        text(result.withdrawn_at) && Number.isFinite(Date.parse(result.withdrawn_at)),
+        `Invalid GHSA withdrawal timestamp: ${alias}`
+      )
+    }
+    if (result.state === 'withdrawn' || result.withdrawn_at != null) {
+      withdrawn = true
+      continue
+    }
+    active = true
     const rating = level(result.severity)
     if (levels.indexOf(rating) > levels.indexOf(finding.severity)) finding.severity = rating
+  }
+  // Withdrawal only removes GitHub's evidence, not an independent RustSec vulnerability or score.
+  if (
+    withdrawn &&
+    !active &&
+    (!finding.kind || (finding.kind !== 'vulnerability' && finding.severity === 'unscored'))
+  ) {
+    finding.status = 'withdrawn'
   }
 }
 
@@ -196,10 +219,13 @@ function review(findings, allowlist, today) {
     )
     requireValue(!entries.has(key(entry)), `Duplicate allowlist entry: ${key(entry)}`)
     entries.set(key(entry), entry)
-    if (entry.expires <= today) failures.push(`Expired ${entry.expires}: ${key(entry)}`)
   }
   const seen = new Set()
   for (const f of findings) {
+    if (f.status === 'withdrawn') {
+      entries.delete(key(f))
+      continue
+    }
     const entry = entries.get(key(f))
     if (!entry) {
       if (allowlist.some((e) => e.id === f.id && e.package === f.package))
@@ -232,7 +258,10 @@ function review(findings, allowlist, today) {
         ? 'review required'
         : `accepted until ${entry.expires}`
   }
-  for (const k of entries.keys()) if (!seen.has(k)) failures.push(`Stale allowlist entry: ${k}`)
+  for (const [k, entry] of entries) {
+    if (entry.expires <= today) failures.push(`Expired ${entry.expires}: ${k}`)
+    if (!seen.has(k)) failures.push(`Stale allowlist entry: ${k}`)
+  }
   return failures
 }
 
@@ -288,18 +317,53 @@ function auditJson(program, args, cwd) {
   }
 }
 
-async function lookup(alias) {
-  requireValue(ghsaId.test(alias), `Invalid GHSA ID: ${alias}`)
-  const path = `/advisories/${alias}`
-  if (Object.hasOwn(process.env, 'GH_TOKEN') || Object.hasOwn(process.env, 'GITHUB_TOKEN')) {
-    return JSON.parse(command('gh', ['api', '--hostname', 'github.com', path], root))
+function repositoriesFor(audit, alias) {
+  const repositories = new Set()
+  for (const rows of [audit.vulnerabilities.list, ...Object.values(audit.warnings)]) {
+    for (const { advisory } of rows) {
+      if (!advisory?.aliases?.includes(alias)) continue
+      for (const url of [advisory.url, ...(advisory.references ?? [])]) {
+        const repository = githubRepository.exec(url)?.[1]
+        if (repository) repositories.add(repository)
+      }
+    }
   }
-  const res = await fetch(`https://api.github.com${path}`, { signal: AbortSignal.timeout(30_000) })
+  return repositories
+}
+
+function githubRequest(path) {
+  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN
+  return fetch(`https://api.github.com${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    signal: AbortSignal.timeout(30_000),
+  })
+}
+
+function advisoryJson(res, alias) {
   requireValue(
     res.ok,
-    `GHSA ${alias}: HTTP ${res.status}${[403, 429].includes(res.status) ? ' (rate limit or access denied; set GH_TOKEN)' : ''}`
+    `GHSA ${alias}: HTTP ${res.status}${[403, 429].includes(res.status) ? ' (rate limit or access denied; check GH_TOKEN)' : ''}`
   )
   return res.json()
+}
+
+export async function lookup(alias, audit, request = githubRequest) {
+  requireValue(ghsaId.test(alias), `Invalid GHSA ID: ${alias}`)
+  const global = await request(`/advisories/${alias}`)
+  // A published repository advisory need not appear in GitHub's global database.
+  if (global.status === 404) {
+    for (const repository of repositoriesFor(audit, alias)) {
+      const response = await request(`/repos/${repository}/security-advisories/${alias}`)
+      if (response.status === 404) continue
+      const advisory = await advisoryJson(response, alias)
+      requireValue(
+        advisory?.state === 'published' || advisory?.state === 'withdrawn',
+        `Invalid repository advisory state: ${alias}`
+      )
+      return advisory
+    }
+  }
+  return advisoryJson(global, alias)
 }
 
 async function run(allowlistFile) {
@@ -358,7 +422,7 @@ async function run(allowlistFile) {
       .flatMap((f) => f.aliases)
       .filter((a) => a.startsWith('GHSA-'))
   )
-  for (const alias of aliases) input.ghsa[alias] = await lookup(alias)
+  for (const alias of aliases) input.ghsa[alias] = await lookup(alias, cargoAudit)
   return report(input)
 }
 

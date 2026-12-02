@@ -4,7 +4,7 @@ import { symlinkSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { evaluate, report } from './advisory-gate.mjs'
+import { evaluate, lookup, report } from './advisory-gate.mjs'
 
 const linux = 'x86_64-unknown-linux-gnu'
 const alias = 'GHSA-jh2m-fhpj-3vr7'
@@ -105,6 +105,34 @@ describe('advisory policy', () => {
     rust(input, { score: 9.1 })
     expect(messages(input)).toMatch(/critical.*shipped-linux/)
   })
+
+  it('does not block on a confirmed withdrawal of an npm advisory', () => {
+    const input = inputs()
+    npmHigh(input.npmProd)
+    input.npmProd.advisories['123'].github_advisory_id = alias
+    input.ghsa[alias].withdrawn_at = '2026-11-19T00:00:00Z'
+    input.allowlist = [
+      approval({
+        id: '123',
+        package: 'example',
+        version: '1.2.3',
+        scope: 'shipped',
+        acceptedSeverity: 'high',
+        expires: input.today,
+      }),
+    ]
+    expect(report(input)).toMatchObject({
+      findings: [{ id: '123', status: 'withdrawn' }],
+      failures: [],
+    })
+  })
+
+  it('still requires review for an independent RustSec vulnerability after GHSA withdrawal', () => {
+    const input = inputs()
+    rust(input, { score: null })
+    input.ghsa[alias] = { ghsa_id: alias, severity: 'critical', state: 'withdrawn' }
+    expect(messages(input)).toMatch(/Unaccepted.*unscored.*shipped-linux/)
+  })
   it('accepts an exact, reviewed medium', () => {
     const input = inputs()
     rust(input)
@@ -174,6 +202,35 @@ describe('advisory policy', () => {
     input.graphs[linux] += 'proc-macro2 v1.0.106 \x1b[33munexpected text\x1b[39m\n'
 
     expect(messages(input)).toContain(`Invalid cargo tree row (${linux}):`)
+  })
+})
+
+describe('GitHub advisory lookup', () => {
+  const upstreamAlias = 'GHSA-hrj5-67jp-wqp9'
+
+  function upstreamFinding() {
+    const input = inputs()
+    rust(input, { aliases: [upstreamAlias], score: null })
+    input.cargoAudit.vulnerabilities.list[0].advisory.url =
+      'https://github.com/servo/rust-url/pull/1186'
+    return input
+  }
+
+  it('uses the linked repository advisory when the global GitHub entry is missing', async () => {
+    const input = upstreamFinding()
+    input.ghsa[upstreamAlias] = await lookup(upstreamAlias, input.cargoAudit, (path) =>
+      path === `/repos/servo/rust-url/security-advisories/${upstreamAlias}`
+        ? Response.json({ ghsa_id: upstreamAlias, severity: 'high', state: 'published' })
+        : new Response(null, { status: 404 })
+    )
+    expect(messages(input)).toMatch(/Unaccepted.*high.*shipped-linux/)
+  })
+
+  it('fails closed when neither endpoint has confirmed the advisory', async () => {
+    const { cargoAudit } = upstreamFinding()
+    await expect(
+      lookup(upstreamAlias, cargoAudit, () => new Response(null, { status: 404 }))
+    ).rejects.toThrow(`GHSA ${upstreamAlias}: HTTP 404`)
   })
 })
 

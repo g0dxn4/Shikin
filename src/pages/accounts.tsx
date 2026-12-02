@@ -362,15 +362,20 @@ export function Accounts() {
           ) : initialLoadError ? (
             <ErrorState title={t('load.error')} description={initialLoadError} onRetry={retry} />
           ) : !hasAccounts ? (
-            <NativePanel className="flex flex-col items-center justify-center px-6 py-16 text-center">
-              <div className="bg-accent-muted mb-4 flex h-14 w-14 items-center justify-center rounded-xl">
-                <Landmark size={28} className="text-accent" aria-hidden="true" />
+            <NativePanel className="flex flex-col overflow-hidden">
+              <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
+                <div className="bg-accent-muted mb-4 flex h-14 w-14 items-center justify-center rounded-xl">
+                  <Landmark size={28} className="text-accent" aria-hidden="true" />
+                </div>
+                <h2 className="mb-2 text-lg font-semibold">{t('empty.title')}</h2>
+                <p className="text-muted-foreground mb-4 max-w-sm text-sm">
+                  {t('empty.description')}
+                </p>
+                {addAccount}
               </div>
-              <h2 className="mb-2 text-lg font-semibold">{t('empty.title')}</h2>
-              <p className="text-muted-foreground mb-4 max-w-sm text-sm">
-                {t('empty.description')}
-              </p>
-              {addAccount}
+              <div className="border-border flex justify-end border-t px-4 py-2 text-sm">
+                <RelatedLinks />
+              </div>
             </NativePanel>
           ) : (
             <>
@@ -517,7 +522,6 @@ function TableFooter({
   onToggleArchived: () => void
 }) {
   const { t } = useTranslation('accounts')
-  const { t: tCommon } = useTranslation('common')
   return (
     <>
       {emptyFilter ? (
@@ -545,16 +549,25 @@ function TableFooter({
         ) : (
           <span>{t('table.balancesNote')}</span>
         )}
-        <nav aria-label={t('related.label')} className="flex flex-wrap items-center gap-1">
-          <Button asChild variant="ghost" size="sm" className="min-h-11 md:min-h-9">
-            <Link to="/investments">
-              {tCommon('nav.investments')}
-              <ChevronRight aria-hidden="true" />
-            </Link>
-          </Button>
-        </nav>
+        <RelatedLinks />
       </div>
     </>
+  )
+}
+
+/** Pages reached from Accounts that have no place in the rail. */
+function RelatedLinks() {
+  const { t } = useTranslation('accounts')
+  const { t: tCommon } = useTranslation('common')
+  return (
+    <nav aria-label={t('related.label')} className="flex flex-wrap items-center gap-1">
+      <Button asChild variant="ghost" size="sm" className="min-h-11 md:min-h-9">
+        <Link to="/investments">
+          {tCommon('nav.investments')}
+          <ChevronRight aria-hidden="true" />
+        </Link>
+      </Button>
+    </nav>
   )
 }
 

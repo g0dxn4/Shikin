@@ -353,11 +353,16 @@ describe('Accounts', () => {
     ).toHaveTextContent('errors.savedRefreshFailed')
   })
 
-  it('renders empty state with add button', () => {
+  it('renders empty state with add button and keeps Investments reachable', () => {
     renderAccounts()
 
     expect(screen.getByText('empty.title')).toBeInTheDocument()
     expect(screen.getByText('empty.description')).toBeInTheDocument()
+    const related = screen.getByRole('navigation', { name: 'related.label' })
+    expect(within(related).getByRole('link', { name: 'nav.investments' })).toHaveAttribute(
+      'href',
+      '/investments'
+    )
   })
 
   it('renders dedicated load error state instead of empty CTA', () => {
@@ -368,6 +373,7 @@ describe('Accounts', () => {
     expect(screen.getByText('load.error')).toBeInTheDocument()
     expect(screen.getByText('Accounts unavailable')).toBeInTheDocument()
     expect(screen.queryByText('empty.title')).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'related.label' })).not.toBeInTheDocument()
   })
 
   it('renders grouped account rows with native balances and currency codes', async () => {

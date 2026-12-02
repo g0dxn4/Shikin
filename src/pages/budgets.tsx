@@ -17,6 +17,7 @@ import {
   useSyncExternalStore,
   lazy,
   Suspense,
+  type HTMLAttributes,
   type ReactNode,
 } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -47,6 +48,13 @@ import {
   BudgetTableSkeleton,
 } from '@/components/budgets/budget-table'
 import { budgetTableSections } from '@/components/budgets/budget-table-model'
+import { BudgetViewTabs } from '@/components/budgets/budget-view-tabs'
+import {
+  budgetsPanelProps,
+  budgetsTabFrom,
+  type BudgetsTab,
+} from '@/components/budgets/budget-tabs-model'
+import { GoalScope, GoalsView } from '@/components/goals/goals-view'
 
 const ConfirmDialog = lazy(() =>
   import('@/components/shared/confirm-dialog').then((m) => ({
@@ -65,6 +73,9 @@ const BUDGET_DOCK_QUERY = '(min-width: 1920px)'
 const DOCKED_PAGE_HEIGHT = isTauri
   ? 'min-[1920px]:h-[calc(100dvh-6.25rem)]'
   : 'min-[1920px]:h-[calc(100dvh-3.75rem)]'
+/** Goals: from `xl` the page fills the window so the featured goal and the list share both edges. */
+const GOALS_PAGE_HEIGHT = isTauri ? 'xl:h-[calc(100dvh-6.25rem)]' : 'xl:h-[calc(100dvh-3.75rem)]'
+const TOOLBAR_BUTTON = 'min-h-11 md:h-9 md:min-h-9'
 
 function useMediaQuery(query: string): boolean {
   const subscribe = useCallback(
@@ -82,7 +93,120 @@ function useMediaQuery(query: string): boolean {
   )
 }
 
+/**
+ * Budgets with a Goals tab. The URL holds the tab (`?tab=goals`), so Back and Forward switch it.
+ * The toolbar row and its tablist stay mounted across tabs, so keyboard focus survives a switch;
+ * only the tab's own controls and actions change.
+ */
 export function Budgets() {
+  const { t } = useTranslation('budgets')
+  const { t: tGoals } = useTranslation('goals')
+  const { openBudgetDialog, openGoalDialog } = useUIStore()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const tab = budgetsTabFrom(searchParams)
+  const [period, setPeriod] = useState('all')
+  const [includeInactive, setIncludeInactive] = useState(false)
+
+  const selectTab = (next: BudgetsTab) => {
+    if (next === tab) return
+    // A history entry per switch; a `?budget=` plan link belongs to the Budgets tab only.
+    setSearchParams(next === 'goals' ? { tab: 'goals' } : {})
+  }
+
+  return (
+    // Same toolbar row as Transactions (its tab track is 2.375rem from md, gap-2/sm:gap-3), so the
+    // docked pane starts at the same height on every page.
+    <div
+      className={`page-content min-w-0 gap-2 sm:gap-3 ${tab === 'goals' ? GOALS_PAGE_HEIGHT : DOCKED_PAGE_HEIGHT}`}
+    >
+      <PageToolbar
+        className="min-w-0 md:min-h-[2.375rem]"
+        leading={
+          <>
+            <BudgetViewTabs
+              label={t('tabs.label')}
+              value={tab}
+              labels={{ budgets: t('tabs.budgets'), goals: t('tabs.goals') }}
+              onChange={selectTab}
+            />
+            {tab === 'goals' ? (
+              <GoalScope />
+            ) : (
+              <>
+                <label className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-2 text-xs">
+                  {t('currentPeriodFilter')}
+                  <select
+                    className="bg-background text-foreground border-input focus-visible:ring-ring min-h-11 max-w-full min-w-0 rounded-lg border px-3 text-sm focus-visible:ring-2 focus-visible:outline-none md:min-h-9"
+                    value={period}
+                    onChange={(event) => setPeriod(event.target.value)}
+                  >
+                    {(['all', 'weekly', 'monthly', 'yearly'] as const).map((value) => (
+                      <option key={value} value={value}>
+                        {t(`periods.${value}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex min-h-11 items-center gap-2 text-sm md:min-h-9">
+                  <input
+                    type="checkbox"
+                    className="accent-primary focus-visible:ring-ring size-4 focus-visible:ring-2 focus-visible:outline-none"
+                    checked={includeInactive}
+                    onChange={(event) => setIncludeInactive(event.target.checked)}
+                  />
+                  {t('scoped.includeInactive')}
+                </label>
+              </>
+            )}
+          </>
+        }
+        actions={
+          tab === 'goals' ? (
+            <Button className={TOOLBAR_BUTTON} onClick={() => openGoalDialog()}>
+              <Plus size={16} aria-hidden="true" />
+              {tGoals('addGoal')}
+            </Button>
+          ) : (
+            <>
+              <Button
+                variant="outline"
+                className={TOOLBAR_BUTTON}
+                onClick={() => invalidateTransactionPage('store-refresh')}
+              >
+                {t('scoped.refresh')}
+              </Button>
+              <Button className={TOOLBAR_BUTTON} onClick={() => openBudgetDialog()}>
+                <Plus size={16} aria-hidden="true" />
+                {t('addBudget')}
+              </Button>
+            </>
+          )
+        }
+      />
+
+      {tab === 'goals' ? (
+        <GoalsView panel={budgetsPanelProps('goals')} />
+      ) : (
+        <BudgetPlans
+          panel={budgetsPanelProps('budgets')}
+          period={period}
+          includeInactive={includeInactive}
+        />
+      )}
+    </div>
+  )
+}
+
+/** The Budgets tab: plan list, its KPI, and the selected plan docked beside it or in a sheet. */
+function BudgetPlans({
+  panel,
+  period,
+  includeInactive,
+}: {
+  panel: HTMLAttributes<HTMLDivElement>
+  period: string
+  includeInactive: boolean
+}) {
   const { t } = useTranslation('budgets')
   const { t: tCommon } = useTranslation('common')
   const { openBudgetDialog } = useUIStore()
@@ -98,7 +222,6 @@ export function Budgets() {
   const references = storedReferences ?? EMPTY_REFERENCES
   const [searchParams] = useSearchParams()
   const budgetId = searchParams.get('budget') ?? undefined
-  const [includeInactive, setIncludeInactive] = useState(false)
   const [windowOptions, setWindowOptions] = useState<ReportWindowInput>({})
   const authority = useCurrencyStore(currencyAuthorityKey)
   const mainCurrency = useCurrencyStore((state) => state.mainCurrency)
@@ -113,7 +236,6 @@ export function Budgets() {
     ownedKey !== requestKey ||
     JSON.stringify(options) !== JSON.stringify(loadedOptions)
   const { budgets, error: displayError } = useBudgetDisplay(storedBudgets)
-  const [period, setPeriod] = useState('all')
   const scopedBudgets = useMemo(
     () => (period === 'all' ? budgets : budgets.filter((budget) => budget.period === period)),
     [budgets, period]
@@ -131,7 +253,10 @@ export function Budgets() {
   )
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
-  const [visibleBudgetCount, setVisibleBudgetCount] = useState(BUDGETS_PAGE_SIZE)
+  // Changing the period filter starts the list from its first page again.
+  const [paging, setPaging] = useState({ period, count: BUDGETS_PAGE_SIZE })
+  if (paging.period !== period) setPaging({ period, count: BUDGETS_PAGE_SIZE })
+  const visibleBudgetCount = paging.count
   // A `?budget=` link opens that plan; choosing another row replaces it.
   const [selection, setSelection] = useState({ link: budgetId, id: budgetId ?? null })
   if (selection.link !== budgetId) setSelection({ link: budgetId, id: budgetId ?? null })
@@ -211,59 +336,9 @@ export function Budgets() {
   const isDocked = docked && selected !== null
 
   return (
-    // Same toolbar row as Transactions (its tab track is 2.375rem from md, gap-2/sm:gap-3), so the
-    // docked pane starts at the same height on every page.
-    <div className={`page-content min-w-0 gap-2 sm:gap-3 ${DOCKED_PAGE_HEIGHT}`}>
-      <PageToolbar
-        className="min-w-0 md:min-h-[2.375rem]"
-        leading={
-          <>
-            <label className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-2 text-xs">
-              {t('currentPeriodFilter')}
-              <select
-                className="bg-background text-foreground border-input focus-visible:ring-ring min-h-11 max-w-full min-w-0 rounded-lg border px-3 text-sm focus-visible:ring-2 focus-visible:outline-none md:min-h-9"
-                value={period}
-                onChange={(event) => {
-                  setPeriod(event.target.value)
-                  setVisibleBudgetCount(BUDGETS_PAGE_SIZE)
-                }}
-              >
-                {(['all', 'weekly', 'monthly', 'yearly'] as const).map((value) => (
-                  <option key={value} value={value}>
-                    {t(`periods.${value}`)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex min-h-11 items-center gap-2 text-sm md:min-h-9">
-              <input
-                type="checkbox"
-                className="accent-primary focus-visible:ring-ring size-4 focus-visible:ring-2 focus-visible:outline-none"
-                checked={includeInactive}
-                onChange={(event) => setIncludeInactive(event.target.checked)}
-              />
-              {t('scoped.includeInactive')}
-            </label>
-          </>
-        }
-        actions={
-          <>
-            <Button
-              variant="outline"
-              className="min-h-11 md:h-9 md:min-h-9"
-              onClick={() => invalidateTransactionPage('store-refresh')}
-            >
-              {t('scoped.refresh')}
-            </Button>
-            <Button className="min-h-11 md:h-9 md:min-h-9" onClick={() => openBudgetDialog()}>
-              <Plus size={16} aria-hidden="true" />
-              {t('addBudget')}
-            </Button>
-          </>
-        }
-      />
-
+    <>
       <div
+        {...panel}
         className={
           isDocked
             ? 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(420px,26vw,600px)] grid-rows-[minmax(0,1fr)] gap-5'
@@ -319,7 +394,9 @@ export function Budgets() {
                     showMoreLabel={tCommon('pagination.showMore', {
                       count: Math.min(BUDGETS_PAGE_SIZE, orderedBudgets.length - shownCount),
                     })}
-                    onShowMore={() => setVisibleBudgetCount((count) => count + BUDGETS_PAGE_SIZE)}
+                    onShowMore={() =>
+                      setPaging({ period, count: visibleBudgetCount + BUDGETS_PAGE_SIZE })
+                    }
                   />
                 }
               />
@@ -377,6 +454,6 @@ export function Budgets() {
           onConfirm={handleDelete}
         />
       </Suspense>
-    </div>
+    </>
   )
 }

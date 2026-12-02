@@ -1,6 +1,11 @@
 {
   "title": "Budgets",
   "subtitle": "Know what is safe before the month ends.",
+  "tabs": {
+    "label": "Budgets and goals",
+    "budgets": "Budgets",
+    "goals": "Goals"
+  },
   "addBudget": "Add Budget",
   "editBudget": "Edit Budget",
   "deleteBudget": "Delete Budget",

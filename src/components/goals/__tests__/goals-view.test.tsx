@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Goals } from '../goals'
+import { GoalsView } from '../goals-view'
 import { useCurrencyStore } from '@/stores/currency-store'
 
 // ResizeObserver polyfill for jsdom
@@ -63,7 +63,7 @@ vi.mock('@/components/shared/confirm-dialog', () => ({
     ) : null,
 }))
 
-describe('Goals', () => {
+describe('GoalsView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockRemove.mockReset()
@@ -78,7 +78,7 @@ describe('Goals', () => {
   })
 
   it('renders title', () => {
-    render(<Goals />)
+    render(<GoalsView />)
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
   })
 
@@ -99,7 +99,7 @@ describe('Goals', () => {
       },
     ]
 
-    render(<Goals />)
+    render(<GoalsView />)
 
     const surfaces = document.querySelectorAll('[data-goal-id="goal-1"]')
     expect(surfaces.length).toBeGreaterThan(0)
@@ -130,7 +130,7 @@ describe('Goals', () => {
       },
     ]
 
-    render(<Goals />)
+    render(<GoalsView />)
 
     const surfaces = document.querySelectorAll('[data-goal-id="goal-1"]')
     expect(surfaces.length).toBeGreaterThan(0)
@@ -150,7 +150,7 @@ describe('Goals', () => {
       mockFetchError = 'Database connection failed'
       mockGoals = []
 
-      render(<Goals />)
+      render(<GoalsView />)
 
       // Should show error state, not empty state
       expect(screen.getByText('error.loadDetailed')).toBeInTheDocument()
@@ -165,7 +165,7 @@ describe('Goals', () => {
       mockFetchError = null
       mockGoals = []
 
-      render(<Goals />)
+      render(<GoalsView />)
 
       // Should show empty state
       expect(screen.getByText('empty.title')).toBeInTheDocument()
@@ -180,7 +180,7 @@ describe('Goals', () => {
       mockFetchError = 'Network error'
       mockGoals = []
 
-      render(<Goals />)
+      render(<GoalsView />)
 
       const retryButton = screen.getByRole('button', { name: /Try again/i })
       await user.click(retryButton)
@@ -206,7 +206,7 @@ describe('Goals', () => {
         },
       ]
 
-      render(<Goals />)
+      render(<GoalsView />)
 
       // Should show error banner, not full error state
       expect(screen.getByText('error.load')).toBeInTheDocument()
@@ -223,7 +223,7 @@ describe('Goals', () => {
       mockGoals = []
       mockFetchError = null
 
-      render(<Goals />)
+      render(<GoalsView />)
 
       // Should show skeleton loaders (Skeleton component uses 'skeleton' class)
       const skeletons = document.querySelectorAll('.skeleton')
@@ -235,7 +235,7 @@ describe('Goals', () => {
       mockGoals = []
       mockFetchError = null
 
-      render(<Goals />)
+      render(<GoalsView />)
 
       const busyContainer = document.querySelector('[aria-busy="true"]')
       expect(busyContainer).toBeInTheDocument()
@@ -280,7 +280,7 @@ describe('Goals', () => {
         },
       ]
 
-      render(<Goals />)
+      render(<GoalsView />)
 
       expect(screen.getByText('currency.unavailable')).toBeInTheDocument()
       expect(screen.queryByTestId('goals-aggregate-summary')).not.toBeInTheDocument()
@@ -322,7 +322,7 @@ describe('Goals', () => {
         },
       ]
 
-      render(<Goals />)
+      render(<GoalsView />)
 
       expect(screen.getByRole('heading', { name: 'Emergency Fund' })).toBeInTheDocument()
       expect(screen.getByRole('region', { name: /hero\.featuredGoal/ })).toHaveTextContent(
@@ -356,7 +356,7 @@ describe('Goals', () => {
       },
     ]
     try {
-      render(<Goals />)
+      render(<GoalsView />)
       const method = document.querySelector('[data-goal-method]')
       expect(method).toHaveAttribute('open')
       await userEvent.setup().click(screen.getByText('hero.method'))
@@ -385,7 +385,7 @@ describe('Goals', () => {
         },
       ]
 
-      render(<Goals />)
+      render(<GoalsView />)
 
       expect(screen.getAllByText('card.dueToday').length).toBeGreaterThan(0)
       expect(document.querySelector('[data-goal-status="dueToday"]')).toHaveClass(
@@ -416,7 +416,7 @@ describe('Goals', () => {
         },
       ]
 
-      render(<Goals />)
+      render(<GoalsView />)
 
       expect(screen.getAllByText('card.overdue').length).toBeGreaterThan(0)
       expect(document.querySelector('[data-goal-status="overdue"]')).toHaveClass(
@@ -451,7 +451,7 @@ describe('Goals', () => {
       }
     })
 
-    render(<Goals />)
+    render(<GoalsView />)
 
     expect(screen.getAllByText('Goal 00').length).toBeGreaterThan(0)
     expect(screen.getByText('Goal 19')).toBeInTheDocument()
@@ -482,7 +482,7 @@ describe('Goals', () => {
       },
     ]
 
-    render(<Goals />)
+    render(<GoalsView />)
 
     await user.click(screen.getByLabelText('actions.delete Emergency Fund'))
     await user.click(screen.getByText('Confirm'))
@@ -535,7 +535,7 @@ describe('Goals', () => {
       }),
     ]
 
-    render(<Goals />)
+    render(<GoalsView />)
 
     const hero = () => screen.getByRole('region', { name: /hero\.featuredGoal/ })
     expect(hero()).toHaveTextContent('Soon')
@@ -576,7 +576,7 @@ describe('Goals', () => {
       }),
     ]
 
-    render(<Goals />)
+    render(<GoalsView />)
     await user.click(screen.getByRole('button', { name: /^Later/ }))
     await user.click(screen.getByLabelText('actions.delete Later'))
     await user.click(screen.getByText('Confirm'))
@@ -609,7 +609,7 @@ describe('Goals', () => {
         progress: 60,
       }),
     ]
-    const { rerender } = render(<Goals />)
+    const { rerender } = render(<GoalsView />)
     await user.click(screen.getByRole('button', { name: /^Later/ }))
 
     mockGoals = [
@@ -622,7 +622,7 @@ describe('Goals', () => {
         progress: 25,
       }),
     ]
-    rerender(<Goals />)
+    rerender(<GoalsView />)
 
     const hero = screen.getByRole('region', { name: /hero\.featuredGoal/ })
     expect(hero).toHaveTextContent('Soon')
@@ -664,7 +664,7 @@ describe('Goals', () => {
       }),
     ]
 
-    render(<Goals />)
+    render(<GoalsView />)
 
     const hero = screen.getByRole('region', { name: /hero\.featuredGoal/ })
     expect(hero).toHaveTextContent('\u20ac50.00')
@@ -719,7 +719,7 @@ describe('Goals', () => {
       }),
     ]
 
-    render(<Goals />)
+    render(<GoalsView />)
 
     expect(screen.queryByTestId('goals-aggregate-summary')).not.toBeInTheDocument()
     expect(document.querySelector('[data-goal-summary-track]')).not.toBeInTheDocument()
@@ -766,7 +766,7 @@ describe('Goals', () => {
       }),
     ]
 
-    render(<Goals />)
+    render(<GoalsView />)
 
     expect(screen.queryByTestId('goals-aggregate-summary')).not.toBeInTheDocument()
     expect(document.querySelector('[data-goal-summary-track]')).not.toBeInTheDocument()
@@ -788,7 +788,7 @@ describe('Goals', () => {
       }),
     ]
 
-    render(<Goals />)
+    render(<GoalsView />)
 
     expect(screen.getAllByText('card.completed').length).toBeGreaterThan(0)
     expect(document.querySelector('[data-goal-method]')).toHaveTextContent('hero.statusCompleted')
@@ -811,7 +811,7 @@ describe('Goals', () => {
       }),
     ]
 
-    render(<Goals />)
+    render(<GoalsView />)
 
     expect(document.querySelector('[data-goal-hero-layout]')?.className).toContain('flex-col')
     expect(document.querySelector('[data-goal-hero-layout]')?.className).toContain('sm:flex-row')

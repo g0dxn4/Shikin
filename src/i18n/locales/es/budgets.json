@@ -1,6 +1,11 @@
 {
   "title": "Presupuestos",
   "subtitle": "Sabe qué es seguro antes de que termine el mes.",
+  "tabs": {
+    "label": "Presupuestos y metas",
+    "budgets": "Presupuestos",
+    "goals": "Metas"
+  },
   "addBudget": "Agregar Presupuesto",
   "editBudget": "Editar Presupuesto",
   "deleteBudget": "Eliminar Presupuesto",

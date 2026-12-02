@@ -2,7 +2,7 @@ import type * as ScopedReadModule from '@/lib/scoped-report-read'
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router'
 import '@/i18n'
 vi.mock('@/components/budgets/category-spending-panel', () => ({
   CategorySpendingPanel: () => <section aria-label="category actuals" />,
@@ -15,6 +15,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 import { readScopedSnapshot } from '@/lib/scoped-report-read'
 import { scopedFixture } from '@/test/scoped-fixture'
 import { useBudgetStore } from '@/stores/budget-store'
+import { useGoalStore } from '@/stores/goal-store'
 import { useUIStore } from '@/stores/ui-store'
 import { useCurrencyStore } from '@/stores/currency-store'
 import { TRANSACTION_PAGE_INVALIDATION_EVENT } from '@/lib/transaction-query-events'
@@ -39,7 +40,17 @@ beforeEach(() => {
   remove.mockReset()
   remove.mockResolvedValue(undefined)
   useBudgetStore.setState({ budgets: [], options: {}, fetchError: null, isLoading: false, remove })
-  useUIStore.setState({ openBudgetDialog: vi.fn(), openTransactionDialog: vi.fn() })
+  useUIStore.setState({
+    openBudgetDialog: vi.fn(),
+    openGoalDialog: vi.fn(),
+    openTransactionDialog: vi.fn(),
+  })
+  useGoalStore.setState({
+    goals: [],
+    isLoading: false,
+    fetchError: null,
+    fetch: vi.fn().mockResolvedValue(undefined),
+  })
   useCurrencyStore.setState({ mainCurrency: 'MXN', preferredCurrency: 'USD', manualRates: [] })
 })
 afterEach(() => {
@@ -218,5 +229,64 @@ describe('Budgets scoped page', () => {
       /Budgets may overlap/
     )
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+  })
+})
+
+describe('Budgets and Goals tabs', () => {
+  const renderRouter = (url: string) => {
+    const router = createMemoryRouter([{ path: '/budgets', element: <Budgets /> }], {
+      initialEntries: [url],
+    })
+    render(<RouterProvider router={router} />)
+    return router
+  }
+
+  it('holds the tab in the URL, keeps focus on the tabs and follows Back', async () => {
+    const user = userEvent.setup()
+    const router = renderRouter('/budgets')
+    await screen.findByText('Food plan')
+    const tabs = screen.getByRole('tablist', { name: 'Budgets and goals' })
+    const budgetsTab = within(tabs).getByRole('tab', { name: 'Budgets' })
+    const goalsTab = within(tabs).getByRole('tab', { name: 'Goals' })
+    expect(budgetsTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'Budgets' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add Goal' })).not.toBeInTheDocument()
+
+    await user.click(goalsTab)
+    expect(router.state.location.search).toBe('?tab=goals')
+    expect(goalsTab).toHaveAttribute('aria-selected', 'true')
+    const goals = screen.getByRole('tabpanel', { name: 'Goals' })
+    expect(within(goals).getByText('No savings goals yet')).toBeInTheDocument()
+    expect(screen.queryByText('Food plan')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add Budget' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Current plan period' })).not.toBeInTheDocument()
+    // The toolbar action is outside the panel; the empty state offers its own.
+    const toolbarAdd = screen
+      .getAllByRole('button', { name: 'Add Goal' })
+      .find((button) => !goals.contains(button))
+    await user.click(toolbarAdd!)
+    expect(useUIStore.getState().openGoalDialog).toHaveBeenCalledWith()
+
+    goalsTab.focus()
+    await user.keyboard('{ArrowLeft}')
+    expect(router.state.location.search).toBe('')
+    expect(budgetsTab).toHaveAttribute('aria-selected', 'true')
+    expect(budgetsTab).toHaveFocus()
+    await screen.findByText('Food plan')
+
+    await act(() => router.navigate(-1))
+    expect(router.state.location.search).toBe('?tab=goals')
+    expect(goalsTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'Goals' })).toBeInTheDocument()
+  })
+
+  it('opens Goals from its address without reading budgets or showing a plan pane', async () => {
+    renderRouter('/budgets?tab=goals&budget=budget')
+    expect(await screen.findByText('No savings goals yet')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Goals' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+    expect(read).not.toHaveBeenCalled()
+    expect(useGoalStore.getState().fetch).toHaveBeenCalled()
   })
 })

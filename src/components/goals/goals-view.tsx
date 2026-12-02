@@ -1,5 +1,4 @@
-import { PageToolbar } from '@/components/ui/native-layout'
-import { useEffect, useState, lazy, Suspense } from 'react'
+import { useEffect, useState, lazy, Suspense, type HTMLAttributes } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Info, Target, Plus } from 'lucide-react'
 import { toast } from 'sonner'
@@ -11,7 +10,6 @@ import { useUIStore } from '@/stores/ui-store'
 import { useGoalStore } from '@/stores/goal-store'
 import { useCurrencyStore } from '@/stores/currency-store'
 import { getErrorMessage } from '@/lib/errors'
-import { isTauri } from '@/lib/runtime'
 import { GoalCollection } from '@/components/goals/goal-collection'
 import { GoalHero } from '@/components/goals/goal-hero'
 import {
@@ -27,10 +25,37 @@ const ConfirmDialog = lazy(() =>
 )
 
 const GOALS_PAGE_SIZE = 20
-/** Desktop: the page fills the window so the featured goal and the list share both edges. */
-const GOALS_PAGE_HEIGHT = isTauri ? 'xl:h-[calc(100dvh-6.25rem)]' : 'xl:h-[calc(100dvh-3.75rem)]'
 
-export function Goals() {
+/** Toolbar note: goals are shown in the main currency and are not bank money. */
+export function GoalScope() {
+  const { t } = useTranslation('goals')
+  const mainCurrency = useCurrencyStore((state) => state.mainCurrency)
+  const currency = mainCurrency ?? t('currency.unconfigured')
+  return (
+    <div className="flex min-w-0 items-center gap-1">
+      <p className="bg-surface-recessed text-muted-foreground max-w-full min-w-0 rounded-md px-2 py-0.5 text-xs font-medium [overflow-wrap:anywhere]">
+        {currency} · {t('scopeChip')}
+      </p>
+      <details className="group shrink-0">
+        <summary
+          className="text-muted-foreground focus-visible:ring-ring flex size-11 cursor-pointer list-none items-center justify-center rounded-md focus-visible:ring-2 focus-visible:outline-none sm:size-7 [&::-webkit-details-marker]:hidden"
+          aria-label={t('scopeInfo')}
+        >
+          <Info size={14} aria-hidden="true" />
+        </summary>
+        <p className="text-muted-foreground mt-1 max-w-sm text-xs leading-snug">
+          {t('scope', { currency })}
+        </p>
+      </details>
+    </div>
+  )
+}
+
+/**
+ * The Goals tab of Budgets: the featured goal beside the collection. From `xl` the two fill the
+ * page's remaining height and share both edges.
+ */
+export function GoalsView({ panel }: { panel?: HTMLAttributes<HTMLDivElement> }) {
   const { t } = useTranslation('goals')
   const { t: tCommon } = useTranslation('common')
   const { openGoalDialog } = useUIStore()
@@ -66,34 +91,7 @@ export function Goals() {
   }, [fetch])
 
   return (
-    <div className={`page-content min-w-0 ${GOALS_PAGE_HEIGHT}`}>
-      <PageToolbar
-        leading={
-          <div className="flex min-w-0 items-center gap-1">
-            <p className="bg-surface-recessed text-muted-foreground max-w-full min-w-0 rounded-md px-2 py-0.5 text-xs font-medium [overflow-wrap:anywhere]">
-              {mainCurrency ?? t('currency.unconfigured')} · {t('scopeChip')}
-            </p>
-            <details className="group shrink-0">
-              <summary
-                className="text-muted-foreground focus-visible:ring-ring flex size-11 cursor-pointer list-none items-center justify-center rounded-md focus-visible:ring-2 focus-visible:outline-none sm:size-7 [&::-webkit-details-marker]:hidden"
-                aria-label={t('scopeInfo')}
-              >
-                <Info size={14} aria-hidden="true" />
-              </summary>
-              <p className="text-muted-foreground mt-1 max-w-sm text-xs leading-snug">
-                {t('scope', { currency: mainCurrency ?? t('currency.unconfigured') })}
-              </p>
-            </details>
-          </div>
-        }
-        actions={
-          <Button type="button" className="min-h-11" onClick={() => openGoalDialog()}>
-            <Plus aria-hidden="true" />
-            {t('addGoal')}
-          </Button>
-        }
-      />
-
+    <div {...panel} className="flex min-w-0 flex-col gap-2 sm:gap-3 xl:min-h-0 xl:flex-1">
       <ErrorBanner
         title={t('error.load')}
         message={!hasInitialLoadError ? fetchError : null}
@@ -103,7 +101,7 @@ export function Goals() {
       />
 
       {isLoading ? (
-        <div role="status" aria-busy="true">
+        <div role="status" aria-busy="true" className="flex flex-col gap-3">
           <span className="sr-only">{tCommon('status.loading')}</span>
           <div className="native-panel flex flex-col gap-4 p-5 sm:flex-row sm:items-center">
             <Skeleton className="h-36 w-36 shrink-0 rounded-full" />

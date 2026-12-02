@@ -37,7 +37,7 @@ test.describe('planning UI mobile fixes', () => {
       page,
     }) => {
       await page.setViewportSize(viewport)
-      await page.goto('/goals')
+      await page.goto('/budgets?tab=goals')
       await expect(page.locator('[data-startup-state]')).toHaveAttribute(
         'data-startup-state',
         'ready'

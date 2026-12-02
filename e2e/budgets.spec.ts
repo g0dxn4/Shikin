@@ -36,6 +36,28 @@ test.describe('Budgets', () => {
     await expect(dialog.getByRole('spinbutton', { name: 'Budget Amount (USD)' })).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'Save' })).toBeVisible()
   })
+
+  test('switches to the Goals tab through the URL and back', async ({ page }) => {
+    const tabs = page.getByRole('tablist', { name: 'Budgets and goals', exact: true })
+    await expect(tabs.getByRole('tab', { name: 'Budgets', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await tabs.getByRole('tab', { name: 'Goals', exact: true }).click()
+    await expect(page).toHaveURL(/\/budgets\?tab=goals$/)
+    await expect(page.getByRole('tabpanel', { name: 'Goals', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Add Goal', exact: true }).first()).toBeVisible()
+    await expect(page.getByRole('button', { name: /Add Budget/i })).toHaveCount(0)
+    await expect(page.getByRole('complementary', { name: 'Selected budget' })).toHaveCount(0)
+    await page.goBack()
+    await expect(page).toHaveURL(/\/budgets$/)
+    await expect(page.getByRole('tabpanel', { name: 'Budgets', exact: true })).toBeVisible()
+    await page.goForward()
+    await expect(tabs.getByRole('tab', { name: 'Goals', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+  })
 })
 
 test.describe('Budgets selection', () => {

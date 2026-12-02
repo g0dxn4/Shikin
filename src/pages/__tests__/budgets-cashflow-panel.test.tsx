@@ -17,6 +17,8 @@ vi.mock('@/components/budgets/use-budget-display', () => ({
 vi.mock('@/components/budgets/category-spending-panel', () => ({
   CategorySpendingPanel: () => <section aria-label="category actuals">category-actuals</section>,
 }))
+// This suite covers the Budgets tab; the Goals tab (and its store) stays out of it.
+vi.mock('@/components/goals/goals-view', () => ({ GoalsView: () => null, GoalScope: () => null }))
 vi.mock('@/stores/ui-store', () => ({ useUIStore: () => ({ openBudgetDialog: vi.fn() }) }))
 vi.mock('@/stores/currency-store', () => ({
   useCurrencyStore: (select: (state: Record<string, unknown>) => unknown) =>

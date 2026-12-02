@@ -49,7 +49,7 @@ export function GoalCollection({
         <div className="flex shrink-0 flex-wrap items-end justify-between gap-2 px-4 py-3">
           <h2 className="text-foreground text-base font-medium">{t('hero.collection')}</h2>
           <p className="text-muted-foreground text-xs tabular-nums">
-            {total} {t('hero.goalCount')}
+            {t('hero.goalCount', { count: total })}
           </p>
         </div>
         {summary.complete ? (

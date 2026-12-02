@@ -24,7 +24,8 @@ vi.mock('sonner', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, options?: { count?: number }) =>
+      options?.count === undefined ? key : `${key}:${options.count}`,
     i18n: { language: 'en', changeLanguage: vi.fn() },
   }),
 }))
@@ -328,7 +329,7 @@ describe('GoalsView', () => {
       expect(screen.getByRole('region', { name: /hero\.featuredGoal/ })).toHaveTextContent(
         'Emergency Fund'
       )
-      expect(screen.getByText('2 hero.goalCount')).toBeInTheDocument()
+      expect(screen.getByText('hero.goalCount:2')).toBeInTheDocument()
       expect(screen.queryByTestId('goals-aggregate-summary')).not.toBeInTheDocument()
       expect(screen.getByText('currency.unavailable')).toBeInTheDocument()
     })

@@ -297,10 +297,11 @@ describe('Accounts', () => {
     mockActivity.mockReset()
     mockActivity.mockResolvedValue({ rows: [], hasNext: false })
     useCurrencyStore.setState({ mainCurrency: 'USD', preferredCurrency: 'USD', manualRates: [] })
-    // History windows count back from today; pin the clock so recorded dates stay in range.
+    // History windows count back from the LOCAL calendar day; pin local noon on 2026-09-21 so
+    // every time zone (UTC-11 to UTC+14) has the same "today" and window starts.
     vi.useFakeTimers({
       toFake: ['Date'],
-      now: new Date('2026-09-21T12:00:00Z'),
+      now: new Date(2026, 8, 21, 12, 0, 0),
       shouldAdvanceTime: true,
     })
   })
@@ -1454,10 +1455,7 @@ describe('Accounts', () => {
       'href',
       '/investments'
     )
-    expect(within(related).getByRole('link', { name: 'nav.receivables' })).toHaveAttribute(
-      'href',
-      '/receivables'
-    )
+    expect(within(related).getAllByRole('link')).toHaveLength(1)
     const detail = await openAccount(user, 'Brokerage')
     await user.click(within(detail).getByRole('button', { name: 'actions.more — Brokerage' }))
     expect(within(detail).getByRole('button', { name: 'action' })).toBeInTheDocument()

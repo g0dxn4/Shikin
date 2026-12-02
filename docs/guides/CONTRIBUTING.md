@@ -247,7 +247,7 @@ Run `pnpm check:structure` locally; use `pnpm exec fallow list --boundaries` to 
 
 Finance-core cannot depend on the frontend, CLI or bridge. The frontend and CLI cannot import one another's runtime code. The CLI web host may import the bridge runtime/security modules. SQLite tests share the CLI migration fixture; the named CLI parity and bridge tests compare real implementations across layers. These are test seams, not permissions for new runtime imports.
 
-Keep SQL in data services. The `ui-adapter-users` list **only shrinks**: the legacy readers in Bill Calendar, Forecast, the account-history hook, the dashboard comparison hook and the transaction form still call `query`; Settings may import only snapshot export/import. The pure account-history builder may construct the hook's SQL, not execute it. `scripts/structure-guard.test.mjs` checks the frozen list, rejects stale entries and checks UI syntax for direct SQL. When moving a reader into a service, remove its exception in the same change.
+Keep SQL in data services. The `ui-adapter-users` list **only shrinks**: the account-history hook and the dashboard comparison hook still call `query`; Settings may import only snapshot export/import. The pure account-history builder may construct the hook's SQL, not execute it. `scripts/structure-guard.test.mjs` checks the frozen list, rejects stale entries and checks UI syntax for direct SQL. When moving a reader into a service, remove its exception in the same change.
 
 Known limits:
 
@@ -258,13 +258,13 @@ Known limits:
 
 For other intentional findings, prefer an exact entry path or file/symbol rule in `.fallowrc.json`. Record its caller and reason here; do not hide a whole directory or add a page merely to silence a finding.
 
-| Exception | Why it is live |
-| --- | --- |
-| `scripts/{data-server,dev,e2e-dev,release-preflight,copy-web-to-cli,structure-guard}.mjs` | Development launcher, package commands, CLI prebuild or structure check invoke these directly. Fallow skips the CLI prebuild's parent-directory path; the root config names the same file. |
-| CLI `backend-foundation-test-schema`, `financial-semantics-test-schema`, `tools/cashflow-buckets.sqlite-test-helper` | SQLite test fixtures, deliberately not runtime entry points. Production excludes their callers, so only unused-file reports for these paths are ignored. |
-| `getDatabaseBackupDirectory`; `REQUIRED_MIGRATIONS` | Backup path and migration contract read through a dynamically imported database module in `database.test.ts`. |
-| `@modelcontextprotocol/sdk`, `@shikin/finance-core` | Real MCP subpath and workspace imports that Fallow reports as unused dependencies. |
-| Duplicate export names | Fallow 2.60 does not apply per-file overrides to duplicate groups. The duplicate-name rule is off: six CLI/bridge storage exports, two runtime-identity exports and the two CLI `dayjs` re-export sites intentionally share names. Unused-export checking remains on. |
+| Exception                                                                                                            | Why it is live                                                                                                                                                                                                                                                        |
+| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scripts/{data-server,dev,e2e-dev,release-preflight,copy-web-to-cli,structure-guard}.mjs`                            | Development launcher, package commands, CLI prebuild or structure check invoke these directly. Fallow skips the CLI prebuild's parent-directory path; the root config names the same file.                                                                            |
+| CLI `backend-foundation-test-schema`, `financial-semantics-test-schema`, `tools/cashflow-buckets.sqlite-test-helper` | SQLite test fixtures, deliberately not runtime entry points. Production excludes their callers, so only unused-file reports for these paths are ignored.                                                                                                              |
+| `getDatabaseBackupDirectory`; `REQUIRED_MIGRATIONS`                                                                  | Backup path and migration contract read through a dynamically imported database module in `database.test.ts`.                                                                                                                                                         |
+| `@modelcontextprotocol/sdk`, `@shikin/finance-core`                                                                  | Real MCP subpath and workspace imports that Fallow reports as unused dependencies.                                                                                                                                                                                    |
+| Duplicate export names                                                                                               | Fallow 2.60 does not apply per-file overrides to duplicate groups. The duplicate-name rule is off: six CLI/bridge storage exports, two runtime-identity exports and the two CLI `dayjs` re-export sites intentionally share names. Unused-export checking remains on. |
 
 Quality gates are `pnpm check`, `pnpm test:run`, and GitHub Actions. Git hooks are not used.
 

@@ -28,8 +28,8 @@ _Screenshots show synthetic demo data._
 
 ### Planning and insights
 
-- Category budgets, savings goals, bills, bill calendar, debt payoff estimates, and receivables
-- Overview, reports with PDF export, spending heatmap, net worth, and habit streaks
+- Category budgets with a Goals tab for savings goals, and upcoming bills with repeating rules
+- Overview, reports with PDF export, net worth and spending heatmap tabs, and habit streaks
 - Native light and dark appearance; English and Spanish
 
 ### Investments and currency
@@ -48,7 +48,7 @@ _Screenshots show synthetic demo data._
 ### Current limits
 
 - Recurring transfer rules are not supported yet (one-off transfers work)
-- Debt payoff infers card APR as 0% because accounts do not store APR
+- Debt payoff, forecast, receivables, and spending insights have no screen; their tools stay available through the CLI and MCP. The debt payoff tool infers card APR as 0% because accounts do not store APR
 - Installment plans such as meses sin intereses are not first-class; record each installment as a recurring or monthly card transaction
 
 ## Install

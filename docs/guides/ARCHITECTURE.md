@@ -17,7 +17,7 @@ Shikin runs as a React SPA in the browser. Data remains local by combining:
 
 ```mermaid
 graph TB
-    UI[React UI — 18 pages] --> ZS[18 Zustand Stores]
+    UI[React UI — 7 pages] --> ZS[18 Zustand Stores]
     ZS --> DBAPI[query / execute]
     ZS --> SVC[27 Service/Lib Files]
     SVC --> DBAPI
@@ -34,22 +34,19 @@ graph TB
 
 - `src/App.tsx` sets up routing, app shell, and lazy-loaded pages.
 - `src/components/layout/` provides shared frame components (sidebar and bottom nav).
-- `src/pages/` hosts 18 routed page files:
+- `src/pages/` hosts 7 routed page files; Goals, Net worth, Heatmap and Categories are tabs or sections inside them:
 
-| Route           | Page         | Description                                      |
-| --------------- | ------------ | ------------------------------------------------ |
-| `/`             | Dashboard    | Overview with charts, alerts, health score, tips |
-| `/transactions` | Transactions | Tabbed list (transactions + recurring), import   |
-| `/accounts`     | Accounts     | Account management with credit card tracking     |
-| `/budgets`      | Budgets      | Budget creation and progress monitoring          |
-| `/goals`        | Goals        | Savings goals with progress rings                |
-| `/investments`  | Investments  | Portfolio with price charts and allocation       |
-| `/debt-payoff`  | Debt Payoff  | Snowball vs avalanche planner with charts        |
-| `/forecast`     | Forecast     | Cash flow projections (30/60/90 day)             |
-| `/reports`      | Reports      | Monthly/annual reports with PDF export           |
-| `/settings`     | Settings     | Currency, category rules, data                   |
+| Route           | Page         | Description                                                                  |
+| --------------- | ------------ | ---------------------------------------------------------------------------- |
+| `/`             | Dashboard    | Overview with charts, alerts, health score, tips                             |
+| `/transactions` | Transactions | Tabbed list (transactions + upcoming), import                                |
+| `/accounts`     | Accounts     | Account management with credit card tracking                                 |
+| `/investments`  | Investments  | Portfolio with price charts and allocation (reached from Accounts)           |
+| `/budgets`      | Budgets      | Budget creation and progress; Goals tab (`?tab=goals`) for savings goals     |
+| `/reports`      | Reports      | Monthly/annual reports with PDF export; Net worth and Heatmap tabs (`?tab=`) |
+| `/settings`     | Settings     | Currency, data, integrations; Categories section (`?section=categories`)     |
 
-Additional routed pages include net-worth, spending-insights, spending-heatmap, bill-calendar, categories, insights, extensions, and reports.
+Old addresses redirect: `/goals`, `/net-worth`, `/spending-heatmap`, `/categories`, `/spending-insights`, `/forecast`, `/debt-payoff`, `/receivables`, `/extensions`, `/insights`, `/bills` and `/bill-calendar` (see `REDIRECTS` in `src/App.tsx`). Forecast, debt payoff, spending insights, receivables and extensions no longer have screens.
 
 ### Layer 2: State and Domain Logic
 
@@ -79,26 +76,26 @@ Additional routed pages include net-worth, spending-insights, spending-heatmap, 
 
 27 service files under `src/lib/` provide domain logic:
 
-| Service                    | Purpose                                               |
-| -------------------------- | ----------------------------------------------------- |
-| `database.ts`              | sql.js init, 10 migrations, query/execute, IndexedDB  |
-| `anomaly-service.ts`       | 5 anomaly detection algorithms                        |
-| `forecast-service.ts`      | Cash flow projection with confidence intervals        |
-| `health-score-service.ts`  | 5-dimension composite health score                    |
-| `recap-service.ts`         | Weekly/monthly natural language summaries             |
-| `debt-service.ts`          | Snowball/avalanche payoff calculations                |
-| `education-service.ts`     | 15 financial education tips across 5 topics           |
-| `auto-categorize.ts`       | 3-tier category suggestion (exact/partial/historical) |
-| `split-service.ts`         | Transaction split management                          |
-| `statement-parser.ts`      | OFX/QFX/QIF bank statement parsing                    |
-| `statement-import.ts`      | Statement import with duplicate detection             |
-| `report-service.ts`        | Monthly/annual report aggregation                     |
-| `pdf-generator.ts`         | Dark-themed PDF generation via jsPDF                  |
-| `achievement-service.ts`   | 8 achievements + streak tracking                      |
-| `price-service.ts`         | Alpha Vantage (stocks) + CoinGecko (crypto)           |
-| `notebook.ts`              | Markdown note filesystem operations                   |
-| `news-service.ts`          | Finnhub + NewsAPI financial news                      |
-| `money.ts`                 | toCentavos/fromCentavos/formatMoney                   |
+| Service                   | Purpose                                               |
+| ------------------------- | ----------------------------------------------------- |
+| `database.ts`             | sql.js init, 10 migrations, query/execute, IndexedDB  |
+| `anomaly-service.ts`      | 5 anomaly detection algorithms                        |
+| `forecast-service.ts`     | Cash flow projection with confidence intervals        |
+| `health-score-service.ts` | 5-dimension composite health score                    |
+| `recap-service.ts`        | Weekly/monthly natural language summaries             |
+| `debt-service.ts`         | Snowball/avalanche payoff calculations                |
+| `education-service.ts`    | 15 financial education tips across 5 topics           |
+| `auto-categorize.ts`      | 3-tier category suggestion (exact/partial/historical) |
+| `split-service.ts`        | Transaction split management                          |
+| `statement-parser.ts`     | OFX/QFX/QIF bank statement parsing                    |
+| `statement-import.ts`     | Statement import with duplicate detection             |
+| `report-service.ts`       | Monthly/annual report aggregation                     |
+| `pdf-generator.ts`        | Dark-themed PDF generation via jsPDF                  |
+| `achievement-service.ts`  | 8 achievements + streak tracking                      |
+| `price-service.ts`        | Alpha Vantage (stocks) + CoinGecko (crypto)           |
+| `notebook.ts`             | Markdown note filesystem operations                   |
+| `news-service.ts`         | Finnhub + NewsAPI financial news                      |
+| `money.ts`                | toCentavos/fromCentavos/formatMoney                   |
 
 ### Layer 4: Local Persistence
 

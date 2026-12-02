@@ -21,34 +21,42 @@ Practical map of the current React frontend for hardening and follow-up work.
 
 ### Routed pages (current)
 
-| Route                | Page component                           |
-| -------------------- | ---------------------------------------- |
-| `/`                  | `src/pages/dashboard.tsx`                |
-| `/transactions`      | `src/pages/transactions.tsx`             |
-| `/accounts`          | `src/pages/accounts.tsx`                 |
-| `/budgets`           | `src/pages/budgets.tsx`                  |
-| `/goals`             | `src/pages/goals.tsx`                    |
-| `/insights`          | Redirect to `/reports`                   |
-| `/receivables`       | `src/pages/receivables.tsx`              |
-| `/investments`       | `src/pages/investments.tsx`              |
-| `/debt-payoff`       | `src/pages/debt-payoff.tsx`              |
-| `/forecast`          | `src/pages/forecast.tsx`                 |
-| `/net-worth`         | `src/pages/net-worth.tsx`                |
-| `/spending-insights` | `src/pages/spending-insights.tsx`        |
-| `/spending-heatmap`  | `src/pages/spending-heatmap.tsx`         |
-| `/settings`          | `src/pages/settings.tsx`                 |
-| `/bills`             | Redirect to `/transactions?tab=upcoming` |
-| `/bill-calendar`     | Redirect to `/transactions?tab=upcoming` |
-| `/reports`           | `src/pages/reports.tsx`                  |
-| `/extensions`        | `src/pages/extensions.tsx`               |
-| `/categories`        | `src/pages/category-management.tsx`      |
+| Route                | Page component / target                    |
+| -------------------- | ------------------------------------------ |
+| `/`                  | `src/pages/dashboard.tsx`                  |
+| `/transactions`      | `src/pages/transactions.tsx`               |
+| `/accounts`          | `src/pages/accounts.tsx`                   |
+| `/investments`       | `src/pages/investments.tsx`                |
+| `/budgets`           | `src/pages/budgets.tsx`                    |
+| `/reports`           | `src/pages/reports.tsx`                    |
+| `/settings`          | `src/pages/settings.tsx`                   |
+| `/insights`          | Redirect to `/reports`                     |
+| `/bills`             | Redirect to `/transactions?tab=upcoming`   |
+| `/bill-calendar`     | Redirect to `/transactions?tab=upcoming`   |
+| `/goals`             | Redirect to `/budgets?tab=goals`           |
+| `/net-worth`         | Redirect to `/reports?tab=net-worth`       |
+| `/spending-heatmap`  | Redirect to `/reports?tab=heatmap`         |
+| `/categories`        | Redirect to `/settings?section=categories` |
+| `/spending-insights` | Redirect to `/reports`                     |
+| `/forecast`          | Redirect to `/`                            |
+| `/debt-payoff`       | Redirect to `/budgets`                     |
+| `/receivables`       | Redirect to `/accounts`                    |
+| `/extensions`        | Redirect to `/settings`                    |
+
+Navigation is five places (Home, Transactions, Accounts, Budgets, Reports) plus Settings, defined in `src/components/layout/navigation-model.ts`; there is no "More pages" menu. Investments is reached from Accounts and Home and keeps Accounts as the current place. Redirects live in the `REDIRECTS` table in `src/App.tsx`; an unknown path goes to `/`.
+
+### Tabs and sections inside places
+
+- **Budgets** (`src/pages/budgets.tsx`): Budgets and Goals tabs, held in `?tab=goals` (bare `/budgets` is the Budgets tab). The Goals tab renders `src/components/goals/goals-view.tsx`; `GoalDialog` stays shell-mounted.
+- **Reports** (`src/pages/reports.tsx`): Overview, Net worth and Heatmap tabs, held in `?tab=` (`src/components/reports/reports-tab-location.ts`; Overview owns the bare address, an unknown tab is rewritten). Net worth renders `src/components/net-worth/net-worth-view.tsx`; Heatmap renders `src/components/reports/heatmap-view.tsx`.
+- **Settings** (`src/pages/settings.tsx`): sections `general`, `money`, `categories`, `data`, `integrations`, held in `?section=`. Category management is `src/components/settings/categories-section.tsx`.
+- Forecast, debt payoff, spending insights, receivables and extensions have no screen; their data stays reachable through the CLI and MCP tools only.
 
 ### Direct page-to-data access (bypassing stores)
 
 | Page                     | Direct calls                                                                                 |
 | ------------------------ | -------------------------------------------------------------------------------------------- |
 | `src/pages/settings.tsx` | `lib/storage` (`load`) + `lib/database` (`exportDatabaseSnapshot`, `importDatabaseSnapshot`) |
-| `src/pages/forecast.tsx` | `lib/database` (`query`) inside `useSubscriptions()`                                         |
 
 ### Transactions workspace
 
@@ -91,23 +99,19 @@ Practical map of the current React frontend for hardening and follow-up work.
 
 ## 3) Zustand store map
 
-| Store file                   | Scope                                                           |
-| ---------------------------- | --------------------------------------------------------------- |
-| `ui-store.ts`                | Sidebar + dialog open/edit state                                |
-| `account-store.ts`           | Accounts CRUD, balance history, daily snapshots                 |
-| `transaction-store.ts`       | Transactions CRUD, split transactions, account balance mutation |
-| `category-store.ts`          | Category list fetch                                             |
-| `budget-store.ts`            | Budgets CRUD + period spend status                              |
-| `goal-store.ts`              | Goals CRUD + progress/deadline math                             |
-| `investment-store.ts`        | Investments CRUD, latest prices, portfolio summary/history      |
-| `recurring-store.ts`         | Recurring rules CRUD + materialization into transactions        |
-| `debt-store.ts`              | Debt strategy planner (snowball/avalanche)                      |
-| `forecast-store.ts`          | Cashflow forecast generation + range selection                  |
-| `net-worth-store.ts`         | Net worth calc, snapshot, historical chart points               |
-| `spending-insights-store.ts` | MoM/YoY spending comparisons + generated insights               |
-| `currency-store.ts`          | Preferred currency and dated manual exchange rates              |
-| `categorization-store.ts`    | Category suggestions + learned rules                            |
-| `receivable-store.ts`        | Receivables and settlement history                              |
+| Store file                | Scope                                                           |
+| ------------------------- | --------------------------------------------------------------- |
+| `ui-store.ts`             | Sidebar + dialog open/edit state                                |
+| `account-store.ts`        | Accounts CRUD, balance history, daily snapshots                 |
+| `transaction-store.ts`    | Transactions CRUD, split transactions, account balance mutation |
+| `category-store.ts`       | Category list fetch                                             |
+| `budget-store.ts`         | Budgets CRUD + period spend status                              |
+| `goal-store.ts`           | Goals CRUD + progress/deadline math                             |
+| `investment-store.ts`     | Investments CRUD, latest prices, portfolio summary/history      |
+| `recurring-store.ts`      | Recurring rules CRUD + materialization into transactions        |
+| `net-worth-store.ts`      | Net worth calc, snapshot, historical chart points               |
+| `currency-store.ts`       | Preferred currency and dated manual exchange rates              |
+| `categorization-store.ts` | Category suggestions + learned rules                            |
 
 ## 4) Browser bridge/data access usage from the frontend
 
@@ -128,12 +132,12 @@ Practical map of the current React frontend for hardening and follow-up work.
 - **Startup consumers (`App.tsx`):**
   - `initPriceScheduler()` (background DB/service path)
   - `materializeTransactions`, `loadRates`, `fetchAccounts/snapshotBalances`, `refreshNetWorth` (store-driven DB/storage usage)
-- **Page consumers (direct):** Settings (snapshot import/export), Forecast (subscriptions).
+- **Page consumers (direct):** Settings (snapshot import/export).
 - **Store consumers:**
-  - DB-backed: account, transaction, category, budget, goal, investment, recurring, debt, net-worth, spending-insights.
+  - DB-backed: account, transaction, category, budget, goal, investment, recurring, net-worth.
   - Storage-backed: currency preferences.
 - **Service/background consumers:**
-  - DB: `forecast-service`, `auto-categorize`, `split-service`, `statement-import` and investment price publication.
+  - DB: `auto-categorize`, `split-service`, `statement-import` and investment price publication.
   - Settings: `price-service` reads provider keys.
 
 ### Compact feature ownership/dependency map
@@ -163,14 +167,12 @@ Accounts no longer has a quick-pay action. Use the card's **Statements → Recor
 ## 6) Test coverage overview
 
 - **Frontend unit/integration (Vitest + Testing Library):**
-  - Page tests: dashboard, settings, accounts, transactions, budgets, investments.
+  - Page tests: dashboard, settings, accounts, transactions, budgets, investments, reports.
   - Component tests: dialogs/forms (`account-*`, `transaction-*`, `confirm-dialog`), shell/sidebar, error boundary.
   - Store tests: broad coverage across major stores (`__tests__/*-store.test.ts`).
-  - Lib tests: money, ULID, theme, forecasting, splits, bridge headers, storage failure paths.
+  - Lib tests: money, ULID, theme, splits, bridge headers, storage failure paths.
 - **E2E (Playwright, `e2e/*.spec.ts`):**
-  - navigation/layout/dashboard/settings/accounts/transactions/budgets/i18n/responsive.
-- **Notably thinner coverage (current):**
-  - Forecast, net-worth, and spending-insights/heatmap pages have less direct page coverage than core workflows.
+  - navigation/layout/dashboard/settings/accounts/transactions/budgets/reports tabs/i18n/responsive.
 - **Architecture:** `scripts/structure-guard.test.mjs` enforces the shrink-only list of direct UI database imports.
 
 ### Browser bridge regression coverage (frontend hardening workflow)

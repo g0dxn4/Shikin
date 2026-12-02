@@ -76,6 +76,28 @@ vi.mock('@/stores/categorization-store', () => ({
   }),
 }))
 
+vi.mock('@/stores/category-store', () => ({
+  useCategoryStore: () => ({
+    categories: [
+      {
+        id: '01FOOD',
+        name: 'Food & Dining',
+        type: 'expense',
+        color: '#f97316',
+        icon: 'utensils',
+        sort_order: 1,
+        created_at: '2024-01-01T00:00:00Z',
+      },
+    ],
+    isLoading: false,
+    fetchError: null,
+    fetch: vi.fn().mockResolvedValue(undefined),
+    add: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
+  }),
+}))
+
 vi.mock('@/lib/database', () => ({
   query: vi.fn(),
   execute: vi.fn(),
@@ -196,18 +218,21 @@ describe('SettingsPage', () => {
     expect(sectionGrid).toHaveClass('grid-cols-1', '@[112rem]:grid-cols-2')
     expect(sectionGrid?.parentElement).toHaveClass('@container')
     expect(
-      ['settings-general', 'settings-money', 'settings-data', 'settings-integrations'].map(
-        (id) => document.getElementById(id)?.parentElement
-      )
-    ).toEqual(Array(4).fill(sectionGrid))
+      [
+        'settings-general',
+        'settings-money',
+        'settings-categories',
+        'settings-data',
+        'settings-integrations',
+      ].map((id) => document.getElementById(id)?.parentElement)
+    ).toEqual(Array(5).fill(sectionGrid))
+    expect(document.getElementById('settings-categories')).toHaveClass('@[112rem]:col-span-2')
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'navigation.general' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'navigation.money' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'navigation.data' })).toBeVisible()
-    expect(screen.getByRole('link', { name: 'navigation.manageCategories' })).toHaveAttribute(
-      'href',
-      '/categories'
-    )
+    expect(screen.getByRole('heading', { name: 'navigation.categories' })).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'navigation.manageCategories' })).toBeNull()
     expect(await screen.findByText('0.1.0')).toBeInTheDocument()
   })
 
@@ -273,7 +298,7 @@ describe('SettingsPage', () => {
     expect(await screen.findByText('0.1.0')).toBeInTheDocument()
   })
 
-  it.each(['general', 'money', 'data', 'integrations'])(
+  it.each(['general', 'money', 'categories', 'data', 'integrations'])(
     'keeps all sections mounted for ?section=%s',
     async (section) => {
       renderSettings(`/settings?section=${section}`)
@@ -285,18 +310,35 @@ describe('SettingsPage', () => {
     }
   )
 
-  it('scrolls and focuses the canonical query target without hiding other sections', async () => {
-    const scroll = vi.fn()
-    const original = Element.prototype.scrollIntoView
-    Element.prototype.scrollIntoView = scroll
-    try {
-      renderSettings('/settings?section=data')
-      await waitFor(() => expect(scroll).toHaveBeenCalled())
-      expect(document.activeElement).toBe(document.getElementById('settings-data'))
-      expect(screen.getByRole('heading', { name: 'navigation.general' })).toBeVisible()
-    } finally {
-      Element.prototype.scrollIntoView = original
+  it.each([
+    ['data', 'navigation.data'],
+    ['categories', 'navigation.categories'],
+  ])(
+    'scrolls and focuses the ?section=%s target without hiding other sections',
+    async (section, heading) => {
+      const scroll = vi.fn()
+      const original = Element.prototype.scrollIntoView
+      Element.prototype.scrollIntoView = scroll
+      try {
+        renderSettings(`/settings?section=${section}`)
+        await waitFor(() => expect(scroll).toHaveBeenCalled())
+        expect(document.activeElement).toBe(document.getElementById(`settings-${section}`))
+        expect(document.activeElement).toBe(screen.getByRole('region', { name: heading }))
+        expect(screen.getByRole('heading', { name: 'navigation.general' })).toBeVisible()
+      } finally {
+        Element.prototype.scrollIntoView = original
+      }
     }
+  )
+
+  it('manages categories in place from the Categories section', async () => {
+    const user = userEvent.setup()
+    renderSettings('/settings?section=categories')
+
+    const region = screen.getByRole('region', { name: 'navigation.categories' })
+    expect(region.querySelector('ul')).toHaveTextContent('Food & Dining')
+    await user.click(screen.getByRole('button', { name: 'actions.edit' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('saveChanges')
   })
 
   it('retains an unsaved provider-key draft when its named disclosure closes', async () => {

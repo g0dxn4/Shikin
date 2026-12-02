@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
@@ -10,7 +10,6 @@ import {
   Loader2,
   RefreshCw,
   RotateCcw,
-  Tags,
   Trash2,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -26,6 +25,7 @@ import { ThemeSettings } from '@/components/ThemeSettings'
 import { RuntimeDiagnosticsPanel } from '@/components/settings/runtime-diagnostics-panel'
 import { CurrencySettings } from '@/components/settings/currency-settings'
 import { ClassificationTypesSettings } from '@/components/settings/classification-types-settings'
+import { CategoriesSection } from '@/components/settings/categories-section'
 import {
   SettingsDisclosureRow,
   SettingsRow,
@@ -56,7 +56,7 @@ const DEFAULT_WEB_SERVER_PORT = 8480
 const MIN_WEB_SERVER_PORT = 1024
 const MAX_WEB_SERVER_PORT = 65535
 
-const SETTINGS_SECTIONS = ['general', 'money', 'data', 'integrations'] as const
+const SETTINGS_SECTIONS = ['general', 'money', 'categories', 'data', 'integrations'] as const
 type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]
 type SettingsTask =
   | 'manual-rates'
@@ -425,17 +425,8 @@ export function SettingsPage() {
 
   return (
     <div className="page-content">
-      <div className="flex justify-end">
-        <Link
-          to="/categories"
-          className="border-border text-foreground hover:bg-muted focus-visible:ring-ring inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
-        >
-          <Tags size={16} aria-hidden="true" />
-          {tCommon('navigation.manageCategories')}
-        </Link>
-      </div>
-
-      {/* Wide windows place the four sections two by two instead of stretching every row. */}
+      {/* Wide windows pair the sections two by two; Categories spans the full row between the
+          pairs so its lists use the whole width instead of leaving a half-empty neighbour. */}
       <div className="@container">
         <div className="grid grid-cols-1 gap-x-6 gap-y-8 @[112rem]:grid-cols-2">
           <SettingsSection id="settings-general" title={t('navigation.general')}>
@@ -560,6 +551,12 @@ export function SettingsPage() {
               )}
             </SettingsDisclosureRow>
           </SettingsSection>
+
+          <CategoriesSection
+            id="settings-categories"
+            title={t('navigation.categories')}
+            className="@[112rem]:col-span-2"
+          />
 
           <SettingsSection id="settings-data" title={t('navigation.data')}>
             <SettingsRow

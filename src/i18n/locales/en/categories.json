@@ -1,31 +1,22 @@
 {
-  "title": "Categories",
-  "subtitle": "Shape how transactions, budgets, and reports understand your money.",
   "addCategory": "Add Category",
   "newCategory": "New Category",
   "createCategory": "Create Category",
   "saveChanges": "Save Changes",
   "deleteCategory": "Delete Category",
   "deleteDescription": "Are you sure you want to delete this category? This cannot be undone.",
-  "selectPrompt": "Select a category to edit, or click Add Category to create one.",
   "empty": {
     "title": "No categories yet",
     "description": "Create categories to organize your transactions and budgets.",
     "group": "No categories in this group yet."
   },
-  "hero": {
-    "kicker": "Finance taxonomy",
-    "description": "Categories are shared across transactions, budgets, imports, and reports. Keep them clear, compact, and easy to scan."
-  },
+  "groupCount_one": "{{count}} category",
+  "groupCount_other": "{{count}} categories",
+  "retry": "Try again",
   "modal": {
     "description": "Edit the category name, type, color, and icon."
   },
   "loadError": "Couldn’t load categories",
-  "table": {
-    "category": "Category",
-    "type": "Type",
-    "actions": "Actions"
-  },
   "form": {
     "name": "Name",
     "namePlaceholder": "e.g. Groceries",
@@ -77,10 +68,5 @@
     "deleted": "Category deleted",
     "saveFailed": "Failed to save category",
     "deleteFailed": "Failed to delete category. Remove or reassign linked data first."
-  },
-  "summary": {
-    "label": "Category summary",
-    "total": "Total categories",
-    "detail": "Shared across your finance workflows"
   }
 }

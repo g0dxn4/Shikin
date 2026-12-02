@@ -16,27 +16,42 @@ const ROW_FOCUS =
 
 /**
  * One settings section: a route-level `h2` above one hairline panel of rows. The panel fills the
- * section, so sections sharing a grid row end on the same line.
+ * section, so sections sharing a grid row end on the same line. `action` sits at the heading's
+ * end for a section-wide command such as adding a record.
  */
 export function SettingsSection({
   id,
   title,
+  action,
+  className,
   children,
 }: {
   id: string
   title: string
+  action?: ReactNode
+  className?: string
   children: ReactNode
 }) {
+  const heading = (
+    <h2 id={`${id}-title`} className="px-1 text-base font-semibold break-words">
+      {title}
+    </h2>
+  )
   return (
     <section
       id={id}
       tabIndex={-1}
       aria-labelledby={`${id}-title`}
-      className="flex min-w-0 scroll-mt-4 flex-col gap-3 focus:outline-none"
+      className={cn('flex min-w-0 scroll-mt-4 flex-col gap-3 focus:outline-none', className)}
     >
-      <h2 id={`${id}-title`} className="px-1 text-base font-semibold break-words">
-        {title}
-      </h2>
+      {action ? (
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          {heading}
+          {action}
+        </div>
+      ) : (
+        heading
+      )}
       <div className="native-panel divide-border min-w-0 flex-1 divide-y">{children}</div>
     </section>
   )

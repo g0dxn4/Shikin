@@ -184,6 +184,10 @@ test.describe('Transactions', () => {
       await more.click()
       await menu.getByRole('button', { name: 'Categories', exact: true }).click()
       await expect(page).toHaveURL('/categories')
+      // Categories lives in Settings; the link lands on its section, focused for keyboard users.
+      const categories = page.getByRole('region', { name: 'Categories', exact: true })
+      await expect(categories).toBeFocused()
+      await expect(categories.getByRole('list', { name: 'Expense', exact: true })).toBeVisible()
     })
 
     test('pages through 125 records with whole-scope totals and a changeable size and sort', async ({

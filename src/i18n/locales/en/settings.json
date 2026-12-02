@@ -350,6 +350,7 @@
     "label": "Settings sections",
     "general": "General",
     "money": "Money",
+    "categories": "Categories",
     "data": "App & data",
     "integrations": "Integrations & diagnostics"
   },

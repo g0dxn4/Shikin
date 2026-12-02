@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, lazy, Suspense } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Plus,
@@ -46,9 +46,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorBanner } from '@/components/ui/error-banner'
-import { ErrorState } from '@/components/ui/error-state'
-import { NativePanel, PageToolbar } from '@/components/ui/native-layout'
 import { ShowMorePagination } from '@/components/shared/show-more-pagination'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
+import { SettingsRow, SettingsSection } from '@/components/settings/settings-rows'
 import {
   Select,
   SelectContent,
@@ -66,12 +66,6 @@ import {
 } from '@/components/ui/dialog'
 import { useCategoryStore } from '@/stores/category-store'
 import type { TransactionType } from '@/types/common'
-
-const ConfirmDialog = lazy(() =>
-  import('@/components/shared/confirm-dialog').then((m) => ({
-    default: m.ConfirmDialog,
-  }))
-)
 
 const ICON_MAP: Record<string, React.ComponentType<{ size?: number }>> = {
   tag: Tag,
@@ -235,13 +229,32 @@ const ICON_LABELS: Record<string, string> = {
   landmark: 'Bank',
 }
 
+/**
+ * Category lists flow into as many columns as the control column fits, so a short group
+ * (usually Transfer) takes one line instead of leaving a tall empty column beside a long one.
+ */
+const CATEGORY_GRID =
+  'grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-x-6 -mx-2 lg:-mt-3.5'
+
 function CategoryIcon({ name, size = 14 }: { name: string | null; size?: number }) {
   const Icon = name ? ICON_MAP[name] : null
   if (Icon) return <Icon size={size} />
   return <Tag size={size} />
 }
 
-export function CategoryManagement() {
+/**
+ * The Categories section of Settings: the one place to add, rename, recolour, re-icon, and delete
+ * categories, grouped by transaction type.
+ */
+export function CategoriesSection({
+  id,
+  title,
+  className,
+}: {
+  id: string
+  title: string
+  className?: string
+}) {
   const { t } = useTranslation(['categories', 'common'])
   const { t: tCommon } = useTranslation('common')
   const { categories, isLoading, fetchError, fetch, add, update, remove } = useCategoryStore()
@@ -301,6 +314,14 @@ export function CategoryManagement() {
     setSelectedId(id)
   }
 
+  const closeForm = () => {
+    setSelectedId(null)
+    setIsAdding(false)
+    setSaveAttempted(false)
+    setIsIconPickerOpen(false)
+    setIconSearch('')
+  }
+
   const handleSave = async () => {
     setSaveAttempted(true)
     const name = formName.trim()
@@ -345,7 +366,8 @@ export function CategoryManagement() {
   }
 
   const showForm = isAdding || !!selectedId
-  const hasInitialLoadError = !!fetchError && categories.length === 0
+  // Refreshes after a save keep the current list on screen instead of collapsing it to skeletons.
+  const isFirstLoad = isLoading && categories.length === 0
   const showNameError = saveAttempted && !formName.trim()
   const filteredIcons = useMemo(() => {
     const query = iconSearch.trim().toLowerCase()
@@ -357,128 +379,111 @@ export function CategoryManagement() {
     })
   }, [iconSearch])
 
-  const closeForm = () => {
-    setSelectedId(null)
-    setIsAdding(false)
-    setSaveAttempted(false)
-    setIsIconPickerOpen(false)
-    setIconSearch('')
-  }
-
   return (
-    <div className="animate-fade-in-up page-content space-y-3">
-      <PageToolbar
-        actions={
+    <>
+      <SettingsSection
+        id={id}
+        title={title}
+        className={className}
+        action={
           <Button size="sm" className="min-h-11" onClick={startAdd}>
-            <Plus size={16} />
+            <Plus size={16} aria-hidden="true" />
             {t('addCategory')}
           </Button>
         }
-      />
-
-      <ErrorBanner
-        title={t('loadError')}
-        message={!hasInitialLoadError ? fetchError : null}
-        onRetry={() => {
-          void fetch().catch(() => {})
-        }}
-      />
-
-      {isLoading ? (
-        <CategorySkeleton />
-      ) : hasInitialLoadError ? (
-        <ErrorState
-          title={t('loadError')}
-          description={fetchError}
-          onRetry={() => {
-            void fetch().catch(() => {})
-          }}
-        />
-      ) : categories.length === 0 ? (
-        <NativePanel className="flex flex-col items-center justify-center py-16 text-center">
-          <div className="bg-accent-muted mb-4 flex h-14 w-14 items-center justify-center rounded-3xl">
-            <LayoutGrid size={28} className="text-accent" />
+      >
+        {fetchError ? (
+          <div className="px-4 py-5 sm:px-6">
+            <ErrorBanner
+              title={t('loadError')}
+              message={fetchError}
+              retryLabel={t('retry')}
+              onRetry={() => {
+                void fetch().catch(() => {})
+              }}
+            />
           </div>
-          <h2 className="font-heading mb-2 text-lg font-semibold">{t('empty.title')}</h2>
-          <p className="text-muted-foreground mb-4 max-w-sm text-sm">{t('empty.description')}</p>
-          <Button onClick={startAdd}>
-            <Plus size={16} />
-            {t('addCategory')}
-          </Button>
-        </NativePanel>
-      ) : (
-        <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
-          {TYPE_OPTIONS.map((type) => {
+        ) : null}
+
+        {isFirstLoad ? (
+          <CategorySkeleton label={tCommon('status.loading')} />
+        ) : fetchError && categories.length === 0 ? null : categories.length === 0 ? (
+          <div className="flex flex-col items-center px-4 py-12 text-center sm:px-6">
+            <span
+              className="bg-surface-recessed text-accent mb-4 grid size-14 place-items-center rounded-2xl"
+              aria-hidden="true"
+            >
+              <LayoutGrid size={28} />
+            </span>
+            <h3 className="mb-1 text-base font-semibold">{t('empty.title')}</h3>
+            <p className="text-muted-foreground max-w-sm text-sm">{t('empty.description')}</p>
+          </div>
+        ) : (
+          TYPE_OPTIONS.map((type) => {
             const typedCategories = categories.filter((cat) => cat.type === type)
             const visibleCount = visibleCategoryCounts[type] ?? CATEGORIES_PAGE_SIZE
             const visibleCategories = typedCategories.slice(0, visibleCount)
+            const groupLabel = t(`types.${type}`)
             return (
-              <NativePanel
+              <SettingsRow
                 key={type}
-                className="flex min-w-0 flex-col overflow-hidden"
-                aria-label={t(`types.${type}`)}
+                title={groupLabel}
+                aside={
+                  <p className="text-muted-foreground text-sm tabular-nums">
+                    {t('groupCount', { count: typedCategories.length })}
+                  </p>
+                }
               >
-                <div className="border-border-hover flex items-baseline justify-between gap-2 border-b px-4 pt-3 pb-2">
-                  <h2 className="text-sm font-semibold break-words">{t(`types.${type}`)}</h2>
-                  <span className="text-muted-foreground text-xs tabular-nums">
-                    {typedCategories.length}
-                  </span>
-                </div>
-                <div
-                  className="divide-border flex-1 divide-y"
-                  role="list"
-                  aria-label={t(`types.${type}`)}
-                >
-                  {visibleCategories.map((cat) => {
-                    const color = cat.color || '#7C5CFF'
-                    return (
-                      <div
-                        key={cat.id}
-                        role="listitem"
-                        className="hover:bg-row-selected flex min-h-[var(--row-height)] items-center gap-3 py-1 pr-2 pl-4 transition-colors"
-                      >
-                        <span
-                          className="grid size-8 shrink-0 place-items-center rounded-lg"
-                          style={{
-                            backgroundColor: `${color}20`,
-                            color,
-                          }}
-                          aria-hidden="true"
+                {typedCategories.length === 0 ? (
+                  <p className="text-muted-foreground text-sm leading-6">{t('empty.group')}</p>
+                ) : (
+                  <ul className={CATEGORY_GRID} aria-label={groupLabel}>
+                    {visibleCategories.map((cat) => {
+                      const color = cat.color || DEFAULT_CATEGORY_FORM.color
+                      return (
+                        <li
+                          key={cat.id}
+                          className="hover:bg-row-selected flex min-h-[var(--row-height)] min-w-0 items-center gap-3 rounded-lg px-2 transition-colors motion-reduce:transition-none"
                         >
-                          <CategoryIcon name={cat.icon} size={16} />
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => startEdit(cat.id)}
-                          className="focus-visible:ring-ring min-h-11 min-w-0 flex-1 rounded-md text-left text-sm font-medium break-words focus-visible:ring-2 focus-visible:outline-none"
-                        >
-                          {cat.name}
-                        </button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="text-muted-foreground hover:text-foreground size-11 shrink-0"
-                          aria-label={t('actions.edit', { name: cat.name })}
-                          onClick={() => startEdit(cat.id)}
-                        >
-                          <Pencil size={16} />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="text-muted-foreground hover:text-destructive size-11 shrink-0"
-                          aria-label={t('actions.delete', { name: cat.name })}
-                          onClick={() => setDeleteId(cat.id)}
-                        >
-                          <Trash2 size={16} />
-                        </Button>
-                      </div>
-                    )
-                  })}
-                  {typedCategories.length === 0 && (
-                    <p className="text-muted-foreground px-4 py-3 text-sm">{t('empty.group')}</p>
-                  )}
-                </div>
+                          <span
+                            className="grid size-8 shrink-0 place-items-center rounded-lg"
+                            style={{ backgroundColor: `${color}20`, color }}
+                            aria-hidden="true"
+                          >
+                            <CategoryIcon name={cat.icon} size={16} />
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => startEdit(cat.id)}
+                            className="focus-visible:ring-ring min-h-11 min-w-0 flex-1 rounded-md text-left text-sm font-medium break-words focus-visible:ring-2 focus-visible:outline-none"
+                          >
+                            {cat.name}
+                          </button>
+                          <span className="-mr-2 flex shrink-0">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="text-muted-foreground hover:text-foreground size-11"
+                              aria-label={t('actions.edit', { name: cat.name })}
+                              onClick={() => startEdit(cat.id)}
+                            >
+                              <Pencil size={16} aria-hidden="true" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="text-muted-foreground hover:text-destructive size-11"
+                              aria-label={t('actions.delete', { name: cat.name })}
+                              onClick={() => setDeleteId(cat.id)}
+                            >
+                              <Trash2 size={16} aria-hidden="true" />
+                            </Button>
+                          </span>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
                 <ShowMorePagination
                   shown={visibleCategories.length}
                   total={typedCategories.length}
@@ -498,28 +503,26 @@ export function CategoryManagement() {
                       [type]: (current[type] ?? CATEGORIES_PAGE_SIZE) + CATEGORIES_PAGE_SIZE,
                     }))
                   }
-                  className="border-border border-t px-4 py-2"
+                  className="mt-3"
                 />
-              </NativePanel>
+              </SettingsRow>
             )
-          })}
-        </div>
-      )}
+          })
+        )}
+      </SettingsSection>
 
       <Dialog open={showForm} onOpenChange={(open) => !open && closeForm()}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <div className="mb-2 flex items-center gap-3">
               <div
-                className="flex h-10 w-10 items-center justify-center rounded-2xl"
-                style={{
-                  backgroundColor: `${formColor}20`,
-                  color: formColor,
-                }}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl"
+                style={{ backgroundColor: `${formColor}20`, color: formColor }}
+                aria-hidden="true"
               >
                 <CategoryIcon name={formIcon} size={18} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <DialogTitle className="font-heading text-xl break-words">
                   {isAdding ? t('newCategory') : selected?.name}
                 </DialogTitle>
@@ -674,11 +677,13 @@ export function CategoryManagement() {
               <Search
                 size={16}
                 className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 -translate-y-1/2"
+                aria-hidden="true"
               />
               <Input
                 value={iconSearch}
                 onChange={(event) => setIconSearch(event.target.value)}
                 placeholder={t('iconPicker.searchPlaceholder')}
+                aria-label={t('iconPicker.searchPlaceholder')}
                 className="pl-9"
               />
             </div>
@@ -730,37 +735,33 @@ export function CategoryManagement() {
         </DialogContent>
       </Dialog>
 
-      <Suspense fallback={null}>
-        <ConfirmDialog
-          open={!!deleteId}
-          onOpenChange={(open) => !open && setDeleteId(null)}
-          title={t('deleteCategory')}
-          description={t('deleteDescription')}
-          confirmLabel={t('common:actions.delete')}
-          cancelLabel={t('common:actions.cancel')}
-          variant="destructive"
-          isLoading={isDeleting}
-          onConfirm={handleDelete}
-        />
-      </Suspense>
-    </div>
+      <ConfirmDialog
+        open={!!deleteId}
+        onOpenChange={(open) => !open && setDeleteId(null)}
+        title={t('deleteCategory')}
+        description={t('deleteDescription')}
+        confirmLabel={t('common:actions.delete')}
+        cancelLabel={t('common:actions.cancel')}
+        variant="destructive"
+        isLoading={isDeleting}
+        onConfirm={handleDelete}
+      />
+    </>
   )
 }
 
-function CategorySkeleton() {
+function CategorySkeleton({ label }: { label: string }) {
   return (
-    <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-3">
-      {Array.from({ length: 3 }).map((_, column) => (
-        <NativePanel key={column} className="space-y-2 p-3">
-          <Skeleton className="h-4 w-24" />
-          {Array.from({ length: 3 }).map((_, row) => (
-            <div key={row} className="flex items-center gap-2">
-              <Skeleton className="size-11 rounded-xl" />
-              <Skeleton className="h-4 w-28" />
-            </div>
-          ))}
-        </NativePanel>
-      ))}
+    <div role="status" aria-label={label} className="space-y-4 px-4 py-5 sm:px-6">
+      <Skeleton className="h-4 w-24" />
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-x-6 gap-y-3">
+        {Array.from({ length: 6 }).map((_, index) => (
+          <div key={index} className="flex items-center gap-3">
+            <Skeleton className="size-8 rounded-lg" />
+            <Skeleton className="h-4 w-32" />
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

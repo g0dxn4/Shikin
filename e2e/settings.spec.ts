@@ -10,7 +10,13 @@ test.describe('Settings', () => {
 
   test('shows one page of preferences instead of tab-swapped panels', async ({ page }) => {
     await expect(page.getByRole('tablist')).toHaveCount(0)
-    for (const name of ['General', 'Money', 'App & data', 'Integrations & diagnostics']) {
+    for (const name of [
+      'General',
+      'Money',
+      'Categories',
+      'App & data',
+      'Integrations & diagnostics',
+    ]) {
       await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
     }
     await expect(page.getByLabel('Language')).toBeVisible()
@@ -60,5 +66,22 @@ test.describe('Settings', () => {
     await page.goto('/settings?section=money#main-currency')
     await expect(page.getByLabel('Main currency')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Save main currency' })).toBeVisible()
+  })
+
+  test('categories are managed in their own Settings section', async ({ page }) => {
+    await page.goto('/settings?section=categories')
+    const section = page.getByRole('region', { name: 'Categories', exact: true })
+    await expect(section).toBeFocused()
+    for (const name of ['Expense', 'Income', 'Transfer']) {
+      await expect(section.getByRole('heading', { level: 3, name, exact: true })).toBeVisible()
+    }
+    await expect(section.getByRole('button', { name: 'Edit Food & Dining' })).toBeVisible()
+    await expect(section.getByRole('button', { name: 'Delete Food & Dining' })).toBeVisible()
+
+    await section.getByRole('button', { name: 'Add Category' }).click()
+    const dialog = page.getByRole('dialog', { name: 'New Category' })
+    await expect(dialog.getByLabel('Name')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toHaveCount(0)
   })
 })

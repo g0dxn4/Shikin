@@ -20,7 +20,44 @@ import { TRANSACTION_PAGE_INVALIDATION_EVENT } from '@/lib/transaction-query-eve
 import { formatMoney } from '@/lib/money'
 import enAnalytics from '@/i18n/locales/en/analytics.json'
 import esAnalytics from '@/i18n/locales/es/analytics.json'
-import { ReportsPage } from '../reports'
+import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router'
+import { ReportsPage as ReportsRoute } from '../reports'
+
+// The Net worth and Heatmap tabs have their own suites; here they only prove where their
+// controls land and that Overview's filters and Refresh leave with it.
+vi.mock('@/components/net-worth/net-worth-view', async () => {
+  // vi.mock factories are hoisted above static imports, so react-dom is loaded here.
+  const { createPortal } = await import('react-dom')
+  return {
+    NetWorthView: ({ actionsSlot }: { actionsSlot: HTMLElement | null }) => (
+      <>
+        {actionsSlot
+          ? createPortal(<button type="button">Net worth range</button>, actionsSlot)
+          : null}
+        <p>Net worth content</p>
+      </>
+    ),
+  }
+})
+vi.mock('@/components/reports/heatmap-view', () => ({
+  HeatmapView: () => <p>Heatmap content</p>,
+}))
+
+function ReportsPage() {
+  return (
+    <MemoryRouter initialEntries={['/reports']}>
+      <ReportsRoute />
+    </MemoryRouter>
+  )
+}
+
+function renderReportsAt(entry: string) {
+  const router = createMemoryRouter([{ path: '/reports', element: <ReportsRoute /> }], {
+    initialEntries: [entry],
+  })
+  render(<RouterProvider router={router} />)
+  return router
+}
 
 globalThis.ResizeObserver = class {
   observe() {}
@@ -81,11 +118,15 @@ describe('scoped Reports UI', () => {
       expect(screen.getByRole('option', { name: 'Neto clasificado' })).toHaveValue(
         'net_consumption'
       )
+      const toolbar = screen
+        .getByRole('button', { name: 'Actualizar desde la base de datos' })
+        .closest('.page-toolbar')
+      expect(toolbar).toHaveClass('max-sm:flex-col', 'max-sm:items-stretch')
       expect(
-        screen
-          .getByRole('button', { name: 'Actualizar desde la base de datos' })
-          .closest('.page-toolbar')
-      ).toHaveClass('flex-col', 'items-stretch', 'sm:flex-row')
+        within(toolbar as HTMLElement)
+          .getAllByRole('tab')
+          .map((tab) => tab.textContent)
+      ).toEqual(['Resumen', 'Patrimonio', 'Mapa de calor'])
     } finally {
       await act(async () => {
         await i18n.changeLanguage('en')
@@ -326,5 +367,66 @@ describe('scoped Reports UI', () => {
     expect(esAnalytics.reportHero.filters).toBe('Filtros')
     expect(esAnalytics.reportHero.details.length).toBeGreaterThan(0)
     expect(esAnalytics.reportHero.scopeCount_other).toContain('{{count}}')
+  })
+})
+
+describe('Reports tabs', () => {
+  it('holds the tab in the address and switches back with history', async () => {
+    const user = userEvent.setup()
+    const router = renderReportsAt('/reports')
+    await screen.findAllByText('Complete')
+    const tablist = screen.getByRole('tablist', { name: 'Report views' })
+    expect(within(tablist).getByRole('tab', { name: 'Overview' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    expect(screen.getByRole('tabpanel', { name: 'Overview' })).toHaveTextContent('Filters')
+
+    await user.click(within(tablist).getByRole('tab', { name: 'Net worth' }))
+    expect(router.state.location.search).toBe('?tab=net-worth')
+    expect(screen.getByRole('tabpanel', { name: 'Net worth' })).toHaveTextContent(
+      'Net worth content'
+    )
+    expect(screen.getByRole('button', { name: 'Net worth range' })).toBeInTheDocument()
+    expect(screen.queryByText('Filters')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Refresh from database' })).not.toBeInTheDocument()
+
+    await act(async () => {
+      await router.navigate(-1)
+    })
+    expect(router.state.location.search).toBe('')
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('button', { name: 'Net worth range' })).not.toBeInTheDocument()
+    await screen.findByRole('button', { name: 'Refresh from database' })
+
+    await act(async () => {
+      await router.navigate(1)
+    })
+    expect(screen.getByRole('tab', { name: 'Net worth' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('opens a linked tab and moves between tabs with arrow, Home, and End keys', async () => {
+    const user = userEvent.setup()
+    const router = renderReportsAt('/reports?tab=heatmap')
+    const heatmap = screen.getByRole('tab', { name: 'Heatmap' })
+    expect(heatmap).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'Heatmap' })).toHaveTextContent('Heatmap content')
+
+    heatmap.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus()
+    expect(router.state.location.search).toBe('')
+    await user.keyboard('{End}')
+    expect(screen.getByRole('tab', { name: 'Heatmap' })).toHaveFocus()
+    await user.keyboard('{ArrowLeft}')
+    expect(screen.getByRole('tab', { name: 'Net worth' })).toHaveFocus()
+    expect(router.state.location.search).toBe('?tab=net-worth')
+  })
+
+  it('replaces an unknown tab with Overview without adding a history entry', async () => {
+    const router = renderReportsAt('/reports?tab=goals')
+    await waitFor(() => expect(router.state.location.search).toBe(''))
+    expect(router.state.historyAction).toBe('REPLACE')
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
   })
 })

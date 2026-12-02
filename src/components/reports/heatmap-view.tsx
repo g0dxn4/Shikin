@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/ui/error-state'
-import { MetricItem, MetricStrip, NativePanel, PageToolbar } from '@/components/ui/native-layout'
+import { MetricItem, MetricStrip, NativePanel } from '@/components/ui/native-layout'
 import { heatmapCellStyle, heatmapLegendStyles } from '@/components/insights/heatmap-intensity'
-import { fromCentavos, formatMoney } from '@/lib/money'
+import { formatMoney } from '@/lib/money'
 import { getErrorMessage } from '@/lib/errors'
 import {
   aggregateHeatmapSpending,
@@ -46,7 +47,11 @@ function getDateRange(period: string): { start: string; end: string } {
   }
 }
 
-export function SpendingHeatmap() {
+/**
+ * The Heatmap tab: daily spending intensity beside the selected day, then range figures and top
+ * categories. The range control sits in the Reports tab row.
+ */
+export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }) {
   const { t } = useTranslation('analytics')
   const [timeRange, setTimeRange] = useState('3months')
   const [ledgerRows, setLedgerRows] = useState<HeatmapLedgerRow[] | null>(null)
@@ -149,27 +154,11 @@ export function SpendingHeatmap() {
       }
     }
 
-    let streak = 0
-    let currentStreak = 0
-    d = dayjs(end)
-    const startDay = dayjs(start)
-    while (d.isAfter(startDay) || d.isSame(startDay, 'day')) {
-      const amount = spendMap.get(d.format('YYYY-MM-DD')) ?? 0
-      if (fromCentavos(amount) < 50) {
-        currentStreak++
-        if (currentStreak > streak) streak = currentStreak
-      } else {
-        break
-      }
-      d = d.subtract(1, 'day')
-    }
-
     return {
       highestDate: highestDate ? dayjs(highestDate).format('MMM D') : '-',
       highestAmount,
       avgDaily,
       mostActiveDay: dayLabels[mostActiveIdx],
-      streak,
       activeDays: [...spendMap.values()].filter((value) => value > 0).length,
     }
   }, [aggregation, dayLabels, spendMap, start, end])
@@ -235,6 +224,8 @@ export function SpendingHeatmap() {
     : []
   const catMax = categoryTotals[0]?.total ?? 1
   const totalsUnavailable = Boolean(aggregation && !complete)
+  const hasDays = Boolean(aggregation && aggregation.dailyTotals.size > 0)
+  const dayHeadingId = useId()
 
   function handleTimeRangeChange(value: string) {
     const currentRange = getDateRange(timeRange)
@@ -251,19 +242,46 @@ export function SpendingHeatmap() {
     }
   }
 
+  const actions = actionsSlot
+    ? createPortal(
+        <div
+          className="native-segmented flex max-w-full min-w-0 flex-wrap"
+          role="group"
+          aria-label={t('spendingHeatmap.timeRange')}
+        >
+          {timeOptions.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={timeRange === option.value}
+              onClick={() => handleTimeRangeChange(option.value)}
+              className="min-h-11 md:min-h-8"
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>,
+        actionsSlot
+      )
+    : null
+
   if (isLoading) {
     return (
-      <div className="page-content min-w-0" role="status" aria-busy="true">
-        <span className="sr-only">Loading</span>
-        <Skeleton className="h-8 w-64" />
-        <Skeleton className="mt-4 h-64 w-full" />
-      </div>
+      <>
+        {actions}
+        <div className="flex min-w-0 flex-col gap-3.5" role="status" aria-busy="true">
+          <span className="sr-only">{t('status.loading', { ns: 'common' })}</span>
+          <Skeleton className="h-72 w-full rounded-xl" />
+          <Skeleton className="h-24 w-full rounded-xl" />
+        </div>
+      </>
     )
   }
 
   if (loadError) {
     return (
-      <div className="page-content min-w-0">
+      <>
+        {actions}
         <ErrorState
           title={t('spendingHeatmap.loadError')}
           description={loadError}
@@ -273,36 +291,15 @@ export function SpendingHeatmap() {
             setReloadToken((token) => token + 1)
           }}
         />
-      </div>
+      </>
     )
   }
 
   const heatmapColumns = `1.75rem repeat(${computedWeeksCount}, minmax(12px, 1fr))`
 
   return (
-    <div className="page-content min-w-0">
-      <PageToolbar
-        className="items-start gap-3 max-sm:flex-col max-sm:items-stretch"
-        leading={
-          <div
-            className="native-segmented flex max-w-full min-w-0 flex-wrap"
-            role="group"
-            aria-label={t('spendingHeatmap.timeRange')}
-          >
-            {timeOptions.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                aria-pressed={timeRange === option.value}
-                onClick={() => handleTimeRangeChange(option.value)}
-                className="min-h-11 md:min-h-9"
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-        }
-      />
+    <>
+      {actions}
 
       {totalsUnavailable ? (
         <div className="native-callout" data-tone="warning" role="alert">
@@ -343,170 +340,187 @@ export function SpendingHeatmap() {
       ) : null}
 
       {totalsUnavailable ? null : (
-        <NativePanel className="min-w-0 p-4 sm:p-5">
-          <div className="mb-4 flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <h2 className="text-sm font-semibold">{t('spendingHeatmap.dailyActivity')}</h2>
-            <div className="flex items-center gap-2" aria-label={t('spendingHeatmap.legend')}>
-              <span className="text-muted-foreground text-xs">{t('spendingHeatmap.less')}</span>
-              <div className="flex gap-0.5" aria-hidden="true">
-                {heatmapLegendStyles().map((style, index) => (
-                  <div key={index} className="h-3 w-3 rounded-sm" style={style} />
-                ))}
-              </div>
-              <span className="text-muted-foreground text-xs">{t('spendingHeatmap.more')}</span>
-            </div>
-          </div>
-          {!aggregation || aggregation.dailyTotals.size === 0 ? (
-            <p className="text-muted-foreground text-sm">{t('spendingHeatmap.noData')}</p>
-          ) : (
-            <>
-              <div className="min-w-0 overflow-x-auto pb-1">
-                <div
-                  data-heatmap-frame
-                  className="w-full"
-                  style={{ minWidth: computedWeeksCount * 12 + 28 }}
-                >
-                  <div
-                    className="mb-1 grid gap-[3px]"
-                    style={{ gridTemplateColumns: heatmapColumns }}
-                  >
-                    <span />
-                    {weekLabels.map((label, i) => (
-                      <span key={i} className="text-muted-foreground truncate font-mono text-xs">
-                        {label}
-                      </span>
-                    ))}
-                  </div>
-
-                  <div
-                    className="grid gap-[3px]"
-                    style={{ gridTemplateColumns: heatmapColumns }}
-                    role="grid"
-                    aria-label={t('spendingHeatmap.dailyActivity')}
-                  >
-                    {grid.map((row, r) => (
-                      <div key={r} role="row" className="contents">
-                        <div className="text-muted-foreground flex items-center font-mono text-xs">
-                          {r % 2 === 0 ? dayLabels[r].slice(0, 2) : ''}
-                        </div>
-                        {row.map((value, c) => {
-                          const cellDate = gridStartDate.add(c * 7 + r, 'day')
-                          const dateLabel = cellDate.format('YYYY-MM-DD')
-                          const selected = selectedDate === dateLabel
-                          return (
-                            <button
-                              key={`${r}-${c}`}
-                              type="button"
-                              disabled={value === null}
-                              aria-pressed={selected}
-                              onClick={() => {
-                                if (value !== null) setSelectedDate(dateLabel)
-                              }}
-                              className={cn(
-                                'focus-visible:ring-ring h-[clamp(20px,3.2vw,36px)] w-full min-w-[12px] rounded-[2px] focus-visible:ring-2 focus-visible:outline-none',
-                                selected && 'ring-ring ring-2 ring-inset'
-                              )}
-                              style={heatmapCellStyle(value, maxSpend)}
-                              title={
-                                value !== null
-                                  ? `${cellDate.format('MMM D')}: ${formatMoney(value, displayCurrency)}`
-                                  : ''
-                              }
-                              role="gridcell"
-                              aria-label={
-                                value !== null
-                                  ? `${dayLabels[r]}, ${dateLabel}: ${formatMoney(value, displayCurrency)}`
-                                  : `${dayLabels[r]}: ${t('spendingHeatmap.noData')}`
-                              }
-                            />
-                          )
-                        })}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <details className="mt-4 min-w-0">
-                <summary className="focus-visible:ring-ring flex min-h-11 cursor-pointer items-center text-sm font-semibold focus-visible:rounded-md focus-visible:ring-2 focus-visible:outline-none">
-                  {t('spendingHeatmap.dayList')}
-                </summary>
-                <ul className="mt-2 max-h-72 min-w-0 overflow-y-auto">
-                  {rangeDays.map((day) => (
-                    <li key={day.date}>
-                      <button
-                        type="button"
-                        aria-pressed={selectedDate === day.date}
-                        onClick={() => setSelectedDate(day.date)}
-                        className={cn(
-                          'focus-visible:ring-ring flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-2 text-left text-sm focus-visible:ring-2 focus-visible:outline-none',
-                          selectedDate === day.date && 'bg-muted'
-                        )}
-                        aria-label={`${t('spendingHeatmap.dayList')} ${day.date}: ${formatMoney(day.amount, displayCurrency)}`}
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span
-                            aria-hidden="true"
-                            className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                            style={heatmapCellStyle(day.amount, maxSpend)}
-                          />
-                          <span className="truncate tabular-nums">{day.date}</span>
-                        </span>
-                        <span className="shrink-0 overflow-x-auto whitespace-nowrap tabular-nums">
-                          {formatMoney(day.amount, displayCurrency)}
-                        </span>
-                      </button>
-                    </li>
+        <div
+          className={cn(
+            'grid min-w-0 gap-3.5',
+            hasDays && 'xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]'
+          )}
+        >
+          <NativePanel className="min-w-0 p-4 sm:p-5">
+            <div className="mb-4 flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <h2 className="text-sm font-semibold">{t('spendingHeatmap.dailyActivity')}</h2>
+              <div className="flex items-center gap-2" aria-label={t('spendingHeatmap.legend')}>
+                <span className="text-muted-foreground text-xs">{t('spendingHeatmap.less')}</span>
+                <div className="flex gap-0.5" aria-hidden="true">
+                  {heatmapLegendStyles().map((style, index) => (
+                    <div key={index} className="h-3 w-3 rounded-sm" style={style} />
                   ))}
-                </ul>
-              </details>
-            </>
-          )}
-        </NativePanel>
-      )}
-
-      {!totalsUnavailable ? (
-        <NativePanel className="min-w-0 p-4 sm:p-5">
-          <h3 className="text-sm font-semibold">
-            {selectedDate
-              ? dayjs(selectedDate).format('MMM D, YYYY')
-              : t('spendingHeatmap.dayDetail')}
-          </h3>
-          {!selectedDate ? (
-            <p className="text-muted-foreground mt-2 text-sm">{t('spendingHeatmap.selectDay')}</p>
-          ) : selectedDayTransactions.length === 0 ? (
-            <p className="text-muted-foreground mt-2 text-sm">
-              {t('spendingHeatmap.noDayExpenses')}
-            </p>
-          ) : (
-            <div className="mt-3 space-y-2">
-              {selectedDayTransactions.map((tx) => (
-                <div key={tx.id} className="flex items-start justify-between gap-3 text-sm">
-                  <div className="min-w-0">
-                    <p className="truncate font-medium">{tx.description || tx.category_name}</p>
-                    <p className="text-muted-foreground truncate text-xs">
-                      {tx.category_name || t('reports.uncategorized')}
-                    </p>
-                  </div>
-                  <span className="shrink-0 tabular-nums">
-                    {formatMoney(tx.convertedAmount, displayCurrency)}
-                  </span>
                 </div>
-              ))}
-              <Link
-                to={buildTransactionsHref({
-                  type: 'expense',
-                  dateFrom: selectedDate,
-                  dateTo: selectedDate,
-                })}
-                className="text-accent mt-2 inline-flex min-h-11 items-center text-xs font-semibold"
-              >
-                {t('spendingHeatmap.openDay')}
-              </Link>
+                <span className="text-muted-foreground text-xs">{t('spendingHeatmap.more')}</span>
+              </div>
             </div>
-          )}
-        </NativePanel>
-      ) : null}
+            {!hasDays ? (
+              <p className="text-muted-foreground text-sm">{t('spendingHeatmap.noData')}</p>
+            ) : (
+              <>
+                <div className="min-w-0 overflow-x-auto pb-1">
+                  <div
+                    data-heatmap-frame
+                    className="w-full"
+                    style={{ minWidth: computedWeeksCount * 12 + 28 }}
+                  >
+                    <div
+                      className="mb-1 grid gap-[3px]"
+                      style={{ gridTemplateColumns: heatmapColumns }}
+                    >
+                      <span />
+                      {weekLabels.map((label, i) => (
+                        <span key={i} className="text-muted-foreground truncate font-mono text-xs">
+                          {label}
+                        </span>
+                      ))}
+                    </div>
+
+                    <div
+                      className="grid gap-[3px]"
+                      style={{ gridTemplateColumns: heatmapColumns }}
+                      role="grid"
+                      aria-label={t('spendingHeatmap.dailyActivity')}
+                    >
+                      {grid.map((row, r) => (
+                        <div key={r} role="row" className="contents">
+                          <div className="text-muted-foreground flex items-center font-mono text-xs">
+                            {r % 2 === 0 ? dayLabels[r].slice(0, 2) : ''}
+                          </div>
+                          {row.map((value, c) => {
+                            const cellDate = gridStartDate.add(c * 7 + r, 'day')
+                            const dateLabel = cellDate.format('YYYY-MM-DD')
+                            const selected = selectedDate === dateLabel
+                            return (
+                              <button
+                                key={`${r}-${c}`}
+                                type="button"
+                                disabled={value === null}
+                                aria-pressed={selected}
+                                onClick={() => {
+                                  if (value !== null) setSelectedDate(dateLabel)
+                                }}
+                                className={cn(
+                                  'focus-visible:ring-ring h-[clamp(20px,3.2vw,36px)] w-full min-w-[12px] rounded-[2px] focus-visible:ring-2 focus-visible:outline-none',
+                                  selected && 'ring-ring ring-2 ring-inset'
+                                )}
+                                style={heatmapCellStyle(value, maxSpend)}
+                                title={
+                                  value !== null
+                                    ? `${cellDate.format('MMM D')}: ${formatMoney(value, displayCurrency)}`
+                                    : ''
+                                }
+                                role="gridcell"
+                                aria-label={
+                                  value !== null
+                                    ? `${dayLabels[r]}, ${dateLabel}: ${formatMoney(value, displayCurrency)}`
+                                    : `${dayLabels[r]}: ${t('spendingHeatmap.noData')}`
+                                }
+                              />
+                            )
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <details className="mt-4 min-w-0">
+                  <summary className="focus-visible:ring-ring flex min-h-11 cursor-pointer items-center text-sm font-semibold focus-visible:rounded-md focus-visible:ring-2 focus-visible:outline-none">
+                    {t('spendingHeatmap.dayList')}
+                  </summary>
+                  <ul className="mt-2 max-h-72 min-w-0 overflow-y-auto">
+                    {rangeDays.map((day) => (
+                      <li key={day.date}>
+                        <button
+                          type="button"
+                          aria-pressed={selectedDate === day.date}
+                          onClick={() => setSelectedDate(day.date)}
+                          className={cn(
+                            'focus-visible:ring-ring flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-2 text-left text-sm focus-visible:ring-2 focus-visible:outline-none',
+                            selectedDate === day.date && 'bg-muted'
+                          )}
+                          aria-label={`${t('spendingHeatmap.dayList')} ${day.date}: ${formatMoney(day.amount, displayCurrency)}`}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              aria-hidden="true"
+                              className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                              style={heatmapCellStyle(day.amount, maxSpend)}
+                            />
+                            <span className="truncate tabular-nums">{day.date}</span>
+                          </span>
+                          <span className="shrink-0 overflow-x-auto whitespace-nowrap tabular-nums">
+                            {formatMoney(day.amount, displayCurrency)}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              </>
+            )}
+          </NativePanel>
+
+          {hasDays ? (
+            // From xl the pane takes the calendar's height and scrolls its own list.
+            <NativePanel
+              aria-labelledby={dayHeadingId}
+              className="flex min-w-0 flex-col p-4 sm:p-5 xl:h-0 xl:min-h-full"
+            >
+              <h3 id={dayHeadingId} className="text-sm font-semibold">
+                {selectedDate
+                  ? dayjs(selectedDate).format('MMM D, YYYY')
+                  : t('spendingHeatmap.dayDetail')}
+              </h3>
+              {!selectedDate ? (
+                <p className="text-muted-foreground mt-2 text-sm">
+                  {t('spendingHeatmap.selectDay')}
+                </p>
+              ) : selectedDayTransactions.length === 0 ? (
+                <p className="text-muted-foreground mt-2 text-sm">
+                  {t('spendingHeatmap.noDayExpenses')}
+                </p>
+              ) : (
+                <>
+                  <ul className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto">
+                    {selectedDayTransactions.map((tx) => (
+                      <li key={tx.id} className="flex items-start justify-between gap-3 text-sm">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium">
+                            {tx.description || tx.category_name}
+                          </p>
+                          <p className="text-muted-foreground truncate text-xs">
+                            {tx.category_name || t('spendingHeatmap.uncategorized')}
+                          </p>
+                        </div>
+                        <span className="shrink-0 tabular-nums">
+                          {formatMoney(tx.convertedAmount, displayCurrency)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <Link
+                    to={buildTransactionsHref({
+                      type: 'expense',
+                      dateFrom: selectedDate,
+                      dateTo: selectedDate,
+                    })}
+                    className="text-accent mt-2 inline-flex min-h-11 items-center self-start text-xs font-semibold"
+                  >
+                    {t('spendingHeatmap.openDay')}
+                  </Link>
+                </>
+              )}
+            </NativePanel>
+          ) : null}
+        </div>
+      )}
 
       <MetricStrip>
         <MetricItem
@@ -518,6 +532,11 @@ export function SpendingHeatmap() {
         <MetricItem
           label={t('spendingHeatmap.activeDays')}
           value={totalsUnavailable ? '—' : String(stats?.activeDays ?? 0)}
+          detail={
+            rangeDays.length > 0
+              ? t('spendingHeatmap.ofDays', { count: rangeDays.length })
+              : undefined
+          }
         />
         <MetricItem
           label={t('spendingHeatmap.highestDay')}
@@ -542,17 +561,12 @@ export function SpendingHeatmap() {
           value={stats?.mostActiveDay ?? '—'}
           detail={t('spendingHeatmap.dayOfWeek')}
         />
-        <MetricItem
-          label={t('spendingHeatmap.currentStreak')}
-          value={stats ? t('spendingHeatmap.daysCount', { count: stats.streak }) : '—'}
-          detail={t('spendingHeatmap.under50Day')}
-        />
       </MetricStrip>
 
       {categoryTotals.length > 0 && !totalsUnavailable && (
-        <NativePanel className="space-y-4 p-5 sm:p-6">
+        <NativePanel className="min-w-0 space-y-3 p-4 sm:p-5">
           <h3 className="text-sm font-semibold">{t('spendingHeatmap.topCategories')}</h3>
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-x-6 gap-y-1 md:grid-cols-2 2xl:grid-cols-3">
             {categoryTotals.slice(0, 6).map((cat) => {
               const percent = catMax > 0 ? (cat.total / catMax) * 100 : 0
               return (
@@ -564,23 +578,26 @@ export function SpendingHeatmap() {
                     dateFrom: start,
                     dateTo: end,
                   })}
-                  className="hover:bg-muted space-y-2 rounded-xl p-3"
+                  className="hover:bg-muted focus-visible:ring-ring min-w-0 space-y-2 rounded-lg p-3 focus-visible:ring-2 focus-visible:outline-none"
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2">
                       <div
-                        className="h-2.5 w-2.5 rounded-full"
+                        aria-hidden="true"
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
                         style={{ backgroundColor: cat.color }}
                       />
-                      <span className="text-sm">{cat.name}</span>
+                      <span className="truncate text-sm" title={cat.name}>
+                        {cat.name}
+                      </span>
                     </div>
-                    <span className="text-muted-foreground font-mono text-xs">
+                    <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
                       {formatMoney(cat.total, displayCurrency)}
                     </span>
                   </div>
                   <div
                     role="progressbar"
-                    aria-label={`${cat.name} share of top category`}
+                    aria-label={t('spendingHeatmap.categoryShare', { name: cat.name })}
                     aria-valuenow={Math.round(percent)}
                     aria-valuemin={0}
                     aria-valuemax={100}
@@ -600,6 +617,6 @@ export function SpendingHeatmap() {
           </div>
         </NativePanel>
       )}
-    </div>
+    </>
   )
 }

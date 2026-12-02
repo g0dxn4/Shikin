@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { RecordedNetWorthChart } from '@/components/net-worth/recorded-history-chart'
-import { NetWorth } from '../net-worth'
+import { NetWorthView } from './net-worth-view'
 import enAnalytics from '@/i18n/locales/en/analytics.json'
 import esAnalytics from '@/i18n/locales/es/analytics.json'
 import { formatCompactChartMoney } from '@/components/dashboard/chart-money'
@@ -189,7 +189,10 @@ function last<T>(items: readonly T[]): T | undefined {
   return items[items.length - 1]
 }
 
-describe('NetWorth page', () => {
+/** The Reports tab row hosts the period control; the document body stands in for it here. */
+const NetWorth = () => <NetWorthView actionsSlot={document.body} />
+
+describe('Net worth tab', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     axisLabels.length = 0
@@ -242,7 +245,6 @@ describe('NetWorth page', () => {
     expect(historyTable).toHaveTextContent('$1,500.00')
     expect(historyTable.parentElement).toHaveClass('sr-only')
     expect(screen.getAllByText('netWorth.currentNetWorth')).toHaveLength(1)
-    expect(screen.queryByText('netWorth.description')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'netWorth.viewChartData' }))
     expect(
       screen.getByRole('table', { name: 'netWorth.chartTableCaption' }).parentElement

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import dayjs from 'dayjs'
-import { SpendingHeatmap } from '../spending-heatmap'
+import { HeatmapView } from '../heatmap-view'
 import type { HeatmapLedgerRow } from '@/lib/spending-heatmap'
 import { useCurrencyStore } from '@/stores/currency-store'
 
@@ -52,7 +52,10 @@ function row(overrides: Partial<HeatmapLedgerRow> = {}): HeatmapLedgerRow {
   }
 }
 
-describe('SpendingHeatmap page', () => {
+/** The Reports tab row hosts the range control; the document body stands in for it here. */
+const SpendingHeatmap = () => <HeatmapView actionsSlot={document.body} />
+
+describe('Heatmap tab', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useCurrencyStore.setState({
@@ -149,16 +152,13 @@ describe('SpendingHeatmap page', () => {
     expect(mockFetchRows).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the range toolbar wrapping at 44px without a leading description', async () => {
+  it('keeps the range control wrapping at 44px and the calendar ahead of its figures', async () => {
     render(<SpendingHeatmap />)
 
     await waitFor(() => {
       expect(screen.getByText('spendingHeatmap.dailyActivity')).toBeInTheDocument()
     })
 
-    const toolbar = document.querySelector('.page-toolbar')
-    expect(toolbar?.className).toMatch(/max-sm:flex-col/)
-    expect(screen.queryByText('spendingHeatmap.description')).not.toBeInTheDocument()
     const range = screen.getByRole('group', { name: 'spendingHeatmap.timeRange' })
     expect(range.className).toMatch(/flex-wrap/)
     expect(screen.getByRole('button', { name: 'spendingHeatmap.ranges.3months' })).toHaveClass(
@@ -219,6 +219,31 @@ describe('SpendingHeatmap page', () => {
         'true'
       )
       expect(mockFetchRows).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('counts active days against the days in range without assuming a currency', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 0, 15, 12, 0, 0))
+
+    try {
+      mockFetchRows.mockResolvedValue([
+        row({ id: 'today', date: '2026-01-15', amount: 2500 }),
+        row({ id: 'earlier', date: '2026-01-10', amount: 900000 }),
+      ])
+      render(<SpendingHeatmap />)
+      await screen.findByText('spendingHeatmap.dailyActivity')
+
+      fireEvent.click(screen.getByRole('button', { name: 'spendingHeatmap.ranges.month' }))
+      await screen.findByText('spendingHeatmap.dailyActivity')
+
+      const activeDays = screen.getByText('spendingHeatmap.activeDays').closest('.metric-item')
+      expect(activeDays).not.toBeNull()
+      expect(within(activeDays as HTMLElement).getByText('2')).toBeInTheDocument()
+      expect(activeDays).toHaveTextContent('spendingHeatmap.ofDays: 15')
+      expect(document.querySelectorAll('.metric-item')).toHaveLength(5)
     } finally {
       vi.useRealTimers()
     }

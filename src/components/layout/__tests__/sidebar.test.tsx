@@ -32,6 +32,7 @@ describe('Sidebar', () => {
     renderSidebar()
 
     const sidebar = screen.getByRole('complementary', { name: 'Primary navigation' })
+    expect(within(sidebar).getByRole('img', { name: 'Shikin' })).toBeInTheDocument()
     const mainNav = within(sidebar).getByRole('navigation', { name: 'Main navigation' })
     expect(
       within(mainNav)

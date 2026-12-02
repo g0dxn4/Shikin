@@ -8,9 +8,13 @@ export function Sidebar({ current }: { current: NavigationLocation }) {
 
   return (
     <aside className="native-sidebar" aria-label={t('navigation.primary')}>
-      <div className="brand-mark" role="img" aria-label={t('app.name')}>
-        S
-      </div>
+      <img
+        className="brand-mark"
+        src="/shikin-mark.svg"
+        alt={t('app.name')}
+        width={34}
+        height={34}
+      />
       <nav className="grid gap-1" aria-label={t('navigation.main')}>
         {PRIMARY_PLACES.map((item) => (
           <PlaceLink key={item.path} item={item} current={current} className="rail-link" />

@@ -13,6 +13,7 @@ vi.mock('react-i18next', () => ({
         'navigation.mobile': 'Mobile primary navigation',
         'navigation.more': 'More pages',
         'actions.close': 'Close',
+        'app.name': 'Shikin',
       }[key] ||
         key),
   }),
@@ -48,6 +49,8 @@ describe('BottomNav', () => {
       '/settings'
     )
     expect(within(header).getByRole('button', { name: 'More pages' })).toBeInTheDocument()
+    expect(header).toHaveTextContent('Shikin')
+    expect(within(header).queryByRole('img')).not.toBeInTheDocument()
   })
 
   it('keeps every place label whole on one line', () => {

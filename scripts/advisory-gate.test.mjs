@@ -157,6 +157,24 @@ describe('advisory policy', () => {
     delete input.graphs[linux]
     expect(messages(input)).toContain(linux)
   })
+
+  it('includes a dependency marked as a colored duplicate in the release graph', () => {
+    const input = inputs()
+    rust(input, { shipped: false })
+    input.cargoAudit.vulnerabilities.list[0].package = { name: 'proc-macro2', version: '1.0.106' }
+    input.graphs[linux] += 'proc-macro2 v1.0.106 \x1b[33m\x1b[2m(*)\x1b[39m\x1b[22m\n'
+
+    expect(report(input).findings).toMatchObject([
+      { package: 'proc-macro2', scope: 'shipped-linux', targets: [linux] },
+    ])
+  })
+
+  it('rejects malformed release graph rows even when colored', () => {
+    const input = inputs()
+    input.graphs[linux] += 'proc-macro2 v1.0.106 \x1b[33munexpected text\x1b[39m\n'
+
+    expect(messages(input)).toContain(`Invalid cargo tree row (${linux}):`)
+  })
 })
 
 describe('advisory CLI (offline)', () => {
@@ -173,7 +191,10 @@ describe('advisory CLI (offline)', () => {
     const checkout = dirname(dirname(script))
     const linked = join(process.env.HOME, 'linked-checkout')
     symlinkSync(checkout, linked, 'junction')
-    for (const entry of [join(linked, 'scripts', 'advisory-gate.mjs'), relative(checkout, script)]) {
+    for (const entry of [
+      join(linked, 'scripts', 'advisory-gate.mjs'),
+      relative(checkout, script),
+    ]) {
       const { status, stdout } = spawnSync(process.execPath, [entry, '--self-check'], {
         cwd: checkout,
         encoding: 'utf8',

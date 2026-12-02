@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
+import { parseArgs, stripVTControlCharacters } from 'node:util'
 import { isDirectExecution } from './is-direct-execution.mjs'
 
 // Release matrix: the Ubuntu/Windows host defaults and both explicit Darwin targets.
@@ -89,8 +89,9 @@ function npmFindings(report, scope, source) {
 }
 
 function normalGraph(graphs, target) {
-  const tree = graphs?.[target]
-  requireValue(text(tree), `Missing cargo tree: ${target}`)
+  const output = graphs?.[target]
+  requireValue(text(output), `Missing cargo tree: ${target}`)
+  const tree = stripVTControlCharacters(output)
   const packages = new Set()
   for (const line of tree.trim().split(/\r?\n/)) {
     const match = /^([\w-]+) v(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)(?: \([^\n]+\))*$/.exec(line)
@@ -253,6 +254,7 @@ function command(program, args, cwd, audit = false) {
   const { stdout, stderr, status, error } = spawnSync(program, args, {
     cwd,
     encoding: 'utf8',
+    env: { ...process.env, CARGO_TERM_COLOR: 'never', FORCE_COLOR: '0', NO_COLOR: '1' },
     timeout: 300_000,
     maxBuffer: 32 * 1024 * 1024,
   })
@@ -302,7 +304,8 @@ async function lookup(alias) {
 
 async function run(allowlistFile) {
   const allowlist = JSON.parse(readFileSync(allowlistFile, 'utf8'))
-  const npm = (flag) => auditJson('pnpm', ['audit', '--json', flag, '--audit-level', 'info'], root)
+  const npm = (flag) =>
+    auditJson('pnpm', ['audit', '--json', '--color=never', flag, '--audit-level', 'info'], root)
   const npmProd = npm('--prod'),
     npmDev = npm('--dev')
   // JSON/SARIF mode hides index-open errors. Fetch once with diagnostics visible, then read

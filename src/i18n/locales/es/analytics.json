@@ -6,16 +6,16 @@
     "heatmap": "Mapa de calor"
   },
   "netWorth": {
-    "title": "Patrimonio Neto",
-    "currentNetWorth": "Patrimonio Neto Actual",
-    "chartTitle": "Patrimonio Neto en el Tiempo",
+    "title": "Patrimonio neto",
+    "currentNetWorth": "Patrimonio neto actual",
+    "chartTitle": "Patrimonio neto en el tiempo",
     "assets": "Activos",
     "liabilities": "Pasivos",
     "includesInvestments": "Incluye {{amount}} en inversiones",
-    "noLiabilities": "Sin pasivos. Bien!",
+    "noLiabilities": "Sin pasivos. ¡Bien!",
     "addAccountsPrompt": "Agrega cuentas para ver el desglose de activos y pasivos.",
-    "noHistory": "Sin historial todavia. Agrega cuentas para comenzar a rastrear tu patrimonio.",
-    "firstSnapshot": "Primer registro guardado. Vuelve manana para ver tendencias.",
+    "noHistory": "Sin historial todavía. Agrega cuentas para empezar a seguir tu patrimonio.",
+    "firstSnapshot": "Primer registro guardado. Vuelve mañana para ver la tendencia.",
     "incompleteTotals": "Los totales no están disponibles hasta que haya tipos de cambio para: {{currencies}}.",
     "incompleteHoldings_one": "{{count}} tenencia no se puede valorar.",
     "incompleteHoldings_other": "{{count}} tenencias no se pueden valorar.",
@@ -66,26 +66,17 @@
     "highestDay": "Día más alto",
     "avgDaily": "Promedio diario",
     "mostActive": "Más activo",
-    "topCategories": "Principales Categorias",
+    "topCategories": "Principales categorías",
     "less": "Menos",
-    "more": "Mas",
-    "dayOfWeek": "Dia de la Semana",
-    "lastNDays": "Ultimos {{n}} dias",
+    "more": "Más",
+    "dayOfWeek": "Día de la semana",
+    "lastNDays": "Últimos {{n}} días",
     "timeRange": "Rango de tiempo",
     "ranges": {
       "month": "Este mes",
       "3months": "3 meses",
       "6months": "6 meses",
-      "year": "Este ano"
-    },
-    "days": {
-      "mon": "Lun",
-      "tue": "Mar",
-      "wed": "Mie",
-      "thu": "Jue",
-      "fri": "Vie",
-      "sat": "Sab",
-      "sun": "Dom"
+      "year": "Este año"
     },
     "incompleteTotals": "Los totales de gastos no están disponibles hasta que haya tipos de cambio para: {{currencies}}.",
     "invalidData": "Los totales de gastos no están disponibles por datos de moneda no válidos para {{details}}.",
@@ -99,6 +90,7 @@
     "totalSpending": "Gasto total",
     "loadError": "No se pudieron cargar los gastos del mapa de calor",
     "dayList": "Días del rango",
+    "dayListToggle": "Ver los días en lista",
     "legend": "Intensidad",
     "categoryShare": "{{name}}: parte de la categoría principal",
     "uncategorized": "Sin categoría"
@@ -147,7 +139,7 @@
     "invalidScope": "Alcance no válido",
     "scopeCount_one": "{{count}} filtro de alcance",
     "scopeCount_other": "{{count}} filtros de alcance",
-    "kpiLabel": "Totales del reporte",
+    "kpiLabel": "Totales del informe",
     "kpi": {
       "spending": "Gasto",
       "income": "Ingresos",
@@ -159,7 +151,7 @@
     "kpiEmpty": "No hay nada registrado en este periodo.",
     "kpiReason": {
       "report": "Este resultado está incompleto; no se muestra un total.",
-      "allocation": "Algunos montos no tienen un valor fechado; no se dibuja la gráfica.",
+      "allocation": "Algunos montos no tienen un valor fechado; no se dibuja el gráfico.",
       "overflow": "Un total acumulado es demasiado grande para graficarlo."
     }
   },

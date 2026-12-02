@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, ChevronDown } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/ui/error-state'
 import { MetricItem, MetricStrip, NativePanel } from '@/components/ui/native-layout'
@@ -16,12 +16,17 @@ import {
   type HeatmapLedgerRow,
 } from '@/lib/spending-heatmap'
 import { buildTransactionsHref } from '@/lib/transaction-query-href'
+import { formatTransactionDate } from '@/lib/transaction-dates'
+import {
+  formatCivilMonth,
+  formatCivilMonthDay,
+  weekdayNames,
+} from '@/components/reports/civil-date'
 import { useCurrencyStore } from '@/stores/currency-store'
 import { cn } from '@/lib/utils'
 import dayjs from 'dayjs'
 
 const TIME_OPTION_VALUES = ['month', '3months', '6months', 'year'] as const
-const DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
 
 function getDateRange(period: string): { start: string; end: string } {
   const now = dayjs()
@@ -52,12 +57,13 @@ function getDateRange(period: string): { start: string; end: string } {
  * categories. The range control sits in the Reports tab row.
  */
 export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }) {
-  const { t } = useTranslation('analytics')
+  const { t, i18n } = useTranslation('analytics')
+  const locale = i18n.language
   const [timeRange, setTimeRange] = useState('3months')
   const [ledgerRows, setLedgerRows] = useState<HeatmapLedgerRow[] | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [selectedDate, setSelectedDate] = useState<string | null>(null)
+  const [pickedDate, setPickedDate] = useState<string | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
   const loadCountRef = useRef(0)
   const { preferredCurrency, mainCurrency, manualRates, loadRates } = useCurrencyStore()
@@ -71,7 +77,7 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
       })),
     [t]
   )
-  const dayLabels = useMemo(() => DAY_KEYS.map((key) => t(`spendingHeatmap.days.${key}`)), [t])
+  const dayLabels = useMemo(() => weekdayNames(locale, 'short'), [locale])
 
   useEffect(() => {
     void loadRates().catch(() => {})
@@ -155,13 +161,14 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
     }
 
     return {
-      highestDate: highestDate ? dayjs(highestDate).format('MMM D') : '-',
+      highestDay: highestDate || null,
+      highestDate: highestDate ? formatCivilMonthDay(highestDate, locale) : '-',
       highestAmount,
       avgDaily,
-      mostActiveDay: dayLabels[mostActiveIdx],
+      mostActiveDay: weekdayNames(locale, 'long')[mostActiveIdx],
       activeDays: [...spendMap.values()].filter((value) => value > 0).length,
     }
-  }, [aggregation, dayLabels, spendMap, start, end])
+  }, [aggregation, locale, spendMap, start, end])
 
   const { grid, weekLabels, maxSpend, gridStartDate, computedWeeksCount } = useMemo(() => {
     let startDate = dayjs(start)
@@ -176,7 +183,11 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
 
     for (let w = 0; w < weeksCount; w++) {
       const weekStart = startDate.add(w * 7, 'day')
-      nextWeekLabels.push(w === 0 || weekStart.date() <= 7 ? weekStart.format('MMM') : '')
+      nextWeekLabels.push(
+        w === 0 || weekStart.date() <= 7
+          ? formatCivilMonth(weekStart.format('YYYY-MM-DD'), locale)
+          : ''
+      )
     }
 
     for (let dow = 0; dow < 7; dow++) {
@@ -201,7 +212,7 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
       gridStartDate: startDate,
       computedWeeksCount: weeksCount,
     }
-  }, [spendMap, start])
+  }, [locale, spendMap, start])
 
   const rangeDays = useMemo(() => {
     if (!aggregation?.complete) return []
@@ -219,6 +230,8 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
     return days
   }, [aggregation, spendMap, start, end])
 
+  // Until a day is picked the pane shows the range's highest day, so it never opens empty.
+  const selectedDate = pickedDate ?? stats?.highestDay ?? null
   const selectedDayTransactions: HeatmapConvertedTransaction[] = selectedDate
     ? (aggregation?.eligibleTransactions ?? []).filter((tx) => tx.date === selectedDate)
     : []
@@ -236,7 +249,7 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
       return
     }
     setTimeRange(value)
-    setSelectedDate(null)
+    setPickedDate(null)
     if (!equivalentRange) {
       setIsLoading(true)
     }
@@ -343,10 +356,10 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
         <div
           className={cn(
             'grid min-w-0 gap-3.5',
-            hasDays && 'xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]'
+            hasDays && 'xl:flex-1 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]'
           )}
         >
-          <NativePanel className="min-w-0 p-4 sm:p-5">
+          <NativePanel className="min-w-0 p-4 sm:p-5 xl:flex xl:flex-col">
             <div className="mb-4 flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <h2 className="text-sm font-semibold">{t('spendingHeatmap.dailyActivity')}</h2>
               <div className="flex items-center gap-2" aria-label={t('spendingHeatmap.legend')}>
@@ -363,10 +376,11 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
               <p className="text-muted-foreground text-sm">{t('spendingHeatmap.noData')}</p>
             ) : (
               <>
-                <div className="min-w-0 overflow-x-auto pb-1">
+                {/* From xl the calendar takes the window's spare height; cells stop at twice their width. */}
+                <div className="@container min-w-0 overflow-x-auto pb-1 xl:flex xl:flex-1 xl:flex-col">
                   <div
                     data-heatmap-frame
-                    className="w-full"
+                    className="w-full xl:flex xl:flex-1 xl:flex-col"
                     style={{ minWidth: computedWeeksCount * 12 + 28 }}
                   >
                     <div
@@ -382,15 +396,18 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
                     </div>
 
                     <div
-                      className="grid gap-[3px]"
-                      style={{ gridTemplateColumns: heatmapColumns }}
+                      className="grid gap-[3px] xl:flex-1 xl:grid-rows-[repeat(7,minmax(clamp(20px,3.2vw,36px),1fr))]"
+                      style={{
+                        gridTemplateColumns: heatmapColumns,
+                        maxHeight: `calc(7 * max(36px, (100cqw - 1.75rem - ${computedWeeksCount * 3}px) * 2 / ${computedWeeksCount}) + 18px)`,
+                      }}
                       role="grid"
                       aria-label={t('spendingHeatmap.dailyActivity')}
                     >
                       {grid.map((row, r) => (
                         <div key={r} role="row" className="contents">
                           <div className="text-muted-foreground flex items-center font-mono text-xs">
-                            {r % 2 === 0 ? dayLabels[r].slice(0, 2) : ''}
+                            {r % 2 === 0 ? dayLabels[r] : ''}
                           </div>
                           {row.map((value, c) => {
                             const cellDate = gridStartDate.add(c * 7 + r, 'day')
@@ -403,16 +420,16 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
                                 disabled={value === null}
                                 aria-pressed={selected}
                                 onClick={() => {
-                                  if (value !== null) setSelectedDate(dateLabel)
+                                  if (value !== null) setPickedDate(dateLabel)
                                 }}
                                 className={cn(
-                                  'focus-visible:ring-ring h-[clamp(20px,3.2vw,36px)] w-full min-w-[12px] rounded-[2px] focus-visible:ring-2 focus-visible:outline-none',
+                                  'focus-visible:ring-ring h-[clamp(20px,3.2vw,36px)] w-full min-w-[12px] rounded-[2px] focus-visible:ring-2 focus-visible:outline-none xl:h-auto',
                                   selected && 'ring-ring ring-2 ring-inset'
                                 )}
                                 style={heatmapCellStyle(value, maxSpend)}
                                 title={
                                   value !== null
-                                    ? `${cellDate.format('MMM D')}: ${formatMoney(value, displayCurrency)}`
+                                    ? `${formatCivilMonthDay(dateLabel, locale)}: ${formatMoney(value, displayCurrency)}`
                                     : ''
                                 }
                                 role="gridcell"
@@ -430,17 +447,24 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
                   </div>
                 </div>
 
-                <details className="mt-4 min-w-0">
-                  <summary className="focus-visible:ring-ring flex min-h-11 cursor-pointer items-center text-sm font-semibold focus-visible:rounded-md focus-visible:ring-2 focus-visible:outline-none">
-                    {t('spendingHeatmap.dayList')}
+                <details className="group mt-3 min-w-0">
+                  <summary className="text-accent focus-visible:ring-ring inline-flex min-h-11 cursor-pointer list-none items-center gap-1 text-xs font-semibold focus-visible:rounded-md focus-visible:ring-2 focus-visible:outline-none md:min-h-8 [&::-webkit-details-marker]:hidden">
+                    {t('spendingHeatmap.dayListToggle')}
+                    <ChevronDown
+                      aria-hidden="true"
+                      className="h-3.5 w-3.5 transition-transform group-open:rotate-180"
+                    />
                   </summary>
-                  <ul className="mt-2 max-h-72 min-w-0 overflow-y-auto">
+                  <ul
+                    className="mt-2 max-h-72 min-w-0 overflow-y-auto"
+                    aria-label={t('spendingHeatmap.dayList')}
+                  >
                     {rangeDays.map((day) => (
                       <li key={day.date}>
                         <button
                           type="button"
                           aria-pressed={selectedDate === day.date}
-                          onClick={() => setSelectedDate(day.date)}
+                          onClick={() => setPickedDate(day.date)}
                           className={cn(
                             'focus-visible:ring-ring flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-2 text-left text-sm focus-visible:ring-2 focus-visible:outline-none',
                             selectedDate === day.date && 'bg-muted'
@@ -475,7 +499,7 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
             >
               <h3 id={dayHeadingId} className="text-sm font-semibold">
                 {selectedDate
-                  ? dayjs(selectedDate).format('MMM D, YYYY')
+                  ? formatTransactionDate(selectedDate, locale, 'medium')
                   : t('spendingHeatmap.dayDetail')}
               </h3>
               {!selectedDate ? (

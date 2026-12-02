@@ -323,7 +323,7 @@ describe('Heatmap tab', () => {
     }
     expect(grid.querySelector('.aspect-square')).toBeNull()
 
-    const dayList = screen.getByText('spendingHeatmap.dayList').closest('details')
+    const dayList = screen.getByText('spendingHeatmap.dayListToggle').closest('details')
     expect(dayList).not.toBeNull()
     expect(dayList).toHaveProperty('open', false)
     expect(dayList).not.toHaveAttribute('open')
@@ -334,7 +334,8 @@ describe('Heatmap tab', () => {
         .closest('details')
     ).toBe(dayList)
 
-    fireEvent.click(screen.getByText('spendingHeatmap.dayList'))
+    fireEvent.click(screen.getByText('spendingHeatmap.dayListToggle'))
+    expect(screen.getByRole('list', { name: 'spendingHeatmap.dayList' })).toBeVisible()
     expect(dayList).toHaveProperty('open', true)
     const dayButton = screen.getByRole('button', {
       name: new RegExp(`spendingHeatmap.dayList ${today}:`),

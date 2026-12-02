@@ -78,15 +78,6 @@
       "6months": "6 Months",
       "year": "This Year"
     },
-    "days": {
-      "mon": "Mon",
-      "tue": "Tue",
-      "wed": "Wed",
-      "thu": "Thu",
-      "fri": "Fri",
-      "sat": "Sat",
-      "sun": "Sun"
-    },
     "incompleteTotals": "Spending totals are unavailable until exchange rates are available for: {{currencies}}.",
     "invalidData": "Spending totals are unavailable because of invalid currency data for {{details}}.",
     "selectDay": "Select a day to inspect eligible expenses.",
@@ -99,6 +90,7 @@
     "totalSpending": "Total spending",
     "loadError": "Couldn’t load heatmap spending",
     "dayList": "Days in range",
+    "dayListToggle": "List days in range",
     "legend": "Intensity",
     "categoryShare": "{{name}} share of top category",
     "uncategorized": "Uncategorized"

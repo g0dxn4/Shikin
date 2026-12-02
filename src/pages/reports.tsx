@@ -12,6 +12,16 @@ import {
   type ReportsTab,
 } from '@/components/reports/reports-tab-location'
 import { NetWorthView } from '@/components/net-worth/net-worth-view'
+import { isTauri } from '@/lib/runtime'
+import { cn } from '@/lib/utils'
+
+/**
+ * From xl the page is at least the window's height below the desktop title bar, when there is
+ * one, so a tab's main visual can take the spare height instead of leaving a blank band.
+ */
+const WINDOW_HEIGHT_FLOOR = isTauri
+  ? 'xl:min-h-[calc(100dvh-6.25rem)]'
+  : 'xl:min-h-[calc(100dvh-3.75rem)]'
 
 /**
  * Reports: Overview, Net worth, and Heatmap tabs held in `?tab=`, so Back and Forward switch
@@ -48,7 +58,7 @@ export function ReportsPage() {
   }
 
   return (
-    <div className="page-content min-w-0">
+    <div className={cn('page-content min-w-0', WINDOW_HEIGHT_FLOOR)}>
       <PageToolbar
         className="max-sm:flex-col max-sm:items-stretch"
         leading={
@@ -69,7 +79,7 @@ export function ReportsPage() {
         id={reportsPanelId(tab)}
         role="tabpanel"
         aria-labelledby={reportsTabId(tab)}
-        className="page-content min-w-0"
+        className="page-content min-w-0 xl:flex-1"
       >
         {tab === 'net-worth' ? (
           <NetWorthView actionsSlot={actionsSlot} />

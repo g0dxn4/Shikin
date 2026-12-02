@@ -22,7 +22,8 @@ import { currencyAuthorityKey } from '@/stores/currency-authority'
 import { useNetWorthStore } from '@/stores/net-worth-store'
 import { formatMoney } from '@/lib/money'
 import { cn } from '@/lib/utils'
-import dayjs from 'dayjs'
+import { formatTransactionDate } from '@/lib/transaction-dates'
+import { formatCivilMonthDay } from '@/components/reports/civil-date'
 
 const PERIODS = ['month', '3m', '6m', 'ytd', '1y', 'all'] as const
 
@@ -34,16 +35,19 @@ function describeIncompleteNetWorth(reasons: Array<string | false | undefined>, 
   return parts.length > 0 ? parts.join(' ') : fallback
 }
 
-function formatNativeSnapshotEvidence(snapshot: {
-  date: string
-  currency: string
-  amountCentavos: number
-}) {
+function formatNativeSnapshotEvidence(
+  snapshot: {
+    date: string
+    currency: string
+    amountCentavos: number
+  },
+  locale: string
+) {
   const currency = snapshot.currency.trim().toUpperCase()
   const amount = (FX_CURRENCIES as readonly string[]).includes(currency)
     ? formatMoney(snapshot.amountCentavos, currency)
     : '—'
-  return `${dayjs(snapshot.date).format('MMM D, YYYY')}: ${amount}`
+  return `${formatTransactionDate(snapshot.date, locale, 'medium')}: ${amount}`
 }
 
 function ChartStyleTabs({
@@ -108,7 +112,8 @@ function ChartStyleTabs({
  * The history range sits in the Reports tab row; chart display controls sit below the plot.
  */
 export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null }) {
-  const { t } = useTranslation('analytics')
+  const { t, i18n } = useTranslation('analytics')
+  const locale = i18n.language
   const historyTableId = useId()
   const liveContextId = useId()
   const chartPanelId = useId()
@@ -233,12 +238,12 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
       >
         <span className="text-foreground font-semibold">{t('netWorth.recorded')}</span>
         <span className="min-w-0 overflow-x-auto whitespace-nowrap">
-          {dayjs(firstPoint.date).format('MMM D')} ·{' '}
+          {formatCivilMonthDay(firstPoint.date, locale)} ·{' '}
           {formatMoney(firstPoint.netWorth, historyDisplayCurrency)}
         </span>
         <span aria-hidden="true" className="bg-border h-px min-w-4 flex-1" />
         <span className="min-w-0 overflow-x-auto whitespace-nowrap">
-          {dayjs(lastPoint.date).format('MMM D')} ·{' '}
+          {formatCivilMonthDay(lastPoint.date, locale)} ·{' '}
           {formatMoney(lastPoint.netWorth, historyDisplayCurrency)}
         </span>
         <span
@@ -263,7 +268,7 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
       <RecordedSeriesLegend chartStyle={chartStyle} compare={compareRecorded} />
       <button
         type="button"
-        className="text-accent focus-visible:ring-ring mt-1 min-h-11 rounded-md text-xs font-semibold focus-visible:ring-2 focus-visible:outline-none"
+        className="text-accent focus-visible:ring-ring mt-1 min-h-11 self-start rounded-md text-xs font-semibold focus-visible:ring-2 focus-visible:outline-none"
         aria-expanded={showHistoryTable}
         aria-controls={historyTableId}
         onClick={() => setShowHistoryTable((open) => !open)}
@@ -283,7 +288,7 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
         rows={displayableHistory.map((point) => ({
           key: point.date,
           cells: [
-            dayjs(point.date).format('MMM D, YYYY'),
+            formatTransactionDate(point.date, locale, 'medium'),
             formatMoney(point.netWorth, historyDisplayCurrency),
             formatMoney(point.assets, historyDisplayCurrency),
             formatMoney(point.liabilities, historyDisplayCurrency),
@@ -294,12 +299,16 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
   )
 
   const allocationTotal = totalAssetsAbs + totalLiabilitiesAbs
+  // With a recorded series the chart panel takes the window's spare height from xl.
+  const chartFills = !isLoading && Boolean(chartPanel)
 
   return (
     <>
       {actionsSlot ? createPortal(periodControls, actionsSlot) : null}
 
-      <NativePanel className="min-w-0 p-4 sm:p-6">
+      <NativePanel
+        className={cn('min-w-0 p-4 sm:p-6', chartFills && 'xl:flex xl:flex-1 xl:flex-col')}
+      >
         {isLoading ? null : (
           <>
             <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
@@ -326,7 +335,7 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
                 <p className="text-muted-foreground min-w-0 text-xs tabular-nums">
                   <span className="text-foreground font-semibold">{t('netWorth.recorded')}</span>
                   {' · '}
-                  {dayjs(singleRecordedPoint.date).format('MMM D, YYYY')}
+                  {formatTransactionDate(singleRecordedPoint.date, locale, 'medium')}
                   {' · '}
                   <span className="inline-block max-w-full overflow-x-auto align-bottom whitespace-nowrap">
                     {formatMoney(singleRecordedPoint.netWorth, historyDisplayCurrency)}
@@ -372,7 +381,7 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
                   {historyNativeSnapshots.length > 0 ? (
                     <span className="text-muted-foreground mt-1 block text-xs">
                       {historyNativeSnapshots
-                        .map((snapshot) => formatNativeSnapshotEvidence(snapshot))
+                        .map((snapshot) => formatNativeSnapshotEvidence(snapshot, locale))
                         .join(' · ')}
                     </span>
                   ) : null}
@@ -386,7 +395,11 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
           id={chartPanelId}
           role="tabpanel"
           aria-labelledby={styleTabId(chartStyle)}
-          className={cn('min-w-0', !isLoading && 'mt-4')}
+          className={cn(
+            'min-w-0',
+            !isLoading && 'mt-4',
+            chartFills && 'xl:flex xl:flex-1 xl:flex-col'
+          )}
         >
           {isLoading ? (
             <div role="status" aria-busy="true">

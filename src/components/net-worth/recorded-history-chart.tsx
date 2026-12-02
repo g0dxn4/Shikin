@@ -24,7 +24,8 @@ import {
 } from '@/lib/constants'
 import { formatMoney } from '@/lib/money'
 import { cn } from '@/lib/utils'
-import dayjs from 'dayjs'
+import { formatTransactionDate } from '@/lib/transaction-dates'
+import { formatCivilMonthDay } from '@/components/reports/civil-date'
 import {
   isSafeRecordedPoint,
   recordedBarPlotMinWidth,
@@ -34,6 +35,9 @@ import {
   type RecordedSeriesKey,
   type RecordedSeriesVisual,
 } from '@/components/net-worth/recorded-series'
+
+/** Line and area plots: fixed height on narrower windows, the panel's spare height from xl. */
+const PLOT_BOX = 'relative h-64 min-w-0 sm:h-72 xl:h-auto xl:min-h-72 xl:flex-1'
 
 const SERIES_KEYS = ['netWorth', 'assets', 'liabilities'] as const
 
@@ -45,17 +49,21 @@ function isIsoDate(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
 }
 
-function formatAxisDate(value: unknown, points: readonly RecordedNetWorthPoint[]): string {
+function formatAxisDate(
+  value: unknown,
+  points: readonly RecordedNetWorthPoint[],
+  locale: string
+): string {
   if (typeof value === 'number' && Number.isInteger(value) && isIsoDate(points[value]?.date)) {
-    return dayjs(points[value].date).format('MMM D')
+    return formatCivilMonthDay(points[value].date, locale)
   }
   if (!isIsoDate(value)) return ''
-  return dayjs(value).format('MMM D')
+  return formatCivilMonthDay(value, locale)
 }
 
-function formatExactDate(value: unknown): string {
+function formatExactDate(value: unknown, locale: string): string {
   if (!isIsoDate(value)) return '—'
-  return dayjs(value).format('MMM D, YYYY')
+  return formatTransactionDate(value, locale, 'medium')
 }
 
 function formatExactMoney(value: unknown, currency: string): string {
@@ -92,6 +100,7 @@ function RecordedTooltip({
   payload,
   currency,
   labels,
+  locale,
 }: {
   active?: boolean
   label?: unknown
@@ -103,6 +112,7 @@ function RecordedTooltip({
   }>
   currency: string
   labels: Record<RecordedSeriesKey, string>
+  locale: string
 }) {
   if (!active || !payload?.length) return null
   const point = payload[0]?.payload
@@ -124,7 +134,7 @@ function RecordedTooltip({
   return (
     <div style={CHART_TOOLTIP_STYLE}>
       <p style={{ ...CHART_LABEL_STYLE, margin: 0 }}>
-        {formatExactDate(date)}
+        {formatExactDate(date, locale)}
         {currencyLabel}
       </p>
       {rows.map((row) => (
@@ -141,11 +151,13 @@ function RecordedAxes({
   currency,
   dense,
   tooltip,
+  locale,
 }: {
   points: readonly RecordedNetWorthPoint[]
   currency: string
   dense: boolean
   tooltip: ReactNode
+  locale: string
 }) {
   return (
     <>
@@ -156,7 +168,7 @@ function RecordedAxes({
         axisLine={false}
         tickLine={false}
         tick={{ fill: CHART_AXIS_COLOR }}
-        tickFormatter={(value) => formatAxisDate(value, points)}
+        tickFormatter={(value) => formatAxisDate(value, points, locale)}
         minTickGap={dense ? 0 : 16}
         {...(dense ? { interval: 0 as const } : {})}
       />
@@ -225,7 +237,7 @@ export function RecordedNetWorthChart({
   title: string
   describedBy: string
 }) {
-  const { t } = useTranslation('analytics')
+  const { t, i18n } = useTranslation('analytics')
   if (points.length < 2 || points.some((point) => !isSafeRecordedPoint(point))) return null
 
   const labels: Record<RecordedSeriesKey, string> = {
@@ -242,6 +254,7 @@ export function RecordedNetWorthChart({
           payload={props.payload}
           currency={currency}
           labels={labels}
+          locale={i18n.language}
         />
       )}
       contentStyle={CHART_TOOLTIP_STYLE}
@@ -258,7 +271,7 @@ export function RecordedNetWorthChart({
     plot = (
       <div
         data-testid="net-worth-bar-scroll"
-        className="focus-visible:ring-ring h-64 w-full max-w-full min-w-0 overflow-x-auto overflow-y-hidden overscroll-x-contain focus-visible:ring-2 focus-visible:outline-none sm:h-72"
+        className="focus-visible:ring-ring relative h-64 w-full max-w-full min-w-0 overflow-x-auto overflow-y-hidden overscroll-x-contain focus-visible:ring-2 focus-visible:outline-none sm:h-72 xl:h-auto xl:min-h-72 xl:flex-1"
         tabIndex={0}
         role="img"
         aria-label={title}
@@ -267,7 +280,7 @@ export function RecordedNetWorthChart({
         {/* Each recorded date keeps a slot. Scroll locally instead of dropping or zero-filling dates. */}
         <div
           data-testid="net-worth-bar-canvas"
-          className="h-full"
+          className="absolute inset-y-0 left-0"
           style={{ width: '100%', minWidth: recordedBarPlotMinWidth(points.length) }}
         >
           <SafeChart>
@@ -278,7 +291,13 @@ export function RecordedNetWorthChart({
               barCategoryGap={10}
               accessibilityLayer={false}
             >
-              <RecordedAxes points={points} currency={currency} dense tooltip={tooltip} />
+              <RecordedAxes
+                points={points}
+                currency={currency}
+                dense
+                tooltip={tooltip}
+                locale={i18n.language}
+              />
               {SERIES_KEYS.map((key) => {
                 const visual = recordedSeriesVisual(key, compare)
                 return (
@@ -301,65 +320,71 @@ export function RecordedNetWorthChart({
     )
   } else if (chartStyle === 'area') {
     plot = (
-      <div
-        className="h-64 min-w-0 sm:h-72"
-        role="img"
-        aria-label={title}
-        aria-describedby={describedBy}
-      >
-        <SafeChart>
-          <AreaChart data={chartData} margin={{ top: 12, right: 8, bottom: 0, left: 0 }}>
-            <RecordedAxes points={points} currency={currency} dense={false} tooltip={tooltip} />
-            <Area
-              type="linear"
-              dataKey="netWorth"
-              name="netWorth"
-              stroke={netWorth.stroke}
-              strokeWidth={netWorth.strokeWidth}
-              fill={netWorth.fill}
-              fillOpacity={netWorth.areaFillOpacity}
-              dot={endpointDot(points.length - 1, netWorth.stroke)}
-              activeDot={{ r: 3, strokeWidth: 0, fill: netWorth.stroke }}
-              isAnimationActive={false}
-              connectNulls={false}
-            />
-            <ComparisonLines compare={compare} />
-          </AreaChart>
-        </SafeChart>
+      <div className={PLOT_BOX} role="img" aria-label={title} aria-describedby={describedBy}>
+        <div className="absolute inset-0">
+          <SafeChart>
+            <AreaChart data={chartData} margin={{ top: 12, right: 8, bottom: 0, left: 0 }}>
+              <RecordedAxes
+                points={points}
+                currency={currency}
+                dense={false}
+                tooltip={tooltip}
+                locale={i18n.language}
+              />
+              <Area
+                type="linear"
+                dataKey="netWorth"
+                name="netWorth"
+                stroke={netWorth.stroke}
+                strokeWidth={netWorth.strokeWidth}
+                fill={netWorth.fill}
+                fillOpacity={netWorth.areaFillOpacity}
+                dot={endpointDot(points.length - 1, netWorth.stroke)}
+                activeDot={{ r: 3, strokeWidth: 0, fill: netWorth.stroke }}
+                isAnimationActive={false}
+                connectNulls={false}
+              />
+              <ComparisonLines compare={compare} />
+            </AreaChart>
+          </SafeChart>
+        </div>
       </div>
     )
   } else {
     plot = (
-      <div
-        className="h-64 min-w-0 sm:h-72"
-        role="img"
-        aria-label={title}
-        aria-describedby={describedBy}
-      >
-        <SafeChart>
-          <LineChart data={chartData} margin={{ top: 12, right: 8, bottom: 0, left: 0 }}>
-            <RecordedAxes points={points} currency={currency} dense={false} tooltip={tooltip} />
-            <ComparisonLines compare={compare} />
-            <Line
-              type="linear"
-              dataKey="netWorth"
-              name="netWorth"
-              stroke={netWorth.stroke}
-              strokeWidth={netWorth.strokeWidth}
-              dot={endpointDot(points.length - 1, netWorth.stroke)}
-              activeDot={{ r: 3, strokeWidth: 0, fill: netWorth.stroke }}
-              isAnimationActive={false}
-              connectNulls={false}
-            />
-          </LineChart>
-        </SafeChart>
+      <div className={PLOT_BOX} role="img" aria-label={title} aria-describedby={describedBy}>
+        <div className="absolute inset-0">
+          <SafeChart>
+            <LineChart data={chartData} margin={{ top: 12, right: 8, bottom: 0, left: 0 }}>
+              <RecordedAxes
+                points={points}
+                currency={currency}
+                dense={false}
+                tooltip={tooltip}
+                locale={i18n.language}
+              />
+              <ComparisonLines compare={compare} />
+              <Line
+                type="linear"
+                dataKey="netWorth"
+                name="netWorth"
+                stroke={netWorth.stroke}
+                strokeWidth={netWorth.strokeWidth}
+                dot={endpointDot(points.length - 1, netWorth.stroke)}
+                activeDot={{ r: 3, strokeWidth: 0, fill: netWorth.stroke }}
+                isAnimationActive={false}
+                connectNulls={false}
+              />
+            </LineChart>
+          </SafeChart>
+        </div>
       </div>
     )
   }
 
   return (
     <div
-      className="w-full max-w-full min-w-0"
+      className="w-full max-w-full min-w-0 xl:flex xl:flex-1 xl:flex-col"
       data-testid="net-worth-recorded-plot"
       data-chart-style={chartStyle}
       data-currency={currency}

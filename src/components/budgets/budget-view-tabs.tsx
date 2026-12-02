@@ -39,7 +39,7 @@ export function BudgetViewTabs({
     <div
       role="tablist"
       aria-label={label}
-      className="native-segmented grid min-w-0 flex-1 grid-cols-2 sm:inline-flex sm:flex-none"
+      className="native-segmented grid min-w-0 basis-full grid-cols-2 sm:inline-flex sm:shrink-0 sm:basis-auto"
     >
       {budgetsTabs.map((tab, index) => {
         const selected = value === tab

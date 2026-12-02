@@ -8,7 +8,6 @@ import {
   TRANSACTION_PAGE_INVALIDATION_EVENT,
   invalidateTransactionPage,
 } from '@/lib/transaction-query-events'
-import { PageToolbar } from '@/components/ui/native-layout'
 import {
   useCallback,
   useEffect,
@@ -21,7 +20,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Plus } from 'lucide-react'
+import { Plus, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
@@ -119,70 +118,72 @@ export function Budgets() {
     <div
       className={`page-content min-w-0 gap-2 sm:gap-3 ${tab === 'goals' ? GOALS_PAGE_HEIGHT : DOCKED_PAGE_HEIGHT}`}
     >
-      <PageToolbar
-        className="min-w-0 md:min-h-[2.375rem]"
-        leading={
+      {/* One wrapping row: below `sm` the tabs take a full line and the rest wraps after them;
+          from `sm` everything shares the row and the actions keep to its end. */}
+      <div className="page-toolbar flex min-h-10 min-w-0 flex-wrap items-center gap-2 md:min-h-[2.375rem]">
+        <BudgetViewTabs
+          label={t('tabs.label')}
+          value={tab}
+          labels={{ budgets: t('tabs.budgets'), goals: t('tabs.goals') }}
+          onChange={selectTab}
+        />
+        {tab === 'goals' ? (
+          <GoalScope />
+        ) : (
           <>
-            <BudgetViewTabs
-              label={t('tabs.label')}
-              value={tab}
-              labels={{ budgets: t('tabs.budgets'), goals: t('tabs.goals') }}
-              onChange={selectTab}
-            />
-            {tab === 'goals' ? (
-              <GoalScope />
-            ) : (
-              <>
-                <label className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-2 text-xs">
-                  {t('currentPeriodFilter')}
-                  <select
-                    className="bg-background text-foreground border-input focus-visible:ring-ring min-h-11 max-w-full min-w-0 rounded-lg border px-3 text-sm focus-visible:ring-2 focus-visible:outline-none md:min-h-9"
-                    value={period}
-                    onChange={(event) => setPeriod(event.target.value)}
-                  >
-                    {(['all', 'weekly', 'monthly', 'yearly'] as const).map((value) => (
-                      <option key={value} value={value}>
-                        {t(`periods.${value}`)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex min-h-11 items-center gap-2 text-sm md:min-h-9">
-                  <input
-                    type="checkbox"
-                    className="accent-primary focus-visible:ring-ring size-4 focus-visible:ring-2 focus-visible:outline-none"
-                    checked={includeInactive}
-                    onChange={(event) => setIncludeInactive(event.target.checked)}
-                  />
-                  {t('scoped.includeInactive')}
-                </label>
-              </>
-            )}
+            {/* The options name their period ("All periods", "Weekly"…); the label stays for
+                assistive technology so the row fits beside the tabs in every language. */}
+            <label className="flex max-w-full shrink-0 items-center">
+              <span className="sr-only">{t('currentPeriodFilter')}</span>
+              <select
+                className="bg-background text-foreground border-input focus-visible:ring-ring min-h-11 max-w-full min-w-0 rounded-lg border px-3 text-sm focus-visible:ring-2 focus-visible:outline-none md:min-h-9"
+                value={period}
+                onChange={(event) => setPeriod(event.target.value)}
+              >
+                {(['all', 'weekly', 'monthly', 'yearly'] as const).map((value) => (
+                  <option key={value} value={value}>
+                    {t(`periods.${value}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex min-h-11 max-w-full shrink-0 items-center gap-2 text-sm md:min-h-9">
+              <input
+                type="checkbox"
+                className="accent-primary focus-visible:ring-ring size-4 focus-visible:ring-2 focus-visible:outline-none"
+                checked={includeInactive}
+                onChange={(event) => setIncludeInactive(event.target.checked)}
+              />
+              {t('scoped.includeInactive')}
+            </label>
           </>
-        }
-        actions={
-          tab === 'goals' ? (
+        )}
+        <div className="ml-auto flex shrink-0 items-center justify-end gap-2">
+          {tab === 'goals' ? (
             <Button className={TOOLBAR_BUTTON} onClick={() => openGoalDialog()}>
               <Plus size={16} aria-hidden="true" />
               {tGoals('addGoal')}
             </Button>
           ) : (
             <>
+              {/* Below 1600px the refresh is an icon button; its name stays the full label. */}
               <Button
                 variant="outline"
-                className={TOOLBAR_BUTTON}
+                className={`${TOOLBAR_BUTTON} max-[1599px]:w-11 max-[1599px]:px-0 md:max-[1599px]:w-9`}
+                title={t('scoped.refresh')}
                 onClick={() => invalidateTransactionPage('store-refresh')}
               >
-                {t('scoped.refresh')}
+                <RefreshCw size={16} aria-hidden="true" />
+                <span className="max-[1599px]:sr-only">{t('scoped.refresh')}</span>
               </Button>
               <Button className={TOOLBAR_BUTTON} onClick={() => openBudgetDialog()}>
                 <Plus size={16} aria-hidden="true" />
                 {t('addBudget')}
               </Button>
             </>
-          )
-        }
-      />
+          )}
+        </div>
+      </div>
 
       {tab === 'goals' ? (
         <GoalsView panel={budgetsPanelProps('goals')} />

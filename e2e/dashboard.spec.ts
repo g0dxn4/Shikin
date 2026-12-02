@@ -74,6 +74,12 @@ test.describe('Dashboard', () => {
       summary.getByRole('region', { name, exact: true })
     )
     for (const panel of panels) await expect(panel).toBeVisible()
+    // Each panel's read and the chart above the strip change the strip's height and position.
+    for (const panel of panels) await expect(panel).toHaveAttribute('aria-busy', 'false')
+    await expect(summary.getByRole('region', { name: 'Totals', exact: true })).not.toHaveAttribute(
+      'data-plot-status',
+      'loading'
+    )
 
     for (const width of [1440, 1920]) {
       await page.setViewportSize({ width, height: 900 })

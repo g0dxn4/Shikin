@@ -58,6 +58,7 @@ export function OverviewCategories({
         hasExpenses ? t('summarySupport.outflows.spent', { currency: displayCurrency }) : undefined
       }
       link={{ to: '/reports', label: t('summarySupport.outflows.details') }}
+      busy={loading}
       footerAction={
         hasExpenses ? (
           <Sheet>

@@ -30,6 +30,7 @@ export function OverviewUpcoming({ today }: { today: string }) {
       }
       subtitle={t('summarySupport.upcoming.horizon', { count: HORIZON_DAYS })}
       link={{ to: '/transactions?tab=upcoming', label: t('summarySupport.upcoming.details') }}
+      busy={loading}
       className="@xl:col-span-2 @4xl:col-span-1"
     >
       {loading ? (

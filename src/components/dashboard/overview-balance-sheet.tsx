@@ -44,6 +44,7 @@ export function OverviewBalanceSheet({
       }
       metricDetail={composition ? `${t('overview.netWorth')} · ${composition.currency}` : undefined}
       link={{ to: '/reports?tab=net-worth', label: t('summarySupport.balance.details') }}
+      busy={pending}
     >
       {pending ? (
         <SummaryPanelLoading label={t('summarySupport.balance.loading')} />

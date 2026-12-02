@@ -28,6 +28,7 @@ export function SummarySupportPanel({
   metricDetail,
   link,
   footerAction,
+  busy,
   className,
   children,
 }: {
@@ -38,12 +39,15 @@ export function SummarySupportPanel({
   metricDetail?: ReactNode
   link: { to: string; label: string }
   footerAction?: ReactNode
+  /** The section's own read is still loading; its content and height are not final yet. */
+  busy: boolean
   className?: string
   children: ReactNode
 }) {
   return (
     <section
       aria-labelledby={headingId}
+      aria-busy={busy}
       className={cn('bg-surface flex min-w-0 flex-col px-4 pt-4 pb-1 sm:px-5', className)}
     >
       <header className="mb-2 space-y-1.5">

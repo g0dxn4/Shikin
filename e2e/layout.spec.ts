@@ -42,6 +42,12 @@ test.describe('desktop layout', () => {
       main.getByRole('region', { name, exact: true })
     )
     await Promise.all(panels.map((panel) => expect(panel).toBeVisible()))
+    // Each panel's read and the chart above the strip change the strip's height and position.
+    await Promise.all(panels.map((panel) => expect(panel).toHaveAttribute('aria-busy', 'false')))
+    await expect(main.getByRole('region', { name: 'Totals', exact: true })).not.toHaveAttribute(
+      'data-plot-status',
+      'loading'
+    )
 
     const [workArea, [outflows, balanceSheet, comingUp]] = await Promise.all([
       main.evaluate((element) => ({

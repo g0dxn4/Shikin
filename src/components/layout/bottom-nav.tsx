@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { BrandMark } from './brand-mark'
 import { PRIMARY_PLACES, SETTINGS_PLACE, type NavigationLocation } from './navigation-model'
 import { PlaceLink } from './place-link'
 
@@ -8,14 +9,7 @@ export function MobileHeader({ current }: { current: NavigationLocation }) {
   return (
     <header className="bg-surface border-border flex min-h-14 shrink-0 items-center gap-1 border-b px-2 md:hidden">
       <div className="flex min-w-0 flex-1 items-center gap-2 pl-1 text-sm font-semibold">
-        <img
-          className="brand-mark"
-          src="/shikin-mark.svg"
-          alt=""
-          aria-hidden="true"
-          width={24}
-          height={24}
-        />
+        <BrandMark />
         {t('app.name')}
       </div>
       <PlaceLink

@@ -354,7 +354,7 @@ html[data-appearance='custom'].dark {
   border-right: 1px solid var(--color-sidebar-border);
 }
 
-/* The logo ships as its own dark app-icon tile (public/shikin-mark.svg), so it reads on any theme. */
+/* The logo (brand-mark.tsx) picks its dark tile or bare ring from the rail's tone. */
 .brand-mark {
   display: block;
   width: 24px;

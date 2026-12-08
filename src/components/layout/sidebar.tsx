@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { BrandMark } from './brand-mark'
 import { PRIMARY_PLACES, SETTINGS_PLACE, type NavigationLocation } from './navigation-model'
 import { PlaceLink } from './place-link'
 
@@ -7,13 +8,7 @@ export function Sidebar({ current }: { current: NavigationLocation }) {
 
   return (
     <aside className="native-sidebar" aria-label={t('navigation.primary')}>
-      <img
-        className="brand-mark"
-        src="/shikin-mark.svg"
-        alt={t('app.name')}
-        width={34}
-        height={34}
-      />
+      <BrandMark label={t('app.name')} />
       <nav className="grid gap-1" aria-label={t('navigation.main')}>
         {PRIMARY_PLACES.map((item) => (
           <PlaceLink key={item.path} item={item} current={current} className="rail-link" />

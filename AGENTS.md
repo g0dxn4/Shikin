@@ -5,49 +5,25 @@ CLI and MCP share the app SQLite ledger. There is no in-app chat.
 
 ## How this project is run
 
-This project follows the **tandem** workflow. If the tandem skill is installed, load it and follow
-it. If it is not, these rules are enough to continue safely. (A helper agent given one task by
-another agent: skip this section and do only that task.)
-
-This file is a pointer and a rulebook, kept separate from the project notes in `.tandem/`. It holds
-nothing private, so it stays in Git even though the notes are Git-ignored. Never delete it or move
-its content elsewhere.
+Keep the project rules in this file.
 
 **Setup choices.** The owner made these once (2026-11-17). Do not ask again and do not change them
 without the owner's say-so.
 
 | | |
 | --- | --- |
-| Tandem directory | `.tandem/` |
-| Tandem tracking | local-only |
 | Work branches | allowed |
 | Development checkout | `/home/xn3/Projects/Personal/ASF/Shikin` |
 
-*Local-only*: `.tandem/` is listed in `.gitignore`; the notes exist in the Development checkout
-only, are not backed up by Git, and do not follow branches or other computers. The Development
-checkout is the only place work happens and the only authoritative home of the notes; a clone,
-copy, or other worktree is not it. *Work branches: allowed* means you may create and switch
-branches for work the owner has approved. It does not cover releasing, pushing tags, or touching
-real data.
-
-1. Look before you touch. Read `.tandem/STATE.md` in the Development checkout without changing
-   anything: no fetch, pull, branch switch, file write, or setup question just to answer "where
-   are we". Never copy, recreate, or force-add (`git add -f`) the notes. If they are missing, that
-   is a recovery question for the owner, not a new project: say what is missing and do not invent
-   state or approvals.
-2. Read the current milestone in `.tandem/ROADMAP.md`.
-3. Work happens in goal-based sprints on a `sprint/NN-name` branch. Change nothing until the owner
-   has asked for specific work. Look at uncommitted changes first; if any are not yours, ask the
-   owner. Never stash, reset, force, or build on work you do not understand. Update a branch only
-   by fast-forward, and stop if it has diverged.
-4. A sprint ends with a plain-language report in `.tandem/sprints/` and status
-   `awaiting-approval`. Never merge a sprint or start a new one until the owner has approved it in
-   their own message.
-5. The owner is not a programmer. Ask them about product decisions in plain language with options;
-   decide technical matters yourself and log them in `.tandem/DECISIONS.md`.
-
-Commits hold code and project setup only; never make a commit that changes nothing but notes.
-`.tandem/ARCHITECTURE.md` holds the structure and the rules the code must keep.
+- Work only in the Development checkout, not a clone, copy, or other worktree.
+- Change nothing until the owner asks for specific work. Use a work branch; you may create
+  and switch branches for approved work. This does not authorize releases, tag pushes,
+  or access to real data.
+- Check for uncommitted changes before starting. If any are not yours, ask the owner
+  before proceeding. Never stash, reset, force, or build on work you do not understand.
+  Update branches only by fast-forward and stop if a branch has diverged.
+- The owner is not a programmer. Ask about product decisions in plain language with
+  options; decide technical matters yourself.
 
 ## Live and real data
 
@@ -67,7 +43,7 @@ and "Release" sections below give the detailed rules.
 | Purpose | Command |
 | --- | --- |
 | **Check (run after every task)** | `pnpm check` |
-| Full check (once per sprint, before verifying) | `pnpm test:run`, then `pnpm exec playwright test` when the UI changed |
+| Full check (before final verification) | `pnpm test:run`, then `pnpm exec playwright test` when the UI changed |
 
 If these facts change (a new environment, a hosted deployment), ask the owner about isolation
 again.

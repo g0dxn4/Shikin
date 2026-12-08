@@ -64,9 +64,6 @@ docs/references/
 .unknot/
 .playwright-mcp/
 
-# Tandem project notes (local-only by owner choice)
-/.tandem/
-
 # Package manager
 .pnpm-store/
 .pnpm-buildinfo.json

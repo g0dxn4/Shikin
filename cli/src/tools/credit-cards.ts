@@ -820,9 +820,9 @@ type StatementTotalsInput = {
   minimumPaymentDueCentavos: number
 }
 
-type UnknownDueReason = 'statement_missing' | 'statement_currency_missing'
+export type UnknownDueReason = 'statement_missing' | 'statement_currency_missing'
 
-const UNKNOWN_DUE_NOTE: Record<UnknownDueReason, string> = {
+export const UNKNOWN_DUE_NOTE: Record<UnknownDueReason, string> = {
   statement_missing: 'Statement missing; amount due unknown.',
   statement_currency_missing: 'Statement has no stored currency; amount due unknown.',
 }

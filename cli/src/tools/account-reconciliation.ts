@@ -52,7 +52,7 @@ function accountReceipt(account: Account) {
   }
 }
 /** Every plan field is centavos: publish units beside `<name>Centavos`, never a bare centavo count. */
-function planReceipt(plan: Record<string, number | null>) {
+export function planReceipt(plan: Record<string, number | null>) {
   return Object.fromEntries(
     Object.entries(plan).flatMap(([key, centavos]) => [
       [key, centavos === null ? null : fromCentavos(centavos)],

@@ -14,6 +14,7 @@ import {
 } from './shared.js'
 import { parseToolInput } from '../tool-input.js'
 import { goalTotalsByCurrency } from '../dated-read.js'
+import { UNKNOWN_DUE_NOTE, type UnknownDueReason } from './credit-cards.js'
 import { setupStatusTools } from './setup-status.js'
 import { recurringTools } from './recurring.js'
 import { paymentAmounts, effectiveStatementStatus } from '../statement-read.js'
@@ -105,12 +106,6 @@ type ContextWarning = {
 const SUMMARY_ITEM_LIMIT = 10
 
 const SUMMARY_ACCOUNT_LIMIT = 25
-type UnknownDueReason = 'statement_missing' | 'statement_currency_missing'
-
-const UNKNOWN_DUE_NOTE: Record<UnknownDueReason, string> = {
-  statement_missing: 'Statement missing; amount due unknown.',
-  statement_currency_missing: 'Statement has no stored currency; amount due unknown.',
-}
 
 const ASSISTANT_CONTEXT_AUDIT_LIMIT = 10
 

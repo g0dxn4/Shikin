@@ -7,6 +7,7 @@ import {
   accountReconciliationTools,
   reconcileTransactionalAccountBalance,
   previewTransactionalAccountBalance,
+  planReceipt,
 } from './account-reconciliation.js'
 import { confirmCreateCurrency, resolveCreateCurrency } from '../dated-read.js'
 import {
@@ -547,6 +548,7 @@ function prepareAccountUpdate(
   if (reconciliationPlan) updatedAccount.balance = reconciliationPlan.currentBalanceAfter
   return {
     reconciliationPlan,
+    reconciliationReceipt: reconciliationPlan ? planReceipt(reconciliationPlan) : null,
     updatedAccount,
     setClauses,
     params,
@@ -1047,7 +1049,7 @@ const upsertAccount: ToolDefinition = {
           accountId: existing.id,
           before: accountAuditSnapshot(existing),
           after: accountAuditSnapshot(prepared.updatedAccount),
-          reconciliation: prepared.reconciliationPlan,
+          reconciliation: prepared.reconciliationReceipt,
         },
         wouldSetAlias: normalizedAlias
           ? { alias: normalizedAlias, accountId: existing.id, changed: aliasWouldChange }
@@ -1257,7 +1259,7 @@ const upsertAccount: ToolDefinition = {
         matchedBy: match.matchedBy,
         changed,
         account: accountAuditSnapshot(finalAccount),
-        reconciliation: prepared.reconciliationPlan,
+        reconciliation: prepared.reconciliationReceipt,
         alias: normalizedAlias,
         message: `Updated account "${finalAccount.name}".`,
       }
@@ -1414,7 +1416,7 @@ const updateAccount: ToolDefinition = {
           accountId,
           before: accountAuditSnapshot(account),
           after: accountAuditSnapshot(prepared.updatedAccount),
-          reconciliation: prepared.reconciliationPlan,
+          reconciliation: prepared.reconciliationReceipt,
         },
         message: `Dry run: account "${prepared.updatedAccount.name}" would be updated.`,
       }
@@ -1474,7 +1476,7 @@ const updateAccount: ToolDefinition = {
         success: true,
         message: `Updated account "${finalAccount.name}".`,
         account: accountAuditSnapshot(finalAccount),
-        reconciliation: prepared.reconciliationPlan,
+        reconciliation: prepared.reconciliationReceipt,
       }
     })
   },

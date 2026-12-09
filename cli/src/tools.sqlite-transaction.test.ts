@@ -1433,9 +1433,12 @@ describe('CLI tools SQLite transaction rollback', () => {
     ).resolves.toMatchObject({
       success: true,
       reconciliation: {
-        storedVsLedgerDiscrepancy: 5000,
-        storedBalanceEffect: -5000,
+        storedVsLedgerDiscrepancy: 50,
+        storedVsLedgerDiscrepancyCentavos: 5000,
+        storedBalanceEffect: -50,
+        storedBalanceEffectCentavos: -5000,
         adjustment: 0,
+        adjustmentCentavos: 0,
       },
     })
     await expect(
@@ -1450,9 +1453,12 @@ describe('CLI tools SQLite transaction rollback', () => {
       success: true,
       account: { balanceCentavos: 0, accountMode: 'transactional' },
       reconciliation: {
-        storedVsLedgerDiscrepancy: 7500,
-        storedBalanceEffect: -7500,
+        storedVsLedgerDiscrepancy: 75,
+        storedVsLedgerDiscrepancyCentavos: 7500,
+        storedBalanceEffect: -75,
+        storedBalanceEffectCentavos: -7500,
         adjustment: 0,
+        adjustmentCentavos: 0,
       },
     })
 

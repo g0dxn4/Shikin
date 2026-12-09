@@ -544,8 +544,10 @@ describe('additional account boundaries', () => {
     })
     expect(preview.wouldUpdate.after.balanceCentavos).toBe(1000)
     expect(preview.wouldUpdate.reconciliation).toMatchObject({
-      adjustment: 200,
-      currentBalanceAfter: 1000,
+      adjustment: 2,
+      adjustmentCentavos: 200,
+      currentBalanceAfter: 10,
+      currentBalanceAfterCentavos: 1000,
     })
     await expect(
       call('create-account', { name: 'Invalid future', balance: 0, observedDate: '2999-01-01' })

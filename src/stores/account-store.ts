@@ -761,22 +761,12 @@ export const useAccountStore = create<AccountState>((set, get) => ({
       const today = dayjs().format('YYYY-MM-DD')
 
       for (const acc of accounts) {
-        const existing = await query<{ id: string }>(
-          'SELECT id FROM account_balance_history WHERE account_id = ? AND date = ?',
-          [acc.id, today]
+        await execute(
+          `INSERT INTO account_balance_history (id, account_id, date, balance)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(account_id, date) DO UPDATE SET balance = excluded.balance`,
+          [generateId(), acc.id, today, acc.balance]
         )
-
-        if (existing.length > 0) {
-          await execute(
-            'UPDATE account_balance_history SET balance = ? WHERE account_id = ? AND date = ?',
-            [acc.balance, acc.id, today]
-          )
-        } else {
-          await execute(
-            'INSERT INTO account_balance_history (id, account_id, date, balance) VALUES (?, ?, ?, ?)',
-            [generateId(), acc.id, today, acc.balance]
-          )
-        }
       }
     } catch (error) {
       set({ error: getErrorMessage(error) })

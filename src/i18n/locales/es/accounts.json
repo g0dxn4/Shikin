@@ -77,14 +77,11 @@
   },
   "pane": {
     "heading": "Detalles de la cuenta",
-    "description": "Saldo, historial registrado, datos y actividad reciente de la cuenta seleccionada.",
+    "description": "Saldo, historial registrado, inversiones, datos y actividad reciente de la cuenta seleccionada.",
     "type": "Tipo",
     "currency": "Moneda",
     "lastRecorded": "Último registro",
     "notRecorded": "Sin registro"
-  },
-  "related": {
-    "label": "Herramientas de cuentas"
   },
   "actions": {
     "more": "Más acciones",

@@ -1,7 +1,9 @@
-/** Test-owned synthetic USD holding for investment gain-layout E2E. Not a product fixture. */
+/** Test-owned synthetic USD account and holding for investment gain-layout E2E. Not a product fixture. */
 
 const BRIDGE_TOKEN = process.env.SHIKIN_DATA_SERVER_BRIDGE_TOKEN || 'shikin-e2e-bridge-token'
 
+export const GAIN_LAYOUT_ACCOUNT_ID = 'e2e-gain-layout-account-usd'
+export const GAIN_LAYOUT_ACCOUNT_NAME = 'E2E Gain Layout Brokerage'
 export const GAIN_LAYOUT_HOLDING_ID = 'e2e-gain-layout-holding-usd'
 export const GAIN_LAYOUT_QUOTE_ID = 'e2e-gain-layout-quote-usd'
 export const GAIN_LAYOUT_INSTRUMENT_ID = 'E2E-GAIN-LAYOUT-SYNTH'
@@ -97,14 +99,25 @@ export async function cleanupGainLayoutHoldingFixture() {
     GAIN_LAYOUT_QUOTE_ID,
     GAIN_LAYOUT_INSTRUMENT_KEY,
   ])
+  await executeE2eSql('DELETE FROM account_balance_history WHERE account_id = ?', [
+    GAIN_LAYOUT_ACCOUNT_ID,
+  ])
+  await executeE2eSql('DELETE FROM accounts WHERE id = ?', [GAIN_LAYOUT_ACCOUNT_ID])
 }
 
 export async function assertGainLayoutHoldingFixtureAbsent() {
   const leftovers = await queryE2eSql<{ id: string }>(
     `SELECT id FROM investments WHERE id = ?
      UNION ALL
-     SELECT id FROM instrument_prices WHERE id = ? OR instrument_key = ?`,
-    [GAIN_LAYOUT_HOLDING_ID, GAIN_LAYOUT_QUOTE_ID, GAIN_LAYOUT_INSTRUMENT_KEY]
+     SELECT id FROM instrument_prices WHERE id = ? OR instrument_key = ?
+     UNION ALL
+     SELECT id FROM accounts WHERE id = ?`,
+    [
+      GAIN_LAYOUT_HOLDING_ID,
+      GAIN_LAYOUT_QUOTE_ID,
+      GAIN_LAYOUT_INSTRUMENT_KEY,
+      GAIN_LAYOUT_ACCOUNT_ID,
+    ]
   )
   if (leftovers.length > 0) {
     throw new Error(
@@ -127,15 +140,32 @@ export async function seedGainLayoutHoldingFixture() {
 
   const now = new Date()
   const createdAt = now.toISOString()
-  const quoteDate = createdAt.slice(0, 10)
+  // Quote dates are the local calendar day, as the app records them.
+  const quoteDate = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+  ].join('-')
+
+  const accountInsert = await executeE2eSql(
+    `INSERT INTO accounts (
+       id, name, type, currency, balance, is_archived, is_primary, account_mode, valuation_mode,
+       created_at, updated_at
+     ) VALUES (?, ?, 'investment', ?, 0, 0, 0, 'transactional', 'cash_plus_holdings', ?, ?)`,
+    [GAIN_LAYOUT_ACCOUNT_ID, GAIN_LAYOUT_ACCOUNT_NAME, GAIN_LAYOUT_CURRENCY, createdAt, createdAt]
+  )
+  if (accountInsert.rowsAffected !== 1) {
+    throw new Error(`Expected to insert 1 owned account, affected ${accountInsert.rowsAffected}`)
+  }
 
   const holdingInsert = await executeE2eSql(
     `INSERT INTO investments (
        id, account_id, symbol, name, type, shares, avg_cost_basis, currency, notes,
        quantity_decimal, avg_cost_basis_decimal, cost_basis_known, instrument_key, created_at, updated_at
-     ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
     [
       GAIN_LAYOUT_HOLDING_ID,
+      GAIN_LAYOUT_ACCOUNT_ID,
       'E2EGL',
       'E2E Gain Layout Synthetic Holding',
       GAIN_LAYOUT_ASSET_TYPE,
@@ -226,6 +256,8 @@ export async function seedGainLayoutHoldingFixture() {
   }
 
   return {
+    accountId: GAIN_LAYOUT_ACCOUNT_ID,
+    accountName: GAIN_LAYOUT_ACCOUNT_NAME,
     holdingId: holding[0].id,
     quoteId: quote[0].id,
     instrumentKey: holding[0].instrument_key,

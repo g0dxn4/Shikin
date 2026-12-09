@@ -1,10 +1,8 @@
 {
-  "title": "Inversiones",
-  "subtitle": "Rastrea inversiones de EE. UU., México, cripto y manuales en un solo portafolio.",
-  "addInvestment": "Agregar Inversión",
-  "editInvestment": "Editar Inversión",
-  "deleteInvestment": "Eliminar Inversión",
-  "deleteConfirm": "¿Estás seguro de que quieres eliminar esta inversión? Esta acción no se puede deshacer.",
+  "addInvestment": "Agregar inversión",
+  "editInvestment": "Editar inversión",
+  "deleteInvestment": "Eliminar inversión",
+  "deleteConfirm": "¿Eliminar {{symbol}}? Se conservan sus precios registrados, pero se quitan la inversión y su cantidad. No se puede deshacer.",
   "form": {
     "symbol": "Símbolo",
     "name": "Nombre",
@@ -26,7 +24,10 @@
     "quoteCurrency": "Moneda real de cotización",
     "manualPrice": "Precio unitario manual verificado",
     "notes": "Notas",
-    "notesPlaceholder": "Notas opcionales sobre esta inversión..."
+    "notesPlaceholder": "Notas opcionales sobre esta inversión...",
+    "description": "Registra qué tienes, cuánto y de dónde viene su precio.",
+    "currencyRequired": "Elige la moneda en la que pagaste.",
+    "currencyPlaceholder": "Elige una moneda"
   },
   "providers": {
     "manual": "Manual",
@@ -43,66 +44,55 @@
     "cetes": "CETES",
     "other": "Otro"
   },
-  "filters": {
-    "all": "Todas"
-  },
-  "search": {
-    "placeholder": "Buscar símbolo o nombre...",
-    "clear": "Borrar búsqueda"
-  },
-  "priceSource": {
-    "label": "Fuente de precios",
-    "tooltip": "Solo se usan precios manuales o de proveedor con identidad verificada. CoinGecko requiere un ID único; las acciones requieren metadatos exactos y moneda real. CETES y otros activos no compatibles usan precios manuales."
+  "discard": {
+    "title": "¿Descartar cambios?",
+    "description": "Tienes cambios sin guardar. ¿Cerrar este formulario sin guardar?",
+    "confirm": "Descartar"
   },
   "currencyWarning": {
-    "title": "Divisas mixtas",
-    "more": "Detalles",
-    "body": "Algunas tenencias requieren precio verificado, resolución de propiedad o una tasa FX real. Se muestran componentes por moneda, sin suma nominal.",
-    "totalsUnavailable": "Total convertido no disponible",
-    "setupRequired": "Configura una moneda principal en Ajustes antes de mostrar los totales de la cartera."
+    "totalsUnavailable": "No todas las inversiones tienen precio verificado y tasa a {{currency}}, así que no hay total en {{currency}}.",
+    "setupRequired": "Elige una moneda principal en Ajustes para ver totales."
   },
   "summary": {
-    "portfolioValue": "Valor del Portafolio",
-    "totalGainLoss": "Ganancia/Pérdida Total",
-    "costBasis": "Base de Costo",
-    "lastUpdated": "Última Actualización",
-    "never": "Nunca",
-    "pricesSynced": "Precios sincronizados",
-    "refresh": "Actualizar Precios"
+    "marketValue": "Valor de mercado",
+    "gainLoss": "Ganancia o pérdida",
+    "costBasis": "Costo base",
+    "byCurrency": "Por moneda",
+    "refresh": "Actualizar precios",
+    "refreshing": "Actualizando precios…"
   },
   "chart": {
-    "portfolioValue": "Valor del Portafolio",
-    "allocation": "Asignación",
-    "noData": "Sin datos de precios aún",
-    "range": "Rango de cotizaciones",
-    "currentQuantities": "Cantidades actuales a cotizaciones registradas",
-    "withheld": "Historial de cotizaciones no mostrado",
-    "withheldDetail": "No es rendimiento. Cada tenencia necesita una moneda de cotización comprobada igual a la del reporte y al menos dos fechas registradas en común."
+    "allocation": "Distribución"
+  },
+  "ownership": {
+    "cashPlusHoldings": "El saldo de arriba es efectivo; estas inversiones cuentan aparte.",
+    "portfolioSnapshot": "El saldo de arriba ya incluye estas inversiones, así que no se suman otra vez.",
+    "unresolved": "El patrimonio deja fuera esta cuenta hasta que indiques si su saldo incluye estas inversiones.",
+    "editAccount": "Editar cuenta",
+    "archived": "Esta cuenta está archivada, así que sus inversiones quedan fuera del patrimonio."
   },
   "holdings": {
-    "title": "Tenencias",
-    "stale": "Los datos de precios pueden estar desactualizados",
-    "sort": {
-      "value": "Valor",
-      "gainLoss": "Ganancia",
-      "name": "Nombre",
-      "type": "Tipo"
-    },
-    "header": {
-      "name": "Nombre",
-      "type": "Tipo",
-      "shares": "Acciones",
-      "avgCost": "Costo Prom",
-      "price": "Precio",
-      "value": "Valor",
-      "gainLoss": "Ganancia"
-    }
+    "title": "Inversiones",
+    "count_one": "{{count}} inversión",
+    "count_other": "{{count}} inversiones",
+    "loading": "Cargando inversiones",
+    "error": "No se pudieron cargar las inversiones",
+    "retry": "Reintentar",
+    "empty": "Esta cuenta aún no tiene inversiones.",
+    "more": "Más acciones",
+    "edit": "Editar",
+    "delete": "Eliminar",
+    "quote": "{{quantity}} × {{price}}",
+    "quoteDate": "precio del {{date}}",
+    "noPrice": "Sin precio verificado",
+    "stale": "El precio puede estar desactualizado",
+    "refreshFailed": "Falló la actualización del precio",
+    "unconverted": "Sin tasa a {{currency}}"
   },
-  "empty": {
-    "title": "Sin Inversiones",
-    "description": "Agrega tu primera tenencia para rastrear tu portafolio.",
-    "filter": "Ninguna tenencia coincide con tus filtros.",
-    "clearFilters": "Borrar filtros"
+  "unlinked": {
+    "button": "Inversiones sin cuenta",
+    "title": "Inversiones sin cuenta",
+    "description": "Estas inversiones cuentan en el patrimonio por sí solas. Edita una para moverla a una cuenta."
   },
   "toast": {
     "created": "Inversión agregada",

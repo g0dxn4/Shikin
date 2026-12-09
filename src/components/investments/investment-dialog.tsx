@@ -9,34 +9,49 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { InvestmentForm, type InvestmentFormValues } from './investment-form'
-import { useUIStore } from '@/stores/ui-store'
-import { useInvestmentStore } from '@/stores/investment-store'
+import { useInvestmentStore, type InvestmentWithPrice } from '@/stores/investment-store'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { getErrorMessage } from '@/lib/errors'
 
-export function InvestmentDialog() {
+/** Add or edit one holding. A new holding starts in the given account and currency. */
+export function InvestmentDialog({
+  open,
+  onOpenChange,
+  investment,
+  defaultAccountId,
+  defaultCurrency,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  investment?: InvestmentWithPrice
+  defaultAccountId?: string
+  defaultCurrency?: string
+}) {
   const { t } = useTranslation('investments')
   const { t: tCommon } = useTranslation('common')
   const [isLoading, setIsLoading] = useState(false)
   const [isDirty, setIsDirty] = useState(false)
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
-  const { investmentDialogOpen, editingInvestmentId, closeInvestmentDialog } = useUIStore()
-  const { add, update, getById } = useInvestmentStore()
+  const add = useInvestmentStore((state) => state.add)
+  const update = useInvestmentStore((state) => state.update)
+  const title = investment ? t('editInvestment') : t('addInvestment')
 
-  const investment = editingInvestmentId ? getById(editingInvestmentId) : undefined
-  const isEditing = !!editingInvestmentId
+  const close = () => {
+    setIsDirty(false)
+    onOpenChange(false)
+  }
 
   const handleSubmit = async (data: InvestmentFormValues) => {
     setIsLoading(true)
     try {
-      if (isEditing && editingInvestmentId) {
-        await update(editingInvestmentId, data)
+      if (investment) {
+        await update(investment.id, data)
         toast.success(t('toast.updated'))
       } else {
         await add(data)
         toast.success(t('toast.created'))
       }
-      closeInvestmentDialog()
+      close()
     } catch (error) {
       toast.error(getErrorMessage(error, t('toast.error')))
     } finally {
@@ -50,22 +65,24 @@ export function InvestmentDialog() {
       setConfirmDiscardOpen(true)
       return
     }
-    closeInvestmentDialog()
+    close()
   }
 
   return (
     <>
-      <Dialog open={investmentDialogOpen} onOpenChange={(open) => !open && handleRequestClose()}>
+      <Dialog open={open} onOpenChange={(next) => !next && handleRequestClose()}>
         <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-md overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{isEditing ? t('editInvestment') : t('addInvestment')}</DialogTitle>
+            <DialogTitle>{title}</DialogTitle>
             <DialogDescription>
-              {isEditing ? t('editInvestment') : t('addInvestment')}
+              {investment ? `${investment.symbol} · ${investment.name}` : t('form.description')}
             </DialogDescription>
           </DialogHeader>
           <InvestmentForm
-            key={editingInvestmentId || 'new'}
+            key={investment?.id ?? 'new'}
             investment={investment}
+            defaultAccountId={defaultAccountId}
+            defaultCurrency={defaultCurrency}
             onSubmit={handleSubmit}
             isLoading={isLoading}
             onDirtyChange={setIsDirty}
@@ -75,14 +92,14 @@ export function InvestmentDialog() {
       <ConfirmDialog
         open={confirmDiscardOpen}
         onOpenChange={setConfirmDiscardOpen}
-        title="Discard changes?"
-        description="You have unsaved changes. Close this form without saving?"
-        confirmLabel="Discard"
+        title={t('discard.title')}
+        description={t('discard.description')}
+        confirmLabel={t('discard.confirm')}
         cancelLabel={tCommon('actions.cancel')}
         variant="destructive"
         onConfirm={() => {
           setConfirmDiscardOpen(false)
-          closeInvestmentDialog()
+          close()
         }}
       />
     </>

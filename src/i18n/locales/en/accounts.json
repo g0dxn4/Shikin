@@ -77,14 +77,11 @@
   },
   "pane": {
     "heading": "Account details",
-    "description": "Balance, recorded history, facts and recent activity for the selected account.",
+    "description": "Balance, recorded history, holdings, facts and recent activity for the selected account.",
     "type": "Type",
     "currency": "Currency",
     "lastRecorded": "Last recorded",
     "notRecorded": "No record"
-  },
-  "related": {
-    "label": "Related account tools"
   },
   "actions": {
     "more": "More actions",

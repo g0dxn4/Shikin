@@ -52,7 +52,6 @@ describe('price-scheduler', () => {
       .mockReset()
       .mockReturnValue({
         setRefreshFailures: vi.fn(),
-        setLastPriceFetch: vi.fn(),
         fetch: vi.fn().mockResolvedValue(undefined),
       } as never)
   })
@@ -106,9 +105,6 @@ describe('price-scheduler', () => {
         state.setRefreshFailures = vi.fn((failures) => {
           trace.push(['failures', failures])
         })
-        state.setLastPriceFetch = vi.fn((timestamp) => {
-          trace.push(['timestamp', timestamp])
-        })
         state.fetch = vi.fn(async () => {
           trace.push('fetch:original')
           if (scenario === 'fetch-error') throw new Error('refresh-failed')
@@ -128,10 +124,7 @@ describe('price-scheduler', () => {
         const expected: unknown[] = ['prices', ['failures', { failed: 'missing' }]]
         if (scenario !== 'zero') expected.push(['save', ['i']])
         if (scenario !== 'zero' && scenario !== 'save-error') {
-          expected.push(
-            ['timestamp', '2026-11-08T12:00:00.000Z'],
-            scenario === 'replace-fetch' ? 'fetch:replacement' : 'fetch:original'
-          )
+          expected.push(scenario === 'replace-fetch' ? 'fetch:replacement' : 'fetch:original')
         }
         expect(trace).toEqual(expected)
         expect(fetchAllCurrentPrices).toHaveBeenCalledTimes(1)

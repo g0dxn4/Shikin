@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { BottomNav, MobileHeader } from '../bottom-nav'
-import { getNavigationLocation } from '../navigation-model'
+import { getCurrentPlace } from '../navigation-model'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -17,7 +17,7 @@ vi.mock('react-i18next', () => ({
 }))
 
 function renderMobile(pathname = '/') {
-  const current = getNavigationLocation(pathname)
+  const current = getCurrentPlace(pathname)
   return render(
     <MemoryRouter initialEntries={[pathname]}>
       <MobileHeader current={current} />
@@ -65,13 +65,10 @@ describe('BottomNav', () => {
     }
   })
 
-  it('identifies Accounts as the containing place on Investments without claiming the page', () => {
-    renderMobile('/investments')
+  it('marks only the place whose page is open as current', () => {
+    renderMobile('/accounts')
 
-    expect(screen.getByRole('link', { name: 'Accounts' })).toHaveAttribute(
-      'aria-current',
-      'location'
-    )
+    expect(screen.getByRole('link', { name: 'Accounts' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('link', { name: 'Transactions' })).not.toHaveAttribute('aria-current')
   })
 

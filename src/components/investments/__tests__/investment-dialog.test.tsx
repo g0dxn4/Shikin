@@ -32,45 +32,44 @@ vi.mock('@/components/shared/confirm-dialog', () => ({
     ) : null,
 }))
 
-const mockCloseInvestmentDialog = vi.fn()
+const mockOnOpenChange = vi.fn()
 const mockAdd = vi.fn()
 const mockUpdate = vi.fn()
-const mockGetById = vi.fn()
-
-vi.mock('@/stores/ui-store', () => ({
-  useUIStore: () => ({
-    investmentDialogOpen: true,
-    editingInvestmentId: null,
-    closeInvestmentDialog: mockCloseInvestmentDialog,
-  }),
-}))
 
 vi.mock('@/stores/investment-store', () => ({
-  useInvestmentStore: () => ({
-    add: mockAdd,
-    update: mockUpdate,
-    getById: mockGetById,
-  }),
+  useInvestmentStore: (select: (state: unknown) => unknown) =>
+    select({ add: mockAdd, update: mockUpdate }),
 }))
 
 vi.mock('@/stores/account-store', () => ({
   useAccountStore: () => ({
-    accounts: [],
+    accounts: [{ id: 'acc-1', name: 'Brokerage', type: 'investment' }],
+    archivedAccounts: [],
     isLoading: false,
     fetchError: null,
   }),
 }))
+
+function renderAddDialog() {
+  return render(
+    <InvestmentDialog
+      open
+      onOpenChange={mockOnOpenChange}
+      defaultAccountId="acc-1"
+      defaultCurrency="MXN"
+    />
+  )
+}
 
 describe('InvestmentDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockAdd.mockReset()
     mockUpdate.mockReset()
-    mockGetById.mockReset()
   })
 
   it('constrains the dialog with a local vertical scroller', () => {
-    render(<InvestmentDialog />)
+    renderAddDialog()
 
     const dialog = screen.getByRole('dialog')
     expect(dialog.className).toMatch(/max-h-\[calc\(100dvh-2rem\)\]/)
@@ -89,7 +88,7 @@ describe('InvestmentDialog', () => {
         })
     )
 
-    render(<InvestmentDialog />)
+    renderAddDialog()
 
     fireEvent.change(screen.getByLabelText('form.symbol'), { target: { value: 'AAPL' } })
     fireEvent.change(screen.getByLabelText('form.name'), { target: { value: 'Apple Inc' } })
@@ -102,7 +101,7 @@ describe('InvestmentDialog', () => {
     })
 
     // Verify close was NOT called while loading
-    expect(mockCloseInvestmentDialog).not.toHaveBeenCalled()
+    expect(mockOnOpenChange).not.toHaveBeenCalled()
 
     await act(async () => {
       resolveAdd()
@@ -112,25 +111,25 @@ describe('InvestmentDialog', () => {
   it('asks before closing when the form has unsaved changes', async () => {
     const user = userEvent.setup()
 
-    render(<InvestmentDialog />)
+    renderAddDialog()
 
     await user.type(screen.getByLabelText('form.symbol'), 'AAPL')
     await user.click(screen.getByRole('button', { name: 'Close' }))
 
     expect(screen.getByTestId('discard-confirm')).toBeInTheDocument()
-    expect(mockCloseInvestmentDialog).not.toHaveBeenCalled()
+    expect(mockOnOpenChange).not.toHaveBeenCalled()
 
     await act(async () => {
       screen.getByText('Discard').click()
     })
 
-    expect(mockCloseInvestmentDialog).toHaveBeenCalled()
+    expect(mockOnOpenChange).toHaveBeenCalledWith(false)
   })
 
   it('closes dialog after successful mutation', async () => {
     mockAdd.mockResolvedValueOnce(undefined)
 
-    render(<InvestmentDialog />)
+    renderAddDialog()
 
     const user = userEvent.setup()
     await user.type(screen.getByLabelText('form.symbol'), 'AAPL')
@@ -139,8 +138,52 @@ describe('InvestmentDialog', () => {
     await user.click(screen.getByRole('button', { name: 'actions.save' }))
 
     await waitFor(() => {
-      expect(mockCloseInvestmentDialog).toHaveBeenCalled()
+      expect(mockOnOpenChange).toHaveBeenCalledWith(false)
     })
+    expect(mockAdd).toHaveBeenCalledWith(
+      expect.objectContaining({ symbol: 'AAPL', accountId: 'acc-1', currency: 'MXN' })
+    )
+  })
+
+  it('updates the holding it was opened for', async () => {
+    mockUpdate.mockResolvedValueOnce(undefined)
+    const user = userEvent.setup()
+    render(
+      <InvestmentDialog
+        open
+        onOpenChange={mockOnOpenChange}
+        investment={
+          {
+            id: 'inv-1',
+            account_id: 'acc-1',
+            symbol: 'VOO',
+            name: 'Vanguard S&P 500',
+            type: 'etf',
+            currency: 'USD',
+            notes: null,
+            quantityDecimal: '3',
+            costBasisKnown: false,
+            avgCostBasisDecimal: null,
+            priceProvider: null,
+            priceInstrumentId: null,
+            priceExchange: null,
+            currentPriceCurrency: null,
+            currentPriceDecimal: null,
+          } as never
+        }
+      />
+    )
+
+    expect(screen.getByRole('heading', { name: 'editInvestment' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'actions.save' }))
+
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenCalledWith(
+        'inv-1',
+        expect.objectContaining({ symbol: 'VOO', accountId: 'acc-1', currency: 'USD' })
+      )
+    })
+    expect(mockAdd).not.toHaveBeenCalled()
   })
 
   it('shows specific error toast when mutation throws', async () => {
@@ -148,7 +191,7 @@ describe('InvestmentDialog', () => {
     const user = userEvent.setup()
     mockAdd.mockRejectedValueOnce(new Error('Investment DB error'))
 
-    render(<InvestmentDialog />)
+    renderAddDialog()
 
     await user.type(screen.getByLabelText('form.symbol'), 'AAPL')
     await user.type(screen.getByLabelText('form.name'), 'Apple Inc')
@@ -158,6 +201,6 @@ describe('InvestmentDialog', () => {
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith('Investment DB error')
     })
-    expect(mockCloseInvestmentDialog).not.toHaveBeenCalled()
+    expect(mockOnOpenChange).not.toHaveBeenCalled()
   })
 })

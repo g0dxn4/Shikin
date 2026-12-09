@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import { getNavigationLocation } from '../navigation-model'
+import { getCurrentPlace } from '../navigation-model'
 import { Sidebar } from '../sidebar'
 
 vi.mock('react-i18next', () => ({
@@ -20,7 +20,7 @@ vi.mock('react-i18next', () => ({
 function renderSidebar(pathname = '/') {
   return render(
     <MemoryRouter initialEntries={[pathname]}>
-      <Sidebar current={getNavigationLocation(pathname)} />
+      <Sidebar current={getCurrentPlace(pathname)} />
     </MemoryRouter>
   )
 }
@@ -50,13 +50,10 @@ describe('Sidebar', () => {
     expect(within(sidebar).queryByRole('button')).not.toBeInTheDocument()
   })
 
-  it('keeps Accounts as the current place on the unlisted Investments page', () => {
-    renderSidebar('/investments')
+  it('marks only the place whose page is open as current', () => {
+    renderSidebar('/accounts')
 
-    expect(screen.getByRole('link', { name: 'Accounts' })).toHaveAttribute(
-      'aria-current',
-      'location'
-    )
+    expect(screen.getByRole('link', { name: 'Accounts' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current')
     expect(screen.queryByRole('link', { name: 'Investments' })).not.toBeInTheDocument()
   })

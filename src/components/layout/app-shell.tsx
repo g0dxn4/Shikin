@@ -3,7 +3,7 @@ import { Outlet, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { Sidebar } from './sidebar'
 import { BottomNav, MobileHeader } from './bottom-nav'
-import { getNavigationLocation, SETTINGS_PLACE } from './navigation-model'
+import { getCurrentPlace, SETTINGS_PLACE } from './navigation-model'
 import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import { TauriTitleBar } from '@/components/layout/tauri-title-bar'
 import { PageHold } from '@/components/layout/page-hold'
@@ -37,11 +37,11 @@ export function AppShell() {
   const holdKey = `${pathname}|${new URLSearchParams(search).get('tab') ?? ''}`
   const mainRef = useRef<HTMLElement>(null)
   const previous = useRef({ pathname, holdKey })
-  const current = getNavigationLocation(pathname)
+  const current = getCurrentPlace(pathname)
   const routeLabel =
-    current.page.path === SETTINGS_PLACE.path
+    current.path === SETTINGS_PLACE.path
       ? t('nav.preferences', 'Preferences')
-      : t(current.page.labelKey, current.page.fallbackLabel)
+      : t(current.labelKey, current.fallbackLabel)
 
   // A new screen (page or page tab) starts at its top, and a new page moves focus to the main
   // region for screen readers. This runs before paint, so the new screen never shows a frame at

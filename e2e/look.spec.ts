@@ -11,6 +11,10 @@ import { sampleTextContrast } from './helpers/contrast'
 
 const ACCOUNT_ID = 'e2e-look-account'
 const CARD_ID = 'e2e-look-card'
+const INVESTMENT_ACCOUNT_ID = 'e2e-look-investment-account'
+const HOLDING_ID = 'e2e-look-holding'
+const QUOTE_ID = 'e2e-look-quote'
+const INSTRUMENT_KEY = 'v1|stock|manual|E2E-LOOK||USD'
 const BUDGET_ID = 'e2e-look-budget'
 
 const ROUTES = [
@@ -23,7 +27,11 @@ const ROUTES = [
   { name: 'budget selection', path: `/budgets?budget=${BUDGET_ID}`, kpi: false },
   { name: 'reports', path: '/reports', kpi: true },
   { name: 'goals', path: '/budgets?tab=goals', kpi: false },
-  { name: 'investments', path: '/investments', kpi: false },
+  {
+    name: 'investment account selection',
+    path: `/accounts?account=${INVESTMENT_ACCOUNT_ID}`,
+    kpi: false,
+  },
   { name: 'net worth', path: '/reports?tab=net-worth', kpi: false },
   { name: 'spending heatmap', path: '/reports?tab=heatmap', kpi: false },
   { name: 'settings', path: '/settings', kpi: false },
@@ -50,6 +58,32 @@ async function seedSelections() {
             (?, 'QA Look Card', 'credit_card', 'USD', -2517)`,
     [ACCOUNT_ID, CARD_ID]
   )
+  // An investment account whose pane carries one priced holding, quoted on the local day.
+  const now = new Date()
+  const quoteDate = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+  ].join('-')
+  await executeE2eSql(
+    `INSERT OR REPLACE INTO accounts (id, name, type, currency, balance, valuation_mode)
+     VALUES (?, 'QA Look Brokerage', 'investment', 'USD', 120000, 'cash_plus_holdings')`,
+    [INVESTMENT_ACCOUNT_ID]
+  )
+  await executeE2eSql(
+    `INSERT OR REPLACE INTO investments (
+       id, account_id, symbol, name, type, shares, avg_cost_basis, currency, notes,
+       quantity_decimal, avg_cost_basis_decimal, cost_basis_known, instrument_key
+     ) VALUES (?, ?, 'QALK', 'QA Look Index Fund', 'stock', 12, 9850, 'USD', NULL, '12', '98.50', 1, ?)`,
+    [HOLDING_ID, INVESTMENT_ACCOUNT_ID, INSTRUMENT_KEY]
+  )
+  await executeE2eSql(
+    `INSERT OR REPLACE INTO instrument_prices (
+       id, instrument_key, asset_type, provider, instrument_id, exchange, quote_currency,
+       unit_price_decimal, quote_date
+     ) VALUES (?, ?, 'stock', 'manual', 'E2E-LOOK', '', 'USD', '104.25', ?)`,
+    [QUOTE_ID, INSTRUMENT_KEY, quoteDate]
+  )
   await executeE2eSql(
     `INSERT OR REPLACE INTO budgets (id, name, category_id, amount, currency, period)
      VALUES (?, 'QA Look Budget', NULL, 60000, 'USD', 'monthly')`,
@@ -59,11 +93,21 @@ async function seedSelections() {
 
 async function cleanSelections() {
   await executeE2eSql('DELETE FROM budgets WHERE id = ?', [BUDGET_ID])
-  await executeE2eSql('DELETE FROM account_balance_history WHERE account_id IN (?, ?)', [
+  await executeE2eSql('DELETE FROM investments WHERE id = ?', [HOLDING_ID])
+  await executeE2eSql('DELETE FROM instrument_prices WHERE id = ? OR instrument_key = ?', [
+    QUOTE_ID,
+    INSTRUMENT_KEY,
+  ])
+  await executeE2eSql('DELETE FROM account_balance_history WHERE account_id IN (?, ?, ?)', [
     ACCOUNT_ID,
     CARD_ID,
+    INVESTMENT_ACCOUNT_ID,
   ])
-  await executeE2eSql('DELETE FROM accounts WHERE id IN (?, ?)', [ACCOUNT_ID, CARD_ID])
+  await executeE2eSql('DELETE FROM accounts WHERE id IN (?, ?, ?)', [
+    ACCOUNT_ID,
+    CARD_ID,
+    INVESTMENT_ACCOUNT_ID,
+  ])
 }
 
 /**
@@ -118,16 +162,18 @@ async function settleLayout(page: Page, viewport: { width: number; height: numbe
   await expect
     .poll(
       () =>
-        page.evaluate(() =>
-          [...document.querySelectorAll<SVGElement>('svg.recharts-surface')]
-            .filter((svg) => svg.getClientRects().length > 0)
-            .filter((svg) => {
-              const box = svg.closest<HTMLElement>('.recharts-responsive-container')
-              return (
-                box !== null &&
-                Math.abs(svg.getBoundingClientRect().width - box.getBoundingClientRect().width) > 1
-              )
-            }).length
+        page.evaluate(
+          () =>
+            [...document.querySelectorAll<SVGElement>('svg.recharts-surface')]
+              .filter((svg) => svg.getClientRects().length > 0)
+              .filter((svg) => {
+                const box = svg.closest<HTMLElement>('.recharts-responsive-container')
+                return (
+                  box !== null &&
+                  Math.abs(svg.getBoundingClientRect().width - box.getBoundingClientRect().width) >
+                    1
+                )
+              }).length
         ),
       { message: 'every chart matches its container width' }
     )

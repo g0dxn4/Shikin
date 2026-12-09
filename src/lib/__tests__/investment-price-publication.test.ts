@@ -5,13 +5,9 @@ import type * as PriceService from '@/lib/price-service'
 vi.mock('@/lib/price-service', () => ({ savePricesToDB: vi.fn() }))
 vi.mock('@/lib/database', () => ({ execute: vi.fn() }))
 vi.mock('@/lib/ulid', () => ({ generateId: vi.fn(() => 'quote-id') }))
-vi.mock('@/stores/investment-store', () => ({
-  useInvestmentStore: { getState: vi.fn() },
-}))
 
 import { execute } from '@/lib/database'
 import { savePricesToDB, type PriceQuote, type PriceRefreshResult } from '@/lib/price-service'
-import { useInvestmentStore } from '@/stores/investment-store'
 import { publishInvestmentPriceRefresh } from '../investment-price-publication'
 
 const identity = {
@@ -36,31 +32,24 @@ function refreshResult(): PriceRefreshResult {
 }
 
 describe('investment price publication', () => {
-  const timestamp = vi.fn()
-
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-11-08T12:00:00.000Z'))
-    timestamp.mockReset()
     vi.mocked(savePricesToDB).mockReset().mockResolvedValue(undefined)
     vi.mocked(execute).mockReset().mockResolvedValue({ rowsAffected: 1, lastInsertId: 1 })
-    vi.mocked(useInvestmentStore.getState)
-      .mockReset()
-      .mockReturnValue({ setLastPriceFetch: timestamp } as never)
   })
 
   afterEach(() => {
     vi.useRealTimers()
   })
 
-  it('publishes failures, saves the original quote map, then timestamps and refreshes', async () => {
+  it('publishes failures, saves the original quote map, then refreshes', async () => {
     const trace: unknown[] = []
     const result = refreshResult()
     vi.mocked(savePricesToDB).mockImplementation(async (quotes) => {
       expect(quotes).toBe(result.quotes)
       trace.push(['save', [...quotes.keys()]])
     })
-    timestamp.mockImplementation((value) => trace.push(['timestamp', value]))
 
     await expect(
       publishInvestmentPriceRefresh(
@@ -72,15 +61,10 @@ describe('investment price publication', () => {
       )
     ).resolves.toBe(true)
 
-    expect(trace).toEqual([
-      ['failures', { failed: 'missing' }],
-      ['save', ['i']],
-      ['timestamp', '2026-11-08T12:00:00.000Z'],
-      'fetch',
-    ])
+    expect(trace).toEqual([['failures', { failed: 'missing' }], ['save', ['i']], 'fetch'])
   })
 
-  it('publishes an empty failure map for zero quotes without saving, timestamping or refreshing', async () => {
+  it('publishes an empty failure map for zero quotes without saving or refreshing', async () => {
     const report = vi.fn()
     const fetch = vi.fn()
 
@@ -90,11 +74,10 @@ describe('investment price publication', () => {
 
     expect(report).toHaveBeenCalledExactlyOnceWith({})
     expect(savePricesToDB).not.toHaveBeenCalled()
-    expect(useInvestmentStore.getState).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it('publishes zero-quote failures without saving or changing the last timestamp', async () => {
+  it('publishes zero-quote failures without saving or refreshing', async () => {
     const report = vi.fn()
     const fetch = vi.fn()
     const result = { ...refreshResult(), quotes: new Map<string, PriceQuote>() }
@@ -103,7 +86,6 @@ describe('investment price publication', () => {
 
     expect(report).toHaveBeenCalledExactlyOnceWith({ failed: 'missing' })
     expect(savePricesToDB).not.toHaveBeenCalled()
-    expect(timestamp).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -131,7 +113,7 @@ describe('investment price publication', () => {
     expect([...vi.mocked(savePricesToDB).mock.calls[0][0].keys()]).toEqual(['second', 'first'])
   })
 
-  it('leaves failures published but no timestamp or holdings read when saving rejects', async () => {
+  it('leaves failures published but no holdings read when saving rejects', async () => {
     const error = new Error('save-failed')
     vi.mocked(savePricesToDB).mockRejectedValue(error)
     const report = vi.fn()
@@ -140,22 +122,20 @@ describe('investment price publication', () => {
     await expect(publishInvestmentPriceRefresh(refreshResult(), report, fetch)).rejects.toBe(error)
 
     expect(report).toHaveBeenCalledExactlyOnceWith({ failed: 'missing' })
-    expect(timestamp).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it('retains the timestamp when the holdings read rejects', async () => {
+  it('rejects with the holdings read error after saving', async () => {
     const error = new Error('refresh-failed')
 
     await expect(
       publishInvestmentPriceRefresh(refreshResult(), vi.fn(), vi.fn().mockRejectedValue(error))
     ).rejects.toBe(error)
 
-    expect(timestamp).toHaveBeenCalledExactlyOnceWith('2026-11-08T12:00:00.000Z')
     expect(savePricesToDB).toHaveBeenCalledTimes(1)
   })
 
-  it('resolves the timestamp setter and current time only after saving completes', async () => {
+  it('reads holdings only after saving completes', async () => {
     // The project's ES2023 library does not expose Promise.withResolvers.
     let finishSave!: () => void
     const saved = new Promise<void>((resolve) => {
@@ -166,18 +146,11 @@ describe('investment price publication', () => {
     const fetch = vi.fn().mockResolvedValue(undefined)
     const publication = publishInvestmentPriceRefresh(refreshResult(), report, fetch)
     expect(report).toHaveBeenCalledExactlyOnceWith({ failed: 'missing' })
-    expect(useInvestmentStore.getState).not.toHaveBeenCalled()
-    const replacement = vi.fn()
-    vi.mocked(useInvestmentStore.getState).mockReturnValue({
-      setLastPriceFetch: replacement,
-    } as never)
-    vi.setSystemTime(new Date('2026-11-08T12:01:00.000Z'))
+    expect(fetch).not.toHaveBeenCalled()
 
     finishSave()
     await expect(publication).resolves.toBe(true)
 
-    expect(timestamp).not.toHaveBeenCalled()
-    expect(replacement).toHaveBeenCalledExactlyOnceWith('2026-11-08T12:01:00.000Z')
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
@@ -196,20 +169,6 @@ describe('investment price publication', () => {
     ).rejects.toBe(error)
 
     expect(savePricesToDB).not.toHaveBeenCalled()
-    expect(timestamp).not.toHaveBeenCalled()
-    expect(fetch).not.toHaveBeenCalled()
-  })
-
-  it('does not read holdings when the timestamp setter throws after saving', async () => {
-    const error = new Error('timestamp-failed')
-    timestamp.mockImplementation(() => {
-      throw error
-    })
-    const fetch = vi.fn()
-
-    await expect(publishInvestmentPriceRefresh(refreshResult(), vi.fn(), fetch)).rejects.toBe(error)
-
-    expect(savePricesToDB).toHaveBeenCalledTimes(1)
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -239,7 +198,6 @@ describe('investment price publication', () => {
       [quote.instrumentKey, '2026-11-08T12:00:00.000Z', 'second'],
     ])
     expect(vi.mocked(execute).mock.calls[2][0]).toContain('INSERT INTO instrument_prices')
-    expect(timestamp).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
   })
 })

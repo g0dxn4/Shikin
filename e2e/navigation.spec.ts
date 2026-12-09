@@ -30,11 +30,12 @@ const OLD_ADDRESSES: [from: string, to: string][] = [
   ['/forecast', '/'],
   ['/debt-payoff', '/budgets'],
   ['/receivables', '/accounts'],
+  ['/investments', '/accounts'],
   ['/extensions', '/settings'],
 ]
 const PRIMARY_ROUTES = PRIMARY_PAGES.map(({ path }) => path)
 
-async function expectDesktopRoute(page: Page, title: string, link: string, contextual = false) {
+async function expectDesktopRoute(page: Page, title: string, link: string) {
   await expect(page.locator('[data-startup-state]')).toHaveAttribute('data-startup-state', 'ready')
   await expect(page.locator('h1')).toHaveCount(1)
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
@@ -45,7 +46,7 @@ async function expectDesktopRoute(page: Page, title: string, link: string, conte
   const rail = page.getByRole('complementary', { name: 'Primary navigation', exact: true })
   await expect(rail.getByRole('link', { name: link, exact: true })).toHaveAttribute(
     'aria-current',
-    contextual ? 'location' : 'page'
+    'page'
   )
   await expect(rail.getByRole('button', { name: 'More pages' })).toHaveCount(0)
 
@@ -195,12 +196,6 @@ test.describe('desktop native navigation', () => {
     }
   })
 
-  test('Investments stays reachable by address inside Accounts', async ({ page, routeReads }) => {
-    await page.goto('/investments')
-    await expectDesktopRoute(page, 'Investments', 'Accounts', true)
-    await routeReads.wait()
-  })
-
   test('old addresses of moved and retired pages land on their new home', async ({
     page,
     routeReads,
@@ -248,18 +243,8 @@ test.describe('desktop native navigation', () => {
 test.describe('mobile native navigation', () => {
   test.skip(({ isMobile }) => !isMobile, 'Mobile navigation is hidden on desktop')
 
-  test('indicates the proper place on in-place tabs and Investments', async ({
-    page,
-    routeReads,
-  }) => {
+  test('indicates the proper place on in-place tabs', async ({ page, routeReads }) => {
     const bottomNav = page.getByRole('navigation', { name: 'Mobile primary navigation' })
-    await page.goto('/investments')
-    await expect(bottomNav.getByRole('link', { name: 'Accounts' })).toHaveAttribute(
-      'aria-current',
-      'location'
-    )
-    await expect(bottomNav.locator('[aria-current="page"]')).toHaveCount(0)
-    await routeReads.wait()
     for (const [path, place] of [
       ['/budgets?tab=goals', 'Budgets'],
       ['/reports?tab=heatmap', 'Reports'],

@@ -154,7 +154,7 @@ function BalanceGroupRows({
           <Link
             to={
               row.kind === 'holdings'
-                ? '/investments'
+                ? '/accounts'
                 : `/accounts?account=${encodeURIComponent(row.id)}`
             }
             className="hover:bg-muted focus-visible:ring-ring flex min-h-11 flex-wrap items-baseline gap-x-3 rounded-sm px-1 py-2 text-sm focus-visible:ring-2 focus-visible:outline-none"

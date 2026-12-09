@@ -34,7 +34,6 @@ const Dashboard = ROUTE_PAGES['/'].Page
 const Transactions = ROUTE_PAGES['/transactions'].Page
 const Accounts = ROUTE_PAGES['/accounts'].Page
 const Budgets = ROUTE_PAGES['/budgets'].Page
-const Investments = ROUTE_PAGES['/investments'].Page
 const SettingsPage = ROUTE_PAGES['/settings'].Page
 const ReportsPage = ROUTE_PAGES['/reports'].Page
 
@@ -51,10 +50,11 @@ const REDIRECTS = [
   ['/forecast', '/'],
   ['/debt-payoff', '/budgets'],
   ['/receivables', '/accounts'],
+  ['/investments', '/accounts'],
   ['/extensions', '/settings'],
 ] as const
 
-/** Route table: five places, Settings, and Investments (reached from Accounts and Home). */
+/** Route table: five places and Settings. */
 export function AppRoutes() {
   return (
     <Routes>
@@ -62,7 +62,6 @@ export function AppRoutes() {
         <Route path="/" element={<Dashboard />} />
         <Route path="/transactions" element={<Transactions />} />
         <Route path="/accounts" element={<Accounts />} />
-        <Route path="/investments" element={<Investments />} />
         <Route path="/budgets" element={<Budgets />} />
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/settings" element={<SettingsPage />} />

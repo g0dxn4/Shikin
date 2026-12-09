@@ -46,20 +46,22 @@ test.describe('i18n', () => {
     )
     await expect(page.getByRole('button', { name: 'Más páginas' })).toHaveCount(0)
 
-    const accountId = 'e2e-i18n-investments-link-account'
+    const accountId = 'e2e-i18n-investment-account'
     await executeE2eSql(
-      `INSERT INTO accounts (id, name, type, currency, balance) VALUES (?, ?, 'checking', 'USD', 0)`,
-      [accountId, 'Cuenta de prueba']
+      `INSERT INTO accounts (id, name, type, currency, balance, valuation_mode)
+       VALUES (?, ?, 'investment', 'USD', 0, 'cash_plus_holdings')`,
+      [accountId, 'Cuenta de inversión']
     )
     try {
       await nav.getByRole('link', { name: 'Cuentas', exact: true }).click()
       await expect(page).toHaveURL('/accounts')
-      const related = page.getByRole('navigation', { name: 'Herramientas de cuentas' })
-      await related.getByRole('link', { name: 'Inversiones', exact: true }).click()
-      await expect(page).toHaveURL('/investments')
-      await expect(
-        page.getByRole('heading', { level: 1, name: 'Inversiones', exact: true })
-      ).toBeVisible()
+      await page.getByRole('link', { name: 'Cuenta de inversión', exact: true }).click()
+      const holdings = page
+        .getByRole('article', { name: 'Cuenta de inversión' })
+        .getByRole('region', { name: 'Inversiones', exact: true })
+      await expect(holdings.getByRole('button', { name: 'Agregar inversión' })).toBeVisible()
+      await expect(holdings).toContainText('Esta cuenta aún no tiene inversiones.')
+      await page.keyboard.press('Escape')
     } finally {
       await executeE2eSql('DELETE FROM account_balance_history WHERE account_id = ?', [accountId])
       await executeE2eSql('DELETE FROM accounts WHERE id = ?', [accountId])

@@ -65,11 +65,10 @@ describe('precise investment store', () => {
     vi.clearAllMocks()
     useInvestmentStore.setState({
       investments: [],
-      priceHistory: new Map(),
       isLoading: false,
+      loaded: false,
       fetchError: null,
       error: null,
-      lastPriceFetch: null,
       refreshFailures: {},
     })
     useCurrencyStore.setState({
@@ -89,6 +88,26 @@ describe('precise investment store', () => {
       currentPriceDecimal: '0.123456789012345678',
       gainLoss: 2,
     })
+  })
+
+  it('is not loaded until a read settles, then stays loaded even when a later read fails', async () => {
+    expect(useInvestmentStore.getState().loaded).toBe(false)
+    let finish!: (rows: InvestmentValuationRow[]) => void
+    mockQuery.mockReturnValueOnce(
+      new Promise<InvestmentValuationRow[]>((resolve) => {
+        finish = resolve
+      }) as never
+    )
+
+    const read = useInvestmentStore.getState().fetch()
+    expect(useInvestmentStore.getState()).toMatchObject({ isLoading: true, loaded: false })
+    finish([])
+    await read
+    expect(useInvestmentStore.getState()).toMatchObject({ isLoading: false, loaded: true })
+
+    mockQuery.mockRejectedValueOnce(new Error('holdings unavailable'))
+    await expect(useInvestmentStore.getState().fetch()).rejects.toThrow('holdings unavailable')
+    expect(useInvestmentStore.getState()).toMatchObject({ isLoading: false, loaded: true })
   })
 
   it('normalizes a tiny legacy quantity while disclosing legacy number precision', async () => {
@@ -153,11 +172,6 @@ describe('precise investment store', () => {
       valuationComplete: false,
       valuationReasons: expect.arrayContaining(['main_currency_unconfigured']),
     })
-    expect(useInvestmentStore.getState().portfolioSummary).toMatchObject({
-      totalMarketValue: null,
-      preferredCurrency: null,
-      totalsComplete: false,
-    })
   })
 
   it('does not trust legacy symbol-only price fields', async () => {
@@ -174,7 +188,6 @@ describe('precise investment store', () => {
       marketValue: null,
       valuationComplete: false,
     })
-    expect(useInvestmentStore.getState().portfolioSummary.totalMarketValue).toBeNull()
   })
 
   it('suppresses gains for unknown basis but distinguishes known zero', async () => {
@@ -499,12 +512,9 @@ describe('investment currency authority subscription', () => {
     expect(investments.getState().fetchError).toBeNull()
   })
 
-  it('keeps read-before-authority order, publication order, and selected price history on authority failure', async () => {
+  it('keeps read-before-authority order and publication order on authority failure', async () => {
     const { currency, investments } = await freshAuthorityStores()
     const trace: unknown[] = []
-    const priceHistory = new Map([
-      ['selected-instrument', [{ date: '2026-04-18', unitPriceDecimal: '1' }]],
-    ])
     currency.setState({
       mainCurrency: 'USD',
       loadRates: vi.fn(async () => {
@@ -512,7 +522,6 @@ describe('investment currency authority subscription', () => {
         throw new Error('authority unavailable')
       }),
     })
-    investments.setState({ priceHistory })
     mockQuery.mockReset()
     mockQuery.mockImplementation(async () => {
       trace.push('read holdings')
@@ -522,7 +531,7 @@ describe('investment currency authority subscription', () => {
       trace.push({
         loading: state.isLoading,
         ids: state.investments.map((holding) => holding.id),
-        total: state.portfolioSummary.totalMarketValue,
+        convertedValues: state.investments.map((holding) => holding.convertedMarketValue),
         fetchError: state.fetchError,
       })
     })
@@ -530,14 +539,12 @@ describe('investment currency authority subscription', () => {
     try {
       await investments.getState().fetch()
       expect(trace).toEqual([
-        { loading: true, ids: [], total: 0, fetchError: null },
+        { loading: true, ids: [], convertedValues: [], fetchError: null },
         'read holdings',
         'load authority',
-        { loading: true, ids: ['inv-1'], total: 0, fetchError: null },
-        { loading: true, ids: ['inv-1'], total: 2, fetchError: null },
-        { loading: false, ids: ['inv-1'], total: 2, fetchError: null },
+        { loading: true, ids: ['inv-1'], convertedValues: [2], fetchError: null },
+        { loading: false, ids: ['inv-1'], convertedValues: [2], fetchError: null },
       ])
-      expect(investments.getState().priceHistory).toBe(priceHistory)
     } finally {
       unsubscribe()
     }
@@ -594,7 +601,6 @@ describe('investment currency authority subscription', () => {
         [true, [], null],
         'read new',
         'load authority',
-        [true, ['new'], null],
         [true, ['new'], null],
         [false, ['new'], null],
         'load authority',

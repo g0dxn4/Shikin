@@ -9,6 +9,7 @@ import { mockTauri } from './fixtures/tauri-mock'
 import { totalsCount, transactionDetail } from './fixtures/transactions-workspace'
 
 const VIEWPORTS = [
+  { width: 1920, height: 1080 },
   { width: 1280, height: 900 },
   { width: 390, height: 844 },
   { width: 320, height: 480 },
@@ -45,28 +46,29 @@ test.describe('finance UI layout fixes', () => {
   })
 
   for (const viewport of VIEWPORTS) {
-    test(`investment dialog stays reachable at ${viewport.width}x${viewport.height}`, async ({
+    test(`holding dialog stays reachable at ${viewport.width}x${viewport.height}`, async ({
       page,
     }) => {
+      const fixture = await seedGainLayoutHoldingFixture()
       await page.setViewportSize(viewport)
-      await page.goto('/investments')
+      await page.goto(`/accounts?account=${encodeURIComponent(fixture.accountId)}`)
       await expect(page.locator('[data-startup-state]')).toHaveAttribute(
         'data-startup-state',
         'ready'
       )
-      await page.getByRole('button', { name: 'Add Investment' }).first().click()
+      const holdings = page
+        .getByRole('article', { name: fixture.accountName })
+        .getByRole('region', { name: 'Holdings' })
+      await holdings.getByRole('button', { name: 'Add holding' }).click()
 
-      const dialog = page.getByRole('dialog')
+      const dialog = page.getByRole('dialog', { name: 'Add holding' })
       await expect(dialog).toBeVisible()
       await expect
         .poll(async () =>
           dialog.evaluate((element) => {
             const style = getComputedStyle(element)
-            const rect = element.getBoundingClientRect()
             return {
               overflowY: style.overflowY,
-              top: rect.top,
-              bottom: rect.bottom,
               focusInside: Boolean(element.contains(document.activeElement)),
             }
           })
@@ -87,46 +89,46 @@ test.describe('finance UI layout fixes', () => {
       await expectInViewport(dialog.getByRole('button', { name: 'Save' }), viewport)
     })
 
-    test(`investment gain metric keeps full values inside the strip at ${viewport.width}x${viewport.height}`, async ({
+    test(`holding gain keeps full values inside the account pane at ${viewport.width}x${viewport.height}`, async ({
       page,
     }) => {
       const fixture = await seedGainLayoutHoldingFixture()
-      try {
-        await page.setViewportSize(viewport)
-        await page.goto('/investments')
-        await expect(page.locator('[data-startup-state]')).toHaveAttribute(
-          'data-startup-state',
-          'ready'
-        )
-        await expect(page.getByText('No Investments Yet')).toHaveCount(0)
-        await expect(page.getByText('Total Gain/Loss')).toBeVisible({ timeout: 15000 })
+      await page.setViewportSize(viewport)
+      await page.goto(`/accounts?account=${encodeURIComponent(fixture.accountId)}`)
+      await expect(page.locator('[data-startup-state]')).toHaveAttribute(
+        'data-startup-state',
+        'ready'
+      )
+      const pane = page.getByRole('article', { name: fixture.accountName })
+      const holdings = pane.getByRole('region', { name: 'Holdings' })
+      const row = holdings.getByTestId('holding-row')
+      await expect(row).toHaveCount(1, { timeout: 15000 })
 
-        const strip = page.locator('.metric-strip').first()
-        const gainItem = page.locator('.metric-item', { hasText: 'Total Gain/Loss' })
-        const stripBox = await strip.boundingBox()
-        const gainBox = await gainItem.boundingBox()
-        expect(stripBox).not.toBeNull()
-        expect(gainBox).not.toBeNull()
-        expect(gainBox!.x + gainBox!.width).toBeLessThanOrEqual(stripBox!.x + stripBox!.width + 1)
-
-        const gainText = (await gainItem.innerText()).replace(/\s+/g, '')
+      for (const gain of [
+        holdings.locator('[data-holdings-gain]'),
+        row.locator('[data-holding-gain]'),
+      ]) {
+        await gain.scrollIntoViewIfNeeded()
+        const gainText = (await gain.innerText()).replace(/\s+/g, '')
         expect(gainText).toContain(fixture.expectedGainText)
         expect(gainText).toContain(fixture.expectedPercentText)
-        expect(gainText).toMatch(/[+\-]\$[\d,]+(?:\.\d{2})?/)
-        if (/\(/.test(gainText)) {
-          expect(gainText).toMatch(/\([+\-]?\d+\.\d{2}%\)/)
-        }
-
-        const overflow = await strip.evaluate((element) => ({
-          overflowX: getComputedStyle(element).overflowX,
-          clientWidth: element.clientWidth,
-          scrollWidth: element.scrollWidth,
-        }))
-        expect(overflow.overflowX).toBe('hidden')
-        expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth + 1)
-      } finally {
-        await cleanupGainLayoutHoldingFixture()
+        const [gainBox, sectionBox] = await Promise.all([
+          gain.boundingBox(),
+          holdings.boundingBox(),
+        ])
+        expect(gainBox).not.toBeNull()
+        expect(sectionBox).not.toBeNull()
+        expect(gainBox!.x + gainBox!.width).toBeLessThanOrEqual(
+          sectionBox!.x + sectionBox!.width + 1
+        )
       }
+      await expect(holdings.locator('[data-holdings-gain]')).toHaveClass(/text-income/)
+      await expectNoHorizontalOverflow(holdings)
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1
+        )
+      ).toBe(true)
     })
   }
 

@@ -1,10 +1,8 @@
 {
-  "title": "Investments",
-  "subtitle": "Track US, Mexican, crypto, and manual holdings in one portfolio.",
-  "addInvestment": "Add Investment",
-  "editInvestment": "Edit Investment",
-  "deleteInvestment": "Delete Investment",
-  "deleteConfirm": "Are you sure you want to delete this investment? This action cannot be undone.",
+  "addInvestment": "Add holding",
+  "editInvestment": "Edit holding",
+  "deleteInvestment": "Delete holding",
+  "deleteConfirm": "Delete {{symbol}}? Its recorded prices are kept, but the holding and its quantity are removed. This can’t be undone.",
   "form": {
     "symbol": "Symbol",
     "name": "Name",
@@ -26,7 +24,10 @@
     "quoteCurrency": "Actual quote currency",
     "manualPrice": "Verified manual unit price",
     "notes": "Notes",
-    "notesPlaceholder": "Optional notes about this investment..."
+    "notesPlaceholder": "Optional notes about this investment...",
+    "description": "Record what you own, how much of it, and where its price comes from.",
+    "currencyRequired": "Choose the currency you paid in.",
+    "currencyPlaceholder": "Choose a currency"
   },
   "providers": {
     "manual": "Manual",
@@ -43,66 +44,55 @@
     "cetes": "CETES",
     "other": "Other"
   },
-  "filters": {
-    "all": "All"
-  },
-  "search": {
-    "placeholder": "Search symbol or name...",
-    "clear": "Clear search"
-  },
-  "priceSource": {
-    "label": "Price source",
-    "tooltip": "Only identity-verified manual or provider quotes are used. CoinGecko requires a unique coin ID; stock providers require exact listing metadata and actual price currency. CETES and other unsupported assets use manual prices."
+  "discard": {
+    "title": "Discard changes?",
+    "description": "You have unsaved changes. Close this form without saving?",
+    "confirm": "Discard"
   },
   "currencyWarning": {
-    "title": "Mixed currencies",
-    "more": "Details",
-    "body": "Some holdings require a verified price, ownership resolution, or a real FX rate. Native-currency components remain visible; no nominal sum is shown.",
-    "totalsUnavailable": "Converted total unavailable",
-    "setupRequired": "Configure a main currency in Settings before showing portfolio totals."
+    "totalsUnavailable": "Not every holding has a verified price and a {{currency}} rate, so there is no {{currency}} total.",
+    "setupRequired": "Set a main currency in Settings to see totals."
   },
   "summary": {
-    "portfolioValue": "Portfolio Value",
-    "totalGainLoss": "Total Gain/Loss",
-    "costBasis": "Cost Basis",
-    "lastUpdated": "Last Updated",
-    "never": "Never",
-    "pricesSynced": "Prices synced",
-    "refresh": "Refresh Prices"
+    "marketValue": "Market value",
+    "gainLoss": "Gain or loss",
+    "costBasis": "Cost basis",
+    "byCurrency": "By currency",
+    "refresh": "Refresh prices",
+    "refreshing": "Refreshing prices…"
   },
   "chart": {
-    "portfolioValue": "Portfolio Value",
-    "allocation": "Allocation",
-    "noData": "No price data yet",
-    "range": "Quote history range",
-    "currentQuantities": "Current quantities at recorded quotes",
-    "withheld": "Quote history not shown",
-    "withheldDetail": "Not performance. Every holding needs a proven quote currency equal to the report currency and at least two shared recorded dates."
+    "allocation": "Allocation"
+  },
+  "ownership": {
+    "cashPlusHoldings": "The balance above is cash; these holdings count separately.",
+    "portfolioSnapshot": "The balance above already includes these holdings, so they aren’t added again.",
+    "unresolved": "Net worth leaves this account out until you say whether its balance includes these holdings.",
+    "editAccount": "Edit account",
+    "archived": "This account is archived, so its holdings are left out of net worth."
   },
   "holdings": {
     "title": "Holdings",
-    "stale": "Price data may be outdated",
-    "sort": {
-      "value": "Value",
-      "gainLoss": "Gain/Loss",
-      "name": "Name",
-      "type": "Type"
-    },
-    "header": {
-      "name": "Name",
-      "type": "Type",
-      "shares": "Shares",
-      "avgCost": "Avg Cost",
-      "price": "Price",
-      "value": "Value",
-      "gainLoss": "Gain/Loss"
-    }
+    "count_one": "{{count}} holding",
+    "count_other": "{{count}} holdings",
+    "loading": "Loading holdings",
+    "error": "Holdings couldn’t be loaded",
+    "retry": "Try again",
+    "empty": "No holdings in this account yet.",
+    "more": "More actions",
+    "edit": "Edit",
+    "delete": "Delete",
+    "quote": "{{quantity}} × {{price}}",
+    "quoteDate": "price of {{date}}",
+    "noPrice": "No verified price",
+    "stale": "Price may be outdated",
+    "refreshFailed": "Price refresh failed",
+    "unconverted": "No {{currency}} rate"
   },
-  "empty": {
-    "title": "No Investments Yet",
-    "description": "Add your first holding to track your portfolio.",
-    "filter": "No holdings match your filters.",
-    "clearFilters": "Clear filters"
+  "unlinked": {
+    "button": "Holdings without an account",
+    "title": "Holdings without an account",
+    "description": "These holdings count toward net worth on their own. Edit one to move it into an account."
   },
   "toast": {
     "created": "Investment added",

@@ -34,6 +34,7 @@ describe('AppRoutes', () => {
     ['/forecast', '/'],
     ['/debt-payoff', '/budgets'],
     ['/receivables', '/accounts'],
+    ['/investments', '/accounts'],
     ['/extensions', '/settings'],
   ])('replaces the old address %s with %s', async (path, destination) => {
     render(

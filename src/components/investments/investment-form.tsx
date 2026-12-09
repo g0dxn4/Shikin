@@ -94,6 +94,10 @@ export type InvestmentFormValues = z.infer<typeof investmentSchema>
 
 interface InvestmentFormProps {
   investment?: InvestmentWithPrice
+  /** A new holding's account; an edited holding keeps its own. */
+  defaultAccountId?: string
+  /** A new holding's cost currency. Without one the field starts empty; there is no fallback. */
+  defaultCurrency?: string
   onSubmit: (data: InvestmentFormValues) => void
   isLoading?: boolean
   onDirtyChange?: (isDirty: boolean) => void
@@ -101,16 +105,22 @@ interface InvestmentFormProps {
 
 export function InvestmentForm({
   investment,
+  defaultAccountId,
+  defaultCurrency,
   onSubmit,
   isLoading,
   onDirtyChange,
 }: InvestmentFormProps) {
   const { t } = useTranslation('investments')
   const { t: tCommon } = useTranslation('common')
-  const { accounts, isLoading: accountsLoading, fetchError: accountsFetchError } = useAccountStore()
-  const investmentAccounts = accounts.filter(
-    (account) => account.type === 'investment' || account.type === 'crypto'
-  )
+  const {
+    accounts,
+    archivedAccounts,
+    isLoading: accountsLoading,
+    fetchError: accountsFetchError,
+  } = useAccountStore()
+  const initialAccountId = investment ? (investment.account_id ?? undefined) : defaultAccountId
+  const initialCurrency = investment?.currency ?? defaultCurrency ?? ''
   const {
     register,
     handleSubmit,
@@ -126,13 +136,13 @@ export function InvestmentForm({
       quantityDecimal: investment?.quantityDecimal ?? '0',
       costBasisKnown: investment?.costBasisKnown ?? false,
       avgCostDecimal: investment?.avgCostBasisDecimal ?? '0',
-      currency: investment?.currency ?? 'USD',
-      accountId: investment?.account_id ?? undefined,
+      currency: initialCurrency,
+      accountId: initialAccountId,
       notes: investment?.notes ?? '',
       priceProvider: investment?.priceProvider ?? undefined,
       instrumentId: investment?.priceInstrumentId ?? investment?.symbol ?? '',
       exchange: investment?.priceExchange ?? '',
-      quoteCurrency: investment?.currentPriceCurrency ?? investment?.currency ?? 'USD',
+      quoteCurrency: investment?.currentPriceCurrency ?? initialCurrency,
       manualPriceDecimal:
         investment?.priceProvider === 'manual' ? (investment.currentPriceDecimal ?? '') : '',
     },
@@ -146,6 +156,14 @@ export function InvestmentForm({
   const quoteCurrency = watch('quoteCurrency')
 
   useEffect(() => onDirtyChange?.(isDirty), [isDirty, onDirtyChange])
+
+  // Investment and crypto accounts, plus whichever account the holding already belongs to.
+  const accountOptions = accounts.filter(
+    (account) =>
+      account.type === 'investment' || account.type === 'crypto' || account.id === accountValue
+  )
+  const archivedChoice = archivedAccounts.find((account) => account.id === accountValue)
+  if (archivedChoice) accountOptions.push(archivedChoice)
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
@@ -200,13 +218,23 @@ export function InvestmentForm({
             {...register('quantityDecimal')}
           />
         </Field>
-        <Field label={t('form.currency')} id="inv-currency">
+        <Field
+          label={t('form.currency')}
+          error={errors.currency ? t('form.currencyRequired') : undefined}
+          id="inv-currency"
+        >
           <Select
             value={currencyValue}
-            onValueChange={(value) => setValue('currency', value, { shouldDirty: true })}
+            onValueChange={(value) =>
+              setValue('currency', value, { shouldDirty: true, shouldValidate: true })
+            }
           >
-            <SelectTrigger id="inv-currency">
-              <SelectValue />
+            <SelectTrigger
+              id="inv-currency"
+              aria-invalid={!!errors.currency}
+              aria-describedby={errors.currency ? 'inv-currency-error' : undefined}
+            >
+              <SelectValue placeholder={t('form.currencyPlaceholder')} />
             </SelectTrigger>
             <SelectContent>
               {SUPPORTED_CURRENCIES.map((currency) => (
@@ -234,7 +262,7 @@ export function InvestmentForm({
         />
       </Field>
 
-      <ErrorBanner title="Accounts couldn’t be loaded" message={accountsFetchError} />
+      <ErrorBanner title={t('form.accountsError')} message={accountsFetchError} />
       <Field label={t('form.account')} id="inv-account">
         {accountsLoading ? (
           <Skeleton className="h-10 w-full" />
@@ -251,7 +279,7 @@ export function InvestmentForm({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="none">{t('form.noAccount')}</SelectItem>
-              {investmentAccounts.map((account) => (
+              {accountOptions.map((account) => (
                 <SelectItem key={account.id} value={account.id}>
                   {account.name}
                 </SelectItem>
@@ -309,7 +337,7 @@ export function InvestmentForm({
                   onValueChange={(value) => setValue('quoteCurrency', value, { shouldDirty: true })}
                 >
                   <SelectTrigger id="inv-quote-currency">
-                    <SelectValue />
+                    <SelectValue placeholder={currencyValue} />
                   </SelectTrigger>
                   <SelectContent>
                     {SUPPORTED_CURRENCIES.map((currency) => (

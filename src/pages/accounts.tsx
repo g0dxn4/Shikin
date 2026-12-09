@@ -9,10 +9,10 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import dayjs from 'dayjs'
-import { ChevronRight, Landmark, Plus } from 'lucide-react'
+import { Landmark, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -27,6 +27,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { AccountDetail } from '@/components/accounts/account-detail'
+import { UnlinkedHoldingsButton } from '@/components/accounts/account-holdings'
 import { AccountTable, type AccountTableGroup } from '@/components/accounts/account-list'
 import { AccountsKpi } from '@/components/accounts/accounts-kpi'
 import { accountRowId } from '@/components/accounts/account-visuals'
@@ -39,6 +40,7 @@ import type { AccountHistoryRange } from '@/components/accounts/account-history-
 import { useAccountHistoryBatch } from '@/components/accounts/use-account-history-batch'
 import { useUIStore } from '@/stores/ui-store'
 import { useAccountStore } from '@/stores/account-store'
+import { useInvestmentStore } from '@/stores/investment-store'
 import { getErrorMessage } from '@/lib/errors'
 import { isTauri } from '@/lib/runtime'
 import { cn } from '@/lib/utils'
@@ -94,6 +96,7 @@ export function Accounts() {
     unarchive,
     setPrimary,
   } = useAccountStore()
+  const fetchInvestments = useInvestmentStore((state) => state.fetch)
   const docked = useMediaQuery(ACCOUNT_DOCK_QUERY)
 
   const [deleteId, setDeleteId] = useState<string | null>(null)
@@ -124,6 +127,11 @@ export function Accounts() {
     }
   }, [fetch])
 
+  // Holdings feed the pane's Holdings section and the footer's unlinked-holdings entry.
+  useEffect(() => {
+    void fetchInvestments().catch(() => {})
+  }, [fetchInvestments])
+
   const activeAccount = requestedAccountId
     ? accounts.find((account) => account.id === requestedAccountId)
     : undefined
@@ -136,6 +144,10 @@ export function Accounts() {
   const fromAccountList = Boolean(location.state?.fromAccountList)
 
   const groups = useMemo(() => groupAccountsByKind(accounts), [accounts])
+  const accountIds = useMemo(
+    () => new Set([...accounts, ...archivedAccounts].map((account) => account.id)),
+    [accounts, archivedAccounts]
+  )
   // Docked with nothing chosen, the pane shows the primary account, else the first row.
   const defaultAccount = useMemo(
     () =>
@@ -373,8 +385,8 @@ export function Accounts() {
                 </p>
                 {addAccount}
               </div>
-              <div className="border-border flex justify-end border-t px-4 py-2 text-sm">
-                <RelatedLinks />
+              <div className="border-border flex justify-end border-t px-4 py-2 text-sm empty:hidden">
+                <UnlinkedHoldingsButton accountIds={accountIds} />
               </div>
             </NativePanel>
           ) : (
@@ -424,6 +436,7 @@ export function Accounts() {
                     archivedCount={archivedAccounts.length}
                     archivedOpen={archivedOpen}
                     onToggleArchived={() => setShowArchived(!archivedOpen)}
+                    accountIds={accountIds}
                   />
                 }
               />
@@ -514,12 +527,14 @@ function TableFooter({
   archivedCount,
   archivedOpen,
   onToggleArchived,
+  accountIds,
 }: {
   /** The chosen filter when it leaves no active account rows. */
   emptyFilter: AccountFilter | null
   archivedCount: number
   archivedOpen: boolean
   onToggleArchived: () => void
+  accountIds: ReadonlySet<string>
 }) {
   const { t } = useTranslation('accounts')
   return (
@@ -549,25 +564,9 @@ function TableFooter({
         ) : (
           <span>{t('table.balancesNote')}</span>
         )}
-        <RelatedLinks />
+        <UnlinkedHoldingsButton accountIds={accountIds} />
       </div>
     </>
-  )
-}
-
-/** Pages reached from Accounts that have no place in the rail. */
-function RelatedLinks() {
-  const { t } = useTranslation('accounts')
-  const { t: tCommon } = useTranslation('common')
-  return (
-    <nav aria-label={t('related.label')} className="flex flex-wrap items-center gap-1">
-      <Button asChild variant="ghost" size="sm" className="min-h-11 md:min-h-9">
-        <Link to="/investments">
-          {tCommon('nav.investments')}
-          <ChevronRight aria-hidden="true" />
-        </Link>
-      </Button>
-    </nav>
   )
 }
 

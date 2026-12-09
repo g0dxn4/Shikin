@@ -267,6 +267,52 @@ vi.mock('@/stores/account-store', () => ({
   },
 }))
 
+let mockInvestments: unknown[] = []
+const mockFetchInvestments = vi.fn().mockResolvedValue(undefined)
+
+vi.mock('@/stores/investment-store', () => {
+  const state = () => ({
+    investments: mockInvestments,
+    isLoading: false,
+    loaded: true,
+    fetchError: null,
+    fetch: mockFetchInvestments,
+    remove: vi.fn(),
+    getById: () => undefined,
+    refreshFailures: {},
+    setRefreshFailures: vi.fn(),
+  })
+  return {
+    useInvestmentStore: Object.assign(
+      (selector?: (value: ReturnType<typeof state>) => unknown) =>
+        selector ? selector(state()) : state(),
+      { getState: state }
+    ),
+  }
+})
+
+/** A priced holding, valued in its own currency, which is also the main currency. */
+const holding = (id: string, accountId: string | null, symbol: string) => ({
+  id,
+  account_id: accountId,
+  symbol,
+  name: `${symbol} Inc.`,
+  type: 'stock',
+  currency: 'USD',
+  quantityDecimal: '2',
+  currentPriceDecimal: '50',
+  currentPriceCurrency: 'USD',
+  lastPriceDate: '2026-09-21',
+  marketValue: 10_000,
+  convertedMarketValue: 10_000,
+  convertedCostBasis: 8_000,
+  gainLoss: 2_000,
+  gainLossPercent: 25,
+  priceProvider: 'manual',
+  valuationComplete: true,
+  valuationReasons: [],
+})
+
 const fxRate = (fromCurrency: string, toCurrency: string, rateDecimal: string) => ({
   id: `${fromCurrency}-${toCurrency}-${rateDecimal}`,
   fromCurrency,
@@ -287,6 +333,7 @@ describe('Accounts', () => {
     mockSetPrimary.mockReset()
     mockAccounts = []
     mockArchivedAccounts = []
+    mockInvestments = []
     mockIsLoading = false
     mockFetchError = null
     mockBalanceHistory = new Map()
@@ -353,16 +400,40 @@ describe('Accounts', () => {
     ).toHaveTextContent('errors.savedRefreshFailed')
   })
 
-  it('renders empty state with add button and keeps Investments reachable', () => {
+  it('renders empty state with add button and reads holdings for the panes', () => {
     renderAccounts()
 
     expect(screen.getByText('empty.title')).toBeInTheDocument()
     expect(screen.getByText('empty.description')).toBeInTheDocument()
-    const related = screen.getByRole('navigation', { name: 'related.label' })
-    expect(within(related).getByRole('link', { name: 'nav.investments' })).toHaveAttribute(
-      'href',
-      '/investments'
-    )
+    expect(mockFetchInvestments).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('button', { name: /unlinked\.button/ })).not.toBeInTheDocument()
+  })
+
+  it('offers holdings that belong to no listed account from the footer', async () => {
+    const user = userEvent.setup()
+    mockAccounts = [
+      { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 0 },
+    ]
+    mockArchivedAccounts = [
+      { id: 'acc-old', name: 'Old broker', type: 'investment', currency: 'USD', balance: 0 },
+    ]
+    mockInvestments = [
+      holding('inv-free', null, 'FREE'),
+      holding('inv-gone', 'acc-deleted', 'GONE'),
+      holding('inv-archived', 'acc-old', 'ARCH'),
+    ]
+
+    renderAccounts()
+
+    const button = screen.getByRole('button', { name: /unlinked\.button/ })
+    expect(button).toHaveTextContent('(2)')
+    await user.click(button)
+    const dialog = screen.getByRole('dialog', { name: 'unlinked.title' })
+    expect(
+      within(dialog)
+        .getAllByTestId('holding-row')
+        .map((row) => row.textContent)
+    ).toEqual([expect.stringContaining('FREE'), expect.stringContaining('GONE')])
   })
 
   it('renders dedicated load error state instead of empty CTA', () => {
@@ -373,7 +444,6 @@ describe('Accounts', () => {
     expect(screen.getByText('load.error')).toBeInTheDocument()
     expect(screen.getByText('Accounts unavailable')).toBeInTheDocument()
     expect(screen.queryByText('empty.title')).not.toBeInTheDocument()
-    expect(screen.queryByRole('navigation', { name: 'related.label' })).not.toBeInTheDocument()
   })
 
   it('renders grouped account rows with native balances and currency codes', async () => {
@@ -1456,13 +1526,10 @@ describe('Accounts', () => {
     expect(screen.queryByRole('link', { name: 'Brokerage' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'filters.assets' }))
     expect(screen.getByRole('link', { name: 'Brokerage' })).toBeInTheDocument()
-    const related = screen.getByRole('navigation', { name: 'related.label' })
-    expect(within(related).getByRole('link', { name: 'nav.investments' })).toHaveAttribute(
-      'href',
-      '/investments'
-    )
-    expect(within(related).getAllByRole('link')).toHaveLength(1)
     const detail = await openAccount(user, 'Brokerage')
+    const holdings = within(detail).getByRole('region', { name: 'holdings.title' })
+    expect(within(holdings).getByRole('button', { name: 'addInvestment' })).toBeInTheDocument()
+    expect(within(holdings).getByText('holdings.empty')).toBeInTheDocument()
     await user.click(within(detail).getByRole('button', { name: 'actions.more — Brokerage' }))
     expect(within(detail).getByRole('button', { name: 'action' })).toBeInTheDocument()
   })

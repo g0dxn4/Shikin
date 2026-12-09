@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { EllipsisVertical } from 'lucide-react'
 import { ActionDisclosure, type ActionDisclosureItem } from '@/components/ui/action-disclosure'
 import { ProgressBar } from '@/components/ui/progress-bar'
+import { AccountHoldings } from '@/components/accounts/account-holdings'
 import { AccountMaintenanceDialog } from '@/components/accounts/account-maintenance-dialog'
 import { AccountRecentActivity } from '@/components/accounts/account-recent-activity'
 import { AccountRecordedHistory } from '@/components/accounts/account-recorded-history'
@@ -20,7 +21,7 @@ import type { Account } from '@/types/database'
 
 const EMPTY_HISTORY: readonly AccountHistoryPoint[] = []
 
-/** The selected-account pane: balance, recorded history, facts, recent activity and actions. */
+/** The selected-account pane: balance, recorded history, holdings, facts, recent activity and actions. */
 export function AccountDetail({
   account,
   archived,
@@ -150,6 +151,8 @@ export function AccountDetail({
           locale={i18n.language}
           showExact={showExact}
         />
+
+        <AccountHoldings account={account} archived={archived} onEditAccount={onEdit} />
 
         <dl className="border-border mt-5 grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 border-t pt-4">
           <Fact label={t('pane.type')}>{t(`types.${account.type}`)}</Fact>

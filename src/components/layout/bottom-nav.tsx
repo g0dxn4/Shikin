@@ -1,9 +1,9 @@
 import { useTranslation } from 'react-i18next'
 import { BrandMark } from './brand-mark'
-import { PRIMARY_PLACES, SETTINGS_PLACE, type NavigationLocation } from './navigation-model'
+import { PRIMARY_PLACES, SETTINGS_PLACE, type NavigationPlace } from './navigation-model'
 import { PlaceLink } from './place-link'
 
-export function MobileHeader({ current }: { current: NavigationLocation }) {
+export function MobileHeader({ current }: { current: NavigationPlace }) {
   const { t } = useTranslation('common')
 
   return (
@@ -25,7 +25,7 @@ export function MobileHeader({ current }: { current: NavigationLocation }) {
  * Each place keeps its whole label on one line: columns never shrink below their label. Label
  * size comes from the dock type tokens (`--text-dock`, `--text-dock-narrow` under 360px).
  */
-export function BottomNav({ current }: { current: NavigationLocation }) {
+export function BottomNav({ current }: { current: NavigationPlace }) {
   const { t } = useTranslation('common')
 
   return (

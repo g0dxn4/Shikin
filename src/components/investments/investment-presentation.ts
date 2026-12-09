@@ -1,12 +1,3 @@
-import {
-  decodeInstrumentIdentityKey,
-  instrumentIdentityKey,
-  multiplyDecimalsToCentavos,
-} from '@shikin/finance-core/valuation'
-
-/** Must match the page's `fetchPriceHistory(..., 365)` read. The read omits row currency. */
-export const QUOTE_HISTORY_FETCH_LIMIT = 365
-
 const ALLOCATION_TYPE_ORDER = [
   'stock',
   'etf',
@@ -36,73 +27,15 @@ export type AllocationSegment = {
   color: string
 }
 
-export type CompleteAllocation = {
+type CompleteAllocation = {
   currency: string
   totalCentavos: number
   segments: AllocationSegment[]
 }
 
-export type QuoteHistoryHolding = {
-  id: string
-  instrumentKey: string | null
-  quantityDecimal: string | null | undefined
-  assetType: string | null | undefined
-  provider: string | null | undefined
-  instrumentId: string | null | undefined
-  exchange: string | null | undefined
-  currentPriceCurrency: string | null | undefined
-}
-
-export type QuoteHistorySeriesPoint = {
-  date: string
-  unitPriceDecimal: string
-}
-
-export type QuotePlotWithholdReason =
-  | 'totals-incomplete'
-  | 'report-currency-missing'
-  | 'ownership-unproven'
-  | 'quote-currency-mismatch'
-  | 'history-missing'
-  | 'series-invalid'
-  | 'series-truncated'
-  | 'fewer-than-two-common-dates'
-
-export type QuotePlotSelection =
-  | {
-      status: 'plot'
-      currency: string
-      points: Array<{ date: string; valueCentavos: number }>
-    }
-  | {
-      status: 'withheld'
-      reason: QuotePlotWithholdReason
-      /** Shorter ranges can still be proven when identity is sound and only the window fails. */
-      rangeSelectable: boolean
-    }
-
-const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
-
 function normalizeCurrency(value: string | null | undefined): string | null {
   const normalized = value?.trim().toUpperCase()
   return normalized ? normalized : null
-}
-
-function isIsoDate(value: string): boolean {
-  const match = ISO_DATE.exec(value)
-  if (!match) return false
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  const date = new Date(Date.UTC(year, month - 1, day))
-  return (
-    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-  )
-}
-
-/** Quote history omits row currency, so only a strictly decoded identity proves its currency. */
-export function quoteCurrencyEncodedInInstrumentKey(instrumentKey: string): string | null {
-  return decodeInstrumentIdentityKey(instrumentKey)?.quoteCurrency ?? null
 }
 
 function exactWidthPercent(amountCentavos: number, totalCentavos: number): string | null {
@@ -113,7 +46,7 @@ function exactWidthPercent(amountCentavos: number, totalCentavos: number): strin
   return `${percent}%`
 }
 
-export function allocationColor(type: string): string {
+function allocationColor(type: string): string {
   return (
     ALLOCATION_COLORS[type] ?? `color-mix(in srgb, var(--color-chart-3) 50%, var(--color-chart-5))`
   )
@@ -180,183 +113,119 @@ export function buildCompleteAllocation({
   return { currency: reportCurrency, totalCentavos, segments }
 }
 
-type ProvenHolding = {
+/** The holding fields a summary reads. Amounts are integer centavos. */
+type SummarizableHolding = {
   id: string
-  key: string
-  quantityDecimal: string
+  type: string
+  marketValue: number | null
+  currentPriceCurrency: string | null
+  convertedMarketValue: number | null
+  convertedCostBasis: number | null
+  gainLoss: number | null
+  valuationComplete: boolean
 }
 
-function proveHolding(
-  holding: QuoteHistoryHolding,
-  reportCurrency: string
-): { ok: true; holding: ProvenHolding } | { ok: false; reason: QuotePlotWithholdReason } {
-  const identity = holding.instrumentKey ? decodeInstrumentIdentityKey(holding.instrumentKey) : null
-  if (identity && identity.quoteCurrency !== reportCurrency) {
-    return { ok: false, reason: 'quote-currency-mismatch' }
-  }
-  if (
-    !identity ||
-    !holding.instrumentKey ||
-    !holding.assetType ||
-    !holding.provider ||
-    !holding.instrumentId ||
-    !holding.currentPriceCurrency ||
-    !holding.quantityDecimal?.trim() ||
-    holding.assetType !== identity.assetType ||
-    holding.provider !== identity.provider
-  ) {
-    return { ok: false, reason: 'ownership-unproven' }
-  }
-  let rebuilt: string
-  try {
-    rebuilt = instrumentIdentityKey({
-      assetType: identity.assetType,
-      provider: identity.provider,
-      instrumentId: holding.instrumentId,
-      exchange: holding.exchange ?? '',
-      quoteCurrency: holding.currentPriceCurrency,
-    })
-  } catch {
-    return { ok: false, reason: 'ownership-unproven' }
-  }
-  if (rebuilt !== holding.instrumentKey) return { ok: false, reason: 'ownership-unproven' }
-  const quote = identity.quoteCurrency
-  const liveQuote = normalizeCurrency(holding.currentPriceCurrency)
-  if (!quote || !liveQuote || quote !== liveQuote || quote !== reportCurrency) {
-    return {
-      ok: false,
-      reason: quote && quote !== reportCurrency ? 'quote-currency-mismatch' : 'ownership-unproven',
-    }
-  }
-  return {
-    ok: true,
-    holding: {
-      id: holding.id,
-      key: holding.instrumentKey,
-      quantityDecimal: holding.quantityDecimal.trim(),
-    },
-  }
+export type HoldingsSummary = {
+  mainCurrency: string | null
+  /** Native value per quote currency, main currency first. Never added together; null overflowed. */
+  byCurrency: Array<{ currency: string; marketValue: number | null }>
+  /** Main-currency figures; null unless every holding converts. */
+  totalMarketValue: number | null
+  totalCostBasis: number | null
+  totalGainLoss: number | null
+  totalGainLossPercent: number | null
+  byType: Record<string, { marketValue: number }>
+  totalsComplete: boolean
+  gainsComplete: boolean
 }
 
-function nonNegativePrice(value: string): boolean {
-  const trimmed = value.trim()
-  if (!trimmed || trimmed.startsWith('-')) return false
-  return /^(\d+)(?:\.(\d+))?$/.test(trimmed)
-}
-
-function seriesByDate(
-  points: readonly QuoteHistorySeriesPoint[] | undefined,
-  historyLimit: number,
-  rangeStart: string | null
-):
-  | { ok: true; dates: Map<string, string> }
-  | { ok: false; reason: 'history-missing' | 'series-invalid' | 'series-truncated' } {
-  if (!points) return { ok: false, reason: 'history-missing' }
-  const seen = new Set<string>()
-  let oldest: string | null = null
-  for (const point of points) {
-    if (
-      !isIsoDate(point.date) ||
-      !nonNegativePrice(point.unitPriceDecimal) ||
-      seen.has(point.date)
-    ) {
-      return { ok: false, reason: 'series-invalid' }
-    }
-    seen.add(point.date)
-    if (oldest === null || point.date < oldest) oldest = point.date
-  }
-  const truncated = points.length >= historyLimit
-  if (truncated && (rangeStart === null || oldest === null || oldest > rangeStart)) {
-    return { ok: false, reason: 'series-truncated' }
-  }
-  const dates = new Map<string, string>()
-  for (const point of points) {
-    if (rangeStart !== null && point.date < rangeStart) continue
-    dates.set(point.date, point.unitPriceDecimal.trim())
-  }
-  return { ok: true, dates }
-}
-
-const REASON_RANK: Record<QuotePlotWithholdReason, number> = {
-  'quote-currency-mismatch': 0,
-  'ownership-unproven': 1,
-  'history-missing': 2,
-  'series-invalid': 3,
-  'series-truncated': 4,
-  'fewer-than-two-common-dates': 5,
-  'totals-incomplete': 6,
-  'report-currency-missing': 7,
-}
-
-function withheld(reason: QuotePlotWithholdReason, rangeSelectable = false): QuotePlotSelection {
-  return { status: 'withheld', reason, rangeSelectable }
+function safeSum(left: number | null, right: number): number | null {
+  if (left === null) return null
+  const total = left + right
+  return Number.isSafeInteger(total) ? total : null
 }
 
 /**
- * Optional plot of current quantities at recorded quotes.
- * Not portfolio performance. No forward-fill, no FX, no partial holdings, no synthetic dates.
+ * Totals for a set of holdings. Native amounts stay per currency; main-currency totals need every
+ * holding valued and converted, and gains also need every cost basis. Overflow is incomplete.
  */
-export function selectCurrentQuantityQuotePlot({
-  holdings,
-  historyByKey,
-  reportCurrency,
-  totalsComplete,
-  rangeStart,
-  historyLimit = QUOTE_HISTORY_FETCH_LIMIT,
-}: {
-  holdings: readonly QuoteHistoryHolding[]
-  historyByKey: ReadonlyMap<string, readonly QuoteHistorySeriesPoint[]>
-  reportCurrency: string | null | undefined
-  totalsComplete: boolean
-  rangeStart: string | null
-  historyLimit?: number
-}): QuotePlotSelection {
-  if (!totalsComplete) return withheld('totals-incomplete')
-  const currency = normalizeCurrency(reportCurrency)
-  if (!currency) return withheld('report-currency-missing')
-  if (rangeStart !== null && !isIsoDate(rangeStart)) return withheld('series-invalid')
-  if (holdings.length === 0) return withheld('fewer-than-two-common-dates')
+export function summarizeHoldings(
+  holdings: readonly SummarizableHolding[],
+  mainCurrency: string | null
+): HoldingsSummary {
+  const native = new Map<string, number | null>()
+  const byType: HoldingsSummary['byType'] = {}
+  let totalMarketValue: number | null = 0
+  let totalCostBasis: number | null = 0
+  let totalsComplete = mainCurrency !== null
+  let gainsComplete = totalsComplete
 
-  const proven: ProvenHolding[] = []
-  const failures: QuotePlotWithholdReason[] = []
   for (const holding of holdings) {
-    const result = proveHolding(holding, currency)
-    if (!result.ok) failures.push(result.reason)
-    else proven.push(result.holding)
-  }
-  if (failures.length > 0) {
-    failures.sort((left, right) => REASON_RANK[left] - REASON_RANK[right])
-    return withheld(failures[0]!)
-  }
-
-  const series: Array<Map<string, string>> = []
-  for (const holding of proven) {
-    const parsed = seriesByDate(historyByKey.get(holding.key), historyLimit, rangeStart)
-    if (!parsed.ok) {
-      return withheld(parsed.reason, parsed.reason === 'series-truncated')
+    if (holding.marketValue !== null && holding.currentPriceCurrency) {
+      const currency = holding.currentPriceCurrency
+      native.set(currency, safeSum(native.get(currency) ?? 0, holding.marketValue))
     }
-    series.push(parsed.dates)
+    if (!holding.valuationComplete || holding.convertedMarketValue === null) {
+      totalsComplete = false
+    } else {
+      totalMarketValue = safeSum(totalMarketValue, holding.convertedMarketValue)
+      const type = (byType[holding.type] ??= { marketValue: 0 })
+      type.marketValue += holding.convertedMarketValue
+    }
+    if (holding.convertedCostBasis === null || holding.gainLoss === null) {
+      gainsComplete = false
+    } else {
+      totalCostBasis = safeSum(totalCostBasis, holding.convertedCostBasis)
+    }
   }
 
-  const [first, ...rest] = series
-  if (!first) return withheld('fewer-than-two-common-dates', true)
-  const common = [...first.keys()].filter((date) => rest.every((dates) => dates.has(date))).sort()
-  if (common.length < 2) return withheld('fewer-than-two-common-dates', true)
+  if (totalMarketValue === null) totalsComplete = false
+  if (totalCostBasis === null) gainsComplete = false
+  const complete = totalsComplete && gainsComplete
+  const totalGainLoss =
+    complete && totalMarketValue !== null && totalCostBasis !== null
+      ? safeSum(totalMarketValue, -totalCostBasis)
+      : null
+  const byCurrency = [...native]
+    .map(([currency, marketValue]) => ({ currency, marketValue }))
+    .sort(
+      (left, right) =>
+        Number(right.currency === mainCurrency) - Number(left.currency === mainCurrency) ||
+        left.currency.localeCompare(right.currency)
+    )
 
-  try {
-    const points = common.map((date) => {
-      let total = 0
-      proven.forEach((holding, index) => {
-        const price = series[index]?.get(date)
-        if (!price) throw new Error('missing common quote')
-        const next = total + multiplyDecimalsToCentavos([holding.quantityDecimal, price])
-        if (!Number.isSafeInteger(next)) throw new RangeError('quote plot sum')
-        total = next
-      })
-      return { date, valueCentavos: total }
-    })
-    return { status: 'plot', currency, points }
-  } catch {
-    return withheld('series-invalid')
+  return {
+    mainCurrency,
+    byCurrency,
+    totalMarketValue: totalsComplete ? totalMarketValue : null,
+    totalCostBasis: complete ? totalCostBasis : null,
+    totalGainLoss,
+    totalGainLossPercent:
+      totalGainLoss === null || totalCostBasis === null
+        ? null
+        : totalCostBasis !== 0
+          ? Math.round((totalGainLoss / Math.abs(totalCostBasis)) * 10000) / 100
+          : totalGainLoss === 0
+            ? 0
+            : null,
+    byType,
+    totalsComplete,
+    gainsComplete: complete,
   }
+}
+
+/** Largest main-currency value first; holdings without one follow, in id order. */
+export function sortHoldingsByValue<T extends { id: string; convertedMarketValue: number | null }>(
+  holdings: readonly T[]
+): T[] {
+  return [...holdings].sort((left, right) => {
+    const a = left.convertedMarketValue
+    const b = right.convertedMarketValue
+    if (a === null || b === null) {
+      if (a !== b) return a === null ? 1 : -1
+    } else if (a !== b) {
+      return b - a
+    }
+    return left.id.localeCompare(right.id)
+  })
 }

@@ -1,9 +1,9 @@
 import { useTranslation } from 'react-i18next'
 import { BrandMark } from './brand-mark'
-import { PRIMARY_PLACES, SETTINGS_PLACE, type NavigationLocation } from './navigation-model'
+import { PRIMARY_PLACES, SETTINGS_PLACE, type NavigationPlace } from './navigation-model'
 import { PlaceLink } from './place-link'
 
-export function Sidebar({ current }: { current: NavigationLocation }) {
+export function Sidebar({ current }: { current: NavigationPlace }) {
   const { t } = useTranslation('common')
 
   return (

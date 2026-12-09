@@ -28,7 +28,6 @@ export const ROUTE_PAGES = {
   '/': routePage(() => import('@/pages/dashboard').then((m) => m.Dashboard)),
   '/transactions': routePage(() => import('@/pages/transactions').then((m) => m.Transactions)),
   '/accounts': routePage(() => import('@/pages/accounts').then((m) => m.Accounts)),
-  '/investments': routePage(() => import('@/pages/investments').then((m) => m.Investments)),
   '/budgets': routePage(() => import('@/pages/budgets').then((m) => m.Budgets)),
   '/reports': routePage(() => import('@/pages/reports').then((m) => m.ReportsPage)),
   '/settings': routePage(() => import('@/pages/settings').then((m) => m.SettingsPage)),

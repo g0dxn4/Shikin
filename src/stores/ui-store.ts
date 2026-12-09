@@ -16,11 +16,6 @@ interface UIState {
   openBudgetDialog: (id?: string) => void
   closeBudgetDialog: () => void
 
-  investmentDialogOpen: boolean
-  editingInvestmentId: string | null
-  openInvestmentDialog: (id?: string) => void
-  closeInvestmentDialog: () => void
-
   recurringDialogOpen: boolean
   editingRecurringId: string | null
   openRecurringDialog: (id?: string) => void
@@ -48,12 +43,6 @@ export const useUIStore = create<UIState>((set) => ({
   editingBudgetId: null,
   openBudgetDialog: (id) => set({ budgetDialogOpen: true, editingBudgetId: id ?? null }),
   closeBudgetDialog: () => set({ budgetDialogOpen: false, editingBudgetId: null }),
-
-  investmentDialogOpen: false,
-  editingInvestmentId: null,
-  openInvestmentDialog: (id) =>
-    set({ investmentDialogOpen: true, editingInvestmentId: id ?? null }),
-  closeInvestmentDialog: () => set({ investmentDialogOpen: false, editingInvestmentId: null }),
 
   recurringDialogOpen: false,
   editingRecurringId: null,

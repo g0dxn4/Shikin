@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import { create } from 'zustand'
-import { query, execute } from '@/lib/database'
+import { execute } from '@/lib/database'
 import { getErrorMessage } from '@/lib/errors'
 import { generateId } from '@/lib/ulid'
 import { toCentavos } from '@/lib/money'
@@ -60,41 +60,13 @@ export interface InvestmentWithPrice extends Investment {
   valuationReasons: string[]
 }
 
-interface CurrencyBreakdown {
-  marketValue: number
-  costBasis: number | null
-  gainLoss: number | null
-  count: number
-}
-
-interface PortfolioSummary {
-  totalMarketValue: number | null
-  totalCostBasis: number | null
-  totalGainLoss: number | null
-  totalGainLossPercent: number | null
-  byType: Record<string, { marketValue: number; gainLoss: number | null; count: number }>
-  byCurrency: Record<string, CurrencyBreakdown>
-  currencies: string[]
-  isMixedCurrency: boolean
-  totalsComplete: boolean
-  gainsComplete?: boolean
-  incompleteHoldingIds?: string[]
-  preferredCurrency?: string | null
-}
-
-interface PricePoint {
-  date: string
-  unitPriceDecimal: string
-}
-
 interface InvestmentState {
   investments: InvestmentWithPrice[]
-  portfolioSummary: PortfolioSummary
-  priceHistory: Map<string, PricePoint[]>
   isLoading: boolean
+  /** A holdings read has settled at least once; before it, nothing is known yet. */
+  loaded: boolean
   fetchError: string | null
   error: string | null
-  lastPriceFetch: string | null
   refreshFailures: Record<string, string>
 
   fetch: () => Promise<void>
@@ -102,31 +74,7 @@ interface InvestmentState {
   update: (id: string, data: InvestmentFormData) => Promise<void>
   remove: (id: string) => Promise<void>
   getById: (id: string) => InvestmentWithPrice | undefined
-  fetchPriceHistory: (instrumentKey: string, days?: number) => Promise<PricePoint[]>
-  calculatePortfolioSummary: () => void
-  setLastPriceFetch: (date: string) => void
   setRefreshFailures: (failures: Record<string, string>) => void
-}
-
-const EMPTY_SUMMARY: PortfolioSummary = {
-  totalMarketValue: 0,
-  totalCostBasis: 0,
-  totalGainLoss: 0,
-  totalGainLossPercent: 0,
-  byType: {},
-  byCurrency: {},
-  currencies: [],
-  isMixedCurrency: false,
-  totalsComplete: true,
-  gainsComplete: true,
-  incompleteHoldingIds: [],
-  preferredCurrency: null,
-}
-
-function addCentavos(left: number, right: number, label: string) {
-  const total = left + right
-  if (!Number.isSafeInteger(total)) throw new RangeError(`${label} exceeds the safe integer range`)
-  return total
 }
 
 function nonNegativeDecimal(value: string, label: string) {
@@ -221,12 +169,10 @@ async function persistQuoteEvidence(quote: VerifiedInstrumentPrice) {
 let investmentFetchRequest = 0
 export const useInvestmentStore = create<InvestmentState>((set, get) => ({
   investments: [],
-  portfolioSummary: EMPTY_SUMMARY,
-  priceHistory: new Map(),
   isLoading: false,
+  loaded: false,
   fetchError: null,
   error: null,
-  lastPriceFetch: null,
   refreshFailures: {},
 
   fetch: async () => {
@@ -291,12 +237,11 @@ export const useInvestmentStore = create<InvestmentState>((set, get) => ({
 
       if (requestId !== investmentFetchRequest) return
       set({ investments, fetchError: null, error: null })
-      get().calculatePortfolioSummary()
     } catch (error) {
       if (requestId === investmentFetchRequest) set({ fetchError: getErrorMessage(error) })
       throw error
     } finally {
-      if (requestId === investmentFetchRequest) set({ isLoading: false })
+      if (requestId === investmentFetchRequest) set({ isLoading: false, loaded: true })
     }
   },
 
@@ -437,147 +382,6 @@ export const useInvestmentStore = create<InvestmentState>((set, get) => ({
 
   getById: (id) => get().investments.find((investment) => investment.id === id),
 
-  fetchPriceHistory: async (instrumentKey, days = 90) => {
-    set({ error: null })
-    try {
-      if (!instrumentKey) return []
-      const rows = await query<{ quote_date: string; unit_price_decimal: string }>(
-        `SELECT quote_date, unit_price_decimal FROM instrument_prices
-         WHERE instrument_key = ? ORDER BY quote_date DESC, created_at DESC LIMIT ?`,
-        [instrumentKey, days]
-      )
-      const points = rows
-        .map((row) => ({
-          date: row.quote_date,
-          unitPriceDecimal: row.unit_price_decimal,
-        }))
-        .reverse()
-      set((state) => {
-        const next = new Map(state.priceHistory)
-        next.set(instrumentKey, points)
-        return { priceHistory: next }
-      })
-      return points
-    } catch (error) {
-      set({ error: getErrorMessage(error) })
-      throw error
-    }
-  },
-
-  calculatePortfolioSummary: () => {
-    const { investments } = get()
-    const currencyState = useCurrencyStore.getState()
-    const byType: PortfolioSummary['byType'] = {}
-    const byCurrency: PortfolioSummary['byCurrency'] = {}
-    const currencies = new Set<string>()
-    const incompleteHoldingIds: string[] = []
-    let totalMarketValue = 0
-    let totalCostBasis = 0
-    let totalsComplete = true
-    let gainsComplete = true
-
-    for (const investment of investments) {
-      const hasNativeValue =
-        investment.marketValue !== null && investment.currentPriceCurrency !== null
-      if (hasNativeValue) {
-        const native = (byCurrency[investment.currentPriceCurrency!] ??= {
-          marketValue: 0,
-          costBasis: 0,
-          gainLoss: 0,
-          count: 0,
-        })
-        native.marketValue = addCentavos(
-          native.marketValue,
-          investment.marketValue!,
-          'Native market value'
-        )
-        native.count += 1
-        currencies.add(investment.currentPriceCurrency!)
-        if (
-          native.costBasis !== null &&
-          native.gainLoss !== null &&
-          investment.costBasis !== null &&
-          investment.currentPriceCurrency!.trim().toUpperCase() ===
-            investment.currency.trim().toUpperCase()
-        ) {
-          native.costBasis = addCentavos(
-            native.costBasis,
-            investment.costBasis,
-            'Native cost basis'
-          )
-          native.gainLoss = addCentavos(
-            native.gainLoss,
-            investment.marketValue! - investment.costBasis,
-            'Native gain/loss'
-          )
-        } else {
-          native.costBasis = null
-          native.gainLoss = null
-        }
-      }
-
-      if (!investment.valuationComplete || investment.convertedMarketValue === null) {
-        totalsComplete = false
-        incompleteHoldingIds.push(investment.id)
-      } else {
-        totalMarketValue = addCentavos(
-          totalMarketValue,
-          investment.convertedMarketValue,
-          'Portfolio market value'
-        )
-        const type = (byType[investment.type] ??= { marketValue: 0, gainLoss: 0, count: 0 })
-        type.marketValue = addCentavos(
-          type.marketValue,
-          investment.convertedMarketValue,
-          'Asset-type market value'
-        )
-        type.count += 1
-      }
-
-      if (investment.convertedCostBasis === null || investment.gainLoss === null) {
-        gainsComplete = false
-        if (byType[investment.type]) byType[investment.type].gainLoss = null
-      } else {
-        totalCostBasis = addCentavos(
-          totalCostBasis,
-          investment.convertedCostBasis,
-          'Portfolio cost basis'
-        )
-        const type = byType[investment.type]
-        if (type?.gainLoss !== null) {
-          type.gainLoss = addCentavos(type.gainLoss, investment.gainLoss, 'Asset-type gain/loss')
-        }
-      }
-    }
-
-    const totalGainLoss =
-      totalsComplete && gainsComplete
-        ? addCentavos(totalMarketValue, -totalCostBasis, 'Portfolio gain/loss')
-        : null
-    set({
-      portfolioSummary: {
-        totalMarketValue: totalsComplete ? totalMarketValue : null,
-        totalCostBasis: totalsComplete && gainsComplete ? totalCostBasis : null,
-        totalGainLoss,
-        totalGainLossPercent:
-          totalGainLoss !== null && totalCostBasis !== 0
-            ? Math.round((totalGainLoss / Math.abs(totalCostBasis)) * 10000) / 100
-            : totalGainLoss === 0
-              ? 0
-              : null,
-        byType,
-        byCurrency,
-        currencies: [...currencies].sort(),
-        isMixedCurrency: currencies.size > 1,
-        totalsComplete,
-        gainsComplete,
-        incompleteHoldingIds,
-        preferredCurrency: currencyState.mainCurrency,
-      },
-    })
-  },
-
-  setLastPriceFetch: (date) => set({ lastPriceFetch: date }),
   setRefreshFailures: (failures) => set({ refreshFailures: failures }),
 }))
 

@@ -232,6 +232,48 @@ describe('GitHub advisory lookup', () => {
       lookup(upstreamAlias, cargoAudit, () => new Response(null, { status: 404 }))
     ).rejects.toThrow(`GHSA ${upstreamAlias}: HTTP 404`)
   })
+
+  it('retries a token-denied repository advisory anonymously', async () => {
+    const { cargoAudit } = upstreamFinding()
+    const calls = []
+    const advisory = await lookup(upstreamAlias, cargoAudit, (path, authenticated) => {
+      calls.push([path, authenticated])
+      if (path.startsWith('/repos/') && authenticated) {
+        return Response.json({ message: 'Resource not accessible by integration' }, { status: 403 })
+      }
+      return path.startsWith('/repos/')
+        ? Response.json({ ghsa_id: upstreamAlias, severity: 'medium', state: 'published' })
+        : new Response(null, { status: 404 })
+    })
+    expect(advisory.state).toBe('published')
+    expect(calls).toEqual([
+      [`/advisories/${upstreamAlias}`, true],
+      [`/repos/servo/rust-url/security-advisories/${upstreamAlias}`, true],
+      [`/repos/servo/rust-url/security-advisories/${upstreamAlias}`, false],
+    ])
+  })
+
+  it('fails with the endpoint and GitHub message when anonymous access is also denied', async () => {
+    const { cargoAudit } = upstreamFinding()
+    await expect(
+      lookup(upstreamAlias, cargoAudit, (path) =>
+        path.startsWith('/repos/')
+          ? Response.json({ message: 'API rate limit exceeded' }, { status: 403 })
+          : new Response(null, { status: 404 })
+      )
+    ).rejects.toThrow(
+      `GHSA ${upstreamAlias}: HTTP 403 for /repos/servo/rust-url/security-advisories/${upstreamAlias}: API rate limit exceeded`
+    )
+  })
+
+  it('does not mask an invalid token or a server error', async () => {
+    const { cargoAudit } = upstreamFinding()
+    for (const status of [401, 500]) {
+      await expect(
+        lookup(upstreamAlias, cargoAudit, () => new Response(null, { status }))
+      ).rejects.toThrow(`HTTP ${status}`)
+    }
+  })
 })
 
 describe('advisory CLI (offline)', () => {

@@ -331,31 +331,49 @@ function repositoriesFor(audit, alias) {
   return repositories
 }
 
-function githubRequest(path) {
-  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN
+function githubRequest(path, authenticated = true) {
+  const token = authenticated && (process.env.GH_TOKEN || process.env.GITHUB_TOKEN)
   return fetch(`https://api.github.com${path}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    headers: {
+      Accept: 'application/vnd.github+json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
     signal: AbortSignal.timeout(30_000),
   })
 }
 
-function advisoryJson(res, alias) {
-  requireValue(
-    res.ok,
-    `GHSA ${alias}: HTTP ${res.status}${[403, 429].includes(res.status) ? ' (rate limit or access denied; check GH_TOKEN)' : ''}`
-  )
+async function advisoryJson(res, alias, path) {
+  if (!res.ok) {
+    const detail = await res
+      .json()
+      .then((body) => (text(body?.message) ? `: ${body.message}` : ''))
+      .catch(() => '')
+    throw new Error(
+      `GHSA ${alias}: HTTP ${res.status} for ${path}${detail}${[401, 403, 429].includes(res.status) ? ' (rate limit or access denied; check GH_TOKEN)' : ''}`
+    )
+  }
   return res.json()
+}
+
+// Both advisory endpoints are public. A workflow token without advisory permission gets 403
+// ("Resource not accessible by integration") where an anonymous request succeeds, so retry
+// exactly that status anonymously. Any other failure, including an anonymous 403, still throws.
+async function fetchPublic(request, path) {
+  const response = await request(path, true)
+  return response.status === 403 ? request(path, false) : response
 }
 
 export async function lookup(alias, audit, request = githubRequest) {
   requireValue(ghsaId.test(alias), `Invalid GHSA ID: ${alias}`)
-  const global = await request(`/advisories/${alias}`)
+  const globalPath = `/advisories/${alias}`
+  const global = await fetchPublic(request, globalPath)
   // A published repository advisory need not appear in GitHub's global database.
   if (global.status === 404) {
     for (const repository of repositoriesFor(audit, alias)) {
-      const response = await request(`/repos/${repository}/security-advisories/${alias}`)
+      const path = `/repos/${repository}/security-advisories/${alias}`
+      const response = await fetchPublic(request, path)
       if (response.status === 404) continue
-      const advisory = await advisoryJson(response, alias)
+      const advisory = await advisoryJson(response, alias, path)
       requireValue(
         advisory?.state === 'published' || advisory?.state === 'withdrawn',
         `Invalid repository advisory state: ${alias}`
@@ -363,7 +381,7 @@ export async function lookup(alias, audit, request = githubRequest) {
       return advisory
     }
   }
-  return advisoryJson(global, alias)
+  return advisoryJson(global, alias, globalPath)
 }
 
 async function run(allowlistFile) {

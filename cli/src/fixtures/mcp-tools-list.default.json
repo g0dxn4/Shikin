@@ -1226,6 +1226,15 @@
               "year",
               "custom"
             ]
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "full"
+            ],
+            "default": "summary",
+            "description": "summary (default): one short row per budget. full: adds contributors, allocations, scoped spending and conversion provenance."
           }
         },
         "additionalProperties": false,

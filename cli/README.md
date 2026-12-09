@@ -1,6 +1,6 @@
 # Shikin CLI and MCP
 
-Shikin exposes the local finance engine through a CLI and an MCP server: **118 shared tools** available as CLI commands, **123 CLI commands** including built-ins (`diagnose`, `tools`, `validate`, `web`, `record`). Over MCP, an assistant is first shown about 20 everyday tools and opens the other groups itself (see [MCP Server](#mcp-server)). There is no built-in chat assistant.
+Shikin exposes the local finance engine through a CLI and an MCP server: every shared tool is also a CLI command, and the CLI adds built-ins (`diagnose`, `tools`, `validate`, `web`, `record`). `shikin tools --json` is the live catalog and the source for tool and command counts. Over MCP, an assistant is first shown about 20 everyday tools and opens the other groups itself (see [MCP Server](#mcp-server)). There is no built-in chat assistant.
 
 Best tested on **Node.js 24 LTS** with npm. `better-sqlite3@12.8` supports Node 20, 22, 23, 24, and 25.
 
@@ -52,7 +52,7 @@ Native `.deb`/`.rpm` packages may need sudo; declining sudo falls back to AppIma
 
 ## AI Skill Pack
 
-Shikin also distributes a neutral `Skill.md` reference for AI tools that support file-based skills. It is stored in the repo at `skills/shikin-cli-mcp/SKILL.md` and documents safe CLI/MCP usage, temp-data testing, command syntax, MCP configuration, expected tool counts, and verification commands.
+Shikin also distributes a neutral `Skill.md` reference for AI tools that support file-based skills. It is stored in the repo at `skills/shikin-cli-mcp/SKILL.md` and documents safe CLI/MCP usage, temp-data testing, command syntax, MCP configuration, answer shapes, and verification commands.
 
 Install a portable copy under Shikin app data:
 
@@ -220,6 +220,16 @@ Many clients ignore `tools/list_changed`, so an assistant that does not see new 
 
 Tool inputs must use only the fields a tool declares. Unknown keys, at the top level or inside nested objects and lists, fail with a `validation_error` whose `unrecognized_keys` message names the field that was probably meant (for example `scope.categoryIds` for a misplaced `categoryId`); they are never silently dropped. The CLI does the same for keys inside JSON options.
 
+### Answer shapes
+
+- MCP results are compact JSON (one line, no indentation).
+- `get-spending-summary`, `automation-context`, and `get-forecasted-cash-flow` answer briefly by default (`detail: "summary"`): totals, completeness, scope, top items, and warnings, with a `detailNote` that says what the long form adds. Pass `detail: "full"` for it: the spending summary's full `report` with allocations, conversions, contributors, and provenance (its `limit` and `offset` page those lists and need `detail: "full"`), every row in `automation-context`, and daily points and per-account conversion detail in the forecast.
+- Receipts and previews give money in units beside a `…Centavos` field (`balance` and `balanceCentavos`, `amount` and `amountCentavos`), never a bare centavo count under a plain name. Reconciliation plans follow the same rule for every amount.
+- `get-credit-card-status` never guesses an amount due. A card with no statement, or a statement with no stored currency, has `dueKnown: false` and a `dueNote`, and is listed in `cardsWithUnknownDue`. Per-currency `totalAmountToPay` and `totalMinimumDue` cover known statements only, are `null` when none is known, and `dueComplete` says whether any card was left out. A positive card balance is a credit: `creditBalance` and `totalCreditBalance` show it, and it is never counted as debt.
+- `get-debt-payoff-plan` labels its monthly minimums as estimates: `estimatedMinPayment` per debt and `estimatedTotalMinimumPayment` overall (2% of the balance, at least 25.00 in the card's currency). They are not statement minimums or amounts due.
+- `get-upcoming-bills` reads the same saved schedule as the app's Upcoming tab: saved recurring expenses and unpaid card statements, each with `status` (`scheduled`, `unpaid`, `pending`, or `overdue`) and `source` (`saved_schedule` or `card_statement`). A bill is settled only by a recorded posted or cleared entry; settled ones are listed apart under `paid`. `summary.totalsByCurrency` has `totalAmount`, `totalCentavos`, and `complete` per currency, with `incompleteReasons` when an amount or currency is unknown; there is no single `totalAmount`. Balance-based guesses for cards without an unpaid statement are listed under `estimated` and never added to a total.
+- `shikin validate` checks input the same way a real call does, so it reports unknown keys too.
+
 ## Diagnostics
 
 Use `diagnose` to confirm the shared database is ready for CLI/MCP use:
@@ -263,10 +273,10 @@ The MCP server also exposes read-only resources:
 
 ## Current Scope
 
-- CLI and MCP share the same 118-tool catalog in `cli/src/tools/index.ts`; each tool has an MCP group (`cli/src/mcp-toolsets.ts`). Catalog areas: transactions/corrections/consumption/classification-type catalog and atomic batch previews/transfers/tags/placeholders; accounts/reconciliation/coverage; credit cards and payment evidence; budgets/net worth/buckets; investments/subscriptions/bills; receivables; analytics/recaps/forecast/health/goals/debt; category rules; notebook/portfolio review; backup/import/export; audit/undo/sanity; runtime diagnostics; plugins.
+- CLI and MCP share the same tool catalog in `cli/src/tools/index.ts`; each tool has an MCP group (`cli/src/mcp-toolsets.ts`). Catalog areas: transactions/corrections/consumption/classification-type catalog and atomic batch previews/transfers/tags/placeholders; accounts/reconciliation/coverage; credit cards and payment evidence; budgets/net worth/buckets; investments/subscriptions/bills; receivables; analytics/recaps/forecast/health/goals/debt; category rules; notebook/portfolio review; backup/import/export; audit/undo/sanity; runtime diagnostics; plugins.
 - `shikin tools --json` is the authoritative discovery contract and includes `catalogVersion`, `schemaVersion`, generation time, CLI/MCP compatibility counts, validation-scope notes, required migration metadata, and declared tool `effects` (every built-in tool declares them; plugin tools may not).
 - `setup-status` and the automation context tool expose existing goal, debt, and investment support surfaces. Investment support remains limited to stored holdings (`manage-investment`) and portfolio review (`generate-portfolio-review`).
 - All shipped tools are available end-to-end against the local database.
-- Debt payoff projections infer debts from negative credit-card account balances. Accounts do not store APR yet, so CLI payoff estimates default card APR to 0% and exclude interest for automatically inferred cards.
+- Debt payoff projections infer debts from negative credit-card account balances; a positive balance is a credit, not debt. Accounts do not store APR yet, so CLI payoff estimates default card APR to 0% and exclude interest for automatically inferred cards. Monthly minimums are estimates (`estimatedMinPayment`), not statement minimums.
 - Subscription tools read Shikin's local `subscriptions` table for analytics and bill forecasting.
 - The app does not ship a built-in chat assistant; external clients can connect through MCP or call the CLI directly.

@@ -22,19 +22,19 @@ _Screenshots show synthetic demo data._
 
 ### Tracking
 
-- Transactions with search, filters, splits, CSV import, and OFX/QFX/QIF statements
+- Transactions with search, filters, splits, and OFX/QFX/QIF statement import (CSV import goes through the assistant)
 - Recurring rules for rent, pay, and utilities
 - Accounts: checking, savings, credit card, cash, investment, crypto, and other
 
 ### Planning and insights
 
 - Category budgets with a Goals tab for savings goals, and upcoming bills with repeating rules
-- Overview, reports with PDF export, net worth and spending heatmap tabs, and habit streaks
+- Home overview, and Reports with Overview, Net worth, and Heatmap tabs
 - Native light and dark appearance; English and Spanish
 
 ### Investments and currency
 
-- Holdings with optional quotes from Alpha Vantage, CoinGecko, or Finnhub, plus manual prices
+- Holdings in each account's side panel, with optional quotes from Alpha Vantage, CoinGecko, or Finnhub, plus manual prices
 - Exchange rates as dated manual currency pairs you enter (no automatic online rate refresh)
 - Legacy holdings stay stored; they may need a verified price or valuation identity before converted totals appear
 
@@ -86,7 +86,7 @@ Desktop builds check GitHub Releases and can install **signed updates** from Set
 - CLI/MCP restore previews by default. Review the preview before applying it.
 - Hosted web cannot restore the database — stop hosted access and restore from the desktop app.
 - Legacy holdings stay in the database; they may need a verified price or valuation identity before converted totals appear. Records are not discarded.
-- Import statements from **Transactions → Import Statement**. Maintain coverage and history from **Accounts → Maintain history**. Automation details: [Automation Workflows](docs/reference/AUTOMATION-WORKFLOWS.md).
+- Import statements from **Transactions → Import a bank file** (OFX, QFX, or QIF; CSV goes through the assistant). Maintain coverage and history from **Accounts → Maintain history**. Automation details: [Automation Workflows](docs/reference/AUTOMATION-WORKFLOWS.md).
 
 ## Privacy and network
 
@@ -138,7 +138,7 @@ To let an assistant answer questions without being able to change anything, conn
 }
 ```
 
-`shikin tools --json` is the catalog. Every built-in tool declares its effects; a plugin tool without `effects` is unaudited, not read-only. Gated deletes preview by default; review the preview before applying. Other destructive tools may write immediately, so confirm first. More: [cli/README.md](cli/README.md) and [Automation Workflows](docs/reference/AUTOMATION-WORKFLOWS.md).
+`shikin tools --json` is the catalog. Every built-in tool declares its effects; a plugin tool without `effects` is unaudited, not read-only. Deletes and database restores preview by default and change nothing until you add `apply: true`; review the preview first. Other destructive tools may write immediately, so confirm first. Tools reject input keys they do not declare, and `get-spending-summary`, `automation-context` and `get-forecasted-cash-flow` answer briefly unless you pass `detail: "full"`. More: [cli/README.md](cli/README.md) and [Automation Workflows](docs/reference/AUTOMATION-WORKFLOWS.md).
 
 ## Development
 

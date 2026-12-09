@@ -1,13 +1,13 @@
-# Dated FX financial foundation (phase A)
+# Dated FX financial foundation
 
 ## Authority and scope
 
-Schema **022_dated_fx** adds explicit manual FX authority. It does not enable foreign transaction entry, change existing reporting readers, register tools, or change Settings/currency-store behavior yet. Complete those adapters together before enabling foreign writes.
+Schema **022_dated_fx** adds explicit manual FX authority. This document specifies that authority and the rules every adapter follows. The adapters it called for have since shipped (see [Implementation status](#implementation-status)).
 
 - `settings.main_currency` is absent until explicitly set. Absence means configuration needed, not USD. A JSON presentation preference is never promoted automatically.
 - `manual_exchange_rates` starts empty. The old `exchange_rates` provider cache is untouched and is not an input to this authority.
 - A main-currency switch changes only the setting, audit, and revision; it never relabels source money or evidence.
-- Existing budgets/goals acquire `currency TEXT NOT NULL DEFAULT 'USD'`, preserving their evidenced legacy denomination. Future forms must explicitly persist the selected denomination and retain it on edits.
+- Existing budgets/goals acquire `currency TEXT NOT NULL DEFAULT 'USD'`, preserving their evidenced legacy denomination. The budget and goal forms persist the selected denomination explicitly and retain it on edits; changing a budget's currency requires re-entering its amount.
 
 ## Pure API (`@shikin/finance-core/fx`, also root exports)
 
@@ -92,8 +92,17 @@ This is **original input/exchange acceptance evidence**, never authority for a t
 
 `DATED_FX_MIGRATION`, `DATED_FX_VERSION`, `DATED_FX_COLUMNS`, `DATED_FX_SCHEMA`, `DATED_FX_OBJECTS`, `DATED_FX_REVISION_TABLES`, `datedFxStatements`, and `assertDatedFxReady` are root exports. Execute complete statements (do not split triggers) inside one transaction. The 021 revision allowlist remains versioned; the two FX tables have additional 022 revision triggers.
 
-Fresh initialization and supported upgrades are atomic. Restore retains the 019 → 020 → 021 → 022 path, validates latest readiness and rejects future schemas. Existing restore rollback mechanisms preserve live/source data on failure. CLI ordinary reads refuse outdated schemas rather than migrating them. SQLite backups retain main currency, all rate history and retained evidence. Deterministic JSON/CSV/Markdown inventory includes both new tables and budget/goal denominations. Rust snapshot validation is generic; runtime diagnostics now require schema22.
+Fresh initialization and supported upgrades are atomic. Restore retains the 019 → 020 → 021 → 022 path (later migrations continue it), validates latest readiness and rejects future schemas. Existing restore rollback mechanisms preserve live/source data on failure. CLI ordinary reads refuse outdated schemas rather than migrating them. SQLite backups retain main currency, all rate history and retained evidence. Deterministic JSON/CSV/Markdown inventory includes both new tables and budget/goal denominations. Rust snapshot validation is generic; runtime diagnostics require the current schema.
 
-## Remaining adapters and release gate
+## Implementation status
 
-Not implemented here: main/currency-store setup and Settings UI, the four automation tools and compatible dated convert-currency output, historical/current reporting and valuation consumers, budget/goal forms, foreign input previews/writes/edits, or financial undo guards. Before enabling foreign writes, implement stale-preview rejection, transaction-date resolution inside the transaction, split/transfer restrictions, immutable replacement evidence (including foreign→same-currency edits), actual per-account mutation audit deltas, and generic-undo checks by both live and original transaction ID. Preserve all current import, reconciliation, payment, staging and own-currency behavior. Update public tool contracts/counts only at final integration; no version/release bump belongs to phase A.
+Implemented on top of this foundation:
+
+- Main-currency and exchange-rate setup in Settings (`src/components/settings/currency-settings.tsx`, `src/stores/currency-store.ts`) over the async `src/lib/fx-service.ts`.
+- The four automation tools `get-currency-settings`, `set-main-currency`, `list-exchange-rates` and `set-exchange-rate`, and a dated `convert-currency` that takes an optional `asOfDate` and uses direct manual pairs only.
+- Historical and current reporting and valuation consumers that convert through the core functions above and report incomplete, never `0`, when a direct rate is missing.
+- Budget and goal forms that carry an explicit currency.
+- Foreign-currency transaction input in the app and the CLI/MCP. An edit that needs FX evidence requires a dry-run preview and its exact `fxAcceptanceGuard` before apply, and accepted evidence is stored in `transaction_fx_evidence`.
+- Generic `undo` that writes `transaction_fx_evidence` as part of reversing a transaction change.
+
+Rules that every new writer must keep: reject a stale preview, resolve the transaction date inside the transaction, keep immutable replacement evidence (including foreign→same-currency edits), record actual per-account before/after deltas in the mutation audit, and check undo by both live and original transaction ID. Preserve all current import, reconciliation, payment, staging and own-currency behavior.

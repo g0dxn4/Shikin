@@ -531,33 +531,25 @@ test(cli): add unit tests for addTransaction tool
 
 ## Adding a New Page
 
-1. Create the page component in `src/pages/`:
+Shikin has five places (Home, Transactions, Accounts, Budgets, Reports) plus Settings. Before adding a new page, check whether the feature fits as a tab or section inside one of them, as Goals (Budgets), Net worth and Heatmap (Reports) and Categories (Settings) do; a new top-level page changes the navigation.
+
+1. Create the page component in `src/pages/` and export it by name.
+
+2. Register it in the `ROUTE_PAGES` table in `src/lib/route-pages.tsx`, which loads the page lazily and preloads it:
 
    ```typescript
-   // src/pages/reports.tsx
-   export function Reports() {
-     return <div>Reports page</div>
-   }
+   '/example': routePage(() => import('@/pages/example').then((m) => m.ExamplePage)),
    ```
 
-2. Add the lazy import and route in `src/App.tsx`:
+3. Add the route in `AppRoutes` in `src/App.tsx`, and add a redirect to the `REDIRECTS` table there if an old address should open it.
+
+4. Add the place to `PRIMARY_PLACES` in `src/components/layout/navigation-model.ts`, which feeds both the sidebar and the phone menu:
 
    ```typescript
-   const Reports = lazy(() =>
-     import('@/pages/reports').then((m) => ({ default: m.Reports }))
-   )
-
-   // Inside <Routes>:
-   <Route path="/reports" element={<Reports />} />
+   { path: '/example', labelKey: 'nav.example', fallbackLabel: 'Example', icon: Star },
    ```
 
-3. Add the navigation link in `src/components/layout/sidebar.tsx`:
-
-   ```typescript
-   { path: '/reports', icon: BarChart3, labelKey: 'nav.reports' },
-   ```
-
-4. Add the translation keys in both `en/common.json` and `es/common.json`.
+5. Add the translation keys in both `en/common.json` and `es/common.json`.
 
 ---
 

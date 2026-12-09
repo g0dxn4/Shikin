@@ -33,18 +33,9 @@ Product overview, install, and privacy: the root [README](../README.md).
 | [Extensions](reference/EXTENSIONS.md)                     | Plugin system design, manifest format, permissions, hooks               |
 | [Changelog](../CHANGELOG.md)                              | Recent shipped changes and release notes                                |
 
-## Quick stats
+## Live numbers
 
-| Metric            | Count                      |
-| ----------------- | -------------------------- |
-| Pages (routed)    | 19                         |
-| Zustand stores    | 18                         |
-| CLI/MCP tools     | Counted in `cli/README.md` |
-| i18n namespaces   | 19                         |
-| Languages         | 2                          |
-| Navigation groups | 6                          |
-
-`shikin tools --json` is the live catalog. Do not treat historical 91/96 counts in planning docs as current.
+Counts go stale, so they are not kept in these docs. `shikin tools --json` is the live tool catalog, `src/App.tsx` holds the route table (five places plus Settings, with old addresses redirecting), and `src/stores/` and `src/i18n/locales/` list the stores and languages. Do not treat counts in historical planning notes (BACKEND_REMEDIATION, PRE_PUSH_QA) as current.
 
 ## Development (local only, gitignored)
 

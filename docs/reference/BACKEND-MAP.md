@@ -14,11 +14,14 @@ This is a practical backend map for the current repo layout. It is a documentati
   - Browser database and settings calls use `src/lib/database.ts` and `src/lib/storage.ts`.
 - **CLI mode**
   - `cli/src/cli.ts` wires Commander to the built-ins and the shared tools exported by `cli/src/tools/index.ts`. `cli/src/command-catalog.ts` describes both sets of commands.
-- Current shared tool surface: see the counts in `cli/README.md` and `cli/src/fixtures/public-automation-inventory.json`. The CLI also has `diagnose`, `tools`, `validate`, `web` and `record`.
+- Current shared tool surface: `shikin tools --json` is the live catalog; `cli/src/fixtures/public-automation-inventory.json` holds the versioned inventory. The CLI also has `diagnose`, `tools`, `validate`, `web` and `record`.
 - Catalog groups: transactions/corrections/consumption/transfers/tags/placeholders; accounts/categories/reconciliation/source coverage/staged history; credit cards, statements, and payment evidence; budgets, net worth, and cashflow buckets; investments, subscriptions, and bills; receivables; analytics, recaps, forecast, health, goals, and debt; category rules; notebook and portfolio review; backup/restore/import/export; audit, undo, sanity check, and automation context; read-only runtime diagnostics; trusted-local plugins.
 - MVP limitation decisions: one-off transfer writes are supported in the app and CLI/MCP, but recurring transfer rules remain deferred; debt payoff uses inferred credit-card balances with APR fixed at 0% because account APR is not stored; browser subscription management is deferred while local subscription rows still feed forecasts and CLI/MCP analytics.
 - **MCP mode**
   - `cli/src/mcp-server.ts` registers the same `tools` and bootstraps MCP over stdio.
+  - `shikin mcp --read-only` (or `SHIKIN_MCP_READ_ONLY=1`) serves only tools whose declared effects are read-only, with no `call-tool`, and opens the ledger read-only.
+  - Tool input is checked strictly: unknown keys at any depth fail with a `validation_error` naming the likely field (`cli/src/tool-input.ts`). Results are sent as compact JSON.
+  - Gated deletes and `restore-database` write only with `apply: true`; `dryRun: false` alone fails with `apply_required`.
 
 ## 1a) Local HTTP listeners
 

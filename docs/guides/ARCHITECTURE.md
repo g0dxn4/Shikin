@@ -1,6 +1,7 @@
 # Architecture
 
 > Historical note: this document describes an earlier browser-first architecture with `sql.js` + IndexedDB.
+> The state, service, Dashboard and design-system sections below describe that earlier design and mention features since removed (health score, achievements and streaks, anomaly alerts, PDF export, forced dark mode). Only the page table is kept current.
 > For the current implementation, start with `docs/reference/BACKEND-MAP.md` and `docs/reference/FRONTEND-MAP.md`.
 
 This document describes Shikin's browser-first architecture: runtime layers, data flow, state boundaries, and major modules.
@@ -11,17 +12,17 @@ This document describes Shikin's browser-first architecture: runtime layers, dat
 
 Shikin runs as a React SPA in the browser. Data remains local by combining:
 
-- **SQLite in memory (`sql.js`)** for relational querying (21 tables).
+- **SQLite in memory (`sql.js`)** for relational querying.
 - **IndexedDB** for persistent database snapshots.
 - **`localStorage`** for app settings, preferences, achievements, and health score history.
 
 ```mermaid
 graph TB
-    UI[React UI — 7 pages] --> ZS[18 Zustand Stores]
+    UI[React UI] --> ZS[Zustand Stores]
     ZS --> DBAPI[query / execute]
-    ZS --> SVC[27 Service/Lib Files]
+    ZS --> SVC[Service/Lib Files]
     SVC --> DBAPI
-    DBAPI --> SQLJS[(sql.js SQLite — 21 tables)]
+    DBAPI --> SQLJS[(sql.js SQLite)]
     SQLJS --> IDB[(IndexedDB persistence)]
     ZS --> LS[(localStorage settings)]
 ```
@@ -36,20 +37,20 @@ graph TB
 - `src/components/layout/` provides shared frame components (sidebar and bottom nav).
 - `src/pages/` hosts 6 routed page files; Goals, Net worth, Heatmap and Categories are tabs or sections inside them:
 
-| Route           | Page         | Description                                                                  |
-| --------------- | ------------ | ---------------------------------------------------------------------------- |
-| `/`             | Dashboard    | Overview with charts, alerts, health score, tips                             |
-| `/transactions` | Transactions | Tabbed list (transactions + upcoming), import                                |
-| `/accounts`     | Accounts     | Accounts with credit card tracking; holdings in each account's side pane     |
-| `/budgets`      | Budgets      | Budget creation and progress; Goals tab (`?tab=goals`) for savings goals     |
-| `/reports`      | Reports      | Monthly/annual reports with PDF export; Net worth and Heatmap tabs (`?tab=`) |
-| `/settings`     | Settings     | Currency, data, integrations; Categories section (`?section=categories`)     |
+| Route           | Page         | Description                                                              |
+| --------------- | ------------ | ------------------------------------------------------------------------ |
+| `/`             | Dashboard    | Home overview: net worth, income, spent, saved, balance sheet, coming up |
+| `/transactions` | Transactions | Tabbed list (transactions + upcoming), import                            |
+| `/accounts`     | Accounts     | Accounts with credit card tracking; holdings in each account's side pane |
+| `/budgets`      | Budgets      | Budget creation and progress; Goals tab (`?tab=goals`) for savings goals |
+| `/reports`      | Reports      | Overview, Net worth and Heatmap tabs (`?tab=`); no PDF export            |
+| `/settings`     | Settings     | Currency, data, integrations; Categories section (`?section=categories`) |
 
 Old addresses redirect: `/goals`, `/net-worth`, `/spending-heatmap`, `/categories`, `/spending-insights`, `/forecast`, `/debt-payoff`, `/receivables`, `/investments`, `/extensions`, `/insights`, `/bills` and `/bill-calendar` (see `REDIRECTS` in `src/App.tsx`). Forecast, debt payoff, spending insights, receivables and extensions no longer have screens.
 
 ### Layer 2: State and Domain Logic
 
-18 Zustand stores under `src/stores/` isolate feature state:
+Zustand stores under `src/stores/` isolate feature state (historical list; see `docs/reference/FRONTEND-MAP.md` for the current stores):
 
 | Store                  | Purpose                                           |
 | ---------------------- | ------------------------------------------------- |
@@ -73,7 +74,7 @@ Old addresses redirect: `/goals`, `/net-worth`, `/spending-heatmap`, `/categorie
 
 ### Layer 3: Services and Utilities
 
-27 service files under `src/lib/` provide domain logic:
+Service files under `src/lib/` provide domain logic (historical list):
 
 | Service                   | Purpose                                               |
 | ------------------------- | ----------------------------------------------------- |
@@ -115,7 +116,7 @@ Old addresses redirect: `/goals`, `/net-worth`, `/spending-heatmap`, `/categorie
 
 ## Dashboard Architecture
 
-The dashboard aggregates data from 7 stores and displays:
+The dashboard (at the time) aggregated data from several stores and displayed:
 
 1. **Metric Cards**: Total balance, monthly income/expenses, savings rate
 2. **Charts**: 6-month spending trend (AreaChart), category breakdown (PieChart)

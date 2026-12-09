@@ -4,6 +4,8 @@ Status: complete — all 19 screens integrated, review findings resolved, and fi
 
 This records the earlier native-design milestone. Subsequent financial/storage changes and their separate validation/review gates are tracked in [Backend remediation](./BACKEND_REMEDIATION.md).
 
+Navigation has changed since this milestone: the "More" menu and the separate Goals, Net worth, Heatmap, Categories, Investments, Receivables, Bills, Bill calendar, Forecast, Debt payoff, Spending insights and Extensions screens are gone. Shikin now has five places (Home, Transactions, Accounts, Budgets, Reports) plus Settings, and the old addresses redirect. See [Frontend map](../reference/FRONTEND-MAP.md). The routes, groups and screen counts below are the milestone record, not the current layout.
+
 ## Outcome and completion bar
 
 Integrate the approved native-concept prototype direction into the existing React/Tauri/browser application. Preserve all 19 routes and real workflows. The prototype supplies appearance, information architecture, and interaction references **only**: none of its fixtures, balances, scenario math, mock settings, or read-only limitations belong in production.

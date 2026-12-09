@@ -1,8 +1,8 @@
 # Roadmap
 
-This document outlines the development roadmap for Shikin, organized into 10 epics. Each epic represents a major feature area with a clear scope, deliverables, and dependencies.
+This document outlines Shikin's development areas, organized into 10 epics. Each epic is a major feature area with a clear scope and its current status. Shipped changes are listed per release in the [Changelog](../../CHANGELOG.md).
 
-Current baseline (Mar 2026): Shikin has moved to a browser-first runtime using `sql.js` + IndexedDB + localStorage while preserving local-first behavior.
+Current baseline: Shikin is a local-first Tauri v2 desktop app with optional loopback web access. The desktop app, the `shikin` CLI, and the MCP server all use one SQLite ledger. Shared ledger rules live in `packages/finance-core`. The product has five places (Home, Transactions, Accounts, Budgets, Reports) plus Settings, and no built-in chat assistant.
 
 ---
 
@@ -14,53 +14,52 @@ Current baseline (Mar 2026): Shikin has moved to a browser-first runtime using `
 | In Progress | Currently being worked on   |
 | Planned     | Scoped and ready to start   |
 | Future      | Designed but not yet scoped |
+| Dropped     | Decided against or removed  |
 
 ---
 
 ## Epic 1: Project Scaffolding and Core Infrastructure
 
-**Goal:** Establish the foundation -- build system, database, component library, and development workflow.
+**Goal:** Establish the foundation: build system, database, component library, and development workflow.
 
-| Task                                                           | Status | Notes                                                          |
-| -------------------------------------------------------------- | ------ | -------------------------------------------------------------- |
-| Initialize React 19 + TypeScript project foundation            | Done   | Vite 6 with HMR                                                |
-| Configure Tailwind CSS v4 with custom dark theme               | Done   | Glassmorphism design                                           |
-| Install and configure shadcn/ui component library              | Done   | 13 components installed                                        |
-| Set up ESLint + Prettier with zero-warning policy              | Done   | Tailwind plugin for class sorting                              |
-| Set up Vitest + Testing Library                                | Done   | jsdom environment                                              |
-| Create SQLite schema (migrations 001-003)                      | Done   | 16 tables, 12 indexes, 15 seed categories, credit card fields  |
-| Implement database access layer (`query`, `execute`)           | Done   | Singleton connection, typed wrappers                           |
-| Implement money utilities (centavo conversion)                 | Done   | `toCentavos`, `fromCentavos`, `formatMoney`                    |
-| Implement ULID generation                                      | Done   | `ulidx` library                                                |
-| Set up Zustand stores (UI, accounts, transactions, categories) | Done   | Core stores                                                    |
-| Set up i18n with English and Spanish                           | Done   | 6 namespaces per language                                      |
-| Create AppShell layout (Sidebar + Main)                        | Done   | Collapsible sidebar and responsive bottom nav                  |
-| Set up local settings persistence                              | Done   | Stored locally through browser storage layer                   |
-| Set up code splitting with React.lazy                          | Done   | All pages lazy-loaded                                          |
-| Implement manual chunk splitting in Vite                       | Done   | vendor-react, vendor-ui, vendor-forms, vendor-utils            |
-| Set up CI pipeline                                             | Done   | GitHub Actions: lint, typecheck, test, build, e2e (Playwright) |
+| Task                                                          | Status | Notes                                                              |
+| ------------------------------------------------------------- | ------ | ------------------------------------------------------------------ |
+| React 19 + TypeScript + Vite project foundation               | Done   |                                                                    |
+| Tailwind CSS v4 (CSS-first `@theme`) and shadcn/ui components | Done   | Native light and dark themes plus preserved custom themes          |
+| ESLint, Prettier, and structure checks                        | Done   | `pnpm check` runs lint, typecheck, format, and `check:structure`   |
+| Vitest and Testing Library                                    | Done   | Tests use isolated temporary databases                             |
+| SQLite schema and migrations                                  | Done   | Migration generators live in `packages/finance-core`               |
+| Shared finance core (`@shikin/finance-core`)                  | Done   | Pure ledger, FX, valuation, reporting, and import rules            |
+| Database access layer for the app, CLI, and bridge            | Done   | Adapters stay thin; the core stays pure                            |
+| Money as integer centavos, ULID ids                           | Done   |                                                                    |
+| Zustand stores                                                | Done   |                                                                    |
+| i18n in English and Spanish                                   | Done   |                                                                    |
+| App shell with sidebar and phone navigation                   | Done   | Five places plus Settings; no "More" menu                          |
+| Code splitting and route loading                              | Done   | Pages load lazily; the previous page stays until the next is ready |
+| CI pipeline                                                   | Done   | GitHub Actions: checks, tests, e2e, advisory gate                  |
+| Tauri v2 desktop shell with tray and updater                  | Done   |                                                                    |
 
-**Dependencies:** None -- this is the foundation.
+**Dependencies:** None. This is the foundation.
 
 ---
 
 ## Epic 2: Transaction Management
 
-**Goal:** Full CRUD for transactions with filtering, sorting, search, and category management.
+**Goal:** Full management of transactions with filtering, search, and category management.
 
-| Task                                        | Status  | Notes                                               |
-| ------------------------------------------- | ------- | --------------------------------------------------- |
-| Transaction list page with table/card view  | Done    | Paginated, sortable, date filtering                 |
-| Transaction creation form                   | Done    | Dialog + form with React Hook Form + Zod validation |
-| Transaction editing                         | Done    | Modal edit via dialog                               |
-| Transaction deletion with balance reversal  | Done    | Confirmation dialog                                 |
-| Category and subcategory selector           | Done    | Dropdown in transaction form                        |
-| Date range filtering                        | Done    | Date filtering on transactions page                 |
-| Full-text search on descriptions            | Planned | SQLite FTS5 or LIKE                                 |
-| Tag management (add, remove, filter by tag) | Planned | JSON array in tags column                           |
-| Transaction import from CSV                 | Planned | Column mapping UI                                   |
-| Transaction export to CSV                   | Planned | Filtered export                                     |
-| Recurring transaction detection             | Future  | Pattern matching on similar transactions            |
+| Task                                         | Status  | Notes                                                                        |
+| -------------------------------------------- | ------- | ---------------------------------------------------------------------------- |
+| One transaction list with paging             | Done    | Search; filters for type, category, account, and period; 25, 50, or 100 rows |
+| Transaction details side panel               | Done    | Earlier entries with the same name; edit in place                            |
+| Create, edit, and delete with balance effect | Done    | Deleting reverses the balance; the assistant can undo                        |
+| Categories and subcategories                 | Done    | Categories are a Settings section                                            |
+| Split transactions                           | Done    |                                                                              |
+| Upcoming tab and repeating rules             | Done    | Replaces the Bills and Bill calendar screens                                 |
+| Statement import (OFX, QFX, QIF)             | Done    | From Transactions; CSV goes through the assistant                            |
+| Export                                       | Done    | Settings database snapshot; `export-data` through CLI/MCP                    |
+| Tags (add, remove, filter)                   | Done    | Through the assistant and CLI; shown in the details panel                    |
+| Editing tags inside the app                  | Planned |                                                                              |
+| Recurring transaction detection              | Future  | Pattern matching on similar transactions                                     |
 
 **Dependencies:** Epic 1.
 
@@ -70,18 +69,15 @@ Current baseline (Mar 2026): Shikin has moved to a browser-first runtime using `
 
 **Goal:** Multi-account support with balance tracking, transfers, and account-level views.
 
-| Task                            | Status  | Notes                                                               |
-| ------------------------------- | ------- | ------------------------------------------------------------------- |
-| Account list page               | Done    | Cards showing name, type, balance                                   |
-| Account creation form           | Done    | Type selector, initial balance, credit card fields                  |
-| Account editing                 | Done    | Name, type, balance, credit card settings                           |
-| Account archival (soft delete)  | Done    | Delete with confirmation dialog                                     |
-| Credit card balance tracking    | Done    | Migration 003: credit_limit, statement_closing_day, payment_due_day |
-| Net worth calculation           | Done    | Assets minus liabilities                                            |
-| Account balance history chart   | Planned | Recharts line chart                                                 |
-| Transfer between accounts       | Planned | Linked transaction pair                                             |
-| Account-scoped transaction view | Planned | Filter transactions by account                                      |
-| Multi-currency account support  | Planned | Per-account currency setting                                        |
+| Task                                       | Status | Notes                                                              |
+| ------------------------------------------ | ------ | ------------------------------------------------------------------ |
+| Accounts page with a side panel            | Done   | Balance history, facts, holdings, and latest transactions          |
+| Create, edit, archive, and delete accounts | Done   |                                                                    |
+| Credit cards and statements                | Done   | Statement cycle, payment links, unknown dues shown as unknown      |
+| Transfers between accounts                 | Done   | One-off linked transfers; recurring transfer rules are not planned |
+| Reconciliation and history maintenance     | Done   | Accounts → Maintain history                                        |
+| Multi-currency accounts                    | Done   | Per-account currency; amounts are never added across currencies    |
+| Net worth                                  | Done   | Reports → Net worth                                                |
 
 **Dependencies:** Epic 1.
 
@@ -91,20 +87,17 @@ Current baseline (Mar 2026): Shikin has moved to a browser-first runtime using `
 
 **Goal:** Create and track budgets by category with period-based spending monitoring.
 
-| Task                                                             | Status  | Notes                                            |
-| ---------------------------------------------------------------- | ------- | ------------------------------------------------ |
-| Budget tools (`createBudget`, `getBudgetStatus`, `deleteBudget`) | Done    | Full CRUD via CLI/MCP                            |
-| Budget list page                                                 | Planned | Progress bars showing spent vs. limit            |
-| Budget creation form                                             | Planned | Category, amount, period                         |
-| Budget editing and deletion                                      | Planned | Adjustable limits                                |
-| Automatic period tracking                                        | Planned | Create budget_period records per week/month/year |
-| Budget status calculations                                       | Planned | Spent, remaining, percentage                     |
-| Budget alerts at 80% and 100% thresholds                         | Planned | Toast notifications                              |
-| Budget vs. actual comparison chart                               | Planned | Recharts bar chart                               |
-| Rollover budgets                                                 | Future  | Carry unused amount to next period               |
-| Budget templates                                                 | Future  | Quick-create common budget sets                  |
+| Task                             | Status | Notes                                                      |
+| -------------------------------- | ------ | ---------------------------------------------------------- |
+| Budgets page                     | Done   | Table with a "today" marker; side panel with month history |
+| Create, edit, and delete budgets | Done   | App, CLI, and MCP follow one shared rule                   |
+| Scoped budgets and reports       | Done   | Account, category, and tag inclusions and exclusions       |
+| Savings goals                    | Done   | Goals tab on Budgets                                       |
+| Budget alerts at 80% and 100%    | Future | Notifications                                              |
+| Rollover budgets                 | Future | Carry unused amount to next period                         |
+| Budget templates                 | Future | Quick-create common budget sets                            |
 
-**Dependencies:** Epic 2 (needs transaction data to calculate spending).
+**Dependencies:** Epic 2.
 
 ---
 
@@ -112,19 +105,20 @@ Current baseline (Mar 2026): Shikin has moved to a browser-first runtime using `
 
 **Goal:** Keep local finance operations scriptable through the shared CLI/MCP tool catalog without an in-app assistant.
 
-| Task                           | Status | Notes                                               |
-| ------------------------------ | ------ | --------------------------------------------------- |
-| Transaction tools              | Done   | Add, update, delete, and query transactions         |
-| Account tools                  | Done   | List, create, update, and delete accounts           |
-| Analytics tools                | Done   | Spending summaries, trends, balance, net worth      |
-| Budget tools                   | Done   | Create, inspect, and delete budgets                 |
-| Investment tools               | Done   | Add/update/delete investment holdings               |
-| Recurring and subscription API | Done   | Upcoming bills and recurring payment automation     |
-| MCP server                     | Done   | Exposes the shared tool catalog to external clients |
+| Task                                          | Status | Notes                                                                               |
+| --------------------------------------------- | ------ | ----------------------------------------------------------------------------------- |
+| Shared tool catalog                           | Done   | `shikin tools --json` is the live catalog; every built-in tool declares its effects |
+| MCP server with tool groups                   | Done   | Everyday tools first; other groups opened on demand                                 |
+| Deletes preview until `apply:true`            | Done   | `dryRun:false` alone no longer applies anything                                     |
+| Questions-only connection                     | Done   | `shikin mcp --read-only`                                                            |
+| Rejected unknown input keys                   | Done   | The error names the field that was probably meant                                   |
+| Short answers by default                      | Done   | `detail:"full"` on spending summary, automation context, and forecast               |
+| Card dues and upcoming bills read honest data | Done   | A missing statement is unknown, never 0; bills read the app's saved schedule        |
+| Trusted-local plugin MVP                      | Done   | Enabled only by the person, in a terminal                                           |
 
-**MVP limitation decisions:** CLI/MCP support one-off linked transfers. Recurring transfer rules remain deferred until recurring materialization carries destination-account support.
+**Limitations:** Recurring transfer rules are not supported; one-off linked transfers work.
 
-**Dependencies:** Epic 1 (done). Tool implementations depend on their respective feature epics.
+**Dependencies:** Epic 1. Tools depend on their feature epics.
 
 ---
 
@@ -132,44 +126,36 @@ Current baseline (Mar 2026): Shikin has moved to a browser-first runtime using `
 
 **Goal:** Track stock, ETF, crypto, and bond holdings with price fetching and performance analytics.
 
-| Task                                 | Status  | Notes                                    |
-| ------------------------------------ | ------- | ---------------------------------------- |
-| `manageInvestment` tool              | Done    | Add/update/delete holdings               |
-| `getNetWorth` tool                   | Done    | Portfolio value in net worth calculation |
-| Investments list page                | Planned | Holdings with current values             |
-| Investment creation form             | Planned | Symbol, shares, cost basis               |
-| Stock price fetching (Alpha Vantage) | Planned | Daily EOD prices                         |
-| Price caching in stock_prices table  | Planned | One record per symbol per day            |
-| Portfolio value calculation          | Planned | Shares \* current price                  |
-| Gain/loss calculation (unrealized)   | Planned | Market value minus cost basis            |
-| Portfolio allocation pie chart       | Planned | By type, by holding                      |
-| Portfolio performance line chart     | Planned | Historical value over time               |
-| Dividend tracking                    | Future  | Income from holdings                     |
-| Multiple price provider support      | Future  | Finnhub, Twelve Data, Yahoo Finance      |
-| Mexican market support (BMV)         | Future  | `.MX` suffix tickers                     |
-| Crypto price integration (CoinGecko) | Future  | Extension or built-in                    |
-| Rebalancing suggestions              | Future  | Rule-based allocation guidance           |
+| Task                                                           | Status | Notes                                                                |
+| -------------------------------------------------------------- | ------ | -------------------------------------------------------------------- |
+| Holdings in the Accounts side panel                            | Done   | `/investments` opens Accounts; there is no separate Investments page |
+| Holding create, edit, and delete                               | Done   | Ownership and quote identity are explicit                            |
+| Prices from Alpha Vantage, CoinGecko, Finnhub, or manual entry | Done   | Optional; only identity-verified quotes are used                     |
+| Portfolio value, cost basis, gain or loss                      | Done   | Per currency; no combined total without verified prices and FX       |
+| Allocation view                                                | Done   |                                                                      |
+| Portfolio review through the assistant                         | Done   | `generate-portfolio-review`                                          |
+| Portfolio performance line chart                               | Future | Historical value over time                                           |
+| Dividend tracking                                              | Future | Income from holdings                                                 |
+| More price providers; Mexican market (BMV)                     | Future | `.MX` suffix tickers                                                 |
+| Rebalancing suggestions                                        | Future | Rule-based allocation guidance                                       |
 
-**Dependencies:** Epic 3 (investment accounts).
+**Dependencies:** Epic 3.
 
 ---
 
 ## Epic 7: Reporting and Analytics
 
-**Goal:** Comprehensive financial reports with interactive charts and data export.
+**Goal:** Financial reports with interactive charts.
 
-| Task                                                         | Status  | Notes                                         |
-| ------------------------------------------------------------ | ------- | --------------------------------------------- |
-| Dashboard overview (total balance, monthly spending, trends) | Done    | Summary cards + quick-add button              |
-| Monthly spending report                                      | Planned | By category, with month-over-month comparison |
-| Income vs. expenses chart                                    | Planned | Stacked bar or area chart                     |
-| Category spending trends over time                           | Planned | Multi-line chart                              |
-| Cash flow analysis                                           | Planned | Net income/expense per period                 |
-| Top spending categories widget                               | Planned | Pie or donut chart                            |
-| Spending heatmap (daily view)                                | Future  | Calendar heatmap                              |
-| Custom date range reports                                    | Planned | Date picker + dynamic queries                 |
-| PDF report export                                            | Future  | Generate downloadable reports                 |
-| Year-end financial summary                                   | Future  | Annual report with key metrics                |
+| Task                                  | Status | Notes                                                                   |
+| ------------------------------------- | ------ | ----------------------------------------------------------------------- |
+| Home overview                         | Done   | Net worth, income, spent, saved, balance sheet, and Coming up           |
+| Reports with tabs                     | Done   | Overview, Net worth, and Heatmap tabs                                   |
+| Dated charts with explanations        | Done   | Currencies are never added; an incomplete figure says why instead of 0  |
+| Spending recaps, trends, and forecast | Done   | Through the assistant (CLI/MCP); no screens for forecast or debt payoff |
+| Custom date ranges                    | Done   |                                                                         |
+| PDF report export                     | Future | Not built; there is no PDF export today                                 |
+| Year-end financial summary            | Future | Annual report with key metrics                                          |
 
 **Dependencies:** Epic 2, Epic 3.
 
@@ -179,92 +165,60 @@ Current baseline (Mar 2026): Shikin has moved to a browser-first runtime using `
 
 **Goal:** Track recurring payments, predict upcoming bills, and monitor subscription costs.
 
-| Task                                    | Status  | Notes                                     |
-| --------------------------------------- | ------- | ----------------------------------------- |
-| `listSubscriptions` tool                | Done    | List subscriptions from Shikin local data |
-| `getSubscriptionSpending` tool          | Done    | Calculate subscription costs              |
-| Subscription list page                  | Future  | Browser UI removed from v1 scope          |
-| Subscription creation form              | Planned | Name, amount, billing cycle, next date    |
-| Subscription editing and cancellation   | Planned | Soft cancel (is_active = 0)               |
-| Upcoming payments calendar              | Planned | Next 30 days view                         |
-| Monthly subscription cost calculation   | Planned | Normalize all cycles to monthly           |
-| Automatic next billing date advancement | Planned | After billing date passes                 |
-| Subscription-to-transaction linking     | Future  | Auto-create transactions on billing dates |
-| Subscription price change detection     | Future  | Alert when amount differs from expected   |
-| Subscription cost trends                | Future  | Monthly cost over time chart              |
+| Task                                  | Status  | Notes                                                         |
+| ------------------------------------- | ------- | ------------------------------------------------------------- |
+| Subscription tools                    | Done    | List, spending, create from a transaction; through CLI/MCP    |
+| Repeating rules and Upcoming schedule | Done    | The app and `get-upcoming-bills` read the same saved schedule |
+| Subscription screen                   | Dropped | Subscriptions are managed through the assistant               |
+| Subscription price change detection   | Future  | Alert when amount differs from expected                       |
+| Subscription cost trends              | Future  | Monthly cost over time chart                                  |
 
 **Dependencies:** Epic 1.
-
-**MVP limitation decision:** Subscription data is supported in the local schema, bill forecasting, and CLI/MCP analytics. Browser subscription management and any external Subby import/sync are future scope, not part of v1.
 
 ---
 
 ## Epic 9: Extension System
 
-**Goal:** A plugin architecture allowing community developers to extend Shikin with new features, automations, and UI components.
+**Goal:** A plugin architecture allowing community developers to extend Shikin.
 
-| Task                                      | Status  | Notes                                     |
-| ----------------------------------------- | ------- | ----------------------------------------- |
-| Extension manifest format specification   | Done    | Documented in EXTENSIONS.md               |
-| Extension directory scanning and loading  | Planned | `~/.shikin/extensions/`                   |
-| Manifest validation                       | Planned | Required fields, version checks           |
-| Permission model and user approval flow   | Planned | Low/medium/high risk levels               |
-| ExtensionContext API implementation       | Planned | data, db, hooks, ui, http                 |
-| Sandboxed database access (`ctx.db`)      | Planned | Permission-gated structured queries       |
-| Sandboxed HTTP access (`ctx.http`)        | Planned | Domain-restricted fetch                   |
-| Hook registry and event dispatch          | Planned | beforeTransaction, afterTransaction, etc. |
-| Dashboard widget rendering                | Planned | Extension-provided React components       |
-| Settings panel rendering                  | Planned | Extension configuration UI                |
-| Extension settings page in Shikin         | Planned | List, enable, disable, remove extensions  |
-| Extension marketplace (community catalog) | Future  | Browse and install from a registry        |
-| Extension development CLI                 | Future  | Scaffold, validate, package extensions    |
-| Extension auto-updates                    | Future  | Version checking and upgrade flow         |
+| Task                                      | Status  | Notes                                                   |
+| ----------------------------------------- | ------- | ------------------------------------------------------- |
+| Extension manifest format specification   | Done    | Documented in EXTENSIONS.md                             |
+| Trusted-local CLI/MCP plugins             | Done    | Disabled by default; a person enables one in a terminal |
+| Extensions screen in the app              | Dropped | The screen is removed; plugins are managed from the CLI |
+| Hooks, dashboard widgets, settings panels | Future  | Planned in the design; not implemented                  |
+| Extension marketplace (community catalog) | Future  | Browse and install from a registry                      |
 
-**Dependencies:** Most of the core features (Epics 1-8) should be stable before shipping the extension API.
+**Dependencies:** Most core features (Epics 1-8) should be stable first.
 
 ---
 
 ## Epic 10: Polish, Performance, and Release
 
-**Goal:** Production-quality UX, performance optimization, accessibility, and release distribution.
+**Goal:** Production-quality UX, performance, accessibility, and release distribution.
 
-| Task                                      | Status  | Notes                                         |
-| ----------------------------------------- | ------- | --------------------------------------------- |
-| Keyboard shortcuts                        | Planned | Global shortcuts for common actions           |
-| Keyboard navigation (full app)            | Planned | Tab, arrow keys, Enter                        |
-| ARIA attributes and screen reader support | Planned | shadcn/ui provides a good base                |
-| Loading states and skeletons              | Planned | Suspense boundaries, skeleton components      |
-| Error states and empty states             | Planned | Per-page error/empty illustrations            |
-| Onboarding flow (first-run wizard)        | Planned | Create first account and set currency         |
-| Animation and transitions                 | Planned | Page transitions, panel animations            |
-| Performance profiling                     | Planned | React DevTools, Lighthouse                    |
-| Database query optimization               | Planned | Add indexes as needed, batch queries          |
-| Bundle size optimization                  | Planned | Tree-shaking audit, lazy imports              |
-| Automated E2E tests                       | Done    | 91 Playwright e2e tests (desktop + mobile)    |
-| macOS notarization                        | Planned | Code signing for distribution                 |
-| Windows code signing                      | Planned | Certificate for installer                     |
-| Linux packaging (.deb, .AppImage)         | Done    | Built via GitHub Actions release workflow     |
-| Auto-update system                        | Done    | Tauri updater plugin, checks GitHub Releases  |
-| Crash reporting (opt-in)                  | Future  | Local error logs with optional telemetry      |
-| User documentation / help pages           | Future  | In-app help or external docs site             |
-| Marketing site                            | Future  | Landing page with features and download links |
+| Task                                   | Status  | Notes                                                           |
+| -------------------------------------- | ------- | --------------------------------------------------------------- |
+| Loading states                         | Done    | Content stays on screen while it refreshes; failed reads say so |
+| New logo and native appearance         | Done    | Ring-only logo in light themes, dark tile in dark themes        |
+| Automated e2e tests (Playwright)       | Done    | Desktop and phone widths                                        |
+| Linux packaging (.deb, .rpm, AppImage) | Done    | Built by the GitHub Actions release workflow                    |
+| Auto-update                            | Done    | Tauri updater; checks GitHub Releases                           |
+| Usable at 320px                        | Done    |                                                                 |
+| Keyboard shortcuts                     | Planned | Global shortcuts for common actions                             |
+| Onboarding flow (first-run wizard)     | Planned | Create first account and set currency                           |
+| macOS notarization                     | Planned | Code signing for distribution                                   |
+| Windows code signing                   | Planned | Certificate for installer                                       |
+| Crash reporting (opt-in)               | Future  | Local error logs                                                |
+| User documentation / help pages        | Future  | In-app help or external docs site                               |
 
 **Dependencies:** All previous epics.
 
 ---
 
-## Release Plan
+## Releases
 
-| Version    | Target Epics   | Milestone                             |
-| ---------- | -------------- | ------------------------------------- |
-| **v0.1.0** | Epic 1 (done)  | Project foundation and scaffolding    |
-| **v0.2.0** | Epic 2, Epic 3 | Transaction and account management    |
-| **v0.3.0** | Epic 4, Epic 5 | Budgets and expanded automation tools |
-| **v0.4.0** | Epic 7         | Dashboard, reporting, and analytics   |
-| **v0.5.0** | Epic 6         | Investment portfolio tracking         |
-| **v0.6.0** | Epic 8         | Subscription management               |
-| **v0.7.0** | Epic 9         | Extension system                      |
-| **v1.0.0** | Epic 10        | Polish, performance, public release   |
+Version history and release notes are in the [Changelog](../../CHANGELOG.md). The release process is in the [release checklist](../guides/RELEASE-CHECKLIST.md).
 
 ---
 
@@ -272,7 +226,7 @@ Current baseline (Mar 2026): Shikin has moved to a browser-first runtime using `
 
 If you want to pick up a task:
 
-1. Check the [Issues](https://github.com/ASF/Shikin/issues) page for tasks tagged with the epic label.
+1. Check the [Issues](https://github.com/g0dxn4/Shikin/issues) page for tasks tagged with the epic label.
 2. Comment on the issue to claim it.
 3. Follow the [Contributing Guide](../guides/CONTRIBUTING.md) for development workflow.
 

@@ -6,6 +6,8 @@
 
 This is targeted pre-push acceptance, not proof that every control, financial scenario or installed platform has been exhaustively tested.
 
+This is a record of an earlier build. The screens it lists (including Investments, Receivables, Goals, Categories and the Timeline/Ledger/Review modes) have since moved or been merged into Home, Transactions, Accounts, Budgets, Reports and Settings; see the [Frontend map](../reference/FRONTEND-MAP.md).
+
 ## Environment and preservation
 
 - Production browser assets; independent finance, planning, cross-browser and automated-test databases, each with its own HOME/config/data root and loopback server.

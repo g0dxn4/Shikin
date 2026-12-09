@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getErrorMessage } from '@/lib/errors'
 import { TRANSACTION_PAGE_INVALIDATION_EVENT } from '@/lib/transaction-query-events'
-import { readUpcomingSchedule, type UpcomingSchedule } from '@/lib/upcoming-schedule'
+import type { UpcomingSchedule } from '@shikin/finance-core'
+import { readUpcomingSchedule } from '@/lib/upcoming-schedule'
 import { useRecurringStore } from '@/stores/recurring-store'
 
 interface ScheduleResult {

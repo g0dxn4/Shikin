@@ -1,0 +1,207 @@
+// @vitest-environment node
+import Database from 'better-sqlite3'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { runHostedTestMigrations } from '../backend-foundation-test-schema.js'
+
+const holder = vi.hoisted(() => ({ db: null as unknown as Database.Database }))
+
+vi.mock('../database.js', () => ({
+  query: (sql: string, params: unknown[] = []) =>
+    holder.db.prepare(sql.replace(/\$\d+/g, '?')).all(...params),
+  execute: (sql: string, params: unknown[] = []) => ({
+    rowsAffected: holder.db.prepare(sql.replace(/\$\d+/g, '?')).run(...params).changes,
+  }),
+  transaction: (fn: () => unknown) => holder.db.transaction(fn).immediate(),
+}))
+
+import { getUpcomingBills } from './upcoming-bills.js'
+
+const call = (daysAhead = 30) =>
+  getUpcomingBills.execute(getUpcomingBills.schema.parse({ daysAhead }))
+
+function addRule(id: string, description: string, amount: number, nextDate: string) {
+  holder.db
+    .prepare(
+      `INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, account_id, active, anchor_kind, anchor_day)
+       VALUES (?, ?, ?, 'MXN', 'expense', 'monthly', ?, 'checking', 1, 'fixed_day', ?)`
+    )
+    .run(id, description, amount, nextDate, Number(nextDate.slice(8)))
+}
+
+function addOccurrence(
+  id: string,
+  ruleId: string,
+  description: string,
+  amount: number,
+  date: string,
+  status: string
+) {
+  holder.db
+    .prepare(
+      `INSERT INTO transactions (id, account_id, type, amount, currency, description, date, status, recurring_rule_id)
+       VALUES (?, 'checking', 'expense', ?, 'MXN', ?, ?, ?, ?)`
+    )
+    .run(id, amount, description, date, status, ruleId)
+}
+
+function addStatement(id: string, accountId: string, dueDate: string, balance: number, paid = 0) {
+  holder.db
+    .prepare(
+      `INSERT INTO credit_card_statements
+       (id, account_id, statement_end_date, due_date, statement_balance, minimum_payment, paid_amount, unattributed_paid_amount, currency, status)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?, 'MXN', 'open')`
+    )
+    .run(id, accountId, dueDate, dueDate, balance, paid, paid)
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 11, 9, 12))
+  holder.db = new Database(':memory:')
+  holder.db.pragma('foreign_keys = ON')
+  runHostedTestMigrations(holder.db)
+  holder.db.exec(`
+    INSERT INTO accounts (id, name, type, currency, balance)
+      VALUES ('checking', 'Checking', 'checking', 'MXN', 0);
+    INSERT INTO accounts (id, name, type, currency, balance, payment_due_day)
+      VALUES ('card', 'Banamex Oro', 'credit_card', 'MXN', -500000, 25),
+             ('card-guess', 'Liverpool', 'credit_card', 'MXN', -3931319, 15),
+             ('card-clear', 'Clear Card', 'credit_card', 'MXN', 0, 12);
+  `)
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  holder.db.close()
+})
+
+describe('get-upcoming-bills reads the saved schedule', () => {
+  it('lists a saved occurrence on its saved date, not last expense plus 30 days', async () => {
+    addRule('gnp', 'Seguro de auto GNP', 432000, '2026-12-20')
+    // An older posted expense must not move the saved date.
+    addOccurrence('old-gnp', 'gnp', 'Seguro de auto GNP', 432000, '2026-11-20', 'posted')
+
+    const result = await call()
+
+    expect(result.bills).toEqual([
+      expect.objectContaining({
+        name: 'Seguro de auto GNP',
+        source: 'saved_schedule',
+        status: 'scheduled',
+        dueDate: '2026-12-20',
+        daysUntilDue: 11,
+        amount: 4320,
+        amountCentavos: 432000,
+        currency: 'MXN',
+        ruleId: 'gnp',
+      }),
+    ])
+    expect(result.summary.totalsByCurrency).toEqual([
+      { currency: 'MXN', totalAmount: 4320, totalCentavos: 432000, complete: true },
+    ])
+    expect(result.summary.complete).toBe(true)
+  })
+
+  it('settles an occurrence only by a posted entry; pending stays owed', async () => {
+    addRule('rent', 'Renta', 1200000, '2026-12-10')
+    addOccurrence('rent-paid', 'rent', 'Renta', 1200000, '2026-12-10', 'posted')
+    addRule('gym', 'Smart Fit', 59900, '2026-12-12')
+    addOccurrence('gym-pending', 'gym', 'Smart Fit', 59900, '2026-12-12', 'pending')
+
+    const result = await call()
+
+    expect(result.paid).toEqual([
+      expect.objectContaining({ name: 'Renta', status: 'paid', dueDate: '2026-12-10' }),
+    ])
+    expect(result.bills).toEqual([
+      expect.objectContaining({ name: 'Smart Fit', status: 'pending', amountCentavos: 59900 }),
+    ])
+    expect(result.summary.totalsByCurrency).toEqual([
+      { currency: 'MXN', totalAmount: 599, totalCentavos: 59900, complete: true },
+    ])
+  })
+
+  it('marks an unrecorded past occurrence overdue', async () => {
+    addRule('cfe', 'CFE', 85000, '2026-12-05')
+
+    const result = await call()
+
+    expect(result.bills).toEqual([
+      expect.objectContaining({ name: 'CFE', status: 'overdue', daysUntilDue: -4 }),
+      expect.objectContaining({ name: 'CFE', status: 'scheduled', dueDate: '2027-01-05' }),
+    ])
+  })
+
+  it('lists an unpaid statement and keeps a balance guess out of the totals', async () => {
+    addStatement('stmt-1', 'card', '2026-12-28', 250000, 50000)
+
+    const result = await call()
+
+    expect(result.bills).toEqual([
+      expect.objectContaining({
+        name: 'Banamex Oro payment',
+        source: 'card_statement',
+        status: 'unpaid',
+        statementId: 'stmt-1',
+        dueDate: '2026-12-28',
+        amountCentavos: 200000,
+      }),
+    ])
+    expect(result.estimated).toEqual([
+      expect.objectContaining({
+        name: 'Liverpool payment',
+        basis: 'card_balance',
+        dueDate: '2026-12-15',
+        amountCentavos: 3931319,
+        currency: 'MXN',
+      }),
+    ])
+    expect(result.summary.totalsByCurrency).toEqual([
+      { currency: 'MXN', totalAmount: 2000, totalCentavos: 200000, complete: true },
+    ])
+    expect(result.summary).toMatchObject({ count: 1, estimatedCount: 1 })
+    expect(result.message).toContain('estimated')
+  })
+
+  it('reports a statement whose payments do not add up as unknown, never zero', async () => {
+    addStatement('stmt-odd', 'card', '2026-12-28', 250000, 50000)
+    holder.db
+      .prepare('UPDATE credit_card_statements SET unattributed_paid_amount = 0 WHERE id = ?')
+      .run('stmt-odd')
+
+    const result = await call()
+
+    expect(result.bills).toEqual([
+      expect.objectContaining({ statementId: 'stmt-odd', amount: null, amountCentavos: null }),
+    ])
+    expect(result.summary).toMatchObject({
+      complete: false,
+      totalsByCurrency: [{ currency: 'MXN', totalAmount: null, complete: false }],
+    })
+    expect(result.summary.incompleteReasons).toContain('MXN total is unknown')
+  })
+
+  it('does not report a settled statement or add currencies together', async () => {
+    addStatement('stmt-done', 'card', '2026-12-20', 250000, 250000)
+    holder.db.exec(`
+      INSERT INTO accounts (id, name, type, currency, balance)
+        VALUES ('usd-card', 'USD Card', 'credit_card', 'USD', 0);
+      INSERT INTO credit_card_statements
+        (id, account_id, statement_end_date, due_date, statement_balance, minimum_payment, paid_amount, unattributed_paid_amount, currency, status)
+        VALUES ('stmt-usd', 'usd-card', '2026-12-22', '2026-12-22', 10000, 0, 0, 0, 'USD', 'open');
+    `)
+    addRule('gnp', 'Seguro de auto GNP', 432000, '2026-12-20')
+
+    const result = await call()
+
+    expect(result.bills.map((bill: { name: string }) => bill.name)).toEqual([
+      'Seguro de auto GNP',
+      'USD Card payment',
+    ])
+    expect(result.summary.totalsByCurrency).toEqual([
+      { currency: 'MXN', totalAmount: 4320, totalCentavos: 432000, complete: true },
+      { currency: 'USD', totalAmount: 100, totalCentavos: 10000, complete: true },
+    ])
+    expect(result.message).toContain('no FX conversion was applied')
+  })
+})

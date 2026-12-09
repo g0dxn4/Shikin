@@ -3522,6 +3522,17 @@ describe('CLI tool validation regressions', () => {
       })
     }
 
+    /** Upcoming bills read rules, unpaid statements (with link totals) and owed cards separately. */
+    function mockBills(rows: Array<typeof statement>, cards: unknown[] = []) {
+      mockQuery.mockImplementation((sql: string) => {
+        if (sql.includes('JOIN card_statement_payment_links')) {
+          return rows.map((row) => ({ ...row, active_linked_amount: 0, invalid_link_count: 0 }))
+        }
+        if (sql.includes('payment_due_day IS NOT NULL')) return cards
+        return []
+      })
+    }
+
     it.each([
       {
         name: 'future minimum is capped at the balance',
@@ -3613,6 +3624,7 @@ describe('CLI tool validation regressions', () => {
         const context = await automationContext.execute(
           automationContext.schema.parse({ redacted: true })
         )
+        mockBills([row])
         const upcoming = await getUpcomingBills.execute(getUpcomingBills.schema.parse({}))
         const display = {
           id: row.id,
@@ -3644,19 +3656,22 @@ describe('CLI tool validation regressions', () => {
           amountToPay > 0
             ? [
                 {
+                  id: row.id,
                   name: 'Private Card payment',
-                  amount: amountToPay,
-                  currency: 'USD',
+                  source: 'card_statement',
+                  status: row.due_date < '2026-05-20' ? 'overdue' : 'unpaid',
                   dueDate: row.due_date,
-                  source: 'credit_card',
-                  daysUntilDue: dayjs(row.due_date).diff(dayjs(), 'day'),
+                  daysUntilDue: Math.round(
+                    (Date.parse(`${row.due_date}T00:00:00Z`) -
+                      Date.parse(`${dayjs().format('YYYY-MM-DD')}T00:00:00Z`)) /
+                      86_400_000
+                  ),
+                  amount: amountToPay,
+                  amountCentavos: amountToPay * 100,
+                  currency: 'USD',
                   accountId: card.id,
+                  ruleId: null,
                   statementId: row.id,
-                  statementBalance: row.statement_balance / 100,
-                  minimumPayment: row.minimum_payment / 100,
-                  minimumPaymentDue,
-                  paidAmount: row.paid_amount / 100,
-                  paymentStatus,
                 },
               ]
             : []
@@ -3737,13 +3752,12 @@ describe('CLI tool validation regressions', () => {
       expect(contextSql).toContain('s.due_date ASC, s.statement_end_date DESC, s.id ASC')
     })
 
-    it('keeps estimated fallback for cards without any selected statement and stable bill ties', async () => {
+    it('lists unpaid statements by due date and keeps the owed-card estimate out of the totals', async () => {
       const fallback = { ...card, id: 'cc-estimated', name: 'Estimated Card', balance: -12345 }
-      const zero = { ...card, id: 'cc-zero', name: 'Zero Card', balance: 0 }
-      mockStatements(
+      mockBills(
         [
           { ...statement, id: 'overdue', due_date: '2026-05-19', status: 'partial' },
-          { ...statement, id: 'same-day' },
+          { ...statement, id: 'later' },
           {
             ...statement,
             id: 'settled',
@@ -3752,59 +3766,61 @@ describe('CLI tool validation regressions', () => {
             unattributed_paid_amount: 10000,
           },
         ],
-        [card, { ...card, id: 'cc-settled' }, fallback, zero]
+        [fallback]
       )
       const result = await getUpcomingBills.execute(getUpcomingBills.schema.parse({ daysAhead: 5 }))
+      expect(result.window).toEqual({ from: '2026-05-20', to: '2026-05-25', daysAhead: 5 })
       expect(result.bills).toEqual([
         expect.objectContaining({
           statementId: 'overdue',
-          paymentStatus: 'overdue',
+          status: 'overdue',
           daysUntilDue: -1,
+          amountCentavos: 10000,
         }),
-        expect.objectContaining({
-          statementId: 'same-day',
-          paymentStatus: 'open',
-          daysUntilDue: 4,
-        }),
+        expect.objectContaining({ statementId: 'later', status: 'unpaid', daysUntilDue: 5 }),
+      ])
+      expect(result.estimated).toEqual([
         {
           name: 'Estimated Card payment',
-          amount: 123.45,
-          currency: 'USD',
+          basis: 'card_balance',
           dueDate: '2026-05-25',
-          source: 'credit_card',
           daysUntilDue: 5,
+          amount: 123.45,
+          amountCentavos: 12345,
+          currency: 'USD',
           accountId: 'cc-estimated',
-          statementId: null,
-          statementBalance: null,
-          minimumPayment: null,
-          minimumPaymentDue: null,
-          paidAmount: null,
-          paymentStatus: 'estimated',
         },
+      ])
+      expect(result.summary).toMatchObject({
+        count: 2,
+        complete: true,
+        totalsByCurrency: [
+          { currency: 'USD', totalAmount: 200, totalCentavos: 20000, complete: true },
+        ],
+        bySource: { cardStatement: 2, savedSchedule: 0 },
+        estimatedCount: 1,
+      })
+      expect(result.summary).not.toHaveProperty('totalAmount')
+      const [, statementParams] = mockQuery.mock.calls.find(([sql]) =>
+        sql.includes('JOIN card_statement_payment_links')
+      )!
+      expect(statementParams).toEqual(['2026-05-25', '2026-05-25'])
+    })
+
+    it('reports an unpaid statement whose paid amount is not fully explained as unknown, never zero', async () => {
+      mockBills([{ ...statement, paid_amount: 4000, unattributed_paid_amount: 1000 }])
+      const result = await getUpcomingBills.execute(getUpcomingBills.schema.parse({ daysAhead: 5 }))
+      expect(result.bills).toEqual([
         expect.objectContaining({
-          accountId: 'cc-zero',
-          amount: 0,
-          statementId: null,
-          paymentStatus: 'estimated',
+          statementId: 'stmt-display',
+          amount: null,
+          amountCentavos: null,
         }),
       ])
-      expect(result.summary).toEqual({
-        count: 4,
-        totalAmount: 323.45,
-        totalsByCurrency: [{ currency: 'USD', totalAmount: 323.45 }],
-        daysAhead: 5,
-        bySource: { creditCard: 4, subscription: 0, recurring: 0 },
+      expect(result.summary).toMatchObject({
+        complete: false,
+        totalsByCurrency: [{ currency: 'USD', totalAmount: null, complete: false }],
       })
-      const [billSql, billParams] = mockQuery.mock.calls.find(([sql]) =>
-        sql.includes('AND s.due_date <= $1')
-      )!
-      expect(billSql).toContain("a.type = 'credit_card'")
-      expect(billSql).toContain('a.is_archived = 0')
-      expect(billSql).toContain('ORDER BY s.due_date ASC, s.statement_end_date DESC')
-      expect(billParams).toEqual(['2026-05-25'])
-      expect(
-        mockQuery.mock.calls.some(([sql]) => sql.includes('payment_due_day IS NOT NULL'))
-      ).toBe(true)
     })
 
     it('keeps per-call default dates separate from explicit cycle as-of dates', async () => {
@@ -3838,21 +3854,6 @@ describe('CLI tool validation regressions', () => {
         latestStatementPaymentStatus: 'open',
         latestStatementDuePassed: false,
       })
-    })
-
-    it('does not reuse the bill-query date for later effective display evaluation', async () => {
-      mockQuery.mockImplementation((sql: string) => {
-        if (sql.includes('FROM credit_card_statements s')) {
-          vi.setSystemTime(new Date(2026, 4, 21, 12))
-          return [{ ...statement, due_date: '2026-05-20' }]
-        }
-        return []
-      })
-      const result = await getUpcomingBills.execute(getUpcomingBills.schema.parse({ daysAhead: 5 }))
-      expect(result.bills).toEqual([
-        expect.objectContaining({ daysUntilDue: 0, paymentStatus: 'overdue' }),
-      ])
-      expect(mockQuery.mock.calls[0]?.[1]).toEqual(['2026-05-25'])
     })
 
     it('reports B-02 mixed-currency card summary totals per currency, never added together', async () => {
@@ -4023,6 +4024,22 @@ describe('CLI tool validation regressions', () => {
       if (sql.includes('FROM transactions') && sql.includes('account_id = $1')) {
         return [{ total: 4567 }]
       }
+      if (sql.includes('JOIN card_statement_payment_links')) {
+        return [
+          {
+            id: 'stmt-1',
+            account_id: 'cc-1',
+            account_name: 'Rewards Card',
+            due_date: dayjs().add(5, 'day').format('YYYY-MM-DD'),
+            statement_balance: 12345,
+            paid_amount: 500,
+            unattributed_paid_amount: 500,
+            currency: 'USD',
+            active_linked_amount: 0,
+            invalid_link_count: 0,
+          },
+        ]
+      }
       if (sql.includes('JOIN accounts a ON s.account_id = a.id')) {
         return [
           {
@@ -4070,61 +4087,37 @@ describe('CLI tool validation regressions', () => {
       success: true,
       bills: [
         expect.objectContaining({
-          source: 'credit_card',
+          source: 'card_statement',
           statementId: 'stmt-1',
           amount: 118.45,
-          minimumPaymentDue: 20,
-          paymentStatus: 'partial',
+          status: 'unpaid',
         }),
       ],
     })
   })
 
-  it('keeps upcoming recurring bills eligible and grouped by native currency', async () => {
-    const recurringDate = dayjs().subtract(10, 'day').format('YYYY-MM-DD')
+  it('lists saved recurring bills on their saved dates, totaled per native currency', async () => {
+    const nextDate = dayjs().add(10, 'day').format('YYYY-MM-DD')
+    const rule = {
+      description: 'Hosting',
+      amount: 5000,
+      type: 'expense',
+      frequency: 'yearly',
+      next_date: nextDate,
+      end_date: null,
+      anchor_kind: null,
+      anchor_day: null,
+      active: 1,
+      account_id: 'acc-1',
+      account_is_archived: 0,
+    }
     mockQuery.mockImplementation((sql: string) => {
-      if (sql.includes('t.is_recurring = 1')) {
-        const fixtures = [
-          {
-            description: 'Hosting',
-            amount: 5000,
-            currency: 'EUR',
-            date: recurringDate,
-            count: 1,
-          },
-          {
-            description: 'Hosting',
-            amount: 5000,
-            currency: 'USD',
-            date: recurringDate,
-            count: 1,
-          },
-          {
-            description: 'Posted staged bill',
-            amount: 999999,
-            currency: 'USD',
-            date: recurringDate,
-            count: 1,
-            ledger_treatment: 'staged_no_balance_impact',
-          },
-          {
-            description: 'Posted technical bill',
-            amount: 999999,
-            currency: 'USD',
-            date: recurringDate,
-            count: 1,
-            transaction_kind: 'reconciliation_bridge',
-          },
+      if (sql.includes('FROM recurring_rules')) {
+        return [
+          { ...rule, id: 'rule-eur', currency: 'EUR' },
+          { ...rule, id: 'rule-usd', currency: 'USD' },
+          { ...rule, id: 'rule-income', type: 'income', currency: 'USD' },
         ]
-        return fixtures.filter((fixture) => {
-          if (fixture.ledger_treatment) {
-            return !sql.includes("COALESCE(t.ledger_treatment, 'normal') = 'normal'")
-          }
-          if (fixture.transaction_kind) {
-            return !sql.includes("COALESCE(t.transaction_kind, 'standard') = 'standard'")
-          }
-          return true
-        })
       }
       return []
     })
@@ -4134,26 +4127,26 @@ describe('CLI tool validation regressions', () => {
     expect(result).toMatchObject({
       success: true,
       bills: [
-        expect.objectContaining({ source: 'recurring', currency: 'EUR', amount: 50 }),
-        expect.objectContaining({ source: 'recurring', currency: 'USD', amount: 50 }),
+        expect.objectContaining({
+          source: 'saved_schedule',
+          status: 'scheduled',
+          currency: 'EUR',
+          amount: 50,
+          dueDate: nextDate,
+          daysUntilDue: 10,
+        }),
+        expect.objectContaining({ source: 'saved_schedule', currency: 'USD', amount: 50 }),
       ],
       summary: {
         count: 2,
-        totalAmount: null,
+        complete: true,
         totalsByCurrency: [
-          { currency: 'EUR', totalAmount: 50 },
-          { currency: 'USD', totalAmount: 50 },
+          { currency: 'EUR', totalAmount: 50, complete: true },
+          { currency: 'USD', totalAmount: 50, complete: true },
         ],
       },
     })
     expect(result.message).toContain('no FX conversion was applied')
-    const recurringReadSql = mockQuery.mock.calls
-      .map(([sql]) => sql as string)
-      .find((sql) => sql.includes('t.is_recurring = 1'))!
-    expect(recurringReadSql).toContain("COALESCE(t.ledger_treatment, 'normal') = 'normal'")
-    expect(recurringReadSql).toContain("COALESCE(t.transaction_kind, 'standard') = 'standard'")
-    expect(recurringReadSql).toContain("IN ('posted', 'cleared')")
-    expect(recurringReadSql).toContain('GROUP BY t.description, t.amount, UPPER(TRIM(t.currency))')
   })
 
   it('reports expected recurring bills with linked and fallback paid matches', async () => {

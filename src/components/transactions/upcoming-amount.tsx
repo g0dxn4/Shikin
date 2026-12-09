@@ -1,5 +1,5 @@
 import { formatNativeMoney } from '@/lib/money'
-import type { UpcomingItem } from '@/lib/upcoming-schedule'
+import type { UpcomingItem } from '@shikin/finance-core'
 import { cn } from '@/lib/utils'
 
 /** Native signed amount: income green with +, outflows plain with −; unknown stays unknown. */

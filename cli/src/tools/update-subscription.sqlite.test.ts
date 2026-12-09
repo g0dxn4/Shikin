@@ -18,10 +18,6 @@ vi.mock('../ulid.js', () => ({
   generateId: () => `audit-${++holder.nextAuditId}`,
 }))
 
-vi.mock('../statement-read.js', () => ({
-  getCreditCardBillEntries: () => [],
-}))
-
 vi.mock('../insights.js', () => ({
   listSubscriptionsSummary: vi.fn(),
   getSubscriptionSpendingSummary: vi.fn(),

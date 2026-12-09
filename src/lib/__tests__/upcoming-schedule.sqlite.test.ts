@@ -13,12 +13,8 @@ import {
   tableCounts,
 } from '@/test/upcoming-fixture'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  estimateMonthlyCost,
-  readUpcomingSchedule,
-  sumUpcomingByCurrency,
-  type UpcomingItem,
-} from '@/lib/upcoming-schedule'
+import { estimateMonthlyCost, sumUpcomingByCurrency, type UpcomingItem } from '@shikin/finance-core'
+import { readUpcomingSchedule } from '@/lib/upcoming-schedule'
 import { useRecurringStore } from '@/stores/recurring-store'
 
 vi.mock('@/lib/database', () => databaseAdapter)

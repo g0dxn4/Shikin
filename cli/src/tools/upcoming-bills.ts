@@ -1,31 +1,57 @@
-import { readCurrentAmounts } from '../dated-read.js'
+import { readCurrentAmountsWithUnknown } from '../dated-read.js'
+import { z, query, fromCentavos, dayjs, nextDateForDay, type ToolDefinition } from './shared.js'
 import {
-  z,
-  query,
-  toCentavos,
-  fromCentavos,
-  dayjs,
-  normalizeCurrencyCode,
-  type ToolDefinition,
-} from './shared.js'
-import { CASH_FLOW_SQL } from '@shikin/finance-core'
-import { getCreditCardBillEntries, type CreditCardBillEntry } from '../statement-read.js'
+  projectUpcomingRules,
+  reconcileUpcomingSchedule,
+  sumUpcomingByCurrency,
+  UPCOMING_LINKED_TRANSACTIONS_SQL,
+  UPCOMING_UNPAID_STATEMENTS_SQL,
+  type UpcomingItem,
+  type UpcomingLinkedTransactionRow,
+  type UpcomingRule,
+  type UpcomingStatementRow,
+} from '@shikin/finance-core'
 
-type RecurringBillRow = {
-  description: string
-  amount: number
-  currency: string
-  date: string
-  count: number
+type CardRow = {
+  id: string
+  name: string
+  currency: string | null
+  balance: number
+  payment_due_day: number
 }
 
-type UpcomingBillEntry = {
-  name: string
-  amount: number
-  currency: string
-  dueDate: string
-  source: string
-  daysUntilDue: number
+const ISO = 'YYYY-MM-DD'
+const DAY_MS = 86_400_000
+
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS)
+}
+
+function bill(item: UpcomingItem, today: string) {
+  const isStatement = item.source === 'statement'
+  return {
+    id: item.id,
+    name: isStatement ? `${item.description} payment` : item.description,
+    source: isStatement ? ('card_statement' as const) : ('saved_schedule' as const),
+    // pending: recorded but not posted yet, so it is still owed.
+    status: item.settled
+      ? ('paid' as const)
+      : item.source === 'transaction'
+        ? ('pending' as const)
+        : item.date < today
+          ? ('overdue' as const)
+          : isStatement
+            ? ('unpaid' as const)
+            : ('scheduled' as const),
+    dueDate: item.date,
+    daysUntilDue: daysBetween(today, item.date),
+    amount: item.amountCentavos === null ? null : fromCentavos(item.amountCentavos),
+    amountCentavos: item.amountCentavos,
+    currency: item.currency,
+    accountId: item.accountId,
+    ruleId: item.ruleId,
+    statementId: isStatement ? item.id : null,
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -35,7 +61,7 @@ export const getUpcomingBills: ToolDefinition = {
   name: 'get-upcoming-bills',
   effects: { readOnly: true, writesTo: [] },
   description:
-    'Get upcoming bills from credit card due dates and recurring transactions. Returns a sorted list of bills due within the specified number of days.',
+    'Get what is owed in the next days from the same saved schedule the app shows: saved recurring expenses and unpaid card statements, settled only by a recorded posted or cleared entry. Totals are per currency and incomplete when an amount or currency is unknown. Balance-based card guesses are listed separately as estimated and never added to totals.',
   schema: z.object({
     daysAhead: z
       .number()
@@ -47,97 +73,127 @@ export const getUpcomingBills: ToolDefinition = {
       .describe('Number of days to look ahead (default: 30)'),
   }),
   execute: async ({ daysAhead }) => {
-    const today = dayjs()
-    const cutoff = today.add(daysAhead, 'day')
-    const bills: Array<CreditCardBillEntry | UpcomingBillEntry> = []
+    const now = dayjs()
+    const today = now.format(ISO)
+    const to = now.add(daysAhead, 'day').format(ISO)
 
-    bills.push(...getCreditCardBillEntries(daysAhead))
+    const rules = query<UpcomingRule>(
+      `SELECT r.*,
+              CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.is_archived, 0) END AS account_is_archived
+         FROM recurring_rules r
+         LEFT JOIN accounts a ON r.account_id = a.id`
+    )
+    const projection = projectUpcomingRules(rules, today, to)
+    const linked =
+      projection.ruleKinds.size === 0
+        ? []
+        : query<UpcomingLinkedTransactionRow>(UPCOMING_LINKED_TRANSACTIONS_SQL, [
+            projection.lower,
+            to,
+          ])
+    const statements = query<UpcomingStatementRow>(UPCOMING_UNPAID_STATEMENTS_SQL, [to, to])
+    const schedule = reconcileUpcomingSchedule(projection, linked, statements, today)
 
-    // Recurring transactions
-    const recurringTx = await query<RecurringBillRow>(
-      `SELECT t.description, t.amount, UPPER(TRIM(t.currency)) AS currency,
-              MAX(t.date) as date, COUNT(*) as count
-       FROM transactions t
-       WHERE t.is_recurring = 1 AND t.type = 'expense'
-         AND t.date >= $1 AND ${CASH_FLOW_SQL}
-       GROUP BY t.description, t.amount, UPPER(TRIM(t.currency))
-       HAVING count >= 1
-       ORDER BY date DESC`,
-      [today.subtract(60, 'day').format('YYYY-MM-DD')]
+    // Income is not a bill; paid occurrences are history inside the window, not owed.
+    const expenses = schedule.items.filter((item) => item.kind !== 'income')
+    const owed = expenses.filter((item) => !item.settled)
+    const bills = owed.map((item) => bill(item, today))
+    const paid = expenses.filter((item) => item.settled).map((item) => bill(item, today))
+
+    const sums = sumUpcomingByCurrency(owed)
+    const totalsByCurrency = sums.due.map(({ currency, centavos }) => ({
+      currency,
+      totalAmount: centavos === null ? null : fromCentavos(centavos),
+      totalCentavos: centavos,
+      complete: centavos !== null,
+    }))
+    const unknownAmountBills = owed.filter((item) => item.amountCentavos === null).length
+    const incompleteReasons: string[] = []
+    if (schedule.unresolved)
+      incompleteReasons.push('some recurring dates could not be projected; bills may be missing')
+    if (sums.unknownCurrency > 0)
+      incompleteReasons.push(`${sums.unknownCurrency} bill(s) have no recorded currency`)
+    if (unknownAmountBills > 0)
+      incompleteReasons.push(`${unknownAmountBills} bill(s) have an unknown amount`)
+    for (const total of totalsByCurrency)
+      if (!total.complete) incompleteReasons.push(`${total.currency} total is unknown`)
+    const complete = incompleteReasons.length === 0
+
+    // Balance-based guess for owed cards without any unpaid statement; never part of the totals.
+    const estimated = query<CardRow>(
+      `SELECT a.id, a.name, a.currency, a.balance, a.payment_due_day
+         FROM accounts a
+        WHERE a.type = 'credit_card' AND COALESCE(a.is_archived, 0) = 0
+          AND a.payment_due_day IS NOT NULL AND a.balance < 0
+          AND NOT EXISTS (
+            SELECT 1 FROM credit_card_statements s
+             WHERE s.account_id = a.id AND s.status <> 'paid'
+          )
+        ORDER BY a.id`
+    ).flatMap((card) => {
+      const dueDate = nextDateForDay(card.payment_due_day).format(ISO)
+      if (dueDate < today || dueDate > to) return []
+      return [
+        {
+          name: `${card.name} payment`,
+          basis: 'card_balance' as const,
+          dueDate,
+          daysUntilDue: daysBetween(today, dueDate),
+          amount: fromCentavos(Math.abs(card.balance)),
+          amountCentavos: Math.abs(card.balance),
+          currency: card.currency,
+          accountId: card.id,
+        },
+      ]
+    })
+
+    const known = bills.filter(
+      (entry): entry is typeof entry & { amountCentavos: number } => entry.amountCentavos !== null
+    )
+    const conversion = readCurrentAmountsWithUnknown(
+      known.map((entry) => ({
+        id: entry.id,
+        amountCentavos: entry.amountCentavos,
+        currency: entry.currency,
+      }))
     )
 
-    for (const tx of recurringTx) {
-      const lastDate = dayjs(tx.date)
-      const estimatedNext = lastDate.add(30, 'day')
-      if (
-        (estimatedNext.isAfter(today) || estimatedNext.isSame(today, 'day')) &&
-        (estimatedNext.isBefore(cutoff) || estimatedNext.isSame(cutoff, 'day'))
-      ) {
-        const isDuplicate = bills.some(
-          (b) =>
-            b.name.toLowerCase() === tx.description.toLowerCase() &&
-            normalizeCurrencyCode(b.currency) === normalizeCurrencyCode(tx.currency) &&
-            Math.abs(b.amount - fromCentavos(tx.amount)) < 1
-        )
-        if (!isDuplicate) {
-          bills.push({
-            name: tx.description,
-            amount: fromCentavos(tx.amount),
-            currency: tx.currency,
-            dueDate: estimatedNext.format('YYYY-MM-DD'),
-            source: 'recurring',
-            daysUntilDue: estimatedNext.diff(today, 'day'),
-          })
-        }
-      }
-    }
-
-    bills.sort((a, b) => a.daysUntilDue - b.daysUntilDue)
-
-    const totals = new Map<string, number>()
-    for (const bill of bills) {
-      const currency = normalizeCurrencyCode(bill.currency) || bill.currency.trim().toUpperCase()
-      totals.set(currency, (totals.get(currency) ?? 0) + bill.amount)
-    }
-    const totalsByCurrency = [...totals.entries()]
-      .map(([currency, totalAmount]) => ({
-        currency,
-        totalAmount: Math.round(totalAmount * 100) / 100,
-      }))
-      .sort((a, b) => a.currency.localeCompare(b.currency))
-    const totalAmount =
-      totalsByCurrency.length <= 1 ? (totalsByCurrency[0]?.totalAmount ?? 0) : null
-
+    const summaryText = totalsByCurrency
+      .map((total) =>
+        total.totalAmount === null
+          ? `${total.currency} unknown`
+          : `${total.currency} ${total.totalAmount.toFixed(2)}`
+      )
+      .join(', ')
     return {
       success: true,
+      window: { from: today, to, daysAhead },
       bills,
+      paid,
+      estimated,
       mainConversion: {
-        ...readCurrentAmounts(
-          bills.map((bill, index) => ({
-            id: `${bill.source}:${index}`,
-            amountCentavos: toCentavos(bill.amount),
-            currency: bill.currency,
-          }))
-        ),
+        ...conversion,
+        complete: conversion.complete && unknownAmountBills === 0,
         policy: 'planning_estimate_today',
       },
       summary: {
         count: bills.length,
-        totalAmount,
-        totalsByCurrency,
         daysAhead,
+        complete,
+        incompleteReasons,
+        totalsByCurrency,
+        unknownCurrencyCount: sums.unknownCurrency,
+        unknownAmountCount: unknownAmountBills,
         bySource: {
-          creditCard: bills.filter((b) => b.source === 'credit_card').length,
-          subscription: bills.filter((b) => b.source === 'subscription').length,
-          recurring: bills.filter((b) => b.source === 'recurring').length,
+          cardStatement: bills.filter((entry) => entry.source === 'card_statement').length,
+          savedSchedule: bills.filter((entry) => entry.source === 'saved_schedule').length,
         },
+        estimatedCount: estimated.length,
       },
       message:
         bills.length === 0
-          ? `No upcoming bills in the next ${daysAhead} days.`
-          : totalsByCurrency.length === 1
-            ? `${bills.length} upcoming bill(s) in the next ${daysAhead} days, totaling ${totalsByCurrency[0].totalAmount.toFixed(2)} ${totalsByCurrency[0].currency}.`
-            : `${bills.length} upcoming bill(s) in the next ${daysAhead} days across ${totalsByCurrency.length} currencies (${totalsByCurrency.map((total) => `${total.currency} ${total.totalAmount.toFixed(2)}`).join(', ')}); no FX conversion was applied.`,
+          ? `No upcoming bills in the next ${daysAhead} days${complete ? '' : ` (incomplete: ${incompleteReasons.join('; ')})`}.${estimated.length > 0 ? ` ${estimated.length} estimated card payment(s) are listed separately and not counted.` : ''}`
+          : `${bills.length} bill(s) owed in the next ${daysAhead} days${summaryText ? `: ${summaryText}` : ''}${totalsByCurrency.length > 1 ? '; no FX conversion was applied' : ''}.${complete ? '' : ` Incomplete: ${incompleteReasons.join('; ')}.`}${estimated.length > 0 ? ` ${estimated.length} estimated card payment(s) are listed separately and not counted.` : ''}`,
     }
   },
 }

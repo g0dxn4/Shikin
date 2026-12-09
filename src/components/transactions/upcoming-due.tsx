@@ -10,7 +10,7 @@ import {
   type UpcomingCurrencyTotal,
   type UpcomingItem,
   type UpcomingSchedule,
-} from '@/lib/upcoming-schedule'
+} from '@shikin/finance-core'
 import { cn } from '@/lib/utils'
 import type { RecurringRuleWithDetails } from '@/stores/recurring-store'
 import { UpcomingAmount } from './upcoming-amount'

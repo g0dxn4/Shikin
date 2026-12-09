@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import dayjs from 'dayjs'
 import type { DatedExchangeRate } from '@shikin/finance-core/fx'
 import type { UpcomingScheduleState } from '@/hooks/use-upcoming-schedule'
-import type { UpcomingItem } from '@/lib/upcoming-schedule'
+import type { UpcomingItem } from '@shikin/finance-core'
 import { Dashboard } from '../dashboard'
 
 // ResizeObserver polyfill for jsdom

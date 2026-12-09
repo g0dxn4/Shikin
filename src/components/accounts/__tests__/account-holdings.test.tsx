@@ -10,13 +10,14 @@ const mocks = vi.hoisted(() => ({
   fetchAllCurrentPrices: vi.fn(),
   savePricesToDB: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+  language: 'en',
 }))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, unknown>) =>
       options ? `${key}:${Object.values(options).join('|')}` : key,
-    i18n: { language: 'en' },
+    i18n: { language: mocks.language },
   }),
 }))
 vi.mock('sonner', () => ({ toast: mocks.toast }))
@@ -122,6 +123,7 @@ function renderPane(account: Account = broker, props: { archived?: boolean } = {
 describe('AccountHoldings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.language = 'en'
     fetchHoldings.mockReset().mockResolvedValue(undefined)
     removeHolding.mockReset().mockResolvedValue(undefined)
     useCurrencyStore.setState({ mainCurrency: 'USD', manualRates: [] })
@@ -191,7 +193,7 @@ describe('AccountHoldings', () => {
       within(screen.getByTestId('holdings-by-currency'))
         .getAllByRole('listitem')
         .map((item) => item.textContent)
-    ).toEqual(['$100.00USD', 'MX$2,000.00MXN'])
+    ).toEqual(['$100.00USD', 'MX$2,000.00'])
     // The larger converted value comes first.
     expect(screen.getAllByTestId('holding-row')[0]).toHaveTextContent('NAFTRAC')
   })
@@ -227,13 +229,12 @@ describe('AccountHoldings', () => {
 
   it('shows gains in green with a plus sign and losses in plain text with a minus sign', () => {
     setHoldings([
-      holding({ id: 'up', gainLoss: 2_000, gainLossPercent: 25 }),
+      holding({ id: 'up', marketValue: 10_000, costBasis: 8_000 }),
       holding({
         id: 'down',
-        gainLoss: -1_500,
-        gainLossPercent: -10,
         marketValue: 9_000,
         convertedMarketValue: 9_000,
+        costBasis: 10_500,
       }),
     ])
     renderPane()
@@ -243,8 +244,68 @@ describe('AccountHoldings', () => {
     const downGain = down.querySelector('[data-holding-gain]')
     expect(upGain).toHaveTextContent('+$20.00(+25.00%)')
     expect(upGain).toHaveClass('text-income')
-    expect(downGain).toHaveTextContent('-$15.00(-10.00%)')
+    expect(downGain).toHaveTextContent('-$15.00(-14.29%)')
     expect(downGain).not.toHaveClass('text-income', 'text-destructive')
+  })
+
+  it('formats percentages and amounts in Spanish without repeating the currency', () => {
+    mocks.language = 'es'
+    setHoldings([holding({ id: 'vt', marketValue: 10_000, costBasis: 8_000 })])
+    renderPane()
+
+    const pane = screen.getByRole('region', { name: 'holdings.title' })
+    expect(pane.querySelector('[data-holdings-total]')?.parentElement).toHaveTextContent(
+      /^100,00\sUS\$$/
+    )
+    expect(pane.querySelector('[data-holdings-gain]')).toHaveTextContent('+20,00 US$(+25,00 %)')
+    const row = screen.getByTestId('holding-row')
+    expect(row.querySelector('[data-holding-value]')?.parentElement).toHaveTextContent(
+      /^100,00\sUS\$$/
+    )
+    expect(row.querySelector('[data-holding-gain]')).toHaveTextContent('+20,00 US$(+25,00 %)')
+  })
+
+  it('shows a row gain in the quote currency when the cost shares it', () => {
+    setHoldings([
+      holding({
+        id: 'naftrac',
+        currency: 'MXN',
+        currentPriceCurrency: 'MXN',
+        marketValue: 2_920_000,
+        costBasis: 2_600_000,
+        convertedMarketValue: 160_600,
+        gainLoss: 17_600,
+        gainLossPercent: 12.31,
+      }),
+    ])
+    renderPane()
+
+    const gain = screen.getByTestId('holding-row').querySelector('[data-holding-gain]')
+    expect(gain).toHaveAttribute('data-gain-currency', 'MXN')
+    expect(gain).toHaveTextContent('+MX$3,200.00(+12.31%)')
+    expect(gain).not.toHaveAttribute('title')
+  })
+
+  it('explains a row gain kept in the main currency when cost and price currencies differ', () => {
+    setHoldings([
+      holding({
+        id: 'naftrac',
+        currency: 'USD',
+        currentPriceCurrency: 'MXN',
+        marketValue: 2_920_000,
+        costBasis: 14_000,
+        convertedMarketValue: 160_600,
+        gainLoss: 2_060,
+        gainLossPercent: 14.71,
+      }),
+    ])
+    renderPane()
+
+    const gain = screen.getByTestId('holding-row').querySelector('[data-holding-gain]')
+    expect(gain).toHaveAttribute('data-gain-currency', 'USD')
+    expect(gain).toHaveTextContent('+$20.60 USD(+14.71%)')
+    expect(gain).toHaveAttribute('title', 'holdings.gainInMain:USD|USD|MXN')
+    expect(within(gain as HTMLElement).getByText(/holdings\.gainInMain/)).toHaveClass('sr-only')
   })
 
   it('flags old quotes, missing prices and failed refreshes in visible text', () => {

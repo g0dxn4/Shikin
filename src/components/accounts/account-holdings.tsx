@@ -478,8 +478,7 @@ function SummaryFacts({ summary }: { summary: HoldingsSummary }) {
                 {money(gain)}
                 {summary.totalGainLossPercent !== null ? (
                   <span className="ms-1.5 text-sm font-normal whitespace-nowrap">
-                    ({summary.totalGainLossPercent > 0 ? '+' : ''}
-                    {summary.totalGainLossPercent.toFixed(2)}%)
+                    ({formatPercentChange(summary.totalGainLossPercent, i18n.language)})
                   </span>
                 ) : null}
               </>
@@ -631,7 +630,27 @@ function HoldingRow({
   const { t, i18n } = useTranslation('investments')
   const id = useId()
   const valueCurrency = holding.currentPriceCurrency
-  const gain = holding.gainLoss
+  // Prefer the gain in the value's own currency; unlike currencies are compared in the main one.
+  const nativeGain =
+    holding.marketValue !== null &&
+    holding.costBasis !== null &&
+    valueCurrency !== null &&
+    holding.currency.toUpperCase() === valueCurrency
+      ? {
+          amount: holding.marketValue - holding.costBasis,
+          currency: valueCurrency,
+          percent:
+            holding.costBasis === 0
+              ? null
+              : ((holding.marketValue - holding.costBasis) / Math.abs(holding.costBasis)) * 100,
+        }
+      : null
+  const rowGain =
+    nativeGain ??
+    (holding.gainLoss !== null && mainCurrency
+      ? { amount: holding.gainLoss, currency: mainCurrency, percent: holding.gainLossPercent }
+      : null)
+  const gainInMain = rowGain !== null && rowGain.currency !== valueCurrency
   const hasPrice = holding.currentPriceDecimal !== null && valueCurrency !== null
   const status: string | null = !hasPrice
     ? t('holdings.noPrice')
@@ -656,10 +675,17 @@ function HoldingRow({
     holding.marketValue !== null && valueCurrency
       ? formatNativeMoney(holding.marketValue, valueCurrency, i18n.language, 'separate')
       : null
-  const gainText =
-    gain !== null && mainCurrency
-      ? formatNativeMoney(gain, mainCurrency, i18n.language, 'separate')
-      : null
+  const gainText = rowGain
+    ? formatNativeMoney(rowGain.amount, rowGain.currency, i18n.language, 'separate')
+    : null
+  const gainInMainReason =
+    gainInMain && mainCurrency
+      ? t('holdings.gainInMain', {
+          currency: mainCurrency,
+          cost: holding.currency,
+          price: valueCurrency ?? '—',
+        })
+      : undefined
 
   return (
     <li
@@ -708,22 +734,22 @@ function HoldingRow({
             <CurrencyCode formatted={value} currency={valueCurrency} className="text-xs" />
           ) : null}
         </p>
-        {gain !== null && mainCurrency ? (
+        {rowGain && gainText ? (
           <p
             data-holding-gain=""
-            className={cn('text-sm wrap-anywhere', gain > 0 && 'text-income')}
+            data-gain-currency={rowGain.currency}
+            title={gainInMainReason}
+            className={cn('text-sm wrap-anywhere', rowGain.amount > 0 && 'text-income')}
           >
-            {gain > 0 ? '+' : ''}
+            {rowGain.amount > 0 ? '+' : ''}
             {gainText}
-            {gainText && mainCurrency !== valueCurrency && !gainText.includes(mainCurrency)
-              ? ` ${mainCurrency}`
-              : null}
-            {holding.gainLossPercent !== null ? (
+            {gainInMain && !/\p{L}/u.test(gainText) ? ` ${rowGain.currency}` : null}
+            {rowGain.percent !== null ? (
               <span className="ms-1 text-xs whitespace-nowrap">
-                ({holding.gainLossPercent > 0 ? '+' : ''}
-                {holding.gainLossPercent.toFixed(2)}%)
+                ({formatPercentChange(rowGain.percent, i18n.language)})
               </span>
             ) : null}
+            {gainInMainReason ? <span className="sr-only">{` (${gainInMainReason})`}</span> : null}
           </p>
         ) : null}
       </div>
@@ -743,7 +769,20 @@ function HoldingRow({
   )
 }
 
-/** A currency code beside an amount, unless the locale's format already spells the code out. */
+/** A signed change as a locale percentage, e.g. "+5.09%" in English and "+5,09 %" in Spanish. */
+function formatPercentChange(percent: number, locale: string) {
+  return new Intl.NumberFormat(locale, {
+    style: 'percent',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+    signDisplay: 'exceptZero',
+  }).format(percent / 100)
+}
+
+/**
+ * A currency code beside an amount only when the formatted amount does not name the currency
+ * itself: "$1,250.00 USD", but "1250,00 US$" and "29.200,00 MXN" alone.
+ */
 function CurrencyCode({
   formatted,
   currency,
@@ -753,7 +792,7 @@ function CurrencyCode({
   currency: string
   className?: string
 }) {
-  if (formatted.includes(currency)) return null
+  if (/\p{L}/u.test(formatted)) return null
   return <span className={cn('text-muted-foreground', className)}>{currency}</span>
 }
 

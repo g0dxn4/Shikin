@@ -87,7 +87,8 @@
     "noPrice": "No verified price",
     "stale": "Price may be outdated",
     "refreshFailed": "Price refresh failed",
-    "unconverted": "No {{currency}} rate"
+    "unconverted": "No {{currency}} rate",
+    "gainInMain": "Gain in your main currency, {{currency}}, because the cost ({{cost}}) and the price ({{price}}) are in different currencies."
   },
   "unlinked": {
     "button": "Holdings without an account",

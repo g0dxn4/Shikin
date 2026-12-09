@@ -87,7 +87,8 @@
     "noPrice": "Sin precio verificado",
     "stale": "El precio puede estar desactualizado",
     "refreshFailed": "Falló la actualización del precio",
-    "unconverted": "Sin tasa a {{currency}}"
+    "unconverted": "Sin tasa a {{currency}}",
+    "gainInMain": "Ganancia en tu moneda principal, {{currency}}, porque el costo ({{cost}}) y el precio ({{price}}) están en monedas distintas."
   },
   "unlinked": {
     "button": "Inversiones sin cuenta",

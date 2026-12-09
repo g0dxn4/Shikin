@@ -305,6 +305,7 @@ const holding = (id: string, accountId: string | null, symbol: string) => ({
   lastPriceDate: '2026-09-21',
   marketValue: 10_000,
   convertedMarketValue: 10_000,
+  costBasis: 8_000,
   convertedCostBasis: 8_000,
   gainLoss: 2_000,
   gainLossPercent: 25,

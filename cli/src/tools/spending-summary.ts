@@ -9,6 +9,7 @@ import { getCurrencySettings } from '../fx-service.js'
 import { normalizeReportScope, resolveReportWindow, sumScopedCentavos } from '@shikin/finance-core'
 import {
   z,
+  query,
   transaction,
   fromCentavos,
   isoDate,
@@ -34,6 +35,49 @@ function topPerCurrency<T extends { currency: string }>(
       seen.set(row.currency, count)
       return count <= perCurrency
     })
+}
+
+interface CategoryRow {
+  currency: string
+  categoryId: string | null
+  amount?: number
+  amountCentavos?: number
+  transactionCount?: number
+  percentage?: number
+}
+
+/**
+ * Top rows per currency plus one remainder row per currency, so the rows always add up to the
+ * currency's total: `categoryId: null` with `isRemainder: true` is "the other categories", not
+ * the uncategorized bucket.
+ */
+function topWithRemainder<T extends CategoryRow>(rows: readonly T[], perCurrency: number) {
+  const amountOf = (row: T) => row.amountCentavos ?? Math.round((row.amount ?? 0) * 100)
+  const top = topPerCurrency(rows, amountOf, perCurrency)
+  const shown = new Set<T>(top)
+  const rest = new Map<string, T[]>()
+  for (const row of rows)
+    if (!shown.has(row)) rest.set(row.currency, [...(rest.get(row.currency) ?? []), row])
+  const remainders = [...rest].map(([currency, hidden]) => {
+    const centavos = sumScopedCentavos(hidden.map(amountOf))
+    const label = `${hidden.length} other ${hidden.length === 1 ? 'category' : 'categories'}`
+    return {
+      currency,
+      categoryId: null,
+      isRemainder: true,
+      categoryCount: hidden.length,
+      ...(rows[0]?.amountCentavos === undefined
+        ? {
+            category: label,
+            categoryKey: '__other_categories__',
+            amount: fromCentavos(centavos),
+            transactionCount: sumScopedCentavos(hidden.map((row) => row.transactionCount ?? 0)),
+            percentage: sumScopedCentavos(hidden.map((row) => row.percentage ?? 0)),
+          }
+        : { amountCentavos: centavos }),
+    }
+  })
+  return { rows: [...top, ...remainders], truncated: remainders.length > 0 }
 }
 
 function pagedReport<
@@ -153,6 +197,7 @@ export const getSpendingSummary: ToolDefinition = {
     if (input.detail === 'summary' && (input.limit !== undefined || input.offset !== undefined))
       return {
         success: false,
+        reason: 'detail_full_required',
         message: 'limit and offset page the full report; also pass detail: "full".',
       }
     const start = input.start ?? input.startDate
@@ -364,13 +409,66 @@ export const getSpendingSummary: ToolDefinition = {
             }
           : {}),
       }
-      const categories =
+      const categories: CategoryRow[] =
         input.basis === 'net_consumption' ? nativeCategories : legacyGrossCategories
-      const categoryAmount = (row: (typeof categories)[number]) =>
-        'amountCentavos' in row ? row.amountCentavos : row.amount
       const shownCategories = full
-        ? categories
-        : topPerCurrency(categories, categoryAmount, SUMMARY_TOP_CATEGORIES)
+        ? { rows: categories, truncated: false }
+        : topWithRemainder(categories, SUMMARY_TOP_CATEGORIES)
+      const accountNames = new Map(
+        input.groupBy === 'account'
+          ? query<{ id: string; name: string }>('SELECT id, name FROM accounts').map((row) => [
+              row.id,
+              row.name,
+            ])
+          : []
+      )
+      const groupKeyOf = (row: { accountId: string | null; date: string }) =>
+        input.groupBy === 'account'
+          ? row.accountId
+          : input.groupBy === 'month'
+            ? row.date.slice(0, 7)
+            : null
+      const nativeFields =
+        input.basis === 'net_consumption'
+          ? ([
+              'consumptionCentavos',
+              'earnedIncomeCentavos',
+              'otherIncomeCentavos',
+              'principalRecoveryCentavos',
+              'assetAcquisitionCentavos',
+            ] as const)
+          : (['expenseCentavos', 'incomeCentavos'] as const)
+      // Account, month and no-grouping reports have no category rows: keep their breakdown here.
+      const summaryGroups =
+        input.groupBy === 'category'
+          ? []
+          : result.groups.map((group) => {
+              const rows = result.allocations.filter((row) => groupKeyOf(row) === group.key)
+              return {
+                key: group.key,
+                label:
+                  input.groupBy === 'account'
+                    ? (accountNames.get(group.key as string) ?? group.key)
+                    : (group.key ?? 'All selected activity'),
+                complete: group.complete,
+                totals: group.totals,
+                nativeTotals: [...new Set(rows.map((row) => row.currency))]
+                  .sort()
+                  .map((nativeCurrency) => ({
+                    currency: nativeCurrency,
+                    ...Object.fromEntries(
+                      nativeFields.map((field) => [
+                        field,
+                        sumScopedCentavos(
+                          rows
+                            .filter((row) => row.currency === nativeCurrency)
+                            .flatMap((row) => row.nativeAmounts[field] ?? [])
+                        ),
+                      ])
+                    ),
+                  })),
+              }
+            })
       const shownIssues = result.issues.slice(0, SUMMARY_LIST_LIMIT)
       return {
         success: input.basis === 'net_consumption' || result.complete,
@@ -398,8 +496,14 @@ export const getSpendingSummary: ToolDefinition = {
           ? null
           : 'Known native subtotals only; unresolved selected evidence may affect any currency.',
         mixedCurrency: result.nativeTotals.length > 1,
-        byCategory: shownCategories,
+        byCategory: shownCategories.rows,
         byCategoryCount: categories.length,
+        byCategoryTruncated: shownCategories.truncated,
+        ...(shownCategories.truncated
+          ? {
+              byCategoryNote: `Top ${SUMMARY_TOP_CATEGORIES} categories per currency; the rest are summed into one "other categories" row per currency, so each currency's rows add up to its total. Pass detail:"full" for every category.`,
+            }
+          : {}),
         issueCount: result.issues.length,
         issues: shownIssues,
         classificationComplete: result.classificationComplete,
@@ -432,9 +536,14 @@ export const getSpendingSummary: ToolDefinition = {
                 : {}),
             }
           : {
+              ...(input.groupBy === 'category'
+                ? {}
+                : { groups: summaryGroups, groupCount: summaryGroups.length }),
               contributorCount: result.transactionIds.length,
               detailNote:
-                'Summary view. Pass detail:"full" for allocations, conversions, contributors and provenance.',
+                input.groupBy === 'category'
+                  ? 'Summary view. Pass detail:"full" for allocations, conversions, contributors and provenance.'
+                  : 'Summary view with the requested groups (totals per group, native totals per currency). Pass detail:"full" for allocations, conversions, contributors, transaction ids and provenance.',
             }),
         message: result.complete
           ? 'Scoped actual spending is complete.'

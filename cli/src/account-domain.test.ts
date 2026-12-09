@@ -327,6 +327,14 @@ describe('explicit membership, settlement and independent coverage', () => {
       reconciliationId: result.reconciliationId,
       coverage: [expect.objectContaining({ id: provisional, status: 'provisional' })],
     })
+    // Stored evidence is raw centavos on both sides; only the returned receipt carries units.
+    const stored = JSON.parse(audit.after_json as string)
+    const accountBefore = JSON.parse(audit.before_json as string).account
+    expect(stored.account.balance).toBe(accountBefore.balance)
+    expect(stored.adjustment).toBe(stored.adjustmentCentavos)
+    expect(stored.asOfLedger).toBe(stored.asOfLedgerCentavos)
+    expect(result.account.balance).toBe(accountBefore.balance / 100)
+    expect(result.adjustment).toBe(result.adjustmentCentavos / 100)
     await call('set-source-coverage', {
       accountId: 'a',
       coverageId: provisional,
@@ -390,7 +398,21 @@ describe('reviewed invariant-preserving bridge supersession', () => {
       }
       const preview = await call('supersede-reconciliation-bridge', input)
       expect(snapshot()).toEqual(before)
-      expect(preview.plan.successorSignedBridge).toBe(residual)
+      expect(preview.plan.successorSignedBridgeCentavos).toBe(residual)
+      expect(preview.plan.successorSignedBridge).toBe(residual / 100)
+      expect(preview.plan.currentStored).toBe(7.77)
+      expect(preview.plan.currentStoredCentavos).toBe(777)
+      expect(preview.plan.bridge).toMatchObject({
+        amount: Number(oldBridge.amount) / 100,
+        amountCentavos: oldBridge.amount,
+      })
+      expect(preview.plan.rows[0]).toMatchObject({ amount: amount / 100, amountCentavos: amount })
+      expect(preview.plan.laterAnchors[0]).toMatchObject({
+        effectiveBalance: expect.any(Number),
+        effectiveBalanceCentavos: expect.any(Number),
+        actualBalance: expect.any(Number),
+        actualBalanceCentavos: expect.any(Number),
+      })
       const applied = await call('supersede-reconciliation-bridge', {
         ...input,
         apply: true,
@@ -403,8 +425,10 @@ describe('reviewed invariant-preserving bridge supersession', () => {
       expect(rows('accounts')).toEqual(before.accounts)
       expect(rows('account_reconciliations').slice(0, 2)).toEqual(before.account_reconciliations)
       expect(rows('account_balance_history')).toEqual(before.account_balance_history)
-      expect(applied.currentStoredAfter).toBe(777)
-      expect(applied.currentEffectiveAfter).toBe(800)
+      expect(applied.currentStoredAfterCentavos).toBe(777)
+      expect(applied.currentStoredAfter).toBe(7.77)
+      expect(applied.currentEffectiveAfterCentavos).toBe(800)
+      expect(applied.currentEffectiveAfter).toBe(8)
       expect(applied.laterAnchorsAfter).toEqual(preview.plan.laterAnchors)
       if (residual === 0) expect(applied.successorBridgeId).toBeNull()
       else

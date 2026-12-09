@@ -138,8 +138,8 @@ describe('spending summary: short by default, full on request', () => {
     expect(result.issues.length).toBeLessThanOrEqual(10)
     expect(result.issueCount).toBeGreaterThanOrEqual(result.issues.length)
     const perCurrency = new Map<string, number>()
-    for (const row of result.byCategory as { currency: string }[])
-      perCurrency.set(row.currency, (perCurrency.get(row.currency) ?? 0) + 1)
+    for (const row of result.byCategory as { currency: string; isRemainder?: true }[])
+      if (!row.isRemainder) perCurrency.set(row.currency, (perCurrency.get(row.currency) ?? 0) + 1)
     expect([...perCurrency.values()].every((count) => count <= 5)).toBe(true)
     expect(result.byCategoryCount).toBeGreaterThan(result.byCategory.length)
     expect(JSON.stringify(result).length).toBeLessThan(20_000)
@@ -166,6 +166,7 @@ describe('spending summary: short by default, full on request', () => {
   it('refuses limit and offset on the short form instead of ignoring them', async () => {
     expect(await run('get-spending-summary', { ...window, limit: 5 })).toEqual({
       success: false,
+      reason: 'detail_full_required',
       message: 'limit and offset page the full report; also pass detail: "full".',
     })
   })
@@ -247,5 +248,81 @@ describe('receipts and previews carry units beside centavos', () => {
     expect(applied.applied).toBe(true)
     expect(applied.adjustment).toBe(applied.adjustmentCentavos / 100)
     expect(applied.currentBalanceAfter).toBe(applied.currentBalanceAfterCentavos / 100)
+  })
+})
+
+describe('short summary keeps every breakdown honest', () => {
+  const window = { start: '2026-11-01', end: '2026-11-30' }
+  const cents = (value: number) => Math.round(value * 100)
+
+  it('adds one remainder row per currency so category rows add up to the currency total', async () => {
+    const result = await run('get-spending-summary', window)
+    expect(result.byCategoryTruncated).toBe(true)
+    expect(result.byCategoryNote).toContain('other categories')
+    for (const { currency, totalExpenses } of result.totalsByCurrency as {
+      currency: string
+      totalExpenses: number
+    }[]) {
+      const rows = (
+        result.byCategory as { currency: string; amount: number; isRemainder?: true }[]
+      ).filter((row) => row.currency === currency)
+      expect(rows.filter((row) => row.isRemainder)).toHaveLength(1)
+      expect(rows.reduce((sum, row) => sum + cents(row.amount), 0)).toBe(cents(totalExpenses))
+    }
+    const full = await run('get-spending-summary', { ...window, detail: 'full' })
+    expect(full.byCategoryTruncated).toBe(false)
+    expect(full.byCategory.some((row: { isRemainder?: true }) => row.isRemainder)).toBe(false)
+  })
+
+  it.each(['account', 'month', 'none'] as const)(
+    'returns the %s groups in the short form, without transaction ids',
+    async (groupBy) => {
+      const result = await run('get-spending-summary', { ...window, groupBy })
+      expect(result.byCategory).toEqual([])
+      expect(result.groups.length).toBe(result.groupCount)
+      expect(result.groups.length).toBeGreaterThan(0)
+      expect(result.detailNote).toContain('groups')
+      for (const group of result.groups) {
+        expect(group).toMatchObject({ complete: true, label: expect.any(String) })
+        expect(group.transactionIds).toBeUndefined()
+      }
+      for (const { currency, totalExpenses } of result.totalsByCurrency as {
+        currency: string
+        totalExpenses: number
+      }[]) {
+        const sum = (
+          result.groups as { nativeTotals: { currency: string; expenseCentavos: number }[] }[]
+        )
+          .flatMap((group) => group.nativeTotals)
+          .filter((row) => row.currency === currency)
+          .reduce((total, row) => total + row.expenseCentavos, 0)
+        expect(sum).toBe(cents(totalExpenses))
+      }
+      if (groupBy === 'account')
+        expect(result.groups.map((group: { label: string }) => group.label)).toContain('BBVA')
+    }
+  )
+})
+
+describe('reconciliation audit rows store raw centavos on both sides', () => {
+  it('keeps before and after balances in the same unit and returns units only in the receipt', async () => {
+    state.db!.exec(
+      "INSERT INTO accounts (id,name,type,currency,balance,account_mode) VALUES ('snap','Snapshot','savings','MXN',100000,'snapshot_only')"
+    )
+    const applied = await run('reconcile', {
+      accountId: 'snap',
+      actualBalance: 1500,
+      apply: true,
+      basis: 'effective_ledger',
+    })
+    expect(applied.account).toMatchObject({ balance: 1500 - 500, balanceCentavos: 100000 })
+    const audit = state
+      .db!.prepare("SELECT before_json, after_json FROM audit_log WHERE action = 'reconcile'")
+      .get() as { before_json: string; after_json: string }
+    const before = JSON.parse(audit.before_json)
+    const after = JSON.parse(audit.after_json)
+    expect(before.balance).toBe(100000)
+    expect(after.account.balance).toBe(100000)
+    expect(after.storedBalanceEffect).toBe(after.storedBalanceEffectCentavos)
   })
 })

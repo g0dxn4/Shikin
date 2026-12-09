@@ -60,6 +60,18 @@ export function planReceipt(plan: Record<string, number | null>) {
     ])
   )
 }
+function bridgeAmountReceipt<T extends { amount: number }>(row: T) {
+  return { ...row, amount: fromCentavos(row.amount), amountCentavos: row.amount }
+}
+function anchorReceipt(anchor: {
+  id: string
+  date: string
+  actualBalance: number
+  effectiveBalance: number
+}) {
+  const { id, date, actualBalance, effectiveBalance } = anchor
+  return { id, date, ...planReceipt({ actualBalance, effectiveBalance }) }
+}
 type Observation = {
   id: string
   account_id: string
@@ -434,7 +446,7 @@ const reconcile: ToolDefinition = {
         entityId: account.id,
         action: 'reconcile',
         before: account,
-        after: { ...preview, reconciliationId },
+        after: { ...preview, account, ...plan, reconciliationId },
         source: input.source ?? null,
         note: input.note ?? null,
       })
@@ -754,13 +766,14 @@ const finalize: ToolDefinition = {
       const plan = finalization
       const currentLedgerBefore = finalization.currentLedgerBefore
       const asOfLedgerBefore = finalization.asOfLedgerBefore
+      const rawPlan = {
+        ...plan,
+        asOfLedger: asOfLedgerBefore,
+        currentLedger: currentLedgerBefore,
+        storedVsLedgerDiscrepancy: safeMoney(account.balance - currentLedgerBefore),
+      }
       const preview = {
-        ...planReceipt({
-          ...plan,
-          asOfLedger: asOfLedgerBefore,
-          currentLedger: currentLedgerBefore,
-          storedVsLedgerDiscrepancy: safeMoney(account.balance - currentLedgerBefore),
-        }),
+        ...planReceipt(rawPlan),
         account: accountReceipt(account),
         reconciliationBridgeCentavos: plan.adjustment,
         reconciliationBridge: fromCentavos(plan.adjustment),
@@ -819,6 +832,8 @@ const finalize: ToolDefinition = {
         before: { account, rows },
         after: {
           ...preview,
+          account,
+          ...rawPlan,
           reconciliationId,
           adjustmentTransactionId,
           provisionalProvenance: input.provisionalProvenance ?? null,
@@ -941,7 +956,22 @@ const supersede: ToolDefinition = {
         note: input.note ?? null,
       }
       const previewToken = createHash('sha256').update(JSON.stringify(plan)).digest('hex')
-      if (!input.apply) return { success: true, dryRun: true, previewToken, plan }
+      // Returned evidence is in units beside centavos; the token and the audit row stay raw.
+      const planView = {
+        ...plan,
+        bridge: bridgeAmountReceipt(bridge),
+        rows: rows.map(bridgeAmountReceipt),
+        laterAnchors: laterAnchors.map(anchorReceipt),
+        ...planReceipt({
+          originalSignedBridge: B,
+          replacementEffect: R,
+          successorSignedBridge: S,
+          currentStored: account.balance,
+          currentEffective,
+          storedDiscrepancy: plan.storedDiscrepancy,
+        }),
+      }
+      if (!input.apply) return { success: true, dryRun: true, previewToken, plan: planView }
       if (!input.previewToken || input.previewToken !== previewToken)
         throw new Error(
           'Missing, changed or stale reviewed previewToken. Preview again; no writes applied.'
@@ -1017,7 +1047,19 @@ const supersede: ToolDefinition = {
         source: input.source ?? null,
         note: input.note ?? null,
       })
-      return { success: true, dryRun: false, ...result, plan }
+      return {
+        success: true,
+        dryRun: false,
+        correctionId,
+        successorReconciliationId: successorId,
+        successorBridgeId,
+        ...planReceipt({
+          currentStoredAfter: result.currentStoredAfter,
+          currentEffectiveAfter: result.currentEffectiveAfter,
+        }),
+        laterAnchorsAfter: afterAnchors.map(anchorReceipt),
+        plan: planView,
+      }
     }),
 }
 

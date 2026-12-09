@@ -1445,7 +1445,7 @@ const expectedOutputs: Record<string, unknown> = {
     },
     period: { start: '2026-06-01', end: '2026-06-18' }, totalExpenses: 996.55, totalIncome: 15, netSavings: -981.55,
     totalsByCurrency: [ { currency: 'MXN', totalExpenses: 978.05, totalIncome: 15, netSavings: -963.05 }, { currency: 'USD', totalExpenses: 1, totalIncome: 0, netSavings: -1 } ],
-    nativeTotalsComplete: true, nativeTotalsReason: null, mixedCurrency: true, byCategoryCount: 10,
+    nativeTotalsComplete: true, nativeTotalsReason: null, mixedCurrency: true, byCategoryCount: 10, byCategoryTruncated: false,
     byCategory: [
       { currency: 'MXN', categoryId: 'a-coffee', category: 'coffee', categoryKey: 'a-coffee', amount: 120.01, transactionCount: 1, percentage: 12 },
       { currency: 'MXN', categoryId: 'a-other', category: 'Other', categoryKey: 'a-other', amount: 260, transactionCount: 1, percentage: 27 },
@@ -1497,7 +1497,7 @@ const expectedOutputs: Record<string, unknown> = {
     },
     period: { start: '2026-06-01', end: '2026-06-30' }, totalExpenses: 1101.56, totalIncome: 15, netSavings: -1086.56,
     totalsByCurrency: [ { currency: 'MXN', totalExpenses: 1083.06, totalIncome: 15, netSavings: -1068.06 }, { currency: 'USD', totalExpenses: 1, totalIncome: 0, netSavings: -1 } ],
-    nativeTotalsComplete: true, nativeTotalsReason: null, mixedCurrency: true, byCategoryCount: 10,
+    nativeTotalsComplete: true, nativeTotalsReason: null, mixedCurrency: true, byCategoryCount: 10, byCategoryTruncated: false,
     byCategory: [
       { currency: 'MXN', categoryId: 'a-coffee', category: 'coffee', categoryKey: 'a-coffee', amount: 120.01, transactionCount: 1, percentage: 11 },
       { currency: 'MXN', categoryId: 'a-other', category: 'Other', categoryKey: 'a-other', amount: 285, transactionCount: 2, percentage: 26 },

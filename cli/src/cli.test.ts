@@ -834,6 +834,32 @@ describe('CLI command execution', () => {
     expect(close).toHaveBeenCalledTimes(1)
   })
 
+  it('reports unknown keys inside JSON options like a real call would', async () => {
+    const tool = {
+      name: 'validate-nested-demo',
+      description: 'Validate nested keys',
+      schema: z.object({ splits: z.array(z.object({ amount: z.number() })) }),
+      execute: vi.fn(async () => ({ success: true })),
+    }
+
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+    await createProgram([tool]).parseAsync([
+      'node',
+      'shikin',
+      'validate',
+      'validate-nested-demo',
+      '--splits',
+      '[{"amount":1,"bogus":2}]',
+    ])
+
+    expect(tool.execute).not.toHaveBeenCalled()
+    expect(JSON.parse(logSpy.mock.calls[0]?.[0] as string)).toMatchObject({
+      success: false,
+      code: 'VALIDATION_ERROR',
+      issues: [{ code: 'unrecognized_keys', keys: ['bogus'] }],
+    })
+  })
+
   it('validates default-true boolean options using the real --no-* flag shape', async () => {
     const tool = {
       name: 'validate-boolean-demo',

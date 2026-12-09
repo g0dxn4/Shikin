@@ -6,7 +6,7 @@ import {
   type DescribedOption,
 } from './cli-options.js'
 import { getToolAliases } from './command-catalog.js'
-import { safeParseToolInput } from './tool-input.js'
+import { parseStrictToolInput } from './tool-input.js'
 import type { ToolDefinition } from './tools.js'
 
 type ParsedValidateOption = {
@@ -100,7 +100,11 @@ function parseValidateValueOption(
   return { name: option.name, value: next, consumesNext: true }
 }
 
-export function validateToolInput(commandName: string, args: string[], toolDefinitions: ToolDefinition[]) {
+export function validateToolInput(
+  commandName: string,
+  args: string[],
+  toolDefinitions: ToolDefinition[]
+) {
   const tool = toolDefinitions.find(
     (candidate) => candidate.name === commandName || getToolAliases(candidate).includes(commandName)
   )
@@ -114,17 +118,12 @@ export function validateToolInput(commandName: string, args: string[], toolDefin
   try {
     const rawInput = parseValidateArgs(args, tool)
     const coercedInput = coerceInput(rawInput, tool.schema)
-    const parsed = safeParseToolInput(tool.schema, coercedInput)
-
-    if (!parsed.success) {
-      return errorResult('VALIDATION_ERROR', 'Validation error', { issues: parsed.error.issues })
-    }
 
     return {
       success: true,
       command: tool.name,
       validationScope: 'schema',
-      input: parsed.data,
+      input: parseStrictToolInput(tool.schema, coercedInput),
       message: `${tool.name} input is schema-valid. No domain checks ran and no changes were made.`,
     }
   } catch (err) {

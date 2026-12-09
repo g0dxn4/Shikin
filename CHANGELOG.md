@@ -4,6 +4,10 @@ All notable changes to Shikin are documented in this file.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-09
+
+Prepared release notes.
+
 ### Security
 
 - Hosted web access now refuses requests for any host name except localhost and the names you list in `SHIKIN_WEB_ALLOWED_HOSTS`, blocking DNS-rebinding attacks from websites. Its file routes have been removed (see Changed). If you use Tailscale Serve, start Shikin with `SHIKIN_WEB_ALLOWED_HOSTS=<your-machine>.<tailnet>.ts.net`; Settings shows this hint.

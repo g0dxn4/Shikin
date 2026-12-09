@@ -1746,8 +1746,11 @@ describe('Dashboard', () => {
       await user.click(screen.getByRole('button', { name: 'overview.summaryRange.names.month' }))
       expect(mockLoadHistory).toHaveBeenCalledWith('month')
       expect(mockLoadHistory).not.toHaveBeenCalledWith('1m')
-      expect(summary).not.toHaveTextContent('$600.00')
-      expect(kpiRegion()).toHaveAttribute('data-plot-status', 'loading')
+      // The previous range's series stays, marked as updating, until the new range is read.
+      expect(summary).toHaveTextContent('$600.00')
+      expect(
+        kpiRegion().querySelector('[data-kpi-plot]')?.closest('[aria-busy="true"]')
+      ).not.toBeNull()
       expect(screen.getByText('$1,950.00')).toBeInTheDocument()
       expect(
         screen.getByRole('button', { name: 'overview.summaryRange.names.month' })
@@ -1755,7 +1758,9 @@ describe('Dashboard', () => {
 
       await user.click(screen.getByRole('button', { name: 'overview.summaryRange.names.all' }))
       expect(mockLoadHistory).toHaveBeenCalledWith('all')
-      expect(summary).not.toHaveTextContent('$600.00')
+      expect(
+        kpiRegion().querySelector('[data-kpi-plot]')?.closest('[aria-busy="true"]')
+      ).not.toBeNull()
       expect(screen.getByText('$1,950.00')).toBeInTheDocument()
 
       mockNetWorthHistoryRequestedPeriod = 'all'

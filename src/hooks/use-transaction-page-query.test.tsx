@@ -1,16 +1,17 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTransactionPageQuery } from './use-transaction-page-query'
-import { queryTransactionPage } from '@/lib/transaction-query'
+import { queryTransactionPage, queryTransactionRows } from '@/lib/transaction-query'
 import { invalidateTransactionPage } from '@/lib/transaction-query-events'
 import { useTransactionStore } from '@/stores/transaction-store'
 
 vi.mock('@/lib/transaction-query', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/transaction-query')
-  return { ...actual, queryTransactionPage: vi.fn() }
+  return { ...actual, queryTransactionPage: vi.fn(), queryTransactionRows: vi.fn() }
 })
 
 const mockQueryTransactionPage = vi.mocked(queryTransactionPage)
+const mockQueryTransactionRows = vi.mocked(queryTransactionRows)
 const emptyResult = {
   rows: [],
   total: 0,
@@ -32,6 +33,7 @@ const emptyResult = {
 describe('useTransactionPageQuery', () => {
   beforeEach(() => {
     mockQueryTransactionPage.mockReset()
+    mockQueryTransactionRows.mockReset()
     useTransactionStore.setState({
       transactions: [],
       isLoading: false,
@@ -173,7 +175,7 @@ describe('useTransactionPageQuery', () => {
     expect(result.current.total).toBe(1)
   })
 
-  it('never presents another scope’s rows, totals or counts while a new scope loads', async () => {
+  it('keeps another scope’s rows and figures, flagged as loading, until the new scope settles', async () => {
     let resolveSecond!: (value: typeof emptyResult) => void
     mockQueryTransactionPage
       .mockResolvedValueOnce({
@@ -191,15 +193,18 @@ describe('useTransactionPageQuery', () => {
       ({ search }) => useTransactionPageQuery({ search, page: 1, pageSize: 25 }),
       { initialProps: { search: 'rent' } }
     )
+    expect(result.current.hasResult).toBe(false)
     await waitFor(() => expect(result.current.rows[0]?.id).toBe('first-scope'))
     expect(result.current.isLoading).toBe(false)
+    expect(result.current.totalsLoading).toBe(false)
 
     rerender({ search: 'food' })
 
+    expect(result.current.hasResult).toBe(true)
     expect(result.current.isLoading).toBe(true)
-    expect(result.current.rows).toEqual([])
-    expect(result.current.total).toBe(0)
-    expect(result.current.money.spending).toEqual({ complete: true, amounts: [] })
+    expect(result.current.totalsLoading).toBe(true)
+    expect(result.current.rows[0]?.id).toBe('first-scope')
+    expect(result.current.total).toBe(40)
 
     await waitFor(() => expect(mockQueryTransactionPage).toHaveBeenCalledTimes(2))
     await act(async () =>
@@ -207,13 +212,52 @@ describe('useTransactionPageQuery', () => {
     )
     await waitFor(() => expect(result.current.rows[0]?.id).toBe('second-scope'))
     expect(result.current.isLoading).toBe(false)
+    expect(result.current.totalsLoading).toBe(false)
     expect(result.current.total).toBe(3)
+    expect(mockQueryTransactionRows).not.toHaveBeenCalled()
   })
 
-  it('reports a failed scope as an error with no rows from the previous scope', async () => {
-    mockQueryTransactionPage
-      .mockResolvedValueOnce({ ...emptyResult, total: 1, rows: [{ id: 'kept' }] as never })
-      .mockRejectedValueOnce(new Error('read failed'))
+  it('pages by reading rows alone, keeping the current rows and figures until they arrive', async () => {
+    let resolveRows!: (value: never[]) => void
+    mockQueryTransactionPage.mockResolvedValueOnce({
+      ...emptyResult,
+      total: 60,
+      rows: [{ id: 'page-one' }] as never,
+    })
+    mockQueryTransactionRows.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveRows = resolve))
+    )
+
+    const { result, rerender } = renderHook(
+      ({ page }) => useTransactionPageQuery({ search: 'rent', page, pageSize: 25 }),
+      { initialProps: { page: 1 } }
+    )
+    await waitFor(() => expect(result.current.rows[0]?.id).toBe('page-one'))
+
+    rerender({ page: 2 })
+    await waitFor(() => expect(mockQueryTransactionRows).toHaveBeenCalledTimes(1))
+    expect(mockQueryTransactionRows).toHaveBeenCalledWith(
+      expect.objectContaining({ search: 'rent', page: 2, pageSize: 25 })
+    )
+    expect(result.current.isLoading).toBe(true)
+    expect(result.current.totalsLoading).toBe(false)
+    expect(result.current.rows[0]?.id).toBe('page-one')
+    expect(result.current.total).toBe(60)
+
+    await act(async () => resolveRows([{ id: 'page-two' }] as never[]))
+    await waitFor(() => expect(result.current.rows[0]?.id).toBe('page-two'))
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.total).toBe(60)
+    expect(mockQueryTransactionPage).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a failed page as an error with no rows from the previous page', async () => {
+    mockQueryTransactionPage.mockResolvedValueOnce({
+      ...emptyResult,
+      total: 30,
+      rows: [{ id: 'kept' }] as never,
+    })
+    mockQueryTransactionRows.mockRejectedValueOnce(new Error('read failed'))
 
     const { result, rerender } = renderHook(
       ({ page }) => useTransactionPageQuery({ page, pageSize: 25 }),

@@ -126,6 +126,8 @@ interface OverviewNetWorthProps {
   history: OverviewHistoryPoint[]
   historyComplete: boolean
   historyPending?: boolean
+  /** `history` is the previous range's series, kept on screen while the selected range is read. */
+  historyRefreshing?: boolean
   historyUnavailableMessage?: string
   period: NetWorthPeriod
   onPeriodChange: (period: NetWorthPeriod) => void
@@ -154,6 +156,7 @@ export function OverviewNetWorth({
   history,
   historyComplete,
   historyPending = false,
+  historyRefreshing = false,
   historyUnavailableMessage,
   period,
   onPeriodChange,
@@ -250,6 +253,7 @@ export function OverviewNetWorth({
       label: t('overview.netWorth'),
       figure: netWorthFigure,
       range: snapshotRange,
+      refreshing: historyRefreshing,
       detail: hasCurrentValue ? (
         <>
           <span>{currentAsOfLabel}</span>

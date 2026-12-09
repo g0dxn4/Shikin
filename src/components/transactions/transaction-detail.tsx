@@ -71,6 +71,11 @@ const FIRST_EDITABLE_FIELD = [
 
 interface TransactionDetailProps {
   id: string
+  /**
+   * The record as the list on screen read it, when listed: a record without splits shows at once
+   * from it while the fresh read by id runs, instead of blanking the detail to a placeholder.
+   */
+  listed?: TransactionPageRow
   onClose: () => void
   /** Show another record (a related one) in this detail. */
   onOpen?: (id: string) => void
@@ -87,6 +92,13 @@ interface TransactionDetailProps {
   onSavingChange?: (saving: boolean) => void
 }
 
+/** Detail state for a newly shown record: the listed row when it needs nothing more. */
+function detailFromListing(listed: TransactionPageRow | undefined): DetailState {
+  return listed && !listed.has_splits
+    ? { status: 'ready', transaction: listed, splits: [] }
+    : { status: 'loading' }
+}
+
 /**
  * The selected record, read fresh by id so it never shows another scope's row. The header stays
  * on top and the actions at the bottom; recorded facts, corrections and related records scroll
@@ -94,6 +106,7 @@ interface TransactionDetailProps {
  */
 export function TransactionDetail({
   id,
+  listed,
   onClose,
   onOpen,
   onShowRelated,
@@ -105,7 +118,7 @@ export function TransactionDetail({
 }: TransactionDetailProps) {
   const { t } = useTranslation('transactions')
   const getSplits = useTransactionStore((state) => state.getSplits)
-  const [state, setState] = useState<DetailState>({ status: 'loading' })
+  const [state, setState] = useState<DetailState>(() => detailFromListing(listed))
   const [reloadToken, setReloadToken] = useState(0)
   const sequence = useRef(0)
   // A saved edit stays on screen until the record is read back, so the view never shows the
@@ -135,11 +148,12 @@ export function TransactionDetail({
     return () => window.removeEventListener(TRANSACTION_PAGE_INVALIDATION_EVENT, handleInvalidation)
   }, [])
 
-  // A different record starts from a clean loading state; a refresh keeps the shown facts.
+  // A different record starts from its listed row or a clean loading state; a refresh keeps the
+  // shown facts.
   const [loadedId, setLoadedId] = useState(id)
   if (loadedId !== id) {
     setLoadedId(id)
-    setState({ status: 'loading' })
+    setState(detailFromListing(listed))
   }
 
   useEffect(() => {

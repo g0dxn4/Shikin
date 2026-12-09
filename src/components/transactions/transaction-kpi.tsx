@@ -33,6 +33,8 @@ interface TransactionKpiProps {
   /** Figures for the whole filtered scope, from the page read. */
   result: Pick<TransactionPageResult, 'total' | 'money'>
   state: TransactionTotalsState
+  /** The figures shown belong to a read being replaced (another filter, or a re-read). */
+  refreshing: boolean
   /** The settled read's scope; paging and sorting are ignored by the series. */
   request: TransactionPageRequest
   /** Only a bounded preset has a previous period to compare. */
@@ -110,7 +112,14 @@ function seriesTotal(series: MoneySeries | undefined, currency: string): number 
  * Unlike currencies stay separate; the previous period appears only for a bounded preset when
  * both periods are complete in the plotted currency.
  */
-export function TransactionKpi({ result, state, request, preset, pending }: TransactionKpiProps) {
+export function TransactionKpi({
+  result,
+  state,
+  refreshing,
+  request,
+  preset,
+  pending,
+}: TransactionKpiProps) {
   const { t, i18n } = useTranslation('transactions')
   const locale = i18n.language || 'en'
   const mainCurrency = useCurrencyStore((store) => store.mainCurrency)
@@ -124,7 +133,9 @@ export function TransactionKpi({ result, state, request, preset, pending }: Tran
   )
 
   const data = current.data
-  const window = seriesWindow(request, data, today)
+  // Old figures and series stay, dimmed, until every read behind them has settled.
+  const updating = refreshing || current.isLoading || previous.isLoading
+  const window = seriesWindow(current.dataScope ?? request, data, today)
   const comparable =
     window !== undefined &&
     previousBounds !== null &&
@@ -173,7 +184,13 @@ export function TransactionKpi({ result, state, request, preset, pending }: Tran
   // complete in it and the previous one recorded any spending.
   let delta: string | null = null
   const spending = result.money.spending
-  if (state === 'ready' && spending.complete && comparable && data?.spending.complete) {
+  if (
+    state === 'ready' &&
+    !updating &&
+    spending.complete &&
+    comparable &&
+    data?.spending.complete
+  ) {
     const currency = chooseKpiCurrency(
       spending.amounts.map((amount) => amount.currency),
       mainCurrency
@@ -198,6 +215,7 @@ export function TransactionKpi({ result, state, request, preset, pending }: Tran
       figure: moneyFigure(spending, state, incompleteReason),
       detail: delta ? <KpiDeltaChip>{delta}</KpiDeltaChip> : undefined,
       series: moneySeries('spending'),
+      refreshing: updating,
     },
     {
       id: 'income',
@@ -205,6 +223,7 @@ export function TransactionKpi({ result, state, request, preset, pending }: Tran
       tone: 'income',
       figure: moneyFigure(result.money.income, state, incompleteReason),
       series: moneySeries('income'),
+      refreshing: updating,
     },
     {
       id: 'matching',
@@ -233,6 +252,7 @@ export function TransactionKpi({ result, state, request, preset, pending }: Tran
         ),
         emptyText: t('totals.chart.matchingEmpty'),
       },
+      refreshing: updating,
     },
   ]
 
@@ -247,7 +267,7 @@ export function TransactionKpi({ result, state, request, preset, pending }: Tran
   return (
     <div
       data-totals-modules=""
-      data-totals-count={state === 'ready' ? result.total : undefined}
+      data-totals-count={state === 'ready' && !refreshing ? result.total : undefined}
       data-totals-incomplete={incomplete || undefined}
       className="min-w-0"
     >

@@ -10,6 +10,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { ErrorState } from '@/components/ui/error-state'
 import { NativePanel } from '@/components/ui/native-layout'
+import { useFirstLoad } from '@/hooks/use-first-load'
+import { useHeldValue } from '@/hooks/use-held-value'
 import { useUIStore } from '@/stores/ui-store'
 import { useAccountStore } from '@/stores/account-store'
 import { useInvestmentStore } from '@/stores/investment-store'
@@ -77,7 +79,13 @@ export function Dashboard() {
     fetch: fetchTransactions,
   } = useTransactionStore()
   const { goals, fetchError: goalsFetchError, fetch: fetchGoals } = useGoalStore()
-  const { error: currencyError, mainCurrency, manualRates, loadRates } = useCurrencyStore()
+  const {
+    error: currencyError,
+    isLoading: currencyLoading,
+    mainCurrency,
+    manualRates,
+    loadRates,
+  } = useCurrencyStore()
   const {
     history,
     historyComplete,
@@ -250,7 +258,13 @@ export function Dashboard() {
   ]
 
   const hasTransactionsLoadError = !!transactionsFetchError && recentTransactions.length === 0
-  const isLoading = accountsLoading || txLoading || linkedPaymentsPending
+  // The main currency is part of the first read: without it every figure would briefly claim the
+  // ledger has no main currency configured.
+  const isLoading = accountsLoading || txLoading || linkedPaymentsPending || currencyLoading
+  // The placeholder covers only the first load; later re-reads keep the page on screen, marked busy.
+  // Card payment links are read per visit and every figure depends on them, so nothing earlier
+  // counts as data at hand.
+  const firstLoad = useFirstLoad(isLoading, false)
   const netWorthCalculationCurrent =
     netWorthCalculation.authorityKey === authorityKey &&
     netWorthCalculation.accounts === accounts &&
@@ -295,18 +309,25 @@ export function Dashboard() {
     historyAuthorityKey === authorityKey &&
     historyCurrency === mainCurrency &&
     historyRequestedPeriod === historyPeriod
-  const displayableHistory = historyDisplayable ? history : []
-  // The selected range changes before loadHistory settles. Do not keep the previous series.
+  // The selected range changes before loadHistory settles. The previous range's series stays,
+  // marked as updating, only while it is in the same currency and authority.
   const historyPending =
     mainCurrency !== null && (historyLoading || historyRequestedPeriod !== historyPeriod)
+  const heldHistory = useHeldValue(
+    history,
+    historyDisplayable && !historyPending,
+    `${authorityKey}|${mainCurrency}`
+  )
+  const historyRefreshing = historyPending && heldHistory !== undefined
+  const displayableHistory = historyDisplayable && !historyPending ? history : (heldHistory ?? [])
   const lastHistoryDate = displayableHistory[displayableHistory.length - 1]?.date ?? null
 
-  if (isLoading) {
+  if (firstLoad) {
     return <DashboardSkeleton />
   }
 
   return (
-    <div className="page-content">
+    <div className="page-content" aria-busy={isLoading || undefined}>
       <ErrorBanner
         title={t('errors.title')}
         messages={dashboardErrors}
@@ -335,8 +356,9 @@ export function Dashboard() {
             }),
         })}
         history={displayableHistory}
-        historyComplete={historyDisplayable}
-        historyPending={historyPending}
+        historyComplete={historyDisplayable || historyRefreshing}
+        historyPending={historyPending && !historyRefreshing}
+        historyRefreshing={historyRefreshing}
         historyUnavailableMessage={
           !mainCurrency
             ? t('currency.mainRequired')
@@ -352,7 +374,7 @@ export function Dashboard() {
         }
         period={historyPeriod}
         onPeriodChange={setHistoryPeriod}
-        historyCurrency={historyCurrency}
+        historyCurrency={historyRefreshing ? mainCurrency : historyCurrency}
         emptyHistoryMessage={
           displayableHistory.length === 1
             ? tAnalytics('netWorth.firstSnapshot')
@@ -524,9 +546,9 @@ function DashboardSkeleton() {
       <Skeleton className="h-10 w-40" />
       <Skeleton className="h-72 w-full" />
       <SummarySupportGrid>
-        <Skeleton className="h-28 w-full motion-reduce:animate-none" />
-        <Skeleton className="h-28 w-full motion-reduce:animate-none" />
-        <Skeleton className="h-28 w-full motion-reduce:animate-none @xl:col-span-2 @4xl:col-span-1" />
+        <Skeleton className="h-28 w-full" />
+        <Skeleton className="h-28 w-full" />
+        <Skeleton className="h-28 w-full @xl:col-span-2 @4xl:col-span-1" />
       </SummarySupportGrid>
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
         <Skeleton className="h-72 w-full" />

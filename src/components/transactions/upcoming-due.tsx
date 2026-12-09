@@ -201,10 +201,10 @@ export function UpcomingDue({
           <span className="sr-only">{t('due.loading')}</span>
           {Array.from({ length: 4 }, (_, index) => (
             <div key={index} aria-hidden="true" className="flex items-center gap-3">
-              <Skeleton className="size-11 rounded-lg motion-reduce:animate-none" />
+              <Skeleton className="size-11 rounded-lg" />
               <div className="flex-1 space-y-2">
-                <Skeleton className="h-3.5 w-2/3 motion-reduce:animate-none" />
-                <Skeleton className="h-3 w-1/3 motion-reduce:animate-none" />
+                <Skeleton className="h-3.5 w-2/3" />
+                <Skeleton className="h-3 w-1/3" />
               </div>
             </div>
           ))}

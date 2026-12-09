@@ -35,6 +35,7 @@ import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { useUpdateDownloadProgress } from '@/hooks/use-update-download-progress'
+import { useFirstLoad } from '@/hooks/use-first-load'
 import {
   getAvailableUpdate,
   getCurrentAppVersion,
@@ -86,6 +87,8 @@ export function SettingsPage() {
   const navigate = useNavigate()
 
   const { rules, isLoading: isLoadingRules, loadRules, deleteRule } = useCategorizationStore()
+  // Rules already listed stay while the list is read again (after a delete, say).
+  const firstRulesLoad = useFirstLoad(isLoadingRules, rules.length > 0)
 
   const [alphaVantageKey, setAlphaVantageKey] = useState('')
   const [finnhubKey, setFinnhubKey] = useState('')
@@ -476,7 +479,7 @@ export function SettingsPage() {
               <MethodNote label={t('methodDetails')}>
                 {tTransactions('rules.description')}
               </MethodNote>
-              {isLoadingRules ? (
+              {firstRulesLoad ? (
                 <div className="flex items-center gap-2 py-2" role="status">
                   <Loader2
                     size={16}

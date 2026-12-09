@@ -539,6 +539,36 @@ export function queryTransactionDailyTotals(
   })
 }
 
+/** One page of rows, filtered before LIMIT/OFFSET in a deterministic order. */
+function readPageRows(
+  client: Pick<TransactionClient, 'query'>,
+  request: TransactionPageRequest
+): Promise<TransactionPageRow[]> {
+  const page = normalizePositiveInteger(request.page, 1)
+  const pageSize = normalizePageSize(request.pageSize)
+  const sort = request.sort && request.sort in SORT_SQL ? request.sort : 'date'
+  const direction = request.direction === 'asc' ? 'ASC' : 'DESC'
+  const binder = createBinder()
+  const where = filteredWhere(request, binder)
+  return client.query<TransactionPageRow>(
+    `${JOINED_TRANSACTION_SELECT}
+     WHERE ${where}
+     ORDER BY ${SORT_SQL[sort]} ${direction}, t.id ASC
+     LIMIT ${binder.bind(pageSize)} OFFSET ${binder.bind((page - 1) * pageSize)}`,
+    binder.values
+  )
+}
+
+/**
+ * Only the rows of another page or order within a scope whose counts and money are already
+ * read: paging never re-reads figures that cover the whole filtered result.
+ */
+export function queryTransactionRows(
+  request: TransactionPageRequest
+): Promise<TransactionPageRow[]> {
+  return readPageRows({ query }, request)
+}
+
 /**
  * Execute one bounded, deterministic transaction page read inside one read snapshot. All filters
  * are applied before LIMIT/OFFSET; counts, review counts and money cover the complete filtered
@@ -547,22 +577,8 @@ export function queryTransactionDailyTotals(
 export async function queryTransactionPage(
   request: TransactionPageRequest
 ): Promise<TransactionPageResult> {
-  const page = normalizePositiveInteger(request.page, 1)
-  const pageSize = normalizePageSize(request.pageSize)
-  const sort = request.sort && request.sort in SORT_SQL ? request.sort : 'date'
-  const direction = request.direction === 'asc' ? 'ASC' : 'DESC'
-  const offset = (page - 1) * pageSize
-
   return withTransaction(async (tx) => {
-    const rowBinder = createBinder()
-    const rowWhere = filteredWhere(request, rowBinder)
-    const rows = await tx.query<TransactionPageRow>(
-      `${JOINED_TRANSACTION_SELECT}
-       WHERE ${rowWhere}
-       ORDER BY ${SORT_SQL[sort]} ${direction}, t.id ASC
-       LIMIT ${rowBinder.bind(pageSize)} OFFSET ${rowBinder.bind(offset)}`,
-      rowBinder.values
-    )
+    const rows = await readPageRows(tx, request)
 
     const countBinder = createBinder()
     const countRows = await tx.query<CountRow>(

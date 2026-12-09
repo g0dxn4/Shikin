@@ -113,7 +113,12 @@ const mockUseQuery = vi.fn()
 let accounts: unknown[] = []
 let archivedAccounts: unknown[] = []
 let categories: unknown[] = []
-let pageResult: TransactionPageResult & { isLoading: boolean; error: string | null }
+let pageResult: TransactionPageResult & {
+  hasResult: boolean
+  isLoading: boolean
+  totalsLoading: boolean
+  error: string | null
+}
 
 vi.mock('@/stores/ui-store', () => ({
   useUIStore: () => ({ openTransactionDialog: mockOpenTransactionDialog }),
@@ -201,7 +206,9 @@ function setRows(rows: TransactionPageRow[], total = rows.length) {
       income: { complete: true, amounts: [] },
       spending: { complete: true, amounts: [] },
     },
+    hasResult: true,
     isLoading: false,
+    totalsLoading: false,
     error: null,
   }
 }
@@ -601,13 +608,29 @@ describe('Transactions', () => {
       'income:currency'
     )
 
-    pageResult = { ...pageResult, isLoading: true }
+    // A re-read of another scope keeps the figures on screen, marked busy, never as current.
+    pageResult = { ...pageResult, isLoading: true, totalsLoading: true }
+    rerenderPage()
+    expect(screen.queryByText('kpi.loading')).not.toBeInTheDocument()
+    expect(income).toHaveTextContent('kpi.incomplete')
+    expect(income.querySelector('[aria-busy="true"]')).not.toBeNull()
+    expect(document.querySelector('[data-transaction-rows]')).toHaveAttribute('aria-busy', 'true')
+    expect(document.querySelector('[data-totals-modules]')).not.toHaveAttribute('data-totals-count')
+
+    // The first read has nothing to keep: only then the figures are placeholders.
+    pageResult = { ...pageResult, hasResult: false, isLoading: true, totalsLoading: true }
     rerenderPage()
     expect(screen.getAllByText('kpi.loading')).toHaveLength(3)
     expect(document.querySelector('[data-totals-modules]')).not.toHaveAttribute('data-totals-count')
     expect(screen.queryByText('totals.countUnit')).not.toBeInTheDocument()
 
-    pageResult = { ...pageResult, isLoading: false, error: 'read failed' }
+    pageResult = {
+      ...pageResult,
+      hasResult: true,
+      isLoading: false,
+      totalsLoading: false,
+      error: 'read failed',
+    }
     rerenderPage()
     expect(screen.getAllByText('kpi.unavailable')).toHaveLength(3)
     expect(screen.queryByText('totals.countUnit')).not.toBeInTheDocument()
@@ -734,7 +757,7 @@ describe('Transactions', () => {
   })
 
   it.each([
-    ['loading', { isLoading: true }],
+    ['loading', { hasResult: false, isLoading: true, totalsLoading: true }],
     ['failed', { error: 'read failed' }],
     ['a union smaller than a reason', { reviewCounts: { all: 1, unclassified: 3 } }],
     ['a union larger than the result', { total: 2, reviewCounts: { all: 5, unclassified: 3 } }],
@@ -1467,7 +1490,10 @@ describe('Transactions', () => {
 
     const quick = screen.getByRole('navigation', { name: 'pagination.quick' })
     expect(quick).toHaveClass('sm:hidden')
-    expect(within(quick).getByRole('button', { name: 'pagination.previous' })).toBeDisabled()
+    expect(within(quick).getByRole('button', { name: 'pagination.previous' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
     await user.click(within(quick).getByRole('button', { name: 'pagination.next' }))
     expect(params().get('page')).toBe('2')
   })
@@ -1535,9 +1561,25 @@ describe('Transactions', () => {
 
   it('does not clamp from a loading or failed result', () => {
     setRows([], 0)
-    pageResult.isLoading = true
+    pageResult = { ...pageResult, hasResult: false, isLoading: true, totalsLoading: true }
     renderPage('/transactions?page=3')
     expect(params().get('page')).toBe('3')
+  })
+
+  it('keeps keyboard focus on Next when it reaches the last page', async () => {
+    const user = userEvent.setup()
+    setRows([makeRow()], 40)
+    renderPage('/transactions?pageSize=25')
+    const next = screen.getAllByRole('button', { name: 'pagination.next' })[0]
+    next.focus()
+    await user.keyboard('{Enter}')
+    expect(params().get('page')).toBe('2')
+    await waitFor(() => expect(next).toHaveAttribute('aria-disabled', 'true'))
+    expect(next).toHaveFocus()
+
+    await user.keyboard('{Enter}')
+    expect(params().get('page')).toBe('2')
+    expect(next).toHaveFocus()
   })
 
   it('pushes one history entry per filter under StrictMode, replaces while typing, and restores Back', async () => {

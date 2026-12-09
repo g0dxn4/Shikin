@@ -46,6 +46,11 @@ export interface KpiTab {
   readonly series: KpiSeries
   /** Range control for this tab only; overrides the module `range`. */
   readonly range?: KpiRange
+  /**
+   * The figure, detail and plot belong to a read being replaced (a new range or filter): they stay
+   * on screen, marked busy and dimmed once the read is slow, instead of blanking to placeholders.
+   */
+  readonly refreshing?: boolean
 }
 
 export interface KpiRange<T extends string = string> {
@@ -788,13 +793,18 @@ export function KpiChart<T extends string = string>({
               >
                 {tab.label}
               </span>
-              <span id={figureId} className="min-w-0 text-right @xl:mt-1 @xl:text-left">
+              <span
+                id={figureId}
+                aria-busy={tab.refreshing || undefined}
+                className="refresh-hold min-w-0 text-right @xl:mt-1 @xl:text-left"
+              >
                 <Figure view={view} tone={tab.tone ?? 'plain'} selected={isSelected} />
               </span>
               {tab.detail ? (
                 <span
                   id={detailId}
-                  className="text-muted-foreground col-span-2 mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs @xl:col-span-1 @xl:mt-1"
+                  aria-busy={tab.refreshing || undefined}
+                  className="text-muted-foreground refresh-hold col-span-2 mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs @xl:col-span-1 @xl:mt-1"
                 >
                   {tab.detail}
                 </span>
@@ -897,29 +907,31 @@ export function KpiChart<T extends string = string>({
           )}
           data-kpi-chart-body=""
         >
-          {plot ? (
-            <>
-              <div
-                ref={setNode}
-                className={cn('min-w-0', PLOT_HEIGHT)}
-                role="img"
-                aria-label={caption}
-                aria-describedby={tables.map((table) => table.id).join(' ')}
-                data-kpi-plot=""
-                data-shape={plot.shape}
-                data-currency={plot.currency ?? ''}
-              >
-                <Plot plot={plot} width={width} />
-              </div>
-              {plot.status === 'single' ? (
-                <p className="text-muted-foreground mt-1 text-xs">
-                  {t('kpi.single', { date: plot.formatDate(plot.rows[0].utcTimestamp) })}
-                </p>
-              ) : null}
-            </>
-          ) : (
-            <PlotMessage model={model} />
-          )}
+          <div aria-busy={selected.refreshing || undefined} className="refresh-hold min-w-0">
+            {plot ? (
+              <>
+                <div
+                  ref={setNode}
+                  className={cn('min-w-0', PLOT_HEIGHT)}
+                  role="img"
+                  aria-label={caption}
+                  aria-describedby={tables.map((table) => table.id).join(' ')}
+                  data-kpi-plot=""
+                  data-shape={plot.shape}
+                  data-currency={plot.currency ?? ''}
+                >
+                  <Plot plot={plot} width={width} />
+                </div>
+                {plot.status === 'single' ? (
+                  <p className="text-muted-foreground mt-1 text-xs">
+                    {t('kpi.single', { date: plot.formatDate(plot.rows[0].utcTimestamp) })}
+                  </p>
+                ) : null}
+              </>
+            ) : (
+              <PlotMessage model={model} />
+            )}
+          </div>
 
           {range ? (
             <div className="flex min-w-0 flex-wrap items-center gap-2 pt-2 pb-1">

@@ -6,6 +6,8 @@ import { FX_CURRENCIES } from '@shikin/finance-core/fx'
 import { StatRow } from '@/components/ui/stat-row'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useFirstLoad } from '@/hooks/use-first-load'
+import { useHeldValue } from '@/hooks/use-held-value'
 import { MoneyChartTable } from '@/components/insights/money-chart-table'
 import { NativePanel } from '@/components/ui/native-layout'
 import {
@@ -162,12 +164,25 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
     historyAuthorityKey === currentAuthorityKey &&
     historyCurrency === mainCurrency &&
     historyRequestedPeriod === period
-  const displayableHistory = historyDisplayable ? history : []
-  const historyDisplayCurrency = historyDisplayable ? historyCurrency : null
+  // While another range is read, the previous range's series stays (marked as updating), but only
+  // in the same currency and authority. The placeholder covers a first read with nothing to show.
+  const hasData = assetBreakdown.length > 0 || liabilityBreakdown.length > 0
+  const firstLoad = useFirstLoad(isLoading, hasData)
+  const heldHistory = useHeldValue(
+    history,
+    historyDisplayable,
+    `${currentAuthorityKey}|${mainCurrency}`
+  )
+  const historyRefreshing =
+    !historyDisplayable && (isLoading || historyLoading) && heldHistory !== undefined
+  const displayableHistory = historyDisplayable
+    ? history
+    : historyRefreshing
+      ? (heldHistory ?? [])
+      : []
+  const historyDisplayCurrency = historyDisplayable || historyRefreshing ? mainCurrency : null
   const safeHistory =
-    historyDisplayable &&
-    historyDisplayCurrency !== null &&
-    displayableHistory.every(isSafeRecordedPoint)
+    historyDisplayCurrency !== null && displayableHistory.every(isSafeRecordedPoint)
   const recordedSeriesReady = safeHistory && displayableHistory.length > 1
   const singleRecordedPoint =
     safeHistory && displayableHistory.length === 1 ? displayableHistory[0] : null
@@ -181,7 +196,6 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
   const isPositiveChange = changeAmount >= 0
   const totalAssetsAbs = Math.abs(totalAssets ?? 0)
   const totalLiabilitiesAbs = Math.abs(totalLiabilities ?? 0)
-  const hasData = assetBreakdown.length > 0 || liabilityBreakdown.length > 0
   const currentValue =
     totalsComplete && netWorth !== null && preferredCurrency
       ? formatMoney(netWorth, preferredCurrency)
@@ -300,7 +314,7 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
 
   const allocationTotal = totalAssetsAbs + totalLiabilitiesAbs
   // With a recorded series the chart panel takes the window's spare height from xl.
-  const chartFills = !isLoading && Boolean(chartPanel)
+  const chartFills = !firstLoad && Boolean(chartPanel)
 
   return (
     <>
@@ -309,7 +323,7 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
       <NativePanel
         className={cn('min-w-0 p-4 sm:p-6', chartFills && 'xl:flex xl:flex-1 xl:flex-col')}
       >
-        {isLoading ? null : (
+        {firstLoad ? null : (
           <>
             <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
               <div className="min-w-0" aria-describedby={liveContextId}>
@@ -395,13 +409,14 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
           id={chartPanelId}
           role="tabpanel"
           aria-labelledby={styleTabId(chartStyle)}
+          aria-busy={historyRefreshing || undefined}
           className={cn(
-            'min-w-0',
-            !isLoading && 'mt-4',
+            'refresh-hold min-w-0',
+            !firstLoad && 'mt-4',
             chartFills && 'xl:flex xl:flex-1 xl:flex-col'
           )}
         >
-          {isLoading ? (
+          {firstLoad ? (
             <div role="status" aria-busy="true">
               <span className="sr-only">{t('status.loading', { ns: 'common' })}</span>
               <Skeleton className="h-10 w-48" />
@@ -463,7 +478,7 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
         </div>
       </NativePanel>
 
-      {isLoading ? (
+      {firstLoad ? (
         <Skeleton className="h-48 w-full rounded-xl" />
       ) : hasData ? (
         <NativePanel className="min-w-0 overflow-hidden p-0">

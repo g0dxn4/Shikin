@@ -76,7 +76,7 @@ describe('AppShell', () => {
     expect(screen.getByRole('main')).toHaveFocus()
   })
 
-  it('resets and focuses the internal page scroller when the route changes', () => {
+  it('keeps the page scroller mounted, resetting and focusing it when the route changes', () => {
     const { rerender } = render(<AppShell />)
     const previousMain = document.getElementById('main-content')
     expect(previousMain).not.toBeNull()
@@ -86,7 +86,7 @@ describe('AppShell', () => {
     rerender(<AppShell />)
 
     const currentMain = document.getElementById('main-content')
-    expect(currentMain).not.toBe(previousMain)
+    expect(currentMain).toBe(previousMain)
     expect(currentMain).toHaveProperty('scrollTop', 0)
     expect(currentMain).toHaveFocus()
   })

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef } from 'react'
+import { lazy, Suspense, useLayoutEffect, useRef } from 'react'
 import { Outlet, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { Sidebar } from './sidebar'
@@ -40,7 +40,11 @@ export function AppShell() {
       ? t('nav.preferences', 'Preferences')
       : t(current.page.labelKey, current.page.fallbackLabel)
 
-  useEffect(() => {
+  // A new page starts at its top and moves focus to the main region for screen readers. This runs
+  // before paint, so the new page never shows a frame at the old scroll offset. The page itself is
+  // replaced by its route; the main region and its loading boundary stay mounted, so moving
+  // between pages swaps content in place instead of blanking the whole region.
+  useLayoutEffect(() => {
     if (previousPathname.current === pathname) return
     previousPathname.current = pathname
     const main = mainRef.current
@@ -67,7 +71,6 @@ export function AppShell() {
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <MobileHeader current={current} />
           <main
-            key={pathname}
             id="main-content"
             ref={mainRef}
             tabIndex={-1}

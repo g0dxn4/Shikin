@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   queryTransactionPage,
+  queryTransactionRows,
   type TransactionPageRequest,
   type TransactionPageResult,
 } from '@/lib/transaction-query'
@@ -30,16 +31,28 @@ const EMPTY_RESULT: TransactionPageResult = {
 }
 
 interface SettledQuery {
+  /** The filters alone: counts, review counts and money cover this scope. */
   scope: string
+  /** The filters plus order and page: the rows answer this request. */
+  request: string
   result: TransactionPageResult
   error: string | null
 }
 
+/** Figures already read for a scope at an invalidation revision; paging reuses them. */
+interface ReadFigures {
+  scope: string
+  revision: number
+  result: TransactionPageResult
+}
+
 /**
- * Reads one page of the filtered ledger. The returned result always belongs to the request
- * passed in this render: while a different scope is loading (or failed before any success) the
- * result is empty with `isLoading`/`error` set, so callers never render another scope's rows,
- * totals or counts as current. Same-scope refreshes keep the last good result visible.
+ * Reads one page of the filtered ledger. Until the first read settles there is nothing to show
+ * (`hasResult` is false). After that, the last settled result stays on screen while the next one
+ * is read, and the flags say what it no longer answers: `isLoading` while the rows are not this
+ * request's settled rows, `totalsLoading` while the counts and money are not this filter scope's
+ * settled figures. Changing only the page, page size or order re-reads the rows alone; the
+ * figures cover the whole filtered result and are not read again.
  */
 export function useTransactionPageQuery(request: TransactionPageRequest) {
   const scope = JSON.stringify({
@@ -48,19 +61,25 @@ export function useTransactionPageQuery(request: TransactionPageRequest) {
     currency: request.currency,
     dateFrom: request.dateFrom,
     dateTo: request.dateTo,
-    direction: request.direction,
-    page: request.page,
-    pageSize: request.pageSize,
     reviewReason: request.reviewReason,
     search: request.search,
-    sort: request.sort,
     status: request.status,
     type: request.type,
   })
+  const key = JSON.stringify({
+    scope,
+    paging: {
+      direction: request.direction,
+      page: request.page,
+      pageSize: request.pageSize,
+      sort: request.sort,
+    },
+  })
   const [settled, setSettled] = useState<SettledQuery | null>(null)
-  const [isFetching, setIsFetching] = useState(true)
+  const [inFlight, setInFlight] = useState<'none' | 'rows' | 'all'>('all')
   const [revision, setRevision] = useState(0)
   const requestSequence = useRef(0)
+  const figures = useRef<ReadFigures | null>(null)
 
   useEffect(() => {
     const handleInvalidation = () => setRevision((value) => value + 1)
@@ -78,41 +97,51 @@ export function useTransactionPageQuery(request: TransactionPageRequest) {
 
   useEffect(() => {
     const sequence = ++requestSequence.current
-    const requestSnapshot = JSON.parse(scope) as TransactionPageRequest
+    const { paging } = JSON.parse(key) as { paging: TransactionPageRequest }
+    const requestSnapshot = { ...(JSON.parse(scope) as TransactionPageRequest), ...paging }
+    const known = figures.current
+    const reuse = known?.scope === scope && known.revision === revision ? known : null
 
     void Promise.resolve()
-      .then(() => {
+      .then(async () => {
         if (sequence !== requestSequence.current) return null
-        setIsFetching(true)
-        return queryTransactionPage(requestSnapshot)
+        setInFlight(reuse ? 'rows' : 'all')
+        if (reuse) return { ...reuse.result, rows: await queryTransactionRows(requestSnapshot) }
+        const result = await queryTransactionPage(requestSnapshot)
+        if (sequence === requestSequence.current) figures.current = { scope, revision, result }
+        return result
       })
       .then((nextResult) => {
         if (!nextResult) return
         if (sequence !== requestSequence.current) return
-        setSettled({ scope, result: nextResult, error: null })
+        setSettled({ scope, request: key, result: nextResult, error: null })
       })
       .catch((queryError) => {
         if (sequence !== requestSequence.current) return
         const error = getErrorMessage(queryError)
         setSettled((previous) => ({
           scope,
-          result: previous?.scope === scope ? previous.result : EMPTY_RESULT,
+          request: key,
+          result: previous?.request === key ? previous.result : EMPTY_RESULT,
           error,
         }))
       })
       .finally(() => {
-        if (sequence === requestSequence.current) setIsFetching(false)
+        if (sequence === requestSequence.current) setInFlight('none')
       })
 
     return () => {
       if (sequence === requestSequence.current) requestSequence.current += 1
     }
-  }, [scope, revision])
+  }, [key, scope, revision])
 
-  const current = settled?.scope === scope ? settled : null
+  const rowsCurrent = settled?.request === key
+  const totalsCurrent = settled?.scope === scope && settled.error === null
   return {
-    ...(current?.result ?? EMPTY_RESULT),
-    isLoading: isFetching || current === null,
-    error: isFetching ? null : (current?.error ?? null),
+    ...(settled?.result ?? EMPTY_RESULT),
+    hasResult: settled !== null,
+    isLoading: inFlight !== 'none' || !rowsCurrent,
+    totalsLoading: inFlight === 'all' || !totalsCurrent,
+    error: inFlight !== 'none' || !rowsCurrent ? null : settled.error,
   }
 }

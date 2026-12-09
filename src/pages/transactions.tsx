@@ -250,7 +250,7 @@ export function Transactions() {
 
   return (
     <div
-      className={`page-content animate-fade-in-up flex min-w-0 flex-col gap-2 sm:gap-3 ${location.tab === 'upcoming' ? UPCOMING_PAGE_HEIGHT : DOCKED_PAGE_HEIGHT}`}
+      className={`page-content flex min-w-0 flex-col gap-2 sm:gap-3 ${location.tab === 'upcoming' ? UPCOMING_PAGE_HEIGHT : DOCKED_PAGE_HEIGHT}`}
     >
       <div className="flex min-w-0 items-center justify-between gap-1.5 sm:gap-2">
         <TransactionViewTabs
@@ -463,10 +463,15 @@ function AllTransactions({
     page: location.page,
     pageSize: location.pageSize,
   })
-  const settled = !pageQuery.isLoading && !pageQuery.error && deferredSearch === searchDraft
-  const reviewCounts = settledReviewCounts(pageQuery.reviewCounts, {
-    settled,
-    unfilteredTotal: location.reviewReason === null ? pageQuery.total : null,
+  // The figures answer this filter scope only once its read has settled (and the search typed is
+  // the one read); until then the previous figures stay on screen, marked as updating.
+  const totalsRefreshing = pageQuery.totalsLoading || deferredSearch !== searchDraft
+  const settled = pageQuery.hasResult && !totalsRefreshing && !pageQuery.error
+  const unfilteredTotal = location.reviewReason === null ? pageQuery.total : null
+  const reviewCounts = settledReviewCounts(pageQuery.reviewCounts, { settled, unfilteredTotal })
+  const heldReviewCounts = settledReviewCounts(pageQuery.reviewCounts, {
+    settled: pageQuery.hasResult && !pageQuery.error,
+    unfilteredTotal,
   })
   const totalPages = Math.max(1, Math.ceil(pageQuery.total / location.pageSize))
 
@@ -484,7 +489,7 @@ function AllTransactions({
   const shownId = location.selected ?? (docked ? (pageQuery.rows[0]?.id ?? null) : null)
   const totalsState: TransactionTotalsState = pageQuery.error
     ? 'unavailable'
-    : settled
+    : pageQuery.hasResult
       ? 'ready'
       : 'loading'
 
@@ -531,52 +536,51 @@ function AllTransactions({
     onSavingChange: markSaving,
   }
 
-  const emptyState =
-    pageQuery.isLoading && pageQuery.rows.length === 0 ? (
-      <div className="flex flex-col gap-2 p-3" aria-busy="true">
-        <span className="sr-only" role="status">
-          {t('list.loading')}
-        </span>
-        {Array.from({ length: 6 }, (_, index) => (
-          <Skeleton key={index} className="h-12 w-full" />
-        ))}
-      </div>
-    ) : pageQuery.error ? (
-      <ErrorState
-        title={t('loadError.title')}
-        description={pageQuery.error}
-        onRetry={() => invalidateTransactionPage('review')}
-        className="py-8"
-      />
-    ) : !hasActiveFilters ? (
-      <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
-        <span className="native-inset text-muted-foreground mb-3 grid size-10 place-items-center">
-          <ArrowLeftRight size={18} aria-hidden="true" />
-        </span>
-        <p className="text-base font-semibold">{t('empty.title')}</p>
-        <p className="text-muted-foreground mt-1 max-w-sm text-sm">{t('empty.description')}</p>
-        <div className="mt-3 flex flex-wrap justify-center gap-2">
-          <Button className="!h-11 md:!h-9" onClick={() => openTransactionDialog()}>
-            <Plus size={16} aria-hidden="true" /> {t('addTransaction')}
-          </Button>
-          <Button variant="outline" className="!h-11 md:!h-9" onClick={onImport}>
-            {t('actions.importFile')}
-          </Button>
-        </div>
-      </div>
-    ) : (
-      <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
-        <Search size={18} className="text-muted-foreground" aria-hidden="true" />
-        <p className="mt-2 text-base font-semibold">{t('noMatching')}</p>
-        <Button
-          variant="ghost"
-          className="mt-2 !h-11 md:!h-9"
-          onClick={() => scope(CLEARED_TRANSACTION_FILTERS)}
-        >
-          {t('filters.clear')}
+  const emptyState = !pageQuery.hasResult ? (
+    <div className="flex flex-col gap-2 p-3" aria-busy="true">
+      <span className="sr-only" role="status">
+        {t('list.loading')}
+      </span>
+      {Array.from({ length: 6 }, (_, index) => (
+        <Skeleton key={index} className="h-12 w-full" />
+      ))}
+    </div>
+  ) : pageQuery.error ? (
+    <ErrorState
+      title={t('loadError.title')}
+      description={pageQuery.error}
+      onRetry={() => invalidateTransactionPage('review')}
+      className="py-8"
+    />
+  ) : !hasActiveFilters ? (
+    <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
+      <span className="native-inset text-muted-foreground mb-3 grid size-10 place-items-center">
+        <ArrowLeftRight size={18} aria-hidden="true" />
+      </span>
+      <p className="text-base font-semibold">{t('empty.title')}</p>
+      <p className="text-muted-foreground mt-1 max-w-sm text-sm">{t('empty.description')}</p>
+      <div className="mt-3 flex flex-wrap justify-center gap-2">
+        <Button className="!h-11 md:!h-9" onClick={() => openTransactionDialog()}>
+          <Plus size={16} aria-hidden="true" /> {t('addTransaction')}
+        </Button>
+        <Button variant="outline" className="!h-11 md:!h-9" onClick={onImport}>
+          {t('actions.importFile')}
         </Button>
       </div>
-    )
+    </div>
+  ) : (
+    <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
+      <Search size={18} className="text-muted-foreground" aria-hidden="true" />
+      <p className="mt-2 text-base font-semibold">{t('noMatching')}</p>
+      <Button
+        variant="ghost"
+        className="mt-2 !h-11 md:!h-9"
+        onClick={() => scope(CLEARED_TRANSACTION_FILTERS)}
+      >
+        {t('filters.clear')}
+      </Button>
+    </div>
+  )
 
   return (
     <>
@@ -613,18 +617,20 @@ function AllTransactions({
           <TransactionKpi
             result={pageQuery}
             state={totalsState}
+            refreshing={pageQuery.hasResult && totalsRefreshing}
             request={scopeRequest}
             preset={transactionPeriodPreset(location)}
             // Review counts ignore the review reason: under another reason the pending count
             // would describe rows that are not shown.
             pending={
               location.reviewReason === null || location.reviewReason === 'pending'
-                ? (reviewCounts?.pending ?? null)
+                ? (heldReviewCounts?.pending ?? null)
                 : null
             }
           />
           <ClassificationPointer
-            count={reviewCounts?.unclassified ?? null}
+            count={heldReviewCounts?.unclassified ?? null}
+            busy={!settled}
             active={location.reviewReason === 'unclassified'}
             onShow={() => scope({ reviewReason: 'unclassified' })}
             onClear={() => scope({ reviewReason: null })}
@@ -636,6 +642,7 @@ function AllTransactions({
           />
           <TransactionList
             rows={pageQuery.rows}
+            busy={pageQuery.hasResult && pageQuery.isLoading}
             total={pageQuery.total}
             page={location.page}
             pageSize={location.pageSize}
@@ -671,6 +678,7 @@ function AllTransactions({
             <TransactionDetail
               key={shownId}
               id={shownId}
+              listed={pageQuery.rows.find((row) => row.id === shownId)}
               onClose={endSelection}
               onOpen={openRecord}
               onShowRelated={showRelated}
@@ -716,6 +724,7 @@ function AllTransactions({
               <TransactionDetail
                 key={sheetRecord}
                 id={sheetRecord}
+                listed={pageQuery.rows.find((row) => row.id === sheetRecord)}
                 onClose={endSelection}
                 onOpen={openRecord}
                 onShowRelated={showRelated}

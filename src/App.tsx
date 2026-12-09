@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, Route, Routes, createBrowserRouter } from 'react-router'
 // The DOM provider injects ReactDOM.flushSync, so `navigate(…, { flushSync: true })` renders at
 // once; the core provider would fall back to a transition.
@@ -15,6 +15,7 @@ import {
 } from '@/components/update/one-click-update-card'
 import { useUpdateDownloadProgress } from '@/hooks/use-update-download-progress'
 import { getErrorMessage } from '@/lib/errors'
+import { ROUTE_PAGES } from '@/lib/route-pages'
 import { useRecurringStore } from '@/stores/recurring-store'
 import { useCurrencyStore } from '@/stores/currency-store'
 import { useAccountStore } from '@/stores/account-store'
@@ -29,19 +30,13 @@ import {
 import '@/i18n'
 import '@/styles/globals.css'
 
-const Dashboard = lazy(() => import('@/pages/dashboard').then((m) => ({ default: m.Dashboard })))
-const Transactions = lazy(() =>
-  import('@/pages/transactions').then((m) => ({ default: m.Transactions }))
-)
-const Accounts = lazy(() => import('@/pages/accounts').then((m) => ({ default: m.Accounts })))
-const Budgets = lazy(() => import('@/pages/budgets').then((m) => ({ default: m.Budgets })))
-const Investments = lazy(() =>
-  import('@/pages/investments').then((m) => ({ default: m.Investments }))
-)
-const SettingsPage = lazy(() =>
-  import('@/pages/settings').then((m) => ({ default: m.SettingsPage }))
-)
-const ReportsPage = lazy(() => import('@/pages/reports').then((m) => ({ default: m.ReportsPage })))
+const Dashboard = ROUTE_PAGES['/'].Page
+const Transactions = ROUTE_PAGES['/transactions'].Page
+const Accounts = ROUTE_PAGES['/accounts'].Page
+const Budgets = ROUTE_PAGES['/budgets'].Page
+const Investments = ROUTE_PAGES['/investments'].Page
+const SettingsPage = ROUTE_PAGES['/settings'].Page
+const ReportsPage = ROUTE_PAGES['/reports'].Page
 
 /** Old addresses of pages that became tabs or sections, or were retired, and where they land now. */
 const REDIRECTS = [

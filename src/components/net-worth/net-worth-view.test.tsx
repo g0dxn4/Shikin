@@ -431,7 +431,8 @@ describe('Net worth tab', () => {
   })
 
   it('keeps period controls mounted while the page is refreshing', () => {
-    mockState = { ...mockState, isLoading: true }
+    // A refresh clears the stored series until the selected range is read again.
+    mockState = { ...mockState, isLoading: true, historyLoading: true, history: [] }
     render(<NetWorth />)
     expect(screen.getByRole('button', { name: 'netWorth.periods.1y' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'netWorth.periods.month' })).toBeInTheDocument()

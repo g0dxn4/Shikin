@@ -131,6 +131,16 @@ body,
   --text-panel-figure--line-height: 1.15;
   --text-panel-figure--letter-spacing: -0.02em;
   --text-panel-figure--font-weight: min(400, var(--font-weight-figure));
+
+  /* Loading placeholders stay invisible for their first 150ms, so a read that settles quickly
+     swaps straight from nothing to content; only a slower one fades its placeholder in. */
+  --animate-placeholder-in: placeholder-in 180ms cubic-bezier(0.16, 1, 0.3, 1) 150ms both;
+
+  @keyframes placeholder-in {
+    from {
+      opacity: 0;
+    }
+  }
 }
 
 :root {
@@ -341,6 +351,18 @@ html[data-appearance='custom'].dark {
 @utility skeleton {
   background: var(--color-muted);
   border-radius: 4px;
+  animation: var(--animate-placeholder-in);
+}
+
+/* Content kept on screen while its next read is in flight (`aria-busy`). It dims only once the
+   read has taken 150ms, so quick reads swap in place, and returns at once when the read settles. */
+@utility refresh-hold {
+  transition: opacity 160ms cubic-bezier(0.16, 1, 0.3, 1);
+
+  &[aria-busy='true'] {
+    opacity: 0.55;
+    transition-delay: 150ms;
+  }
 }
 
 .native-sidebar {

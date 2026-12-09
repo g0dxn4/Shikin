@@ -1,4 +1,5 @@
 import { useBudgetDisplay } from '@/components/budgets/use-budget-display'
+import { useFirstLoad } from '@/hooks/use-first-load'
 import { useCurrencyStore } from '@/stores/currency-store'
 import { currencyAuthorityKey } from '@/stores/currency-authority'
 import { useSearchParams } from 'react-router'
@@ -236,6 +237,9 @@ function BudgetPlans({
     storeLoading ||
     ownedKey !== requestKey ||
     JSON.stringify(options) !== JSON.stringify(loadedOptions)
+  // Plans already read (a revisit, or other options) stay on screen, marked as updating.
+  const firstLoad = useFirstLoad(isLoading, storedBudgets.length > 0)
+  const refreshing = isLoading && !firstLoad
   const { budgets, error: displayError } = useBudgetDisplay(storedBudgets)
   const scopedBudgets = useMemo(
     () => (period === 'all' ? budgets : budgets.filter((budget) => budget.period === period)),
@@ -287,7 +291,7 @@ function BudgetPlans({
 
   const chosen = scopedBudgets.find((budget) => budget.id === selection.id) ?? null
   // Docked, the pane always shows a plan: the chosen one, else the first listed.
-  const selected = isLoading ? null : (chosen ?? (docked ? (orderedBudgets[0] ?? null) : null))
+  const selected = firstLoad ? null : (chosen ?? (docked ? (orderedBudgets[0] ?? null) : null))
   const select = (id: string | null) => setSelection((current) => ({ ...current, id }))
 
   useEffect(() => {
@@ -361,7 +365,7 @@ function BudgetPlans({
             }}
           />
 
-          {isLoading ? (
+          {firstLoad ? (
             <BudgetTableSkeleton />
           ) : hasInitialLoadError ? (
             <ErrorState
@@ -374,7 +378,10 @@ function BudgetPlans({
           ) : budgets.length === 0 ? (
             <BudgetTableEmpty onAdd={() => openBudgetDialog()} />
           ) : (
-            <>
+            <div
+              aria-busy={refreshing || undefined}
+              className="refresh-hold flex min-w-0 flex-col gap-3"
+            >
               {scopedBudgets.length > 0 ? (
                 <BudgetKpi model={model} mainCurrency={mainCurrency} />
               ) : null}
@@ -401,12 +408,9 @@ function BudgetPlans({
                   />
                 }
               />
-            </>
+            </div>
           )}
-          <div
-            hidden={isLoading || categoryActuals.length === 0 || ownedKey === null}
-            className="min-w-0"
-          >
+          <div hidden={firstLoad || categoryActuals.length === 0} className="min-w-0">
             <CategorySpendingPanel categories={categoryActuals} />
           </div>
         </div>

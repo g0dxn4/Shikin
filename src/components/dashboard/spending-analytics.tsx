@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent } from 'react'
+import { useFirstLoad } from '@/hooks/use-first-load'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import type { TFunction } from 'i18next'
@@ -60,6 +61,8 @@ export function SpendingAnalytics({
   const { t } = useTranslation('dashboard')
   const [mode, setMode] = useState<SpendingMode>(() => readStoredMode() ?? 'pace')
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
+  // The placeholder covers the first read only; a re-read keeps the shown panel.
+  const placeholder = useFirstLoad(isLoading, false) || !analytics
 
   const handleSetMode = (next: SpendingMode) => {
     setMode(next)
@@ -155,12 +158,12 @@ export function SpendingAnalytics({
                 aria-selected={mode === tabMode}
                 aria-controls={`spending-${tabMode}-panel`}
                 tabIndex={mode === tabMode ? 0 : -1}
-                disabled={isLoading || !analytics}
+                disabled={placeholder}
                 onClick={() => handleSetMode(tabMode)}
                 onKeyDown={(event) => handleTabKeyDown(event, index)}
                 className={cn(
                   'min-h-11 min-w-0 px-2.5 text-center text-xs whitespace-normal sm:min-h-9',
-                  (isLoading || !analytics) && 'cursor-not-allowed opacity-60'
+                  placeholder && 'cursor-not-allowed opacity-60'
                 )}
               >
                 <span className="block [overflow-wrap:anywhere]">{t(`analytics.${tabMode}`)}</span>
@@ -176,8 +179,8 @@ export function SpendingAnalytics({
         aria-labelledby={`spending-${mode}-tab`}
         className="flex min-h-0 min-w-0 flex-1 flex-col"
       >
-        {isLoading || !analytics ? (
-          <div className="bg-muted min-h-60 flex-1 animate-pulse rounded-xl" role="status">
+        {placeholder ? (
+          <div className="skeleton min-h-60 flex-1 rounded-xl" role="status">
             <span className="sr-only">{t('analytics.loading')}</span>
           </div>
         ) : dataError ? (

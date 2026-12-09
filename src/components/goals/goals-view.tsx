@@ -4,6 +4,7 @@ import { Info, Target, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useFirstLoad } from '@/hooks/use-first-load'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { ErrorState } from '@/components/ui/error-state'
 import { useUIStore } from '@/stores/ui-store'
@@ -67,6 +68,7 @@ export function GoalsView({ panel }: { panel?: HTMLAttributes<HTMLDivElement> })
   const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null)
 
   const hasInitialLoadError = !!fetchError && goals.length === 0
+  const firstLoad = useFirstLoad(isLoading, goals.length > 0)
   const orderedGoals = orderGoalCollection(goals)
   const visibleOrderedGoals = orderedGoals.slice(0, visibleGoalCount)
   const selectedGoal = resolveSelectedGoal(goals, selectedGoalId)
@@ -100,7 +102,7 @@ export function GoalsView({ panel }: { panel?: HTMLAttributes<HTMLDivElement> })
         }}
       />
 
-      {isLoading ? (
+      {firstLoad ? (
         <div role="status" aria-busy="true" className="flex flex-col gap-3">
           <span className="sr-only">{tCommon('status.loading')}</span>
           <div className="native-panel flex flex-col gap-4 p-5 sm:flex-row sm:items-center">

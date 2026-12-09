@@ -86,8 +86,8 @@ export function SummaryPanelLoading({ label }: { label: string }) {
   return (
     <div role="status" className="space-y-3 py-2">
       <span className="sr-only">{label}</span>
-      <Skeleton aria-hidden="true" className="h-4 w-3/4 motion-reduce:animate-none" />
-      <Skeleton aria-hidden="true" className="h-4 w-1/2 motion-reduce:animate-none" />
+      <Skeleton aria-hidden="true" className="h-4 w-3/4" />
+      <Skeleton aria-hidden="true" className="h-4 w-1/2" />
     </div>
   )
 }

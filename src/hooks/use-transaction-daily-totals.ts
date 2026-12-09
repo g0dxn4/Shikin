@@ -15,7 +15,11 @@ interface SettledTotals {
   error: string | null
 }
 
-/** Read chart data independently of paging and sorting; never expose another filter's data. */
+/**
+ * Read chart data independently of paging and sorting. Until the first read settles there is no
+ * data; afterwards the last settled series stays while another filter or revision is read, with
+ * `isLoading` set, so callers mark it as updating rather than blanking the chart.
+ */
 export function useTransactionDailyTotals(request: TransactionPageRequest, enabled = true) {
   const scope = JSON.stringify({
     account: request.account,
@@ -56,9 +60,12 @@ export function useTransactionDailyTotals(request: TransactionPageRequest, enabl
   }, [scope, revision, enabled])
 
   const current = enabled && settled?.scope === scope ? settled : null
+  const settledNow = current?.revision === revision
   return {
-    data: current?.data ?? null,
-    isLoading: enabled && current?.revision !== revision,
-    error: current?.revision === revision ? current.error : null,
+    data: enabled ? (settled?.data ?? null) : null,
+    /** The filters `data` answers; another scope's while `isLoading`. */
+    dataScope: enabled && settled ? (JSON.parse(settled.scope) as TransactionQueryScope) : null,
+    isLoading: enabled && !settledNow,
+    error: settledNow ? current.error : null,
   }
 }

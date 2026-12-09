@@ -250,11 +250,14 @@ function CategoryCell({ transaction }: { transaction: TransactionPageRow }) {
  */
 export function ClassificationPointer({
   count,
+  busy = false,
   active,
   onShow,
   onClear,
 }: {
   count: number | null
+  /** The count belongs to a read being replaced; it stays, marked as updating. */
+  busy?: boolean
   active: boolean
   onShow: () => void
   onClear: () => void
@@ -264,7 +267,8 @@ export function ClassificationPointer({
   return (
     <p
       data-testid="classification-pointer"
-      className="text-muted-foreground flex min-w-0 items-center gap-x-2 text-sm"
+      aria-busy={busy || undefined}
+      className="text-muted-foreground refresh-hold flex min-w-0 items-center gap-x-2 text-sm"
     >
       <MessageSquareText size={16} aria-hidden="true" className="shrink-0" />
       <span className="min-w-0 truncate sm:hidden">
@@ -313,6 +317,10 @@ const SORT_OPTIONS = [
   label: string
 }[]
 
+/** Previous and Next: muted and inert to the pointer at the ends, yet still focusable. */
+const PAGER_EDGE_INERT = 'aria-disabled:pointer-events-none aria-disabled:opacity-50'
+const PAGER_EDGE = `!h-11 !w-11 md:!h-8 md:!w-8 ${PAGER_EDGE_INERT}`
+
 function pageNumbers(current: number, total: number): Array<number | 'ellipsis'> {
   if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1)
   const ordered = [...new Set([1, total, current - 1, current, current + 1])]
@@ -346,6 +354,11 @@ function moveRowFocus(event: KeyboardEvent<HTMLElement>, onStep?: (id: string) =
 
 interface TransactionListProps {
   rows: TransactionPageRow[]
+  /**
+   * The rows on screen are not yet this page's, order's or filter's: they stay until the next
+   * rows arrive and swap in place, marked busy (and dimmed once the read is slow).
+   */
+  busy: boolean
   total: number
   page: number
   pageSize: TransactionPageSize
@@ -372,6 +385,7 @@ const TABLE_COLUMNS =
 
 export function TransactionList({
   rows,
+  busy,
   total,
   page,
   pageSize,
@@ -391,6 +405,7 @@ export function TransactionList({
   const locale = i18n.language || 'en'
   const today = dayjs().format('YYYY-MM-DD')
   const headingId = useId()
+  const sectionRef = useRef<HTMLElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const firstVisible = total === 0 ? 0 : (page - 1) * pageSize + 1
@@ -401,11 +416,22 @@ export function TransactionList({
     groups.set(key, [...(groups.get(key) ?? []), row])
   }
 
-  // A new page or scope starts at its first record rather than the previous scroll offset.
+  // A new page or scope starts at its first record rather than the previous scroll offset, once
+  // its rows have arrived; after a page change on a scrolling page, the list's top comes back
+  // into view. Focus stays where it was, on the pagination control.
   const firstRowId = rows[0]?.id
+  const scrolledTo = useRef({ page, firstRowId })
   useEffect(() => {
+    if (busy) return
+    const last = scrolledTo.current
+    if (last.page === page && last.firstRowId === firstRowId) return
+    scrolledTo.current = { page, firstRowId }
     scrollRef.current?.scrollTo?.({ top: 0 })
-  }, [page, firstRowId])
+    const section = sectionRef.current
+    if (last.page !== page && section && section.getBoundingClientRect().top < 0) {
+      section.scrollIntoView?.({ block: 'start' })
+    }
+  }, [busy, page, firstRowId])
 
   const pager = (
     <div className="flex min-w-0 flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -415,13 +441,15 @@ export function TransactionList({
       >
         {t('pagination.range', { from: firstVisible, to: lastVisible, total })}
       </p>
+      {/* The edge buttons stay focusable at the first and last page (`aria-disabled`, not
+          `disabled`): reaching the last page with Next keeps keyboard focus on Next. */}
       <nav className="flex items-center gap-1" aria-label={t('pagination.label')}>
         <Button
           variant="ghost"
           size="icon"
-          className="!h-11 !w-11 md:!h-8 md:!w-8"
-          disabled={page <= 1}
-          onClick={() => onPage(page - 1)}
+          className={PAGER_EDGE}
+          aria-disabled={page <= 1 || undefined}
+          onClick={() => page > 1 && onPage(page - 1)}
           aria-label={t('pagination.previous')}
         >
           <ChevronLeft size={16} aria-hidden="true" />
@@ -452,9 +480,9 @@ export function TransactionList({
         <Button
           variant="ghost"
           size="icon"
-          className="!h-11 !w-11 md:!h-8 md:!w-8"
-          disabled={page >= totalPages}
-          onClick={() => onPage(page + 1)}
+          className={PAGER_EDGE}
+          aria-disabled={page >= totalPages || undefined}
+          onClick={() => page < totalPages && onPage(page + 1)}
           aria-label={t('pagination.next')}
         >
           <ChevronRight size={16} aria-hidden="true" />
@@ -479,6 +507,7 @@ export function TransactionList({
 
   return (
     <section
+      ref={sectionRef}
       aria-labelledby={headingId}
       className="@container flex min-w-0 flex-col min-[1920px]:min-h-0 min-[1920px]:flex-1"
       style={{ '--table-columns': TABLE_COLUMNS } as CSSProperties}
@@ -516,9 +545,9 @@ export function TransactionList({
             <Button
               variant="ghost"
               size="icon"
-              className="!h-11 !w-11"
-              disabled={page <= 1}
-              onClick={() => onPage(page - 1)}
+              className={`!h-11 !w-11 ${PAGER_EDGE_INERT}`}
+              aria-disabled={page <= 1 || undefined}
+              onClick={() => page > 1 && onPage(page - 1)}
               aria-label={t('pagination.previous')}
             >
               <ChevronLeft size={16} aria-hidden="true" />
@@ -526,9 +555,9 @@ export function TransactionList({
             <Button
               variant="ghost"
               size="icon"
-              className="!h-11 !w-11"
-              disabled={page >= totalPages}
-              onClick={() => onPage(page + 1)}
+              className={`!h-11 !w-11 ${PAGER_EDGE_INERT}`}
+              aria-disabled={page >= totalPages || undefined}
+              onClick={() => page < totalPages && onPage(page + 1)}
               aria-label={t('pagination.next')}
             >
               <ChevronRight size={16} aria-hidden="true" />
@@ -548,7 +577,8 @@ export function TransactionList({
       <div
         ref={scrollRef}
         data-transaction-rows=""
-        className="border-border min-w-0 border-t min-[1920px]:min-h-0 min-[1920px]:flex-1 min-[1920px]:overflow-y-auto min-[1920px]:overscroll-contain @3xl:border-t-0"
+        aria-busy={busy || undefined}
+        className="border-border refresh-hold min-w-0 border-t min-[1920px]:min-h-0 min-[1920px]:flex-1 min-[1920px]:overflow-y-auto min-[1920px]:overscroll-contain @3xl:border-t-0"
         onKeyDown={(event) => moveRowFocus(event, onStep)}
       >
         {rows.length === 0

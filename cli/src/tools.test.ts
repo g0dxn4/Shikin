@@ -3535,7 +3535,7 @@ describe('CLI tool validation regressions', () => {
         if (sql.includes('JOIN card_statement_payment_links')) {
           return rows.map((row) => ({ ...row, active_linked_amount: 0, invalid_link_count: 0 }))
         }
-        if (sql.includes('payment_due_day IS NOT NULL')) return cards
+        if (sql.includes('a.balance < 0')) return cards
         return []
       })
     }
@@ -4813,9 +4813,7 @@ describe('CLI tool validation regressions', () => {
     expect(mockExecute).not.toHaveBeenCalled()
 
     mockQuery.mockReset()
-    mockQuery
-      .mockReturnValueOnce([{ id: 'cat-food', name: 'Food' }])
-      .mockReturnValueOnce([])
+    mockQuery.mockReturnValueOnce([{ id: 'cat-food', name: 'Food' }]).mockReturnValueOnce([])
 
     const missingTransaction = await suggestCategory.execute(
       suggestCategory.schema.parse({

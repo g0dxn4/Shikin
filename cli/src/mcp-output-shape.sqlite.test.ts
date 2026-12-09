@@ -326,3 +326,73 @@ describe('reconciliation audit rows store raw centavos on both sides', () => {
     expect(after.storedBalanceEffect).toBe(after.storedBalanceEffectCentavos)
   })
 })
+
+describe('budget status: short by default, full on request', () => {
+  const insertBudgets = (count: number) => {
+    for (let i = 2; i < count; i += 1)
+      state
+        .db!.prepare(
+          "INSERT INTO budgets (id,name,category_id,amount,period,currency) VALUES (?,?,?,?,'monthly','MXN')"
+        )
+        .run(`bx${i}`, `Budget ${String(i).padStart(2, '0')}`, `c${i % 18}`, 100000 + i * 5000)
+  }
+
+  it('gives one short row per budget with limit, spent, left, pace and completeness', async () => {
+    const result = await run('get-budget-status', { asOf: '2026-11-15' })
+    expect(result).toMatchObject({ detail: 'summary', budgetCount: 2, budgetsOmitted: 0 })
+    const row = result.budgets.find((budget: { id: string }) => budget.id === 'b1')
+    expect(row).toMatchObject({
+      name: 'Restaurants',
+      currency: 'MXN',
+      period: 'monthly',
+      budgetAmount: 3000,
+      complete: true,
+      reason: null,
+      pace: { elapsedPercent: 50, usedPercent: row.percentUsed },
+    })
+    expect(row.spentAmount).toBe(row.budgetAmount - row.remaining)
+    expect(row.spending).toBeUndefined()
+    expect(row.contributors).toBeUndefined()
+    expect(row.mainComparison.plan).toBeUndefined()
+    expect(row.mainComparison.spending).toBeUndefined()
+  })
+
+  it('keeps the heavy evidence behind detail "full" and is far smaller by default', async () => {
+    insertBudgets(12)
+    const short = await run('get-budget-status')
+    const full = await run('get-budget-status', { detail: 'full' })
+    expect(full.detail).toBe('full')
+    expect(full.budgets[0].spending.allocations).toBeDefined()
+    expect(full.budgets[0].mainComparison.plan).toBeDefined()
+    expect(short.budgets.map((budget: { id: string }) => budget.id)).toEqual(
+      full.budgets.map((budget: { id: string }) => budget.id)
+    )
+    expect(JSON.stringify(short).length).toBeLessThan(JSON.stringify(full).length / 10)
+    expect(short.totalsByCurrency).toEqual(full.totalsByCurrency)
+  })
+
+  it('names how many budgets it left out instead of dropping them silently', async () => {
+    insertBudgets(30)
+    const result = await run('get-budget-status')
+    expect(result.budgets).toHaveLength(25)
+    expect(result).toMatchObject({ budgetCount: 30, budgetsOmitted: 5 })
+    expect(result.detailNote).toContain('first 25 of 30')
+  })
+})
+
+describe('forecast message', () => {
+  it('limits "no FX conversion" to the per-currency projections and names the combined one', async () => {
+    const result = await run('get-forecasted-cash-flow', { days: 30 })
+    expect(result.mainConversion.complete).toBe(true)
+    expect(result.message).toContain('per-currency projections, which apply no FX conversion')
+    expect(result.message).toContain(
+      'combined MXN projection in mainConversion uses saved dated rates'
+    )
+    state.db!.exec(
+      "INSERT INTO accounts (id,name,type,currency,balance,account_mode) VALUES ('eur','Euros','checking','EUR',50000,'transactional')"
+    )
+    const incomplete = await run('get-forecasted-cash-flow', { days: 30 })
+    expect(incomplete.mainConversion.complete).toBe(false)
+    expect(incomplete.message).toMatch(/combined MXN projection in mainConversion is incomplete \(/)
+  })
+})

@@ -8137,7 +8137,8 @@ describe('CLI tool validation regressions', () => {
         expect.objectContaining({ currency: 'USD', currentBalance: 1000, dailyIncome: 50 }),
       ],
     })
-    expect(result.message).toContain('no FX conversion was applied')
+    expect(result.message).toContain('apply no FX conversion')
+    expect(result.message).toContain('projection in mainConversion')
   })
 
   it('returns per-currency financial health scores for mixed currencies', async () => {

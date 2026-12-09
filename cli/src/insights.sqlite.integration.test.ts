@@ -474,7 +474,10 @@ describe('insights summaries with a real temporary SQLite database', () => {
     expect(result.success).toBe(true)
     expect(result.forecast).toBeNull()
     expect(forecasts).toHaveLength(2)
-    expect(result.message).toContain('no FX conversion was applied')
+    expect(result.message).toContain('apply no FX conversion')
+    expect(result.message).toMatch(
+      /combined .* projection in mainConversion (uses saved dated rates|is incomplete)/
+    )
     expect(forecasts.map((forecast) => forecast.currency).sort()).toEqual(['BRL', 'USD'])
     expect(forecasts).toEqual([
       expect.objectContaining({

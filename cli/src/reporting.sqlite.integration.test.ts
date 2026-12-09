@@ -281,9 +281,9 @@ describe('gross reporting cross-reader SQLite parity', () => {
         await expect(run(name), name).rejects.toThrow(/safe integer|Unsafe|exceeds safe/)
       } else if (sql.includes('9007199254740991') && name === 'get-budget-status') {
         // Selected Food remains one safe-integer parent despite the all-category overflow.
-        expect((await run(name)).budgets[0].spending.budgetUsage.amountCentavos).toBe(
-          Number.MAX_SAFE_INTEGER
-        )
+        expect(
+          (await run(name, { detail: 'full' })).budgets[0].spending.budgetUsage.amountCentavos
+        ).toBe(Number.MAX_SAFE_INTEGER)
       } else {
         expect(
           await run(name, name.includes('recap') ? { type: 'monthly' } : {}),

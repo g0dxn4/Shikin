@@ -93,7 +93,12 @@ async function actuals(input: Record<string, unknown> = {}) {
   return { cli, frontend, before }
 }
 async function budgets(input: Record<string, unknown> = {}) {
-  const request: Record<string, unknown> = { budgetId: 'plan', ...context, ...input }
+  const request: Record<string, unknown> = {
+    budgetId: 'plan',
+    detail: 'full',
+    ...context,
+    ...input,
+  }
   const before = snapshot()
   const cli = await run('get-budget-status', request)
   const snapshotRead = await readScopedSnapshot()

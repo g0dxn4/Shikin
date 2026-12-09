@@ -200,7 +200,7 @@ describe('A: public characterization', () => {
     ['sanity-end', 'finance-sanity-check', { asOf: juneEnd }],
     ['summary-today', 'get-spending-summary', { detail: 'full' }],
     ['summary-end', 'get-spending-summary', { period: 'month', through: 'period_end', detail: 'full' }],
-    ['budget-status', 'get-budget-status', {}],
+    ['budget-status', 'get-budget-status', { detail: 'full' }],
   ] as const)('%s', async (label, tool, input) => {
     expect(normalizeGenerated(await run(tool, input))).toStrictEqual(expectedOutputs[label])
   })
@@ -1519,7 +1519,7 @@ const expectedOutputs: Record<string, unknown> = {
     message: 'Scoped actual spending is complete.',
   },
   'budget-status': {
-    success: true, reason: null, complete: true, basis: 'gross_cashflow', currency: 'MXN',
+    success: true, reason: null, complete: true, detail: 'full', basis: 'gross_cashflow', currency: 'MXN',
     budgets: [
       {
         id: 'plan', name: 'Fixture plan', amount: 500, amountCentavos: 50000, currency: 'MXN', period: 'monthly',
@@ -1601,7 +1601,7 @@ const trends = () => run('analyze-spending-trends', { months: 3 })
 const anomalies = () => run('get-spending-anomalies')
 const sanity = (asOf = today) => run('finance-sanity-check', { asOf })
 const summary = () => run('get-spending-summary', { detail: 'full' })
-const budgetStatus = () => run('get-budget-status')
+const budgetStatus = () => run('get-budget-status', { detail: 'full' })
 
 function anomalySpikes(result: { anomalies: Array<{ type: string; title: string; amount: number; description: string }> }) {
   return result.anomalies.filter((row) => row.type === 'spending_spike')

@@ -25,6 +25,7 @@ import {
   toCentavos,
   fromCentavos,
   boundedText,
+  dayjs,
   positiveMoneyAmount,
   currencyCode,
   resolveCategoryId,
@@ -316,6 +317,30 @@ const upsertBudget: ToolDefinition = {
   effects: { idempotent: true, writesTo: ['budgets', 'audit_log', 'app_data_state'] },
   execute: async (input) => saveBudget(input, 'upsert'),
 }
+const SUMMARY_BUDGET_LIMIT = 25
+
+/** How far through the window the budget is, against how much of the limit is used. */
+function budgetPace(
+  window: { start: string; end: string; asOf: string },
+  percentUsed: number | null
+) {
+  if (percentUsed === null) return null
+  const total = dayjs(window.end).diff(window.start, 'day') + 1
+  const cutoff = window.asOf < window.end ? window.asOf : window.end
+  const elapsed = Math.min(Math.max(dayjs(cutoff).diff(window.start, 'day') + 1, 0), total)
+  const elapsedPercent = Math.round((elapsed / total) * 100)
+  return {
+    elapsedPercent,
+    usedPercent: percentUsed,
+    status:
+      percentUsed > elapsedPercent + 5
+        ? ('over_pace' as const)
+        : percentUsed < elapsedPercent - 5
+          ? ('under_pace' as const)
+          : ('on_pace' as const),
+  }
+}
+
 const getBudgetStatus: ToolDefinition = {
   name: 'get-budget-status',
   description:
@@ -331,6 +356,13 @@ const getBudgetStatus: ToolDefinition = {
     weekStartsOn: z.number().int().min(0).max(6).optional(),
     timeZone: z.string().optional(),
     period: z.enum(['week', 'month', 'year', 'custom']).optional(),
+    detail: z
+      .enum(['summary', 'full'])
+      .optional()
+      .default('summary')
+      .describe(
+        'summary (default): one short row per budget. full: adds contributors, allocations, scoped spending and conversion provenance.'
+      ),
   }),
   effects: { readOnly: true, writesTo: [] },
   execute: async (input) =>
@@ -459,6 +491,48 @@ const getBudgetStatus: ToolDefinition = {
           ...contributorInspection(result, descriptor),
         }
       })
+      const budgetStatusSummary = (row: (typeof statuses)[number]) => {
+        const issue = row.spending.budgetUsage.issues[0]
+        return {
+          id: row.id,
+          name: row.name,
+          categoryName: row.categoryName,
+          basis: row.basis,
+          scope: row.scope,
+          isActive: row.isActive,
+          period: row.period,
+          periodStart: row.periodStart,
+          periodEnd: row.periodEnd,
+          asOf: row.window.asOf,
+          currency: row.currency,
+          budgetAmount: row.budgetAmount,
+          spentAmount: row.spentAmount,
+          knownSpentAmount: row.knownSpentAmount,
+          remaining: row.remaining,
+          percentUsed: row.percentUsed,
+          isOverBudget: row.isOverBudget,
+          pace: budgetPace(
+            {
+              start: row.comparison.planPeriodStart,
+              end: row.comparison.planPeriodEnd,
+              asOf: row.window.asOf,
+            },
+            row.percentUsed
+          ),
+          complete: row.complete,
+          reason: row.complete
+            ? row.comparison.reason
+            : issue?.code === 'fx'
+              ? 'budget_currency_conversion_required'
+              : (issue?.code ?? 'incomplete_usage'),
+          issueCount: row.spending.budgetUsage.issues.length,
+          mainComparison: {
+            complete: row.mainComparison.complete,
+            toCurrency: row.mainComparison.toCurrency,
+            remainingCentavos: row.mainComparison.remainingCentavos,
+          },
+        }
+      }
       const single = statuses.length === 1 ? statuses[0] : null
       const additive = single && single.comparison.limitComparable
       const totalsByCurrency = [...new Set(statuses.map((row) => row.currency))]
@@ -476,6 +550,8 @@ const getBudgetStatus: ToolDefinition = {
               : (single?.comparison.reason ?? (single?.complete ? null : 'incomplete_usage')),
         }))
       const failureIssue = statuses.flatMap((row) => row.spending.budgetUsage.issues)[0]
+      const shownStatuses =
+        input.detail === 'full' ? statuses : statuses.slice(0, SUMMARY_BUDGET_LIMIT)
       return {
         success: statuses.every((row) => row.complete),
         reason:
@@ -483,9 +559,21 @@ const getBudgetStatus: ToolDefinition = {
             ? 'budget_currency_conversion_required'
             : (failureIssue?.code ?? null),
         complete: statuses.every((row) => row.complete),
+        detail: input.detail,
         basis: single?.basis ?? null,
         currency: statuses.length === 1 ? (single?.currency ?? null) : null,
-        budgets: statuses,
+        budgets: input.detail === 'full' ? statuses : shownStatuses.map(budgetStatusSummary),
+        ...(input.detail === 'full'
+          ? {}
+          : {
+              budgetCount: statuses.length,
+              budgetsOmitted: statuses.length - shownStatuses.length,
+              detailNote:
+                (statuses.length > shownStatuses.length
+                  ? `Showing the first ${shownStatuses.length} of ${statuses.length} budgets; pass budgetId or categoryId to inspect others. `
+                  : '') +
+                'Summary view. Pass detail:"full" for contributors, allocations, scoped spending and conversion provenance.',
+            }),
         totalsByCurrency,
         summary: {
           totalBudget: additive ? single.budgetAmount : null,

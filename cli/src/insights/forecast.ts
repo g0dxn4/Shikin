@@ -161,14 +161,19 @@ export async function generateCashFlowForecastSummary(days: number) {
     .filter((forecast) => forecast.dangerDates.length > 0)
     .map((forecast) => forecast.currency)
 
+  const combinedProjectionNote = mainConversion.complete
+    ? `The combined ${mainConversion.toCurrency} projection in mainConversion uses saved dated rates.`
+    : `The combined ${mainConversion.toCurrency ?? 'main-currency'} projection in mainConversion is incomplete (${mainConversion.reason ?? 'missing evidence'}).`
+
   return {
     success: true,
     mainConversion,
     forecast: null,
     forecastsByCurrency,
     message:
-      currenciesWithDanger.length > 0
-        ? `Projected balances turn negative within ${boundedDays} days for ${currenciesWithDanger.join(', ')}. See forecastsByCurrency for per-currency projections; no FX conversion was applied.`
-        : `Generated ${boundedDays}-day cash-flow forecast across ${forecastsByCurrency.length} currencies. See forecastsByCurrency for per-currency projections; no FX conversion was applied.`,
+      (currenciesWithDanger.length > 0
+        ? `Projected balances turn negative within ${boundedDays} days for ${currenciesWithDanger.join(', ')}.`
+        : `Generated ${boundedDays}-day cash-flow forecast across ${forecastsByCurrency.length} currencies.`) +
+      ` See forecastsByCurrency for per-currency projections, which apply no FX conversion. ${combinedProjectionNote}`,
   }
 }

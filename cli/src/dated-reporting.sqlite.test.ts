@@ -429,7 +429,11 @@ describe('scoped budget adapter on disposable SQLite', () => {
       budget: { id: 'stable-food', currency: 'MXN', scope: { accountIds: ['cash'] } },
     })
     expect(
-      await run('get-budget-status', { budgetId: 'stable-food', asOf: '2026-09-20' })
+      await run('get-budget-status', {
+        budgetId: 'stable-food',
+        asOf: '2026-09-20',
+        detail: 'full',
+      })
     ).toMatchObject({
       budgets: [{ spentAmount: 250, remaining: 750, complete: true, contributorCount: 1 }],
     })
@@ -920,7 +924,7 @@ describe('budget context scope redaction and one-clock status', () => {
       return original(sql)
     }) as typeof state.db.prepare)
     try {
-      const result = await run('get-budget-status', { timeZone: 'UTC' })
+      const result = await run('get-budget-status', { timeZone: 'UTC', detail: 'full' })
       expect(advanced).toBe(true)
       expect(result.budgets).toHaveLength(2)
       for (const budget of result.budgets) {

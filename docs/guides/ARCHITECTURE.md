@@ -34,19 +34,18 @@ graph TB
 
 - `src/App.tsx` sets up routing, app shell, and lazy-loaded pages.
 - `src/components/layout/` provides shared frame components (sidebar and bottom nav).
-- `src/pages/` hosts 7 routed page files; Goals, Net worth, Heatmap and Categories are tabs or sections inside them:
+- `src/pages/` hosts 6 routed page files; Goals, Net worth, Heatmap and Categories are tabs or sections inside them:
 
 | Route           | Page         | Description                                                                  |
 | --------------- | ------------ | ---------------------------------------------------------------------------- |
 | `/`             | Dashboard    | Overview with charts, alerts, health score, tips                             |
 | `/transactions` | Transactions | Tabbed list (transactions + upcoming), import                                |
-| `/accounts`     | Accounts     | Account management with credit card tracking                                 |
-| `/investments`  | Investments  | Portfolio with price charts and allocation (reached from Accounts)           |
+| `/accounts`     | Accounts     | Accounts with credit card tracking; holdings in each account's side pane     |
 | `/budgets`      | Budgets      | Budget creation and progress; Goals tab (`?tab=goals`) for savings goals     |
 | `/reports`      | Reports      | Monthly/annual reports with PDF export; Net worth and Heatmap tabs (`?tab=`) |
 | `/settings`     | Settings     | Currency, data, integrations; Categories section (`?section=categories`)     |
 
-Old addresses redirect: `/goals`, `/net-worth`, `/spending-heatmap`, `/categories`, `/spending-insights`, `/forecast`, `/debt-payoff`, `/receivables`, `/extensions`, `/insights`, `/bills` and `/bill-calendar` (see `REDIRECTS` in `src/App.tsx`). Forecast, debt payoff, spending insights, receivables and extensions no longer have screens.
+Old addresses redirect: `/goals`, `/net-worth`, `/spending-heatmap`, `/categories`, `/spending-insights`, `/forecast`, `/debt-payoff`, `/receivables`, `/investments`, `/extensions`, `/insights`, `/bills` and `/bill-calendar` (see `REDIRECTS` in `src/App.tsx`). Forecast, debt payoff, spending insights, receivables and extensions no longer have screens.
 
 ### Layer 2: State and Domain Logic
 
@@ -59,7 +58,7 @@ Old addresses redirect: `/goals`, `/net-worth`, `/spending-heatmap`, `/categorie
 | `budget-store`         | Budget tracking with period calculations          |
 | `category-store`       | Category management                               |
 | `goal-store`           | Savings goals with progress computation           |
-| `investment-store`     | Investment CRUD, portfolio summary, price history |
+| `investment-store`     | Holding CRUD, latest prices, refresh failures     |
 | `recurring-store`      | Recurring rules, materialization on startup       |
 | `debt-store`           | Debt payoff calculations                          |
 | `forecast-store`       | Cash flow forecast generation                     |

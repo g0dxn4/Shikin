@@ -26,7 +26,6 @@ Practical map of the current React frontend for hardening and follow-up work.
 | `/`                  | `src/pages/dashboard.tsx`                  |
 | `/transactions`      | `src/pages/transactions.tsx`               |
 | `/accounts`          | `src/pages/accounts.tsx`                   |
-| `/investments`       | `src/pages/investments.tsx`                |
 | `/budgets`           | `src/pages/budgets.tsx`                    |
 | `/reports`           | `src/pages/reports.tsx`                    |
 | `/settings`          | `src/pages/settings.tsx`                   |
@@ -43,7 +42,7 @@ Practical map of the current React frontend for hardening and follow-up work.
 | `/receivables`       | Redirect to `/accounts`                    |
 | `/extensions`        | Redirect to `/settings`                    |
 
-Navigation is five places (Home, Transactions, Accounts, Budgets, Reports) plus Settings, defined in `src/components/layout/navigation-model.ts`; there is no "More pages" menu. Investments is reached from Accounts and Home and keeps Accounts as the current place. Redirects live in the `REDIRECTS` table in `src/App.tsx`; an unknown path goes to `/`.
+Navigation is five places (Home, Transactions, Accounts, Budgets, Reports) plus Settings, defined in `src/components/layout/navigation-model.ts`; there is no "More pages" menu. Holdings live in each account's side pane (`src/components/accounts/account-holdings.tsx`); `/investments` redirects to `/accounts`. Redirects live in the `REDIRECTS` table in `src/App.tsx`; an unknown path goes to `/`.
 
 ### Tabs and sections inside places
 
@@ -69,7 +68,7 @@ Navigation is five places (Home, Transactions, Accounts, Budgets, Reports) plus 
 
 - Dialog ownership split:
   - **Shell-mounted (`app-shell.tsx`, UI-store owned):** `AccountDialog`, `TransactionDialog`, `RecurringRuleDialog`, `BudgetDialog`, `GoalDialog`.
-  - **Feature-local (page owned):** `InvestmentDialog` in `src/pages/investments.tsx`; `StatementImportDialog` and the selected-record dialogs (consumption classification, legacy import identity) in the Transactions workspace; `ConfirmDialog` lazily mounted in feature pages.
+  - **Feature-local (page owned):** `InvestmentDialog` in the Accounts side pane (`account-holdings.tsx`); `StatementImportDialog` and the selected-record dialogs (consumption classification, legacy import identity) in the Transactions workspace; `ConfirmDialog` lazily mounted in feature pages.
 - Standard form stack:
   - `react-hook-form`
   - `zod` + `zodResolver`
@@ -107,7 +106,7 @@ Navigation is five places (Home, Transactions, Accounts, Budgets, Reports) plus 
 | `category-store.ts`       | Category list fetch                                             |
 | `budget-store.ts`         | Budgets CRUD + period spend status                              |
 | `goal-store.ts`           | Goals CRUD + progress/deadline math                             |
-| `investment-store.ts`     | Investments CRUD, latest prices, portfolio summary/history      |
+| `investment-store.ts`     | Holdings CRUD, latest prices, refresh failures                  |
 | `recurring-store.ts`      | Recurring rules CRUD + materialization into transactions        |
 | `net-worth-store.ts`      | Net worth calc, snapshot, historical chart points               |
 | `currency-store.ts`       | Preferred currency and dated manual exchange rates              |
@@ -146,7 +145,7 @@ Navigation is five places (Home, Transactions, Accounts, Budgets, Reports) plus 
 | ------------------------ | ------------------------ | -------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------- |
 | Accounts                 | `pages/accounts.tsx`     | `account-store`                                    | via store → `database`                        | Tauri SQL plugin / browser bridge `/api/db/*`                 |
 | Transactions + Upcoming  | `pages/transactions.tsx` | `transaction-store`, `recurring-store`, `ui-store` | page and schedule readers in `lib/*` + stores | same as above                                                 |
-| Investments + prices     | `pages/investments.tsx`  | `investment-store`                                 | `price-service`/`price-scheduler` + DB        | same as above + external price APIs                           |
+| Investments + prices     | `pages/accounts.tsx`     | `investment-store`                                 | `price-service`/`price-scheduler` + DB        | same as above + external price APIs                           |
 | Settings (backup + keys) | `pages/settings.tsx`     | `currency-store` (+ local page state)              | **direct** `database` + `storage`             | Tauri plugin-store/fs or browser `/api/db/*` + `/api/store/*` |
 
 Accounts no longer has a quick-pay action. Use the card's **Statements → Record payment** flow to review and link a payment. For a transfer without a statement, use Transactions.
@@ -167,7 +166,7 @@ Accounts no longer has a quick-pay action. Use the card's **Statements → Recor
 ## 6) Test coverage overview
 
 - **Frontend unit/integration (Vitest + Testing Library):**
-  - Page tests: dashboard, settings, accounts, transactions, budgets, investments, reports.
+  - Page tests: dashboard, settings, accounts, transactions, budgets, reports.
   - Component tests: dialogs/forms (`account-*`, `transaction-*`, `confirm-dialog`), shell/sidebar, error boundary.
   - Store tests: broad coverage across major stores (`__tests__/*-store.test.ts`).
   - Lib tests: money, ULID, theme, splits, bridge headers, storage failure paths.

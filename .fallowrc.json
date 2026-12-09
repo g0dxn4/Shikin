@@ -21,7 +21,8 @@
       "files": [
         "cli/src/backend-foundation-test-schema.ts",
         "cli/src/financial-semantics-test-schema.ts",
-        "cli/src/tools/cashflow-buckets.sqlite-test-helper.ts"
+        "cli/src/tools/cashflow-buckets.sqlite-test-helper.ts",
+        "cli/src/mcp-ledger.sqlite-test-helper.ts"
       ],
       "rules": { "unused-files": "off" }
     }

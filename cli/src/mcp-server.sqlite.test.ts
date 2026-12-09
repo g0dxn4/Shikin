@@ -5,7 +5,7 @@ import { CallToolResultSchema, type CallToolResult } from '@modelcontextprotocol
 import Database from 'better-sqlite3'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { close, execute, getDatabasePath, query } from './database.js'
-import { READ_WITNESSES, seedMcpFixtureLedger } from './mcp-ledger-fixture.js'
+import { READ_WITNESSES, seedMcpFixtureLedger } from './mcp-ledger.sqlite-test-helper.js'
 import { createMcpServer } from './mcp-server.js'
 import { builtInTools } from './tools.js'
 import * as ulid from './ulid.js'

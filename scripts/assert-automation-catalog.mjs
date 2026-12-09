@@ -46,7 +46,7 @@ function assertExactUniqueNames(actualNames, expectedNames, label) {
   }
 }
 
-/** Tools that preview by default and only write with apply:true (or legacy dryRun:false). */
+/** Tools that preview by default and only write with apply:true (dryRun:false alone fails). */
 export const APPLY_GATED_TOOLS = [
   'restore-database',
   'delete-transaction',

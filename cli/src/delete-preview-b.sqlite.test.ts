@@ -234,7 +234,7 @@ describe.each(cases)('$name apply gate on real SQLite', ({ name, seed, preview, 
       success: false,
       reason: 'apply_required',
       message:
-        'dryRun:false does not apply changes. Omit dryRun to preview, or pass apply:true to apply.',
+        'dryRun:false does not apply changes. Omit dryRun to preview, or pass apply:true (--apply on the command line) to apply.',
     })
     expect(ledger()).toEqual(before)
   })

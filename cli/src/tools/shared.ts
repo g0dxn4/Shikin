@@ -71,7 +71,7 @@ export const APPLY_GATE_DRY_RUN_DESCRIPTION =
   'Preview flag: true previews without writing. It never applies; use apply:true to apply.'
 export const APPLY_GATE_CONFLICT_MESSAGE = 'Use either apply:true or dryRun:true, not both.'
 export const APPLY_GATE_REQUIRED_MESSAGE =
-  'dryRun:false does not apply changes. Omit dryRun to preview, or pass apply:true to apply.'
+  'dryRun:false does not apply changes. Omit dryRun to preview, or pass apply:true (--apply on the command line) to apply.'
 
 /** Gate options shared by every preview-by-default delete. */
 export const DELETE_APPLY_GATE = {

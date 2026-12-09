@@ -44,7 +44,7 @@ describe('resolveApplyGate', () => {
   it('uses the shared conflict and required messages', () => {
     expect(APPLY_GATE_CONFLICT_MESSAGE).toBe('Use either apply:true or dryRun:true, not both.')
     expect(APPLY_GATE_REQUIRED_MESSAGE).toBe(
-      'dryRun:false does not apply changes. Omit dryRun to preview, or pass apply:true to apply.'
+      'dryRun:false does not apply changes. Omit dryRun to preview, or pass apply:true (--apply on the command line) to apply.'
     )
   })
 })

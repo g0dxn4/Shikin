@@ -138,7 +138,7 @@ To let an assistant answer questions without being able to change anything, conn
 }
 ```
 
-`shikin tools --json` is the catalog. Every built-in tool declares its effects; a plugin tool without `effects` is unaudited, not read-only. Deletes and database restores preview by default and change nothing until you add `apply: true`; review the preview first. Other destructive tools may write immediately, so confirm first. Tools reject input keys they do not declare, and `get-spending-summary`, `automation-context` and `get-forecasted-cash-flow` answer briefly unless you pass `detail: "full"`. More: [cli/README.md](cli/README.md) and [Automation Workflows](docs/reference/AUTOMATION-WORKFLOWS.md).
+`shikin tools --json` is the catalog. Every built-in tool declares its effects; a plugin tool without `effects` is unaudited, not read-only. Deletes and database restores preview by default and change nothing until you add `apply: true`; review the preview first. Other destructive tools may write immediately, so confirm first. Tools reject input keys they do not declare, and `get-spending-summary`, `get-budget-status`, `automation-context` and `get-forecasted-cash-flow` answer briefly unless you pass `detail: "full"`. More: [cli/README.md](cli/README.md) and [Automation Workflows](docs/reference/AUTOMATION-WORKFLOWS.md).
 
 ## Development
 

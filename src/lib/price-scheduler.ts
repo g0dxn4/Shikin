@@ -83,7 +83,11 @@ function selectionsFor(investments: ScheduledInvestment[]) {
 }
 
 async function refresh(investments: ScheduledInvestment[]) {
-  const result = await fetchAllCurrentPrices(investments, selectionsFor(investments))
+  const selections = selectionsFor(investments)
+  // A price entered by hand (or one with no provider identity) is never refreshed, so it can't fail.
+  const refreshable = investments.filter((investment) => selections.has(investment.id))
+  if (refreshable.length === 0) return
+  const result = await fetchAllCurrentPrices(refreshable, selections)
   await publishInvestmentPriceRefresh(
     result,
     (failures) => useInvestmentStore.getState().setRefreshFailures(failures),

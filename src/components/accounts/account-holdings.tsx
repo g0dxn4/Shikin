@@ -30,6 +30,7 @@ import { fetchAllCurrentPrices, type PriceIdentitySelection } from '@/lib/price-
 import { publishInvestmentPriceRefresh } from '@/lib/investment-price-publication'
 import { isInvestmentPriceStale } from '@/lib/price-scheduler'
 import { formatNativeMoney } from '@/lib/money'
+import { formatAmountWithLabel } from '@/components/accounts/amount-label'
 import { getErrorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import type { Account } from '@/types/database'
@@ -398,6 +399,10 @@ function SummaryFacts({ summary }: { summary: HoldingsSummary }) {
   const main = summary.mainCurrency
   const money = (amount: number) => formatNativeMoney(amount, main, i18n.language, 'separate')
   const gain = summary.totalGainLoss
+  const total =
+    summary.totalMarketValue !== null && main
+      ? formatAmountWithLabel(summary.totalMarketValue, main, i18n.language)
+      : null
   // The converted total alone is enough when every holding is already in the main currency.
   const showNative =
     !summary.totalsComplete ||
@@ -406,19 +411,15 @@ function SummaryFacts({ summary }: { summary: HoldingsSummary }) {
   return (
     <div className="mt-3 min-w-0">
       <p className="text-muted-foreground text-sm">{t('summary.marketValue')}</p>
-      {summary.totalMarketValue !== null && main ? (
+      {total ? (
         <p className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-2">
           <span
             data-holdings-total=""
-            className="font-figure text-2xl tracking-[-0.02em] wrap-anywhere tabular-nums"
+            className="font-figure text-2xl tracking-[-0.02em] whitespace-nowrap tabular-nums"
           >
-            {money(summary.totalMarketValue)}
+            {total.amount}
           </span>
-          <CurrencyCode
-            formatted={money(summary.totalMarketValue)}
-            currency={main}
-            className="text-sm"
-          />
+          <span className="text-muted-foreground text-sm whitespace-nowrap">{total.label}</span>
         </p>
       ) : (
         <>
@@ -438,21 +439,19 @@ function SummaryFacts({ summary }: { summary: HoldingsSummary }) {
           <p className="text-muted-foreground text-sm">{t('summary.byCurrency')}</p>
           <ul className="mt-0.5 min-w-0" data-testid="holdings-by-currency">
             {summary.byCurrency.map((entry) => {
-              const amount =
+              const native =
                 entry.marketValue === null
-                  ? '—'
-                  : formatNativeMoney(entry.marketValue, entry.currency, i18n.language, 'separate')
+                  ? { amount: '—', label: entry.currency }
+                  : formatAmountWithLabel(entry.marketValue, entry.currency, i18n.language)
               return (
                 <li
                   key={entry.currency}
                   className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 font-medium tabular-nums"
                 >
-                  <span className="wrap-anywhere">{amount}</span>
-                  <CurrencyCode
-                    formatted={amount}
-                    currency={entry.currency}
-                    className="text-sm font-normal"
-                  />
+                  <span className="whitespace-nowrap">{native.amount}</span>
+                  <span className="text-muted-foreground text-sm font-normal whitespace-nowrap">
+                    {native.label}
+                  </span>
                 </li>
               )
             })}
@@ -673,10 +672,10 @@ function HoldingRow({
       : null
   const value =
     holding.marketValue !== null && valueCurrency
-      ? formatNativeMoney(holding.marketValue, valueCurrency, i18n.language, 'separate')
+      ? formatAmountWithLabel(holding.marketValue, valueCurrency, i18n.language)
       : null
-  const gainText = rowGain
-    ? formatNativeMoney(rowGain.amount, rowGain.currency, i18n.language, 'separate')
+  const gain = rowGain
+    ? formatAmountWithLabel(rowGain.amount, rowGain.currency, i18n.language)
     : null
   const gainInMainReason =
     gainInMain && mainCurrency
@@ -727,27 +726,32 @@ function HoldingRow({
 
       <div className="col-start-1 row-start-2 min-w-0 tabular-nums @sm:col-start-2 @sm:row-start-1 @sm:max-w-44 @sm:text-right">
         <p className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 @sm:justify-end">
-          <span data-holding-value="" className="font-semibold wrap-anywhere">
-            {value ?? '—'}
+          <span data-holding-value="" className="font-semibold whitespace-nowrap">
+            {value?.amount ?? '—'}
           </span>
-          {value && valueCurrency ? (
-            <CurrencyCode formatted={value} currency={valueCurrency} className="text-xs" />
+          {value ? (
+            <span className="text-muted-foreground text-xs whitespace-nowrap">{value.label}</span>
           ) : null}
         </p>
-        {rowGain && gainText ? (
+        {rowGain && gain ? (
           <p
             data-holding-gain=""
             data-gain-currency={rowGain.currency}
             title={gainInMainReason}
-            className={cn('text-sm wrap-anywhere', rowGain.amount > 0 && 'text-income')}
+            className={cn('text-sm', rowGain.amount > 0 && 'text-income')}
           >
-            {rowGain.amount > 0 ? '+' : ''}
-            {gainText}
-            {gainInMain && !/\p{L}/u.test(gainText) ? ` ${rowGain.currency}` : null}
+            <span className="whitespace-nowrap">
+              {rowGain.amount > 0 ? '+' : ''}
+              {gain.amount}
+              {gain.named || gainInMain ? ` ${gain.label}` : null}
+            </span>
             {rowGain.percent !== null ? (
-              <span className="ms-1 text-xs whitespace-nowrap">
-                ({formatPercentChange(rowGain.percent, i18n.language)})
-              </span>
+              <>
+                {' '}
+                <span className="text-xs whitespace-nowrap">
+                  ({formatPercentChange(rowGain.percent, i18n.language)})
+                </span>
+              </>
             ) : null}
             {gainInMainReason ? <span className="sr-only">{` (${gainInMainReason})`}</span> : null}
           </p>
@@ -777,23 +781,6 @@ function formatPercentChange(percent: number, locale: string) {
     maximumFractionDigits: 2,
     signDisplay: 'exceptZero',
   }).format(percent / 100)
-}
-
-/**
- * A currency code beside an amount only when the formatted amount does not name the currency
- * itself: "$1,250.00 USD", but "1250,00 US$" and "29.200,00 MXN" alone.
- */
-function CurrencyCode({
-  formatted,
-  currency,
-  className,
-}: {
-  formatted: string
-  currency: string
-  className?: string
-}) {
-  if (/\p{L}/u.test(formatted)) return null
-  return <span className={cn('text-muted-foreground', className)}>{currency}</span>
 }
 
 /** Table-footer entry to holdings that belong to no listed account; hidden when there are none. */

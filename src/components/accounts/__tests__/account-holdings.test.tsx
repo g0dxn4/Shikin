@@ -193,7 +193,7 @@ describe('AccountHoldings', () => {
       within(screen.getByTestId('holdings-by-currency'))
         .getAllByRole('listitem')
         .map((item) => item.textContent)
-    ).toEqual(['$100.00USD', 'MX$2,000.00'])
+    ).toEqual(['$100.00USD', 'MX$2,000.00MXN'])
     // The larger converted value comes first.
     expect(screen.getAllByTestId('holding-row')[0]).toHaveTextContent('NAFTRAC')
   })
@@ -242,9 +242,9 @@ describe('AccountHoldings', () => {
     const [up, down] = screen.getAllByTestId('holding-row')
     const upGain = up.querySelector('[data-holding-gain]')
     const downGain = down.querySelector('[data-holding-gain]')
-    expect(upGain).toHaveTextContent('+$20.00(+25.00%)')
+    expect(upGain).toHaveTextContent('+$20.00 (+25.00%)')
     expect(upGain).toHaveClass('text-income')
-    expect(downGain).toHaveTextContent('-$15.00(-14.29%)')
+    expect(downGain).toHaveTextContent('-$15.00 (-14.29%)')
     expect(downGain).not.toHaveClass('text-income', 'text-destructive')
   })
 
@@ -255,14 +255,14 @@ describe('AccountHoldings', () => {
 
     const pane = screen.getByRole('region', { name: 'holdings.title' })
     expect(pane.querySelector('[data-holdings-total]')?.parentElement).toHaveTextContent(
-      /^100,00\sUS\$$/
+      /^100,00US\$$/
     )
     expect(pane.querySelector('[data-holdings-gain]')).toHaveTextContent('+20,00 US$(+25,00 %)')
     const row = screen.getByTestId('holding-row')
     expect(row.querySelector('[data-holding-value]')?.parentElement).toHaveTextContent(
-      /^100,00\sUS\$$/
+      /^100,00US\$$/
     )
-    expect(row.querySelector('[data-holding-gain]')).toHaveTextContent('+20,00 US$(+25,00 %)')
+    expect(row.querySelector('[data-holding-gain]')).toHaveTextContent('+20,00 US$ (+25,00 %)')
   })
 
   it('shows a row gain in the quote currency when the cost shares it', () => {
@@ -282,7 +282,7 @@ describe('AccountHoldings', () => {
 
     const gain = screen.getByTestId('holding-row').querySelector('[data-holding-gain]')
     expect(gain).toHaveAttribute('data-gain-currency', 'MXN')
-    expect(gain).toHaveTextContent('+MX$3,200.00(+12.31%)')
+    expect(gain).toHaveTextContent('+MX$3,200.00 (+12.31%)')
     expect(gain).not.toHaveAttribute('title')
   })
 
@@ -303,7 +303,7 @@ describe('AccountHoldings', () => {
 
     const gain = screen.getByTestId('holding-row').querySelector('[data-holding-gain]')
     expect(gain).toHaveAttribute('data-gain-currency', 'USD')
-    expect(gain).toHaveTextContent('+$20.60 USD(+14.71%)')
+    expect(gain).toHaveTextContent('+$20.60 USD (+14.71%)')
     expect(gain).toHaveAttribute('title', 'holdings.gainInMain:USD|USD|MXN')
     expect(within(gain as HTMLElement).getByText(/holdings\.gainInMain/)).toHaveClass('sr-only')
   })

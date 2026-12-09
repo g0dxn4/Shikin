@@ -4,7 +4,7 @@ import { Link } from 'react-router'
 import { ArrowRight } from 'lucide-react'
 import { isRealCalendarDate, normalizePostingStatus } from '@shikin/finance-core'
 import { Button } from '@/components/ui/button'
-import { formatNativeMoney } from '@/lib/money'
+import { formatAmountWithLabel } from '@/components/accounts/amount-label'
 import {
   queryAccountActivityPage,
   type AccountActivityPage,
@@ -128,6 +128,10 @@ export function AccountRecentActivity({
           {activity.rows.slice(0, RECENT_LIMIT).map((row) => {
             const rowId = `${id}-${row.id}`
             const amount = nativeActivityAmount(row, account, currency)
+            const money =
+              amount === null
+                ? null
+                : { signed: amount, ...formatAmountWithLabel(amount, currency, i18n.language) }
             const detail =
               row.type === 'transfer'
                 ? row.account_id === account
@@ -181,7 +185,7 @@ export function AccountRecentActivity({
                     id={`${rowId}-amount`}
                     className="col-start-2 flex min-w-0 flex-wrap items-baseline gap-x-1.5 tabular-nums @sm:col-start-auto @sm:block @sm:max-w-36 @sm:text-right"
                   >
-                    {amount === null ? (
+                    {money === null ? (
                       <span className="text-muted-foreground block text-xs break-words">
                         {t('activity.amountUnavailable', { currency })}
                       </span>
@@ -189,14 +193,16 @@ export function AccountRecentActivity({
                       <>
                         <span
                           className={cn(
-                            'block font-semibold break-words',
-                            amount > 0 && 'text-income'
+                            'block font-semibold whitespace-nowrap',
+                            money.signed > 0 && 'text-income'
                           )}
                         >
-                          {amount > 0 ? '+' : ''}
-                          {formatNativeMoney(amount, currency, i18n.language, 'separate')}
+                          {money.signed > 0 ? '+' : ''}
+                          {money.amount}
                         </span>
-                        <span className="text-muted-foreground block text-xs">{currency}</span>
+                        <span className="text-muted-foreground block text-xs whitespace-nowrap">
+                          {money.label}
+                        </span>
                       </>
                     )}
                   </span>

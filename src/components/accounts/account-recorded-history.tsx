@@ -450,7 +450,8 @@ export function AccountRecordedHistory({
 
   const seriesProps = {
     data: chartRows,
-    margin: { top: PLOT_MARGIN_TOP, right: 4, bottom: 0, left: 4 },
+    // The right margin clears the selected dot (radius 4.5 plus its stroke) and the end-anchored date.
+    margin: { top: PLOT_MARGIN_TOP, right: 8, bottom: 0, left: 4 },
     accessibilityLayer: false as const,
     onClick: (state: { activeTooltipIndex?: unknown; activeIndex?: unknown }) => {
       if (!plotted) return
@@ -515,7 +516,7 @@ export function AccountRecordedHistory({
         {showChart && plotted ? (
           <div
             ref={setNode}
-            className="-mx-4 mt-3 h-[300px] min-w-0 sm:-mx-5"
+            className="-mx-4 mt-3 h-[300px] min-w-0 sm:mx-0"
             data-account-history-plot=""
             data-chart-box={CHART_BOX_PX}
             role="img"

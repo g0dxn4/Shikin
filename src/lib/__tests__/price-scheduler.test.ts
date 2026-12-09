@@ -171,8 +171,9 @@ describe('price-scheduler', () => {
 
       await initPriceScheduler()
 
+      // Only holdings with a provider identity are asked; manual and incomplete ones are skipped.
       expect(fetchAllCurrentPrices).toHaveBeenCalledExactlyOnceWith(
-        stale,
+        stale.slice(0, 2),
         new Map([
           [
             'second',
@@ -192,6 +193,20 @@ describe('price-scheduler', () => {
           'ORDER BY candidate.quote_date DESC, candidate.created_at DESC, candidate.id DESC'
         )
       )
+    })
+
+    it('never refreshes, or reports a failure for, holdings priced by hand', async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-11-08T12:00:00.000Z'))
+      vi.mocked(query).mockResolvedValue([
+        scheduledHolding({ id: 'naftrac', price_provider: 'manual' }),
+        scheduledHolding({ id: 'unpriced', price_provider: null }),
+      ])
+
+      await initPriceScheduler()
+
+      expect(fetchAllCurrentPrices).not.toHaveBeenCalled()
+      expect(useInvestmentStore.getState().setRefreshFailures).not.toHaveBeenCalled()
     })
   })
 

@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react'
+import { Fragment, useId, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { Landmark } from 'lucide-react'
@@ -8,7 +8,7 @@ import {
   accountRowId,
 } from '@/components/accounts/account-visuals'
 import { nativeGroupTotals } from '@/components/accounts/account-groups'
-import { formatNativeMoney } from '@/lib/money'
+import { formatAmountWithLabel } from '@/components/accounts/amount-label'
 import { cn } from '@/lib/utils'
 import type { Account } from '@/types/database'
 
@@ -115,12 +115,22 @@ function AccountGroupRows({
           <p className="tabular-nums">
             {totals === null
               ? t('kpi.totalUnavailable')
-              : totals
-                  .map(
-                    (total) =>
-                      `${formatNativeMoney(total.centavos, total.currency, i18n.language, 'separate')} ${total.currency}`
+              : totals.map((total, index) => {
+                  const { amount, label } = formatAmountWithLabel(
+                    total.centavos,
+                    total.currency,
+                    i18n.language
                   )
-                  .join(' · ')}
+                  // Each amount stays whole with its label; lines break only between totals.
+                  return (
+                    <Fragment key={total.currency}>
+                      {index > 0 ? ' · ' : null}
+                      <span className="whitespace-nowrap">
+                        {amount} {label}
+                      </span>
+                    </Fragment>
+                  )
+                })}
           </p>
         )}
       </div>
@@ -132,6 +142,7 @@ function AccountGroupRows({
           const recordedId = `${id}-recorded`
           const balanceId = `${id}-balance`
           const recorded = lastRecorded.get(account.id)
+          const balance = formatAmountWithLabel(account.balance, account.currency, i18n.language)
           const TypeIcon = ACCOUNT_TYPE_ICONS[account.type] ?? Landmark
           const iconStyle = accountIconAccentStyle(account.color)
           const recordedText = recorded ? (
@@ -203,14 +214,9 @@ function AccountGroupRows({
                 </span>
                 <span id={balanceId} className="text-right whitespace-nowrap tabular-nums">
                   <span data-account-balance="" className="font-medium">
-                    {formatNativeMoney(
-                      account.balance,
-                      account.currency,
-                      i18n.language,
-                      'separate'
-                    )}
+                    {balance.amount}
                   </span>
-                  <span className="text-muted-foreground ml-1.5 text-xs">{account.currency}</span>
+                  <span className="text-muted-foreground ml-1.5 text-xs">{balance.label}</span>
                 </span>
               </Link>
             </li>

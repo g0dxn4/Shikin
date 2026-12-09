@@ -15,6 +15,7 @@ import {
 } from '@/components/accounts/account-history-batch'
 import { AccountIdentity } from '@/components/accounts/account-identity'
 import { useAccountStore } from '@/stores/account-store'
+import { formatAmountWithLabel } from '@/components/accounts/amount-label'
 import { formatNativeMoney } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import type { Account } from '@/types/database'
@@ -103,6 +104,7 @@ export function AccountDetail({
     { label: t(archived ? 'unarchiveAccount' : 'archiveAccount'), onSelect: onArchive },
     { label: t('actions.delete'), onSelect: onDelete, destructive: true }
   )
+  const balance = formatAmountWithLabel(account.balance, account.currency, i18n.language)
 
   return (
     <article
@@ -135,11 +137,11 @@ export function AccountDetail({
         <div className="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-2">
           <p
             data-account-balance=""
-            className="text-panel-figure sm:text-hero wrap-anywhere tabular-nums"
+            className="text-panel-figure sm:text-hero max-w-full overflow-x-auto whitespace-nowrap tabular-nums"
           >
-            {formatNativeMoney(account.balance, account.currency, i18n.language, 'separate')}
+            {balance.amount}
           </p>
-          <p className="text-muted-foreground text-sm tabular-nums">{account.currency}</p>
+          <p className="text-muted-foreground text-sm whitespace-nowrap">{balance.label}</p>
         </div>
 
         <AccountRecordedHistory

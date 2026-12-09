@@ -14,7 +14,7 @@ import {
 } from './shared.js'
 import { parseToolInput } from '../tool-input.js'
 import { goalTotalsByCurrency } from '../dated-read.js'
-import { UNKNOWN_DUE_NOTE, type UnknownDueReason } from './credit-cards.js'
+import { UNKNOWN_DUE_NOTE, unknownDueReason, type DueCheckStatement } from './credit-cards.js'
 import { setupStatusTools } from './setup-status.js'
 import { recurringTools } from './recurring.js'
 import { paymentAmounts, effectiveStatementStatus } from '../statement-read.js'
@@ -415,21 +415,57 @@ function getCreditCardsContext(redacted: boolean, warnings: ContextWarning[]) {
           LIMIT 50`
       )
     : []
-  const statementAccounts = hasStatementColumns
-    ? query<{ account_id: string; currency: string | null }>(
-        `SELECT DISTINCT s.account_id, s.currency
-         FROM credit_card_statements s
-         JOIN accounts a ON a.id = s.account_id
-         WHERE a.type = 'credit_card'
-           AND a.is_archived = 0`
-      )
-    : []
+  // The newest statement of each card decides whether its amount due is known.
+  const newestStatements = new Map<string, DueCheckStatement>()
+  if (hasStatementColumns) {
+    const newestFirst = query<
+      Pick<
+        CreditCardStatementContextRow,
+        | 'account_id'
+        | 'currency'
+        | 'statement_end_date'
+        | 'due_date'
+        | 'statement_balance'
+        | 'minimum_payment'
+        | 'paid_amount'
+      >
+    >(
+      `SELECT s.account_id, s.currency, s.statement_end_date, s.due_date,
+              s.statement_balance, s.minimum_payment, s.paid_amount
+       FROM credit_card_statements s
+       JOIN accounts a ON a.id = s.account_id
+       WHERE a.type = 'credit_card'
+         AND a.is_archived = 0
+       ORDER BY s.account_id ASC, s.statement_end_date DESC, s.created_at DESC, s.id DESC`
+    )
+    for (const row of newestFirst) {
+      if (newestStatements.has(row.account_id)) continue
+      newestStatements.set(row.account_id, {
+        currency: row.currency,
+        statementEndDate: row.statement_end_date,
+        dueDate: row.due_date,
+        amountToPayCentavos: paymentAmounts(row).amountToPayCentavos,
+      })
+    }
+  }
+  const cardRows = cards.map((card) => ({
+    card,
+    dueReason: unknownDueReason(card, newestStatements.get(card.id) ?? null),
+    currency: normalizeCurrencyCode(card.currency),
+  }))
+  const knownDueAccountIds = new Set(
+    cardRows.filter((row) => row.dueReason === null).map((row) => row.card.id)
+  )
 
   const dueTotals = new Map<string, number>()
   const statementRows = statements.map((statement) => {
     const payment = paymentAmounts(statement)
     const dueCurrency = normalizeCurrencyCode(statement.currency)
-    if (payment.amountToPayCentavos > 0 && dueCurrency) {
+    if (
+      payment.amountToPayCentavos > 0 &&
+      dueCurrency &&
+      knownDueAccountIds.has(statement.account_id)
+    ) {
       addCurrencyTotal(dueTotals, dueCurrency, payment.amountToPayCentavos)
     }
     return {
@@ -465,23 +501,8 @@ function getCreditCardsContext(redacted: boolean, warnings: ContextWarning[]) {
   })
   const dues = statementRows.filter((statement) => statement.amountToPayCentavos > 0)
 
-  // An amount due is known only from a statement with a stored currency. It is never inferred
-  // from the card balance and never defaults to 0.
-  const statementCurrencies = new Map<string, string[]>()
-  for (const { account_id, currency } of statementAccounts)
-    statementCurrencies.set(account_id, [
-      ...(statementCurrencies.get(account_id) ?? []),
-      normalizeCurrencyCode(currency),
-    ])
-  const cardRows = cards.map((card) => {
-    const currencies = statementCurrencies.get(card.id)
-    const dueReason: UnknownDueReason | null = !currencies
-      ? 'statement_missing'
-      : currencies.some(Boolean)
-        ? null
-        : 'statement_currency_missing'
-    return { card, dueReason, currency: normalizeCurrencyCode(card.currency) }
-  })
+  // An amount due is known only from the newest statement while it can still describe the card.
+  // It is never inferred from the card balance and never defaults to 0.
   const cardsWithUnknownDue = cardRows
     .filter((row) => row.dueReason !== null)
     .map(({ card, dueReason, currency }) => ({
@@ -500,7 +521,9 @@ function getCreditCardsContext(redacted: boolean, warnings: ContextWarning[]) {
     .sort()
   const totalDueByCurrency = dueCurrencies.map((currency) => {
     const known = statementRows.some(
-      (statement) => normalizeCurrencyCode(statement.currency) === currency
+      (statement) =>
+        knownDueAccountIds.has(statement.accountId) &&
+        normalizeCurrencyCode(statement.currency) === currency
     )
     const total = dueTotals.get(currency) ?? 0
     const unknown = cardsWithUnknownDue.filter((card) => card.currency === currency)

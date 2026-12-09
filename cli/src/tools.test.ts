@@ -3520,6 +3520,15 @@ describe('CLI tool validation regressions', () => {
       })
     }
 
+    /** Statement reads as in mockStatements, plus the assistant-context card query. */
+    function mockContextCards(rows: Array<typeof statement>, cards: object[]) {
+      mockStatements(rows)
+      const statementReads = mockQuery.getMockImplementation()!
+      mockQuery.mockImplementation((sql: string, params?: unknown[]) =>
+        /FROM accounts\s+WHERE type = 'credit_card'/.test(sql) ? cards : statementReads(sql, params)
+      )
+    }
+
     /** Upcoming bills read rules, unpaid statements (with link totals) and owed cards separately. */
     function mockBills(rows: Array<typeof statement>, cards: unknown[] = []) {
       mockQuery.mockImplementation((sql: string) => {
@@ -3750,6 +3759,78 @@ describe('CLI tool validation regressions', () => {
         'ORDER BY CASE WHEN s.statement_balance > s.paid_amount THEN 0 ELSE 1 END ASC,'
       )
       expect(contextSql).toContain('s.due_date ASC, s.statement_end_date DESC, s.id ASC')
+    })
+
+    it('marks the context due unknown when the newest statement is older than the last closing date', async () => {
+      // Today is 2026-05-20 and the card closes on the 15th: a statement that ended 2026-04-15 is stale.
+      const stale = {
+        ...statement,
+        id: 'stale-paid',
+        statement_end_date: '2026-04-15',
+        due_date: '2026-04-25',
+        paid_amount: 10000,
+        unattributed_paid_amount: 10000,
+      }
+      mockContextCards([stale], [{ ...card, balance: -3931319 }])
+      const context = await automationContext.execute(
+        automationContext.schema.parse({ redacted: true, detail: 'full' })
+      )
+      expect(context.creditCards.cards[0]).toMatchObject({
+        dueKnown: false,
+        dueNote: expect.stringContaining('older than the last closing date'),
+        currentBalance: 39313.19,
+      })
+      expect(context.creditCards.summary).toMatchObject({
+        dueComplete: false,
+        cardsWithUnknownDue: [{ id: card.id, name: '[REDACTED]', reason: 'statement_outdated' }],
+        totalDueByCurrency: [
+          { currency: 'USD', amount: null, amountCentavos: null, dueComplete: false },
+        ],
+      })
+    })
+
+    it('marks the context due known when the newest statement closed on the last closing date', async () => {
+      const current = {
+        ...statement,
+        id: 'current-paid',
+        paid_amount: 10000,
+        unattributed_paid_amount: 10000,
+      }
+      mockContextCards([current], [{ ...card, balance: -3931319 }])
+      const context = await automationContext.execute(
+        automationContext.schema.parse({ redacted: true, detail: 'full' })
+      )
+      expect(context.creditCards.cards[0]).toMatchObject({ dueKnown: true, dueNote: null })
+      expect(context.creditCards.summary).toMatchObject({
+        dueComplete: true,
+        cardsWithUnknownDue: [],
+        totalDueByCurrency: [{ currency: 'USD', amount: 0, amountCentavos: 0, dueComplete: true }],
+      })
+    })
+
+    it('without a closing day, marks a paid past-due newest statement unknown only while the card owes', async () => {
+      const pastDuePaid = {
+        ...statement,
+        id: 'past-due-paid',
+        due_date: '2026-05-01',
+        paid_amount: 10000,
+        unattributed_paid_amount: 10000,
+      }
+      mockContextCards([pastDuePaid], [{ ...card, statement_closing_day: null, balance: -5000 }])
+      const owing = await automationContext.execute(
+        automationContext.schema.parse({ redacted: true, detail: 'full' })
+      )
+      expect(owing.creditCards.cards[0]).toMatchObject({ dueKnown: false })
+      expect(owing.creditCards.summary.cardsWithUnknownDue).toMatchObject([
+        { id: card.id, reason: 'statement_outdated' },
+      ])
+
+      mockContextCards([pastDuePaid], [{ ...card, statement_closing_day: null, balance: 0 }])
+      const settled = await automationContext.execute(
+        automationContext.schema.parse({ redacted: true, detail: 'full' })
+      )
+      expect(settled.creditCards.cards[0]).toMatchObject({ dueKnown: true })
+      expect(settled.creditCards.summary.cardsWithUnknownDue).toEqual([])
     })
 
     it('lists unpaid statements by due date and keeps the owed-card estimate out of the totals', async () => {
@@ -3987,6 +4068,8 @@ describe('CLI tool validation regressions', () => {
   })
 
   it('integrates statement data into credit-card status and upcoming bills', async () => {
+    // The statement closed recently, so it is not outdated against the card's closing day.
+    const closedOn = dayjs().subtract(3, 'day')
     mockQuery.mockImplementation((sql: string) => {
       if (sql.includes("FROM accounts WHERE type = 'credit_card'")) {
         return [
@@ -3997,7 +4080,7 @@ describe('CLI tool validation regressions', () => {
             currency: 'USD',
             balance: -20000,
             credit_limit: 500000,
-            statement_closing_day: 15,
+            statement_closing_day: closedOn.date(),
             payment_due_day: 5,
             is_archived: 0,
           },
@@ -4012,7 +4095,7 @@ describe('CLI tool validation regressions', () => {
             id: 'stmt-1',
             account_id: 'cc-1',
             statement_start_date: '2026-04-16',
-            statement_end_date: '2026-05-15',
+            statement_end_date: closedOn.format('YYYY-MM-DD'),
             due_date: dayjs().add(5, 'day').format('YYYY-MM-DD'),
             statement_balance: 12345,
             minimum_payment: 2500,
@@ -4051,7 +4134,7 @@ describe('CLI tool validation regressions', () => {
             account_id: 'cc-1',
             account_name: 'Rewards Card',
             statement_start_date: '2026-04-16',
-            statement_end_date: '2026-05-15',
+            statement_end_date: closedOn.format('YYYY-MM-DD'),
             due_date: dayjs().add(5, 'day').format('YYYY-MM-DD'),
             statement_balance: 12345,
             minimum_payment: 2500,

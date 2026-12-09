@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { tools } from './tools.js'
 
 const { mockQuery } = vi.hoisted(() => ({ mockQuery: vi.fn() }))
@@ -18,6 +18,7 @@ type CardFixture = {
   name: string
   currency: string
   balance: number
+  closingDay?: number | null
 }
 
 type StatementFixture = {
@@ -25,9 +26,11 @@ type StatementFixture = {
   minimum_payment: number
   paid_amount: number
   currency?: string
+  statement_end_date?: string
+  due_date?: string
 }
 
-function card({ id, name, currency, balance }: CardFixture) {
+function card({ id, name, currency, balance, closingDay = 15 }: CardFixture) {
   return {
     id,
     name,
@@ -35,7 +38,7 @@ function card({ id, name, currency, balance }: CardFixture) {
     currency,
     balance,
     credit_limit: 100000,
-    statement_closing_day: 15,
+    statement_closing_day: closingDay,
     payment_due_day: 25,
     is_archived: 0,
   }
@@ -77,9 +80,19 @@ function seed(
 
 const run = async () => getCreditCardStatus.execute(getCreditCardStatus.schema.parse({}))
 
+/** Local noon, so the same calendar day holds in every time zone the suite runs under. */
+const setToday = (year: number, month: number, day: number) =>
+  vi.setSystemTime(new Date(year, month - 1, day, 12))
+
 describe('get-credit-card-status amounts due', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    setToday(2026, 5, 20)
     mockQuery.mockReset()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('reports a card without a statement as unknown, never as a 0.00 due', async () => {
@@ -244,5 +257,198 @@ describe('get-credit-card-status amounts due', () => {
     expect(result.message).toContain(
       'Statements due (known only; incomplete): MXN 200.00 total, MXN 30.00 minimum. Amount due unknown for: Card B (statement missing).'
     )
+  })
+})
+
+describe('get-credit-card-status with an outdated or mismatched statement', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    mockQuery.mockReset()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const paid = (overrides: Partial<StatementFixture> = {}): StatementFixture => ({
+    statement_balance: 100000,
+    minimum_payment: 5000,
+    paid_amount: 100000,
+    ...overrides,
+  })
+
+  it('treats a paid statement older than the last closing date as unknown, not a 0.00 due', async () => {
+    setToday(2026, 12, 9)
+    seed(
+      [{ id: 'cc-1', name: 'Gold', currency: 'MXN', balance: -3931319, closingDay: 10 }],
+      { 'cc-1': paid({ statement_end_date: '2026-10-10', due_date: '2026-10-25' }) },
+      'MXN'
+    )
+
+    const result = await run()
+
+    expect(result.cards[0]).toMatchObject({
+      currentBalance: 39313.19,
+      dueKnown: false,
+      dueNote: expect.stringContaining('older than the last closing date'),
+      amountToPay: null,
+      minimumPaymentDue: null,
+      nextPaymentDueDate: '2026-12-25',
+      statementDueDate: '2026-10-25',
+    })
+    expect(result.summary).toMatchObject({
+      totalAmountToPay: null,
+      totalMinimumDue: null,
+      dueComplete: false,
+      cardsWithUnknownDue: [{ id: 'cc-1', name: 'Gold', reason: 'statement_outdated' }],
+    })
+    expect(result.mainConversion.amountToPay).toMatchObject({
+      complete: false,
+      totalCentavos: null,
+      unresolvedIds: ['cc-1'],
+    })
+    expect(result.message).toContain('Statements due: unknown.')
+    expect(result.message).toContain('Gold (latest statement is outdated)')
+    expect(result.message).not.toContain('MXN 0.00')
+  })
+
+  it('keeps a statement that closed on the last closing date as a known due', async () => {
+    setToday(2026, 12, 9)
+    seed(
+      [{ id: 'cc-1', name: 'Gold', currency: 'MXN', balance: -3931319, closingDay: 10 }],
+      { 'cc-1': paid({ statement_end_date: '2026-11-10', due_date: '2026-11-25' }) },
+      'MXN'
+    )
+
+    const result = await run()
+
+    expect(result.cards[0]).toMatchObject({
+      dueKnown: true,
+      amountToPay: 0,
+      nextPaymentDueDate: '2026-12-25',
+    })
+    expect(result.summary).toMatchObject({ dueComplete: true, totalAmountToPay: 0 })
+  })
+
+  it('without a closing day, treats a paid and past-due statement as unknown while the card owes', async () => {
+    setToday(2026, 12, 9)
+    seed(
+      [{ id: 'cc-1', name: 'Gold', currency: 'MXN', balance: -3931319, closingDay: null }],
+      { 'cc-1': paid({ statement_end_date: '2026-10-10', due_date: '2026-10-25' }) },
+      'MXN'
+    )
+
+    const result = await run()
+
+    expect(result.cards[0]).toMatchObject({
+      dueKnown: false,
+      amountToPay: null,
+      nextPaymentDueDate: '2026-12-25',
+    })
+    expect(result.summary).toMatchObject({
+      dueComplete: false,
+      cardsWithUnknownDue: [{ id: 'cc-1', name: 'Gold', reason: 'statement_outdated' }],
+    })
+  })
+
+  it('without a closing day, keeps a paid past-due statement known when the card owes nothing', async () => {
+    setToday(2026, 12, 9)
+    seed(
+      [{ id: 'cc-1', name: 'Gold', currency: 'MXN', balance: 0, closingDay: null }],
+      { 'cc-1': paid({ statement_end_date: '2026-10-10', due_date: '2026-10-25' }) },
+      'MXN'
+    )
+
+    const result = await run()
+
+    expect(result.cards[0]).toMatchObject({
+      dueKnown: true,
+      amountToPay: 0,
+      nextPaymentDueDate: '2026-12-25',
+    })
+  })
+
+  it('without a closing day, keeps an unpaid past-due statement as an overdue known due', async () => {
+    setToday(2026, 12, 9)
+    seed(
+      [{ id: 'cc-1', name: 'Gold', currency: 'MXN', balance: -100000, closingDay: null }],
+      {
+        'cc-1': paid({ paid_amount: 0, statement_end_date: '2026-11-10', due_date: '2026-11-25' }),
+      },
+      'MXN'
+    )
+
+    const result = await run()
+
+    expect(result.cards[0]).toMatchObject({
+      dueKnown: true,
+      amountToPay: 1000,
+      paymentStatus: 'overdue',
+      nextPaymentDueDate: '2026-11-25',
+    })
+    expect(result.summary).toMatchObject({ dueComplete: true, totalAmountToPay: 1000 })
+  })
+
+  it.each([
+    ['the day after a short month closed', [2026, 3, 1], '2026-02-28', null],
+    [
+      'the day after a short month, one day early',
+      [2026, 3, 1],
+      '2026-02-27',
+      'statement_outdated',
+    ],
+    ['on the closing day of a long month', [2026, 3, 31], '2026-03-31', null],
+    ['the day before a long month closing', [2026, 3, 30], '2026-02-28', null],
+    ['a long month that missed its closing', [2026, 3, 31], '2026-02-28', 'statement_outdated'],
+  ] as const)(
+    'clamps closing day 31 to the month length: %s',
+    async (_name, [year, month, day], statementEnd, reason) => {
+      setToday(year, month, day)
+      seed(
+        [{ id: 'cc-1', name: 'Gold', currency: 'MXN', balance: -100000, closingDay: 31 }],
+        {
+          'cc-1': paid({
+            paid_amount: 0,
+            statement_end_date: statementEnd,
+            due_date: '2099-01-25',
+          }),
+        },
+        'MXN'
+      )
+
+      const result = await run()
+
+      expect(result.cards[0]).toMatchObject({ dueKnown: reason === null })
+      expect(result.summary.cardsWithUnknownDue).toEqual(
+        reason ? [{ id: 'cc-1', name: 'Gold', reason }] : []
+      )
+    }
+  )
+
+  it('names the cards when the statement currency differs from the card currency, never an empty list', async () => {
+    setToday(2026, 5, 20)
+    seed(
+      [{ id: 'cc-1', name: 'Gold', currency: 'USD', balance: -10000 }],
+      {
+        'cc-1': {
+          statement_balance: 20000,
+          minimum_payment: 3000,
+          paid_amount: 0,
+          currency: 'MXN',
+          due_date: '2099-01-25',
+        },
+      },
+      'MXN'
+    )
+
+    const result = await run()
+
+    expect(result.message).toContain(
+      'USD: balance 100.00. Statements due: no statement recorded in this currency.'
+    )
+    expect(result.message).toContain(
+      'MXN: balance 0.00. Statements due: 200.00 total, 30.00 minimum.'
+    )
+    expect(result.message).not.toContain('unknown for: .')
   })
 })

@@ -820,23 +820,46 @@ type StatementTotalsInput = {
   minimumPaymentDueCentavos: number
 }
 
-export type UnknownDueReason = 'statement_missing' | 'statement_currency_missing'
+type UnknownDueReason = 'statement_missing' | 'statement_currency_missing' | 'statement_outdated'
 
 export const UNKNOWN_DUE_NOTE: Record<UnknownDueReason, string> = {
   statement_missing: 'Statement missing; amount due unknown.',
   statement_currency_missing: 'Statement has no stored currency; amount due unknown.',
+  statement_outdated:
+    'Latest statement is older than the last closing date (or is paid and past due while the card still owes); amount due unknown.',
 }
 
 const UNKNOWN_DUE_LABEL: Record<UnknownDueReason, string> = {
   statement_missing: 'statement missing',
   statement_currency_missing: 'statement has no stored currency',
+  statement_outdated: 'latest statement is outdated',
 }
 
-/** An amount due is only known from a statement with a stored currency; it is never inferred from
- * the card balance and never defaults to 0. */
-function unknownDueReason(statement: { currency: string } | null): UnknownDueReason | null {
+/** What the due check needs from the newest statement of a card. */
+export type DueCheckStatement = {
+  currency: string | null
+  statementEndDate: string
+  dueDate: string
+  amountToPayCentavos: number
+}
+
+/** An amount due is known only from the newest statement while it can still describe the card;
+ * it is never inferred from the card balance and never defaults to 0. A statement is outdated when
+ * its period ended before the card's last closing date; without a closing day, when it is past due
+ * and paid while the card still owes. Shared by card status and the assistant context. */
+export function unknownDueReason(
+  card: { balance: number; statement_closing_day: number | null },
+  statement: DueCheckStatement | null
+): UnknownDueReason | null {
   if (!statement) return 'statement_missing'
-  return normalizeCurrencyCode(statement.currency) ? null : 'statement_currency_missing'
+  if (!normalizeCurrencyCode(statement.currency)) return 'statement_currency_missing'
+  if (card.statement_closing_day) {
+    const lastClosing = previousDateForDay(card.statement_closing_day).format('YYYY-MM-DD')
+    return statement.statementEndDate < lastClosing ? 'statement_outdated' : null
+  }
+  const paidAndPastDue =
+    statement.dueDate < dayjs().format('YYYY-MM-DD') && statement.amountToPayCentavos === 0
+  return paidAndPastDue && card.balance < 0 ? 'statement_outdated' : null
 }
 
 /** Card balances are negative when money is owed; a positive balance is a credit, not debt. */
@@ -847,7 +870,11 @@ const creditBalanceCentavos = (balance: number) => Math.max(balance, 0)
  * currency. An amount is never added to another currency's total or relabeled. Dues are summed
  * from known statements only; a card without one is listed as unknown, never counted as 0. */
 function cardTotalsByCurrency(
-  rows: ReadonlyArray<{ card: CreditCardAccountRow; statement: StatementTotalsInput | null }>
+  rows: ReadonlyArray<{
+    card: CreditCardAccountRow
+    statement: StatementTotalsInput | null
+    dueReason: UnknownDueReason | null
+  }>
 ) {
   const cardAmounts: Array<CurrencyAmount & { limitCentavos: number; creditCentavos: number }> = []
   const statements: Array<{ currency: string; statement: StatementTotalsInput }> = []
@@ -858,7 +885,7 @@ function cardTotalsByCurrency(
     reason: UnknownDueReason
     currency: string
   }> = []
-  for (const { card, statement } of rows) {
+  for (const { card, statement, dueReason } of rows) {
     const cardCurrency = normalizeCurrencyCode(card.currency)
     const statementCurrency = statement ? normalizeCurrencyCode(statement.currency) : null
     if (!cardCurrency || statementCurrency === '')
@@ -870,10 +897,15 @@ function cardTotalsByCurrency(
         creditCentavos: creditBalanceCentavos(card.balance),
         limitCentavos: card.credit_limit ?? 0,
       })
-    if (statement && statementCurrency) statements.push({ currency: statementCurrency, statement })
-    const reason = unknownDueReason(statement)
-    if (reason)
-      unknownDueCards.push({ id: card.id, name: card.name, reason, currency: cardCurrency })
+    if (statement && statementCurrency && dueReason === null)
+      statements.push({ currency: statementCurrency, statement })
+    if (dueReason)
+      unknownDueCards.push({
+        id: card.id,
+        name: card.name,
+        reason: dueReason,
+        currency: cardCurrency,
+      })
   }
   const totalsOf = (amounts: CurrencyAmount[]) =>
     new Map(
@@ -955,7 +987,9 @@ function dueSentence(
   label: (amount: number) => string
 ) {
   if (total.totalAmountToPay === null || total.totalMinimumDue === null)
-    return `Statements due: unknown. ${unknownDueSentence(total.cardsWithUnknownDue)}`
+    return total.cardsWithUnknownDue.length > 0
+      ? `Statements due: unknown. ${unknownDueSentence(total.cardsWithUnknownDue)}`
+      : 'Statements due: no statement recorded in this currency.'
   const known = `${label(total.totalAmountToPay)} total, ${label(total.totalMinimumDue)} minimum`
   return total.dueComplete
     ? `Statements due: ${known}.`
@@ -2286,23 +2320,25 @@ const getCreditCardStatus: ToolDefinition = {
       }
     }
 
+    const today = dayjs().format('YYYY-MM-DD')
     const rows = cards.map((card) => {
       const latestStatement = getLatestStatementForAccount(card.id)
-      return {
-        card,
-        latestStatement,
-        statement: latestStatement
-          ? statementSnapshot({ ...latestStatement, account_name: card.name })
-          : null,
-      }
+      const statement = latestStatement
+        ? statementSnapshot({ ...latestStatement, account_name: card.name })
+        : null
+      return { card, latestStatement, statement, dueReason: unknownDueReason(card, statement) }
     })
-    const statuses = rows.map(({ card, latestStatement, statement }) => {
+    const statuses = rows.map(({ card, latestStatement, statement, dueReason }) => {
       const balance = fromCentavos(owedBalanceCentavos(card.balance))
       const limit = card.credit_limit ? fromCentavos(card.credit_limit) : null
       const available = limit !== null ? limit - balance : null
       const utilization = limit !== null && limit > 0 ? Math.round((balance / limit) * 100) : null
       const currentPeriod = getCurrentPeriodSpending(card, latestStatement)
-      const dueReason = unknownDueReason(statement)
+      // A past due date is shown as the next one only while that statement still has an amount due.
+      const showsStatementDueDate =
+        statement !== null &&
+        dueReason !== 'statement_outdated' &&
+        (statement.amountToPayCentavos > 0 || statement.dueDate >= today)
 
       return {
         id: card.id,
@@ -2318,9 +2354,11 @@ const getCreditCardStatus: ToolDefinition = {
         nextClosingDate: card.statement_closing_day
           ? nextDateForDay(card.statement_closing_day).format('YYYY-MM-DD')
           : null,
-        nextPaymentDueDate:
-          statement?.dueDate ??
-          (card.payment_due_day ? nextDateForDay(card.payment_due_day).format('YYYY-MM-DD') : null),
+        nextPaymentDueDate: showsStatementDueDate
+          ? statement.dueDate
+          : card.payment_due_day
+            ? nextDateForDay(card.payment_due_day).format('YYYY-MM-DD')
+            : null,
         statementClosingDay: card.statement_closing_day ?? null,
         paymentDueDay: card.payment_due_day ?? null,
         latestStatement: statement,
@@ -2328,9 +2366,9 @@ const getCreditCardStatus: ToolDefinition = {
         dueNote: dueReason ? UNKNOWN_DUE_NOTE[dueReason] : null,
         statementBalance: statement?.statementBalance ?? null,
         minimumPayment: statement?.minimumPayment ?? null,
-        minimumPaymentDue: statement?.minimumPaymentDue ?? null,
+        minimumPaymentDue: dueReason === null ? (statement?.minimumPaymentDue ?? null) : null,
         paidAmount: statement?.paidAmount ?? null,
-        amountToPay: statement?.amountToPay ?? null,
+        amountToPay: dueReason === null ? (statement?.amountToPay ?? null) : null,
         paymentStatus: statement?.paymentStatus ?? null,
         statementDueDate: statement?.dueDate ?? null,
         currentPeriod,
@@ -2342,9 +2380,15 @@ const getCreditCardStatus: ToolDefinition = {
     const single = totals.unknownCurrencyCards.length === 0 ? totals.totalsByCurrency : []
     const singleTotals = single.length === 1 ? single[0] : null
     const { mainCurrency } = getCurrencySettings()
-    const missingStatementCardIds = totals.cardsWithUnknownDue
-      .filter((card) => card.reason === 'statement_missing')
+    const unresolvedDueCardIds = totals.cardsWithUnknownDue
+      .filter((card) => card.reason !== 'statement_currency_missing')
       .map((card) => card.id)
+    // A statement with no stored currency stays in the conversion so its own reason is reported.
+    const dueStatements = rows.flatMap(({ statement, dueReason }) =>
+      statement && (dueReason === null || dueReason === 'statement_currency_missing')
+        ? [statement]
+        : []
+    )
     const mainConversion = {
       balance: readCurrentAmountsWithUnknown(
         rows.map(({ card }) => ({
@@ -2356,37 +2400,25 @@ const getCreditCardStatus: ToolDefinition = {
       ),
       amountToPay: withUnresolvedCards(
         readCurrentAmountsWithUnknown(
-          rows.flatMap(({ statement }) =>
-            statement
-              ? [
-                  {
-                    id: statement.id,
-                    amountCentavos: statement.amountToPayCentavos,
-                    currency: statement.currency,
-                  },
-                ]
-              : []
-          ),
+          dueStatements.map((statement) => ({
+            id: statement.id,
+            amountCentavos: statement.amountToPayCentavos,
+            currency: statement.currency,
+          })),
           mainCurrency
         ),
-        missingStatementCardIds
+        unresolvedDueCardIds
       ),
       minimumDue: withUnresolvedCards(
         readCurrentAmountsWithUnknown(
-          rows.flatMap(({ statement }) =>
-            statement
-              ? [
-                  {
-                    id: statement.id,
-                    amountCentavos: statement.minimumPaymentDueCentavos,
-                    currency: statement.currency,
-                  },
-                ]
-              : []
-          ),
+          dueStatements.map((statement) => ({
+            id: statement.id,
+            amountCentavos: statement.minimumPaymentDueCentavos,
+            currency: statement.currency,
+          })),
           mainCurrency
         ),
-        missingStatementCardIds
+        unresolvedDueCardIds
       ),
     }
     const creditNotes = rows

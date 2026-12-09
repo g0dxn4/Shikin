@@ -820,14 +820,44 @@ type StatementTotalsInput = {
   minimumPaymentDueCentavos: number
 }
 
+type UnknownDueReason = 'statement_missing' | 'statement_currency_missing'
+
+const UNKNOWN_DUE_NOTE: Record<UnknownDueReason, string> = {
+  statement_missing: 'Statement missing; amount due unknown.',
+  statement_currency_missing: 'Statement has no stored currency; amount due unknown.',
+}
+
+const UNKNOWN_DUE_LABEL: Record<UnknownDueReason, string> = {
+  statement_missing: 'statement missing',
+  statement_currency_missing: 'statement has no stored currency',
+}
+
+/** An amount due is only known from a statement with a stored currency; it is never inferred from
+ * the card balance and never defaults to 0. */
+function unknownDueReason(statement: { currency: string } | null): UnknownDueReason | null {
+  if (!statement) return 'statement_missing'
+  return normalizeCurrencyCode(statement.currency) ? null : 'statement_currency_missing'
+}
+
+/** Card balances are negative when money is owed; a positive balance is a credit, not debt. */
+const owedBalanceCentavos = (balance: number) => Math.max(-balance, 0)
+const creditBalanceCentavos = (balance: number) => Math.max(balance, 0)
+
 /** Card balances and limits use the card currency; statement amounts use the statement
- * currency. An amount is never added to another currency's total or relabeled. */
+ * currency. An amount is never added to another currency's total or relabeled. Dues are summed
+ * from known statements only; a card without one is listed as unknown, never counted as 0. */
 function cardTotalsByCurrency(
   rows: ReadonlyArray<{ card: CreditCardAccountRow; statement: StatementTotalsInput | null }>
 ) {
-  const cardAmounts: Array<CurrencyAmount & { limitCentavos: number }> = []
+  const cardAmounts: Array<CurrencyAmount & { limitCentavos: number; creditCentavos: number }> = []
   const statements: Array<{ currency: string; statement: StatementTotalsInput }> = []
   const unknownCurrencyCards: Array<{ id: string; name: string }> = []
+  const unknownDueCards: Array<{
+    id: string
+    name: string
+    reason: UnknownDueReason
+    currency: string
+  }> = []
   for (const { card, statement } of rows) {
     const cardCurrency = normalizeCurrencyCode(card.currency)
     const statementCurrency = statement ? normalizeCurrencyCode(statement.currency) : null
@@ -836,16 +866,26 @@ function cardTotalsByCurrency(
     if (cardCurrency)
       cardAmounts.push({
         currency: cardCurrency,
-        amountCentavos: Math.abs(card.balance),
+        amountCentavos: owedBalanceCentavos(card.balance),
+        creditCentavos: creditBalanceCentavos(card.balance),
         limitCentavos: card.credit_limit ?? 0,
       })
     if (statement && statementCurrency) statements.push({ currency: statementCurrency, statement })
+    const reason = unknownDueReason(statement)
+    if (reason)
+      unknownDueCards.push({ id: card.id, name: card.name, reason, currency: cardCurrency })
   }
   const totalsOf = (amounts: CurrencyAmount[]) =>
     new Map(
       aggregateCentavosByCurrency(amounts).map((total) => [total.currency, total.amountCentavos])
     )
   const balances = totalsOf(cardAmounts)
+  const credits = totalsOf(
+    cardAmounts.map(({ currency, creditCentavos }) => ({
+      currency,
+      amountCentavos: creditCentavos,
+    }))
+  )
   const limits = totalsOf(
     cardAmounts.map(({ currency, limitCentavos }) => ({ currency, amountCentavos: limitCentavos }))
   )
@@ -860,22 +900,66 @@ function cardTotalsByCurrency(
 
   return {
     unknownCurrencyCards,
+    cardsWithUnknownDue: unknownDueCards.map(({ id, name, reason }) => ({ id, name, reason })),
     totalsByCurrency: currencies.map((currency) => {
       const balance = balances.get(currency) ?? 0
       const limit = limits.get(currency) ?? 0
+      const knownDueCount = statements.filter((entry) => entry.currency === currency).length
       return {
         currency,
         cardCount: cardAmounts.filter((amount) => amount.currency === currency).length,
         totalBalance: fromCentavos(balance),
+        totalCreditBalance: fromCentavos(credits.get(currency) ?? 0),
         totalLimit: limit > 0 ? fromCentavos(limit) : null,
         totalAvailable: limit > 0 ? fromCentavos(limit - balance) : null,
         overallUtilization: limit > 0 ? Math.round((balance / limit) * 100) : null,
         totalStatementBalance: fromCentavos(statementBalances.get(currency) ?? 0),
-        totalAmountToPay: fromCentavos(amountsToPay.get(currency) ?? 0),
-        totalMinimumDue: fromCentavos(minimumsDue.get(currency) ?? 0),
+        totalAmountToPay: knownDueCount > 0 ? fromCentavos(amountsToPay.get(currency) ?? 0) : null,
+        totalMinimumDue: knownDueCount > 0 ? fromCentavos(minimumsDue.get(currency) ?? 0) : null,
+        dueComplete: !unknownDueCards.some((card) => card.currency === currency),
+        cardsWithUnknownDue: unknownDueCards
+          .filter((card) => card.currency === currency)
+          .map(({ id, name, reason }) => ({ id, name, reason })),
       }
     }),
   }
+}
+
+/** Cards whose amount due cannot be computed: no known total is ever inferred for them. */
+function withUnresolvedCards<T extends { reason: string | null; unresolvedIds: readonly string[] }>(
+  conversion: T,
+  cardIds: readonly string[]
+) {
+  if (cardIds.length === 0) return conversion
+  return {
+    ...conversion,
+    complete: false as const,
+    reason: conversion.reason ?? 'statement_missing',
+    totalCentavos: null,
+    unresolvedIds: [...conversion.unresolvedIds, ...cardIds].sort(),
+  }
+}
+
+function unknownDueSentence(cards: ReadonlyArray<{ name: string; reason: UnknownDueReason }>) {
+  return `Amount due unknown for: ${cards.map((card) => `${card.name} (${UNKNOWN_DUE_LABEL[card.reason]})`).join(', ')}.`
+}
+
+/** Known statement dues for one currency; says so when other cards' dues are unknown. */
+function dueSentence(
+  total: {
+    totalAmountToPay: number | null
+    totalMinimumDue: number | null
+    dueComplete: boolean
+    cardsWithUnknownDue: ReadonlyArray<{ name: string; reason: UnknownDueReason }>
+  },
+  label: (amount: number) => string
+) {
+  if (total.totalAmountToPay === null || total.totalMinimumDue === null)
+    return `Statements due: unknown. ${unknownDueSentence(total.cardsWithUnknownDue)}`
+  const known = `${label(total.totalAmountToPay)} total, ${label(total.totalMinimumDue)} minimum`
+  return total.dueComplete
+    ? `Statements due: ${known}.`
+    : `Statements due (known only; incomplete): ${known}. ${unknownDueSentence(total.cardsWithUnknownDue)}`
 }
 
 const recordCardPayment: ToolDefinition = {
@@ -2214,18 +2298,21 @@ const getCreditCardStatus: ToolDefinition = {
       }
     })
     const statuses = rows.map(({ card, latestStatement, statement }) => {
-      const balance = fromCentavos(Math.abs(card.balance))
+      const balance = fromCentavos(owedBalanceCentavos(card.balance))
       const limit = card.credit_limit ? fromCentavos(card.credit_limit) : null
       const available = limit !== null ? limit - balance : null
       const utilization = limit !== null && limit > 0 ? Math.round((balance / limit) * 100) : null
       const currentPeriod = getCurrentPeriodSpending(card, latestStatement)
+      const dueReason = unknownDueReason(statement)
 
       return {
         id: card.id,
         name: card.name,
         // No stored currency is reported as unknown, never relabeled.
         currency: normalizeCurrencyCode(card.currency) || null,
+        // Amount owed; a credit balance (money the issuer owes you) is never shown as debt.
         currentBalance: balance,
+        creditBalance: fromCentavos(creditBalanceCentavos(card.balance)),
         creditLimit: limit,
         availableCredit: available,
         utilizationPercent: utilization,
@@ -2238,6 +2325,8 @@ const getCreditCardStatus: ToolDefinition = {
         statementClosingDay: card.statement_closing_day ?? null,
         paymentDueDay: card.payment_due_day ?? null,
         latestStatement: statement,
+        dueKnown: dueReason === null,
+        dueNote: dueReason ? UNKNOWN_DUE_NOTE[dueReason] : null,
         statementBalance: statement?.statementBalance ?? null,
         minimumPayment: statement?.minimumPayment ?? null,
         minimumPaymentDue: statement?.minimumPaymentDue ?? null,
@@ -2254,44 +2343,59 @@ const getCreditCardStatus: ToolDefinition = {
     const single = totals.unknownCurrencyCards.length === 0 ? totals.totalsByCurrency : []
     const singleTotals = single.length === 1 ? single[0] : null
     const { mainCurrency } = getCurrencySettings()
+    const missingStatementCardIds = totals.cardsWithUnknownDue
+      .filter((card) => card.reason === 'statement_missing')
+      .map((card) => card.id)
     const mainConversion = {
       balance: readCurrentAmountsWithUnknown(
         rows.map(({ card }) => ({
           id: card.id,
-          amountCentavos: Math.abs(card.balance),
+          amountCentavos: owedBalanceCentavos(card.balance),
           currency: card.currency,
         })),
         mainCurrency
       ),
-      amountToPay: readCurrentAmountsWithUnknown(
-        rows.flatMap(({ statement }) =>
-          statement
-            ? [
-                {
-                  id: statement.id,
-                  amountCentavos: statement.amountToPayCentavos,
-                  currency: statement.currency,
-                },
-              ]
-            : []
+      amountToPay: withUnresolvedCards(
+        readCurrentAmountsWithUnknown(
+          rows.flatMap(({ statement }) =>
+            statement
+              ? [
+                  {
+                    id: statement.id,
+                    amountCentavos: statement.amountToPayCentavos,
+                    currency: statement.currency,
+                  },
+                ]
+              : []
+          ),
+          mainCurrency
         ),
-        mainCurrency
+        missingStatementCardIds
       ),
-      minimumDue: readCurrentAmountsWithUnknown(
-        rows.flatMap(({ statement }) =>
-          statement
-            ? [
-                {
-                  id: statement.id,
-                  amountCentavos: statement.minimumPaymentDueCentavos,
-                  currency: statement.currency,
-                },
-              ]
-            : []
+      minimumDue: withUnresolvedCards(
+        readCurrentAmountsWithUnknown(
+          rows.flatMap(({ statement }) =>
+            statement
+              ? [
+                  {
+                    id: statement.id,
+                    amountCentavos: statement.minimumPaymentDueCentavos,
+                    currency: statement.currency,
+                  },
+                ]
+              : []
+          ),
+          mainCurrency
         ),
-        mainCurrency
+        missingStatementCardIds
       ),
     }
+    const creditNotes = rows
+      .filter(({ card }) => creditBalanceCentavos(card.balance) > 0)
+      .map(
+        ({ card }) =>
+          `${card.name} has a credit balance of ${normalizeCurrencyCode(card.currency) || 'unknown currency'} ${fromCentavos(creditBalanceCentavos(card.balance)).toFixed(2)} (money owed to you, not debt or a payment due).`
+      )
 
     return {
       success: true,
@@ -2301,12 +2405,15 @@ const getCreditCardStatus: ToolDefinition = {
         currency: singleTotals?.currency ?? null,
         mixedCurrency: totals.totalsByCurrency.length > 1,
         totalBalance: singleTotals?.totalBalance ?? null,
+        totalCreditBalance: singleTotals?.totalCreditBalance ?? null,
         totalLimit: singleTotals?.totalLimit ?? null,
         totalAvailable: singleTotals?.totalAvailable ?? null,
         overallUtilization: singleTotals?.overallUtilization ?? null,
         totalStatementBalance: singleTotals?.totalStatementBalance ?? null,
         totalAmountToPay: singleTotals?.totalAmountToPay ?? null,
         totalMinimumDue: singleTotals?.totalMinimumDue ?? null,
+        dueComplete: totals.cardsWithUnknownDue.length === 0,
+        cardsWithUnknownDue: totals.cardsWithUnknownDue,
         totalsByCurrency: totals.totalsByCurrency,
         unknownCurrencyCards: totals.unknownCurrencyCards,
         paymentStatusCounts: {
@@ -2318,12 +2425,16 @@ const getCreditCardStatus: ToolDefinition = {
       },
       mainConversion,
       message: singleTotals
-        ? `${statuses.length} credit card(s). Total balance: ${singleTotals.currency} ${singleTotals.totalBalance.toFixed(2)}${singleTotals.overallUtilization !== null ? `, utilization: ${singleTotals.overallUtilization}%` : ''}. Statements due: ${singleTotals.currency} ${singleTotals.totalAmountToPay.toFixed(2)} total, ${singleTotals.currency} ${singleTotals.totalMinimumDue.toFixed(2)} minimum.`
+        ? [
+            `${statuses.length} credit card(s). Total balance: ${singleTotals.currency} ${singleTotals.totalBalance.toFixed(2)}${singleTotals.overallUtilization !== null ? `, utilization: ${singleTotals.overallUtilization}%` : ''}.`,
+            dueSentence(singleTotals, (amount) => `${singleTotals.currency} ${amount.toFixed(2)}`),
+            ...creditNotes,
+          ].join(' ')
         : [
             `${statuses.length} credit card(s); totals are kept per currency and never added across currencies.`,
             ...totals.totalsByCurrency.map(
               (total) =>
-                `${total.currency}: balance ${total.totalBalance.toFixed(2)}, statements due ${total.totalAmountToPay.toFixed(2)} total, ${total.totalMinimumDue.toFixed(2)} minimum.`
+                `${total.currency}: balance ${total.totalBalance.toFixed(2)}. ${dueSentence(total, (amount) => amount.toFixed(2))}`
             ),
             totals.unknownCurrencyCards.length > 0
               ? `${totals.unknownCurrencyCards.length} card(s) have no stored currency and are left out of the totals.`
@@ -2331,6 +2442,7 @@ const getCreditCardStatus: ToolDefinition = {
             mainConversion.balance.complete && mainConversion.balance.totalCentavos !== null
               ? `Combined balance in main currency: ${mainConversion.balance.toCurrency} ${fromCentavos(mainConversion.balance.totalCentavos).toFixed(2)} at today's dated rates.`
               : `No combined main-currency balance: incomplete (${mainConversion.balance.reason}).`,
+            ...creditNotes,
           ]
             .filter(Boolean)
             .join(' '),

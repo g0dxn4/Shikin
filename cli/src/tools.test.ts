@@ -3891,12 +3891,15 @@ describe('CLI tool validation regressions', () => {
         currency: null,
         mixedCurrency: true,
         totalBalance: null,
+        totalCreditBalance: null,
         totalLimit: null,
         totalAvailable: null,
         overallUtilization: null,
         totalStatementBalance: null,
         totalAmountToPay: null,
         totalMinimumDue: null,
+        dueComplete: true,
+        cardsWithUnknownDue: [],
         paymentStatusCounts: { open: 1, partial: 1, paid: 0, overdue: 0 },
         unknownCurrencyCards: [],
         totalsByCurrency: [
@@ -3904,23 +3907,29 @@ describe('CLI tool validation regressions', () => {
             currency: 'MXN',
             cardCount: 1,
             totalBalance: 200,
+            totalCreditBalance: 0,
             totalLimit: 1000,
             totalAvailable: 800,
             overallUtilization: 20,
             totalStatementBalance: 200,
             totalAmountToPay: 190,
             totalMinimumDue: 20,
+            dueComplete: true,
+            cardsWithUnknownDue: [],
           },
           {
             currency: 'USD',
             cardCount: 1,
             totalBalance: 100,
+            totalCreditBalance: 0,
             totalLimit: 500,
             totalAvailable: 400,
             overallUtilization: 20,
             totalStatementBalance: 100,
             totalAmountToPay: 100,
             totalMinimumDue: 20,
+            dueComplete: true,
+            cardsWithUnknownDue: [],
           },
         ],
       })
@@ -3930,7 +3939,7 @@ describe('CLI tool validation regressions', () => {
         totalCentavos: null,
       })
       expect(result.message).toBe(
-        '2 credit card(s); totals are kept per currency and never added across currencies. MXN: balance 200.00, statements due 190.00 total, 20.00 minimum. USD: balance 100.00, statements due 100.00 total, 20.00 minimum. No combined main-currency balance: incomplete (main_currency_unconfigured).'
+        '2 credit card(s); totals are kept per currency and never added across currencies. MXN: balance 200.00. Statements due: 190.00 total, 20.00 minimum. USD: balance 100.00. Statements due: 100.00 total, 20.00 minimum. No combined main-currency balance: incomplete (main_currency_unconfigured).'
       )
     })
   })

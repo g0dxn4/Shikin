@@ -21,11 +21,14 @@ type DebtPlanRow = {
   currency: string | null
   balance: number
   apr: number
-  minPayment: number
+  estimatedMinPayment: number
 }
 
 const APR_LIMITATION =
   'MVP limitation: APR defaults to 0% because accounts do not store APR yet, so interest is excluded from this estimate.'
+
+const MIN_PAYMENT_ESTIMATE =
+  'Monthly minimums are estimates (2% of the balance, at least 25.00 in the card currency), not statement minimums or amounts due.'
 
 /** One payoff plan per currency; balances and payments are never added across currencies. */
 function planForCurrency(
@@ -41,15 +44,15 @@ function planForCurrency(
     return a.balance - b.balance
   })
   const totalDebt = sumCentavos(debts.map((debt) => debt.balance))
-  const totalMinPayment = sumCentavos(debts.map((debt) => debt.minPayment))
-  const monthlyPayment = totalMinPayment + extraCentavos
+  const totalEstimatedMinPayment = sumCentavos(debts.map((debt) => debt.estimatedMinPayment))
+  const monthlyPayment = totalEstimatedMinPayment + extraCentavos
 
   return {
     currency,
     totalDebt: fromCentavos(totalDebt),
     // Simple estimate: total / monthly (no interest since APR defaults to 0)
     monthsToPayoff: monthlyPayment > 0 ? Math.ceil(totalDebt / monthlyPayment) : 0,
-    totalMinimumPayment: fromCentavos(totalMinPayment),
+    estimatedTotalMinimumPayment: fromCentavos(totalEstimatedMinPayment),
     extraMonthlyPayment: fromCentavos(extraCentavos),
     payoffOrder: sorted.map((debt) => debt.name),
   }
@@ -91,7 +94,8 @@ const getDebtPayoffPlan: ToolDefinition = {
       currency: normalizeCurrencyCode(a.currency) || null,
       balance: Math.abs(a.balance),
       apr: 0, // MVP: accounts have no APR column, so CLI projections exclude interest.
-      minPayment: Math.max(Math.round(Math.abs(a.balance) * 0.02), 2500), // 2% or 2500 centavos min, in the card's currency
+      // Estimate only: 2% of the balance or 25.00, whichever is larger, in the card's currency.
+      estimatedMinPayment: Math.max(Math.round(Math.abs(a.balance) * 0.02), 2500),
     }))
     const debts = currency ? allDebts.filter((debt) => debt.currency === currency) : allDebts
 
@@ -146,18 +150,18 @@ const getDebtPayoffPlan: ToolDefinition = {
         currency: d.currency,
         balance: fromCentavos(d.balance),
         apr: d.apr,
-        minPayment: fromCentavos(d.minPayment),
+        estimatedMinPayment: fromCentavos(d.estimatedMinPayment),
       })),
       totalDebt: single?.totalDebt ?? null,
       monthsToPayoff: single?.monthsToPayoff ?? null,
-      totalMinimumPayment: single?.totalMinimumPayment ?? null,
+      estimatedTotalMinimumPayment: single?.estimatedTotalMinimumPayment ?? null,
       extraMonthlyPayment: extraPayment ?? 0,
       payoffOrder: single?.payoffOrder ?? null,
       plansByCurrency,
       unknownCurrencyDebts,
       mainConversion,
       message: single
-        ? `${resolvedStrategy} strategy: ~${single.monthsToPayoff} months to pay off ${single.currency} ${single.totalDebt.toFixed(2)} in debt.${extraPayment ? ` With ${single.currency} ${single.extraMonthlyPayment.toFixed(2)}/month extra payment.` : ''} ${APR_LIMITATION}`
+        ? `${resolvedStrategy} strategy: ~${single.monthsToPayoff} months to pay off ${single.currency} ${single.totalDebt.toFixed(2)} in debt.${extraPayment ? ` With ${single.currency} ${single.extraMonthlyPayment.toFixed(2)}/month extra payment.` : ''} ${MIN_PAYMENT_ESTIMATE} ${APR_LIMITATION}`
         : [
             `${resolvedStrategy} strategy, planned separately per currency because amounts are never added across currencies:`,
             ...plansByCurrency.map(
@@ -170,6 +174,7 @@ const getDebtPayoffPlan: ToolDefinition = {
             mainConversion.complete && mainConversion.totalCentavos !== null
               ? `Combined debt in main currency: ${mainConversion.toCurrency} ${fromCentavos(mainConversion.totalCentavos).toFixed(2)} at today's dated rates.`
               : `No combined main-currency debt: incomplete (${mainConversion.reason}).`,
+            MIN_PAYMENT_ESTIMATE,
             APR_LIMITATION,
           ]
             .filter(Boolean)

@@ -239,12 +239,20 @@ describe('debt payoff plans never add unlike currencies', () => {
       currency: null,
       totalDebt: null,
       monthsToPayoff: null,
-      totalMinimumPayment: null,
+      estimatedTotalMinimumPayment: null,
       payoffOrder: null,
       unknownCurrencyDebts: [],
       plansByCurrency: [
-        expect.objectContaining({ currency: 'MXN', totalDebt: 200, totalMinimumPayment: 25 }),
-        expect.objectContaining({ currency: 'USD', totalDebt: 100, totalMinimumPayment: 25 }),
+        expect.objectContaining({
+          currency: 'MXN',
+          totalDebt: 200,
+          estimatedTotalMinimumPayment: 25,
+        }),
+        expect.objectContaining({
+          currency: 'USD',
+          totalDebt: 100,
+          estimatedTotalMinimumPayment: 25,
+        }),
       ],
       mainConversion: {
         complete: false,
@@ -297,7 +305,7 @@ describe('debt payoff plans never add unlike currencies', () => {
       success: true,
       currency: 'USD',
       totalDebt: 100,
-      totalMinimumPayment: 25,
+      estimatedTotalMinimumPayment: 25,
       monthsToPayoff: 2,
       payoffOrder: ['USD Card'],
     })

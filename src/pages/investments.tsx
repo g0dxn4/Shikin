@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useFirstLoad } from '@/hooks/use-first-load'
+import { usePageReady } from '@/hooks/use-page-ready'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { ErrorState } from '@/components/ui/error-state'
 import { Input } from '@/components/ui/input'
@@ -345,6 +346,7 @@ export function Investments() {
   const hasInitialLoadError = !!fetchError && investments.length === 0
   // Holdings already read (a revisit or a refresh) stay on screen while they are read again.
   const firstLoad = useFirstLoad(isLoading, investments.length > 0)
+  usePageReady(!firstLoad)
   const gainLoss = portfolioSummary.totalGainLoss
   const gainsAvailable = portfolioSummary.gainsComplete && gainLoss !== null
 

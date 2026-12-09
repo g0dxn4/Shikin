@@ -1015,33 +1015,49 @@ describe('Dashboard', () => {
       expect(kpiTab('cards.saved')).toHaveTextContent('overview.kpi.ofIncome: 60%')
     })
 
-    it('leaves a card payment linked to a statement out of monthly spending', () => {
-      const today = dayjs().format('YYYY-MM-DD')
-      const row = (id: string, type: string, amount: number) => ({
-        id,
-        description: id,
-        type,
-        amount,
-        currency: 'USD',
-        date: today,
-        category_color: null,
-        category_name: null,
-        account_name: 'Checking',
-      })
-      mockTransactions = [
-        row('salary', 'income', 500000),
-        row('rent', 'expense', 200000),
-        row('card-payment', 'expense', 150000),
-      ]
-      mockLinkedPaymentIds = new Set(['card-payment'])
+    it.each(['2026-12-01', '2026-12-08', '2026-12-16', '2026-12-31', '2027-01-04'])(
+      'leaves a card payment linked to a statement out of monthly spending on %s',
+      (today) => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(dayjs(today).hour(12).toDate())
+        try {
+          const row = (id: string, type: string, amount: number) => ({
+            id,
+            description: id,
+            type,
+            amount,
+            currency: 'USD',
+            date: today,
+            category_color: null,
+            category_name: null,
+            account_name: 'Checking',
+          })
+          mockTransactions = [
+            row('salary', 'income', 500000),
+            row('rent', 'expense', 200000),
+            row('card-payment', 'expense', 150000),
+          ]
+          mockLinkedPaymentIds = new Set(['card-payment'])
 
-      render(<Dashboard />)
+          render(<Dashboard />)
 
-      expect(screen.getAllByText('$2,000.00').length).toBeGreaterThanOrEqual(1)
-      expect(screen.queryByText('$3,500.00')).not.toBeInTheDocument()
-      expect(kpiTab('cards.spent')).toHaveTextContent('$2,000.00')
-      expect(kpiTab('cards.saved')).toHaveTextContent('overview.kpi.ofIncome: 60%')
-    })
+          expect(kpiTab('cards.spent')).toHaveTextContent('$2,000.00')
+          expect(kpiTab('cards.saved')).toHaveTextContent('overview.kpi.ofIncome: 60%')
+          // Spending pace through today, actual and run rate, is rent alone. Later days project
+          // that run rate to month end, so they can legitimately reach $3,500 (on the 8th, day 14
+          // is 14 × $250). No other figure may show rent plus the card payment.
+          const pace = screen.getByRole('table', { name: 'analytics.paceChartLabel' })
+          const [spentToDate, , , runRateToDate] = within(
+            within(pace).getAllByRole('row')[dayjs(today).date()]
+          ).getAllByRole('cell')
+          expect(spentToDate).toHaveTextContent('$2,000.00')
+          expect(runRateToDate).toHaveTextContent('$2,000.00')
+          expect(screen.queryAllByText('$3,500.00').filter((el) => !pace.contains(el))).toEqual([])
+        } finally {
+          vi.useRealTimers()
+        }
+      }
+    )
 
     it('withholds cash-flow figures while card payment links cannot be loaded', () => {
       mockTransactions = [
@@ -1067,7 +1083,7 @@ describe('Dashboard', () => {
       expect(screen.getAllByText('currency.sourceUnavailable').length).toBeGreaterThan(0)
     })
 
-    it('keeps the page skeleton until card payment links are known', () => {
+    it('keeps the page skeleton until card payment links are known', async () => {
       mockTransactions = [
         {
           id: 'rent',
@@ -1092,7 +1108,8 @@ describe('Dashboard', () => {
       mockLinkedPaymentIds = new Set()
       rerender(<Dashboard />)
 
-      expect(screen.getByText('summarySupport.outflows.title')).toBeInTheDocument()
+      // The sections appear together, once the current net worth is calculated.
+      expect(await screen.findByText('summarySupport.outflows.title')).toBeInTheDocument()
       expect(screen.getAllByText('$2,000.00').length).toBeGreaterThanOrEqual(1)
     })
 

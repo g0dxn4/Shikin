@@ -42,6 +42,7 @@ import { useUIStore } from '@/stores/ui-store'
 import { useAccountStore } from '@/stores/account-store'
 import { useCategoryStore } from '@/stores/category-store'
 import { useTransactionPageQuery } from '@/hooks/use-transaction-page-query'
+import { usePageReady } from '@/hooks/use-page-ready'
 import { invalidateTransactionPage } from '@/lib/transaction-query-events'
 import { isTauri } from '@/lib/runtime'
 import { settledReviewCounts } from '@/lib/transaction-review-counts'
@@ -463,6 +464,7 @@ function AllTransactions({
     page: location.page,
     pageSize: location.pageSize,
   })
+  usePageReady(pageQuery.hasResult || pageQuery.error !== null)
   // The figures answer this filter scope only once its read has settled (and the search typed is
   // the one read); until then the previous figures stay on screen, marked as updating.
   const totalsRefreshing = pageQuery.totalsLoading || deferredSearch !== searchDraft

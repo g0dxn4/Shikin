@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useFirstLoad } from '@/hooks/use-first-load'
+import { usePageReady } from '@/hooks/use-page-ready'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { ErrorState } from '@/components/ui/error-state'
 import { useUIStore } from '@/stores/ui-store'
@@ -69,6 +70,7 @@ export function GoalsView({ panel }: { panel?: HTMLAttributes<HTMLDivElement> })
 
   const hasInitialLoadError = !!fetchError && goals.length === 0
   const firstLoad = useFirstLoad(isLoading, goals.length > 0)
+  usePageReady(!firstLoad)
   const orderedGoals = orderGoalCollection(goals)
   const visibleOrderedGoals = orderedGoals.slice(0, visibleGoalCount)
   const selectedGoal = resolveSelectedGoal(goals, selectedGoalId)

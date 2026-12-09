@@ -6,6 +6,7 @@ import { BottomNav, MobileHeader } from './bottom-nav'
 import { getNavigationLocation, SETTINGS_PLACE } from './navigation-model'
 import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import { TauriTitleBar } from '@/components/layout/tauri-title-bar'
+import { PageHold } from '@/components/layout/page-hold'
 
 const AccountDialog = lazy(() =>
   import('@/components/accounts/account-dialog').then((module) => ({
@@ -31,27 +32,27 @@ const GoalDialog = lazy(() =>
 
 export function AppShell() {
   const { t } = useTranslation('common')
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
+  // A page or a page's tab (`?tab=`) is a new screen; other address changes are in-page filters.
+  const holdKey = `${pathname}|${new URLSearchParams(search).get('tab') ?? ''}`
   const mainRef = useRef<HTMLElement>(null)
-  const previousPathname = useRef(pathname)
+  const previous = useRef({ pathname, holdKey })
   const current = getNavigationLocation(pathname)
   const routeLabel =
     current.page.path === SETTINGS_PLACE.path
       ? t('nav.preferences', 'Preferences')
       : t(current.page.labelKey, current.page.fallbackLabel)
 
-  // A new page starts at its top and moves focus to the main region for screen readers. This runs
-  // before paint, so the new page never shows a frame at the old scroll offset. The page itself is
-  // replaced by its route; the main region and its loading boundary stay mounted, so moving
-  // between pages swaps content in place instead of blanking the whole region.
+  // A new screen (page or page tab) starts at its top, and a new page moves focus to the main
+  // region for screen readers. This runs before paint, so the new screen never shows a frame at
+  // the old scroll offset. The main region stays mounted: `PageHold` keeps the previous screen up
+  // until the next one has its first data, then swaps them in one frame.
   useLayoutEffect(() => {
-    if (previousPathname.current === pathname) return
-    previousPathname.current = pathname
     const main = mainRef.current
-    if (!main) return
-    main.scrollTop = 0
-    main.focus({ preventScroll: true })
-  }, [pathname])
+    if (previous.current.holdKey !== holdKey && main) main.scrollTop = 0
+    if (previous.current.pathname !== pathname) main?.focus({ preventScroll: true })
+    previous.current = { pathname, holdKey }
+  }, [pathname, holdKey])
 
   return (
     <div className="bg-background flex h-full min-h-0 flex-1 flex-col overflow-hidden">
@@ -82,7 +83,9 @@ export function AppShell() {
             </h1>
             <div className="p-4 sm:p-5 lg:p-7 lg:pb-8 2xl:px-10 min-[160rem]:px-12">
               <Suspense fallback={<LoadingSpinner className="min-h-64" />}>
-                <Outlet />
+                <PageHold holdKey={holdKey}>
+                  <Outlet />
+                </PageHold>
               </Suspense>
             </div>
           </main>

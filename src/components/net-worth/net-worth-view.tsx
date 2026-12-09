@@ -7,6 +7,7 @@ import { StatRow } from '@/components/ui/stat-row'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useFirstLoad } from '@/hooks/use-first-load'
+import { usePageReady } from '@/hooks/use-page-ready'
 import { useHeldValue } from '@/hooks/use-held-value'
 import { MoneyChartTable } from '@/components/insights/money-chart-table'
 import { NativePanel } from '@/components/ui/native-layout'
@@ -168,6 +169,7 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
   // in the same currency and authority. The placeholder covers a first read with nothing to show.
   const hasData = assetBreakdown.length > 0 || liabilityBreakdown.length > 0
   const firstLoad = useFirstLoad(isLoading, hasData)
+  usePageReady(!firstLoad)
   const heldHistory = useHeldValue(
     history,
     historyDisplayable,

@@ -8,6 +8,7 @@ import {
   type KpiSeries,
 } from '@/components/charts/kpi-chart-model'
 import { useTransactionDailyTotals } from '@/hooks/use-transaction-daily-totals'
+import { usePageReady } from '@/hooks/use-page-ready'
 import {
   previousTransactionDateBounds,
   type TransactionDatePreset,
@@ -135,6 +136,10 @@ export function TransactionKpi({
   const data = current.data
   // Old figures and series stay, dimmed, until every read behind them has settled.
   const updating = refreshing || current.isLoading || previous.isLoading
+  // A newly opened page appears once its first figures are read, not as empty tiles.
+  usePageReady(
+    (!current.isLoading || current.data !== null) && (!previous.isLoading || previous.data !== null)
+  )
   const window = seriesWindow(current.dataScope ?? request, data, today)
   const comparable =
     window !== undefined &&

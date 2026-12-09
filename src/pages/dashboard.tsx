@@ -26,6 +26,8 @@ import { buildDashboardAnalytics, type ConversionState } from '@/lib/dashboard-a
 import { currencyAuthorityKey } from '@/stores/currency-authority'
 import { OverviewBalanceSheet } from '@/components/dashboard/overview-balance-sheet'
 import { useDashboardSplits } from '@/components/dashboard/use-dashboard-splits'
+import { usePageReady } from '@/hooks/use-page-ready'
+import { useRevealTogether } from '@/hooks/use-reveal-together'
 import { SpendingAnalytics } from '@/components/dashboard/spending-analytics'
 import { OverviewNetWorth } from '@/components/dashboard/overview-net-worth'
 import type { NetWorthPeriod } from '@/components/dashboard/overview-account-comparison-helpers'
@@ -322,7 +324,15 @@ export function Dashboard() {
   const displayableHistory = historyDisplayable && !historyPending ? history : (heldHistory ?? [])
   const lastHistoryDate = displayableHistory[displayableHistory.length - 1]?.date ?? null
 
-  if (firstLoad) {
+  // After a first load, Home waits briefly for its slower sections so the screen arrives composed;
+  // the placeholder keeps every section's final frame meanwhile.
+  const revealed = useRevealTogether(
+    firstLoad,
+    currentNetWorthPending || historyPending || splitsLoading
+  )
+  usePageReady(revealed)
+
+  if (!revealed) {
     return <DashboardSkeleton />
   }
 

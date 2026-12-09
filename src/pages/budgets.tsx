@@ -1,5 +1,6 @@
 import { useBudgetDisplay } from '@/components/budgets/use-budget-display'
 import { useFirstLoad } from '@/hooks/use-first-load'
+import { usePageReady } from '@/hooks/use-page-ready'
 import { useCurrencyStore } from '@/stores/currency-store'
 import { currencyAuthorityKey } from '@/stores/currency-authority'
 import { useSearchParams } from 'react-router'
@@ -239,6 +240,7 @@ function BudgetPlans({
     JSON.stringify(options) !== JSON.stringify(loadedOptions)
   // Plans already read (a revisit, or other options) stay on screen, marked as updating.
   const firstLoad = useFirstLoad(isLoading, storedBudgets.length > 0)
+  usePageReady(!firstLoad)
   const refreshing = isLoading && !firstLoad
   const { budgets, error: displayError } = useBudgetDisplay(storedBudgets)
   const scopedBudgets = useMemo(

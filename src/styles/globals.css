@@ -348,10 +348,11 @@ html[data-appearance='custom'].dark {
   gap: 0.875rem;
 }
 
+/* Placeholders are part of a screen's final frame: they show from the first frame, never fading
+   in over a blank one. Moving between pages holds the previous screen instead (`PageHold`). */
 @utility skeleton {
   background: var(--color-muted);
   border-radius: 4px;
-  animation: var(--animate-placeholder-in);
 }
 
 /* Content kept on screen while its next read is in flight (`aria-busy`). It dims only once the

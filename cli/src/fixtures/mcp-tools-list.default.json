@@ -471,7 +471,7 @@
           },
           "dryRun": {
             "type": "boolean",
-            "description": "Legacy preview flag. Explicit false still applies when apply is omitted, for one compatibility cycle."
+            "description": "Preview flag: true previews without writing. It never applies; use apply:true to apply."
           }
         },
         "required": [
@@ -820,6 +820,26 @@
               "none"
             ],
             "default": "category"
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "full"
+            ],
+            "default": "summary",
+            "description": "summary (default): totals, completeness, scope and top categories. full: adds allocations, conversions, contributors and provenance under report."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "With detail:\"full\", page size for report allocations, conversions and contributors."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "With detail:\"full\", starting row for the paged report lists."
           }
         },
         "additionalProperties": false,
@@ -894,7 +914,8 @@
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
-        "properties": {}
+        "properties": {},
+        "additionalProperties": false
       },
       "annotations": {
         "readOnlyHint": true
@@ -1219,7 +1240,7 @@
     },
     {
       "name": "get-upcoming-bills",
-      "description": "Get upcoming bills from credit card due dates and recurring transactions. Returns a sorted list of bills due within the specified number of days.",
+      "description": "Get what is owed in the next days from the same saved schedule the app shows: saved recurring expenses and unpaid card statements, settled only by a recorded posted or cleared entry. Totals are per currency and incomplete when an amount or currency is unknown. Balance-based card guesses are listed separately as estimated and never added to totals.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1618,6 +1639,15 @@
             "type": "boolean",
             "default": false,
             "description": "Redact free-text and sensitive fields while preserving IDs, dates, amounts, and statuses"
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "full"
+            ],
+            "default": "summary",
+            "description": "summary (default): readiness, accounts, per-section counts and totals, top items and warnings. full: every row, aliases, finance profile, setup checks, statements and recent audit entries."
           }
         },
         "additionalProperties": false,

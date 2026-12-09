@@ -15,8 +15,7 @@ import {
 } from '@/components/accounts/account-history-batch'
 import { AccountIdentity } from '@/components/accounts/account-identity'
 import { useAccountStore } from '@/stores/account-store'
-import { formatAmountWithLabel } from '@/components/accounts/amount-label'
-import { formatNativeMoney } from '@/lib/money'
+import { formatAmountText, formatAmountWithLabel } from '@/components/accounts/amount-label'
 import { cn } from '@/lib/utils'
 import type { Account } from '@/types/database'
 
@@ -214,7 +213,7 @@ function Fact({
   return (
     <div className="min-w-0">
       <dt className="text-muted-foreground text-sm">{label}</dt>
-      <dd className={cn('mt-0.5 font-medium wrap-anywhere tabular-nums', className)}>{children}</dd>
+      <dd className={cn('mt-0.5 font-medium break-words tabular-nums', className)}>{children}</dd>
     </div>
   )
 }
@@ -233,13 +232,13 @@ function CreditFacts({
   return (
     <>
       <Fact label={t('credit.limit')}>
-        {formatNativeMoney(creditLimit, account.currency, i18n.language)}
+        {formatAmountText(creditLimit, account.currency, i18n.language)}
       </Fact>
       <Fact
         label={t('credit.available')}
         className={available < 0 ? 'text-destructive' : undefined}
       >
-        {formatNativeMoney(available, account.currency, i18n.language)}
+        {formatAmountText(available, account.currency, i18n.language)}
       </Fact>
       {expanded ? (
         <>

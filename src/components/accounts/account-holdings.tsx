@@ -30,7 +30,7 @@ import { fetchAllCurrentPrices, type PriceIdentitySelection } from '@/lib/price-
 import { publishInvestmentPriceRefresh } from '@/lib/investment-price-publication'
 import { isInvestmentPriceStale } from '@/lib/price-scheduler'
 import { formatNativeMoney } from '@/lib/money'
-import { formatAmountWithLabel } from '@/components/accounts/amount-label'
+import { formatAmountText, formatAmountWithLabel } from '@/components/accounts/amount-label'
 import { getErrorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import type { Account } from '@/types/database'
@@ -459,13 +459,13 @@ function SummaryFacts({ summary }: { summary: HoldingsSummary }) {
         </div>
       ) : null}
 
-      <dl className="mt-3 grid min-w-0 grid-cols-2 gap-x-4 gap-y-3">
+      <dl className="mt-3 grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-x-4 gap-y-3">
         <div className="min-w-0">
           <dt className="text-muted-foreground text-sm">{t('summary.gainLoss')}</dt>
           <dd
             data-holdings-gain=""
             className={cn(
-              'mt-0.5 font-medium wrap-anywhere tabular-nums',
+              'mt-0.5 font-medium tabular-nums',
               gain !== null && gain > 0 && 'text-income'
             )}
           >
@@ -473,8 +473,10 @@ function SummaryFacts({ summary }: { summary: HoldingsSummary }) {
               '—'
             ) : (
               <>
-                {gain > 0 ? '+' : ''}
-                {money(gain)}
+                <span className="whitespace-nowrap">
+                  {gain > 0 ? '+' : ''}
+                  {money(gain)}
+                </span>
                 {summary.totalGainLossPercent !== null ? (
                   <span className="ms-1.5 text-sm font-normal whitespace-nowrap">
                     ({formatPercentChange(summary.totalGainLossPercent, i18n.language)})
@@ -486,7 +488,7 @@ function SummaryFacts({ summary }: { summary: HoldingsSummary }) {
         </div>
         <div className="min-w-0">
           <dt className="text-muted-foreground text-sm">{t('summary.costBasis')}</dt>
-          <dd className="mt-0.5 font-medium wrap-anywhere tabular-nums">
+          <dd className="mt-0.5 font-medium whitespace-nowrap tabular-nums">
             {summary.totalCostBasis === null || !main ? '—' : money(summary.totalCostBasis)}
           </dd>
         </div>
@@ -530,7 +532,7 @@ function Allocation({ summary }: { summary: HoldingsSummary }) {
               style={{ backgroundColor: segment.color }}
             />
             <span className="min-w-0">{t(`types.${segment.type}` as 'types.stock')}</span>
-            <span className="ms-auto min-w-0 font-medium wrap-anywhere tabular-nums">
+            <span className="ms-auto font-medium whitespace-nowrap tabular-nums">
               {money(segment.amountCentavos)}
             </span>
           </li>
@@ -545,7 +547,7 @@ function Allocation({ summary }: { summary: HoldingsSummary }) {
             <tr key={segment.type}>
               <th scope="row">{t(`types.${segment.type}` as 'types.stock')}</th>
               <td>
-                {money(segment.amountCentavos)} {allocation.currency}
+                {formatAmountText(segment.amountCentavos, allocation.currency, i18n.language)}
               </td>
             </tr>
           ))}

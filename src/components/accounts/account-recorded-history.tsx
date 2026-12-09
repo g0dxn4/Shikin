@@ -23,6 +23,7 @@ import {
   accountHistoryMaxDateTicks,
   type AccountHistoryPoint,
 } from '@/components/accounts/account-history-batch'
+import { formatAmountText } from '@/components/accounts/amount-label'
 import { CHART_TOOLTIP_STYLE } from '@/lib/constants'
 import { axisLabelWidth, readAxisFontSize } from '@/lib/type-scale'
 import { cn } from '@/lib/utils'
@@ -160,13 +161,11 @@ function HistoryTooltip({
   payload,
   currency,
   locale,
-  formatExact,
 }: {
   active?: boolean
   payload?: ReadonlyArray<{ payload?: Partial<ChartRow> }>
   currency: string
   locale: string
-  formatExact: (centavos: number) => string
 }) {
   const point = payload?.[0]?.payload
   if (
@@ -185,7 +184,7 @@ function HistoryTooltip({
         {currency}
       </p>
       <p className="m-0 mt-1 text-xs font-medium tabular-nums">
-        {formatExact(point.amountCentavos)} {currency}
+        {formatAmountText(point.amountCentavos, currency, locale)}
       </p>
     </div>
   )
@@ -373,13 +372,11 @@ export function AccountRecordedHistory({
   } else if (model?.status === 'single' && latest) {
     fact = t('history.single', {
       date: latest.date,
-      amount: model.formatExact(latest.amountCentavos),
-      currency: model.currency,
+      amount: formatAmountText(latest.amountCentavos, model.currency, locale),
     })
   } else if (model?.status === 'flat' && latest && plotted) {
     fact = t('history.flat', {
-      amount: model.formatExact(latest.amountCentavos),
-      currency: model.currency,
+      amount: formatAmountText(latest.amountCentavos, model.currency, locale),
       start: plotted.points[0]?.date,
       end: latest.date,
       count: plotted.points.length,
@@ -437,7 +434,6 @@ export function AccountRecordedHistory({
             payload={props.payload}
             currency={plotted.currency}
             locale={locale}
-            formatExact={plotted.formatExact}
           />
         )}
         isAnimationActive={false}
@@ -527,7 +523,7 @@ export function AccountRecordedHistory({
               {plotted.points
                 .map(
                   (point) =>
-                    `${point.date}: ${plotted.formatExact(point.amountCentavos)} ${plotted.currency}`
+                    `${point.date}: ${formatAmountText(point.amountCentavos, plotted.currency, locale)}`
                 )
                 .join('; ')}
             </span>
@@ -590,7 +586,7 @@ export function AccountRecordedHistory({
               <dd className="min-w-0 text-right tabular-nums" data-history-latest="">
                 <time dateTime={latest.date}>{formatUtcLong(latest.date, locale)}</time>
                 {' · '}
-                {model.formatExact(latest.amountCentavos)} {model.currency}
+                {formatAmountText(latest.amountCentavos, model.currency, locale)}
               </dd>
             </div>
             {selected ? (
@@ -604,7 +600,7 @@ export function AccountRecordedHistory({
                 >
                   <time dateTime={selected.date}>{formatUtcLong(selected.date, locale)}</time>
                   {' · '}
-                  {model.formatExact(selected.amountCentavos)} {model.currency}
+                  {formatAmountText(selected.amountCentavos, model.currency, locale)}
                 </dd>
               </div>
             ) : null}
@@ -702,7 +698,7 @@ export function AccountRecordedHistory({
                           <time dateTime={point.date}>{point.date}</time>
                         </td>
                         <td className="py-1 text-right whitespace-nowrap tabular-nums">
-                          {plotted.formatExact(point.amountCentavos)} {plotted.currency}
+                          {formatAmountText(point.amountCentavos, plotted.currency, locale)}
                         </td>
                       </tr>
                     ))}

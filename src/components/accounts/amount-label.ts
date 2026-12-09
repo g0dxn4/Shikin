@@ -14,3 +14,9 @@ export function formatAmountWithLabel(centavos: number, currency: string, locale
   if (prefixed) return { amount: prefixed[1] + prefixed[3], label: prefixed[2], named: true }
   return { amount: formatted, label: currency, named: false }
 }
+
+/** The amount and its label as one unbreakable phrase, for plain text and accessible names. */
+export function formatAmountText(centavos: number, currency: string, locale: string) {
+  const { amount, label } = formatAmountWithLabel(centavos, currency, locale)
+  return `${amount}\u00a0${label}`
+}

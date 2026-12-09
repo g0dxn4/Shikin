@@ -362,6 +362,43 @@ describe('account recorded history', () => {
     expect(screen.queryByText('€0.00')).not.toBeInTheDocument()
   })
 
+  it('writes each Spanish amount with its currency once in the latest line, table, summary and facts', () => {
+    const { rerender } = renderHistory({
+      points: CASH,
+      currency: 'MXN',
+      locale: 'es',
+      showExact: true,
+      plotWidth: 800,
+    })
+    const latest = document.querySelector('[data-history-latest]')
+    expect(latest).toHaveTextContent(/· 18\.200,00 MXN$/)
+    const cells = within(screen.getByRole('table'))
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => row.lastElementChild?.textContent)
+    expect(cells).toEqual(['16.690,00\u00a0MXN', '17.350,00\u00a0MXN', '18.200,00\u00a0MXN'])
+    expect(screen.getByRole('img').querySelector('.sr-only')).toHaveTextContent(
+      '2026-04-30: 16.690,00 MXN; 2026-07-31: 17.350,00 MXN; 2026-10-18: 18.200,00 MXN'
+    )
+
+    rerender(
+      <AccountRecordedHistory
+        accountName="Efectivo"
+        points={[{ date: '2026-02-28', balance: 2_142_980 }]}
+        currency="MXN"
+        windowStart="2026-02-01"
+        status="ready"
+        locale="es"
+        showExact={false}
+        plotWidth={800}
+      />
+    )
+    expect(screen.getByText(/One recorded balance on 2026-02-28/)).toHaveTextContent(
+      /: 21\.429,80 MXN\. Not a trend\.$/
+    )
+    expect(document.body).not.toHaveTextContent(/MXN\s+MXN/)
+  })
+
   it('shows a failed read as unavailable rather than a zero series', () => {
     renderHistory({ status: 'error', windowStart: null, points: VISA })
     expect(screen.getAllByText('History unavailable').length).toBeGreaterThan(0)

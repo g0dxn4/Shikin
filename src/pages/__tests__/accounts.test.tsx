@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
@@ -115,6 +115,8 @@ vi.mock('recharts', () => ({
   ReferenceLine: (props: { y?: number }) => <div data-testid="zero-line" data-y={props.y} />,
 }))
 
+const i18nLanguage = vi.hoisted(() => ({ current: 'en' }))
+
 vi.mock('react-i18next', () => ({
   useTranslation: (namespace: string) => ({
     t: (key: string, options?: Record<string, unknown>) =>
@@ -123,7 +125,7 @@ vi.mock('react-i18next', () => ({
         : key.startsWith('activity.') && options
           ? `${key} ${Object.values(options).join(' ')}`
           : key,
-    i18n: { language: 'en', changeLanguage: vi.fn() },
+    i18n: { language: i18nLanguage.current, changeLanguage: vi.fn() },
   }),
 }))
 
@@ -913,8 +915,8 @@ describe('Accounts', () => {
     const card = await openAccount(user, 'Travel Card')
     expect(within(card).getByText('credit.limit')).toBeInTheDocument()
     expect(within(card).getByText('credit.available')).toBeInTheDocument()
-    expect(within(card).getByText('$27,000.00')).toBeInTheDocument()
-    expect(within(card).getByText('$26,000.00')).toBeInTheDocument()
+    expect(within(card).getByText('$27,000.00 USD')).toBeInTheDocument()
+    expect(within(card).getByText('$26,000.00 USD')).toBeInTheDocument()
     expect(within(card).getByText('4%')).toBeInTheDocument()
     expect(within(card).getByRole('progressbar', { name: 'utilization.label' })).toBeInTheDocument()
     expect(within(card).queryByText('form.statementClosingDay')).not.toBeInTheDocument()
@@ -922,8 +924,8 @@ describe('Accounts', () => {
     await chooseAccountAction(user, 'Travel Card', 'credit.showDetails')
     expect(within(card).getByText('credit.limit')).toBeInTheDocument()
     expect(within(card).getByText('credit.available')).toBeInTheDocument()
-    expect(within(card).getByText('$27,000.00')).toBeInTheDocument()
-    expect(within(card).getByText('$26,000.00')).toBeInTheDocument()
+    expect(within(card).getByText('$27,000.00 USD')).toBeInTheDocument()
+    expect(within(card).getByText('$26,000.00 USD')).toBeInTheDocument()
     expect(within(card).getByText('form.statementClosingDay').parentElement).toHaveTextContent('15')
     expect(within(card).getByText('form.paymentDueDay').parentElement).toHaveTextContent('5')
     expect(within(card).getByText(/utilization.low.*4%/)).toBeInTheDocument()
@@ -932,6 +934,39 @@ describe('Accounts', () => {
     expect(within(card).getByText('credit.available')).toBeInTheDocument()
     expect(within(card).getByText('4%')).toBeInTheDocument()
     expect(within(card).queryByText('form.statementClosingDay')).not.toBeInTheDocument()
+  })
+
+  it('writes Spanish group totals, balances and credit facts with the currency once, unbroken', async () => {
+    i18nLanguage.current = 'es'
+    onTestFinished(() => {
+      i18nLanguage.current = 'en'
+    })
+    const user = userEvent.setup()
+    mockAccounts = [
+      {
+        id: 'acc-card',
+        name: 'Tarjeta MXN',
+        type: 'credit_card',
+        currency: 'MXN',
+        balance: -100000,
+        credit_limit: 2700000,
+      },
+    ]
+
+    renderAccounts()
+
+    const card = await openAccount(user, 'Tarjeta MXN')
+    expect(card.querySelector('p[data-account-balance]')?.parentElement).toHaveTextContent(
+      /^-1000,00MXN$/
+    )
+    expect(within(card).getByText('credit.limit').nextElementSibling?.textContent).toBe(
+      '27.000,00\u00a0MXN'
+    )
+    const total = screen.getByText('-1000,00 MXN', { selector: 'span.whitespace-nowrap' })
+    expect(total.parentElement).toHaveTextContent(/^-1000,00 MXN$/)
+    const row = document.querySelector('span[data-account-balance]')
+    expect(row?.parentElement).toHaveTextContent(/^-1000,00MXN$/)
+    expect(document.body).not.toHaveTextContent(/MXN\s*MXN/)
   })
 
   it('omits the details toggle when a card has no credit details to display', async () => {

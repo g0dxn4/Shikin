@@ -265,6 +265,23 @@ describe('AccountHoldings', () => {
     expect(row.querySelector('[data-holding-gain]')).toHaveTextContent('+20,00 US$ (+25,00 %)')
   })
 
+  it('reads the Spanish allocation table with each amount’s currency once', () => {
+    mocks.language = 'es'
+    setHoldings([
+      holding({ id: 'stock', type: 'stock', marketValue: 10_000, convertedMarketValue: 10_000 }),
+      holding({ id: 'etf', type: 'etf', marketValue: 250_000, convertedMarketValue: 250_000 }),
+    ])
+    renderPane()
+
+    const table = screen.getByTestId('allocation-panel').querySelector('table') as HTMLElement
+    expect(
+      within(table)
+        .getAllByRole('row')
+        .map((row) => row.querySelector('td')?.textContent)
+    ).toEqual(['100,00\u00a0US$', '2500,00\u00a0US$'])
+    expect(table).not.toHaveTextContent(/US\$\s+USD/)
+  })
+
   it('shows a row gain in the quote currency when the cost shares it', () => {
     setHoldings([
       holding({

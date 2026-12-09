@@ -76,6 +76,7 @@ async function actuals(input: Record<string, unknown> = {}) {
     currency: 'MXN',
     basis: 'gross_cashflow',
     groupBy: 'category',
+    detail: 'full',
     ...context,
     ...input,
   }
@@ -449,7 +450,12 @@ describe('scoped CLI/frontend adapter parity', () => {
         VALUES ('subscription', 'Subscription', 2000, 'MXN', 'monthly', '2026-02-01', 'bank', 'food');
     `)
     const before = snapshot()
-    const request = { basis: 'recurring_estimate' as const, currency: 'MXN', ...context }
+    const request = {
+      basis: 'recurring_estimate' as const,
+      currency: 'MXN',
+      detail: 'full' as const,
+      ...context,
+    }
     const cli = await run('get-spending-summary', request)
     const frontend = await readScopedReport({
       basis: 'recurring_estimate',

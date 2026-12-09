@@ -311,7 +311,7 @@ describe('one subscription cost rule on every surface', () => {
     }
     expectMainConversion(spending.mainConversion, rows)
 
-    const context = (await run('automation-context')).subscriptions
+    const context = (await run('automation-context', { detail: 'full' })).subscriptions
     expect(context.count).toBe(active.length)
     for (const row of active) {
       const equivalent = recurringEquivalentCentavos(row.amount, row.cycle, 'subscription')
@@ -339,7 +339,13 @@ describe('one subscription cost rule on every surface', () => {
       })),
     })
 
-    const request = { basis: 'recurring_estimate', currency: 'MXN', groupBy: 'none', asOf: TODAY }
+    const request = {
+      basis: 'recurring_estimate',
+      currency: 'MXN',
+      groupBy: 'none',
+      asOf: TODAY,
+      detail: 'full',
+    }
     const summary = await run('get-spending-summary', request)
     expect(summary.subscriptions).toMatchObject({
       complete: true,
@@ -360,7 +366,7 @@ describe('one subscription cost rule on every surface', () => {
     expect(frontend.result.subscriptions).toEqual(summary.subscriptions)
 
     // Forecast run-rate: CLI main and native projections, and the app projection.
-    const forecast = await run('get-forecasted-cash-flow', { days: 30 })
+    const forecast = await run('get-forecasted-cash-flow', { days: 30, detail: 'full' })
     expect(forecast.mainConversion.subscriptions.dailyCostCentavos).toBeCloseTo(
       main.dailyRateCentavos,
       9
@@ -451,7 +457,7 @@ describe('one subscription cost rule on every surface', () => {
       expect.objectContaining({ billingCycle: 'weekly', monthlyTotal: 43.33 })
     )
 
-    const context = await run('automation-context')
+    const context = await run('automation-context', { detail: 'full' })
     expect(context.subscriptions.active).toContainEqual(
       expect.objectContaining({
         id: 'corrupt',
@@ -477,10 +483,11 @@ describe('one subscription cost rule on every surface', () => {
       basis: 'recurring_estimate',
       currency: 'MXN',
       asOf: TODAY,
+      detail: 'full',
     })
     expect(summary.subscriptions).toMatchObject({ complete: false, monthlyCentavos: null })
 
-    const forecast = await run('get-forecasted-cash-flow', { days: 30 })
+    const forecast = await run('get-forecasted-cash-flow', { days: 30, detail: 'full' })
     expect(forecast).toMatchObject({
       success: true,
       complete: false,
@@ -498,7 +505,7 @@ describe('one subscription cost rule on every surface', () => {
       { id: 'corrupt-usd', amount: -500, currency: 'USD', cycle: 'monthly', active: 1 },
     ])
     // The valid MXN projection is withheld too, not shown partially.
-    expect(await run('get-forecasted-cash-flow', { days: 30 })).toMatchObject({
+    expect(await run('get-forecasted-cash-flow', { days: 30, detail: 'full' })).toMatchObject({
       success: true,
       complete: false,
       reason: 'invalid_subscription_estimate',
@@ -520,7 +527,7 @@ describe('one subscription cost rule on every surface', () => {
                ('closed-usd', 'Closed USD', 999, 'USD', 'weekly', '2026-02-01', 'closed', 'food', 1);
     `)
     const { main } = expectedCosts(P)
-    const forecast = await run('get-forecasted-cash-flow', { days: 30 })
+    const forecast = await run('get-forecasted-cash-flow', { days: 30, detail: 'full' })
     expect(forecast.forecastsByCurrency).toBeUndefined()
     expect(forecast.forecast.dailyBurnRate).toBe(decimal(Math.round(main.dailyRateCentavos)))
     expect(forecast.mainConversion.subscriptions.dailyCostCentavos).toBeCloseTo(

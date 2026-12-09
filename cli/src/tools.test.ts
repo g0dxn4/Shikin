@@ -1527,9 +1527,7 @@ describe('CLI tool validation regressions', () => {
         }),
       ]),
     })
-    expect(result.report.issues).toEqual(
-      expect.arrayContaining([expect.objectContaining({ code: 'fx' })])
-    )
+    expect(result.issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'fx' })]))
   })
 
   it('rejects missing currency at the current schema write boundary', async () => {
@@ -3622,7 +3620,7 @@ describe('CLI tool validation regressions', () => {
           listCreditCardStatements.schema.parse({})
         )
         const context = await automationContext.execute(
-          automationContext.schema.parse({ redacted: true })
+          automationContext.schema.parse({ redacted: true, detail: 'full' })
         )
         mockBills([row])
         const upcoming = await getUpcomingBills.execute(getUpcomingBills.schema.parse({}))
@@ -3729,7 +3727,9 @@ describe('CLI tool validation regressions', () => {
         'updatedAt',
       ])
 
-      const context = await automationContext.execute(automationContext.schema.parse({}))
+      const context = await automationContext.execute(
+        automationContext.schema.parse({ detail: 'full' })
+      )
       expect(context.creditCards.statements.map((row: { id: string }) => row.id)).toEqual([
         'paid',
         'first',
@@ -3829,12 +3829,16 @@ describe('CLI tool validation regressions', () => {
       const before = await listCreditCardStatements.execute(
         listCreditCardStatements.schema.parse({})
       )
-      const contextBefore = await automationContext.execute(automationContext.schema.parse({}))
+      const contextBefore = await automationContext.execute(
+        automationContext.schema.parse({ detail: 'full' })
+      )
       vi.setSystemTime(new Date(2026, 4, 21, 12))
       const after = await listCreditCardStatements.execute(
         listCreditCardStatements.schema.parse({})
       )
-      const contextAfter = await automationContext.execute(automationContext.schema.parse({}))
+      const contextAfter = await automationContext.execute(
+        automationContext.schema.parse({ detail: 'full' })
+      )
       expect(before.statements[0].paymentStatus).toBe('open')
       expect(contextBefore.creditCards.statements[0].paymentStatus).toBe('open')
       expect(after.statements[0].paymentStatus).toBe('overdue')
@@ -6817,7 +6821,7 @@ describe('CLI tool validation regressions', () => {
     })
 
     const result = await automationContext.execute(
-      automationContext.schema.parse({ redacted: true })
+      automationContext.schema.parse({ redacted: true, detail: 'full' })
     )
 
     expect(result).toMatchObject({
@@ -6964,7 +6968,9 @@ describe('CLI tool validation regressions', () => {
       return []
     })
 
-    const result = await automationContext.execute(automationContext.schema.parse({}))
+    const result = await automationContext.execute(
+      automationContext.schema.parse({ detail: 'full' })
+    )
 
     expect(result.recurring).toMatchObject({
       available: true,
@@ -7910,7 +7916,7 @@ describe('CLI tool validation regressions', () => {
       ])
       .mockReturnValueOnce([])
 
-    const result = await getForecastedCashFlow.execute({ days: 2 })
+    const result = await getForecastedCashFlow.execute({ days: 2, detail: 'full' })
 
     expect(result).toMatchObject({
       success: true,

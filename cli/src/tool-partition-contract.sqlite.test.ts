@@ -99,15 +99,21 @@ async function capturePartitionWitnesses() {
   state.db.exec("UPDATE app_data_state SET database_id='partition-parent' WHERE id=1")
   await run('list-tags')
   await run('list-placeholder-transactions')
-  await run('get-spending-summary', { start: '2026-05-01', end: '2026-05-31', currency: 'USD' })
+  await run('get-spending-summary', {
+    start: '2026-05-01',
+    end: '2026-05-31',
+    currency: 'USD',
+    detail: 'full',
+  })
   await run('get-spending-summary', {
     start: '2026-05-01',
     end: '2026-05-31',
     currency: 'USD',
     basis: 'net_consumption',
+    detail: 'full',
   })
   await run('finance-sanity-check')
-  await run('automation-context', { redacted: true })
+  await run('automation-context', { redacted: true, detail: 'full' })
   await run('audit-list', { redacted: true })
   await run('audit-show', { id: 'audit', redacted: false })
   for (const format of ['json', 'csv', 'markdown'])
@@ -336,91 +342,13 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
       {
         "input": {
           "currency": "USD",
+          "detail": "full",
           "end": "2026-05-31",
           "start": "2026-05-01",
         },
         "name": "get-spending-summary",
         "result": {
-          "allocations": [
-            {
-              "accountId": "bank",
-              "allocationId": "a",
-              "amountCentavos": 1250,
-              "amounts": {
-                "assetAcquisitionCentavos": null,
-                "consumptionCentavos": null,
-                "earnedIncomeCentavos": null,
-                "expenseCentavos": 1250,
-                "incomeCentavos": 0,
-                "otherIncomeCentavos": null,
-                "principalRecoveryCentavos": null,
-              },
-              "categoryId": "food",
-              "classificationId": null,
-              "currency": "USD",
-              "date": "2026-05-14",
-              "nativeAmountCentavos": 1250,
-              "nativeAmounts": {
-                "assetAcquisitionCentavos": null,
-                "consumptionCentavos": null,
-                "earnedIncomeCentavos": null,
-                "expenseCentavos": 1250,
-                "incomeCentavos": 0,
-                "otherIncomeCentavos": null,
-                "principalRecoveryCentavos": null,
-              },
-              "referencedPurchaseId": null,
-              "role": null,
-              "transactionId": "a",
-              "typeRevisionId": null,
-            },
-            {
-              "accountId": "bank",
-              "allocationId": "b",
-              "amountCentavos": null,
-              "amounts": {
-                "assetAcquisitionCentavos": null,
-                "consumptionCentavos": null,
-                "earnedIncomeCentavos": null,
-                "expenseCentavos": null,
-                "incomeCentavos": 0,
-                "otherIncomeCentavos": null,
-                "principalRecoveryCentavos": null,
-              },
-              "categoryId": null,
-              "classificationId": null,
-              "currency": "EUR",
-              "date": "2026-05-14",
-              "nativeAmountCentavos": 250,
-              "nativeAmounts": {
-                "assetAcquisitionCentavos": null,
-                "consumptionCentavos": null,
-                "earnedIncomeCentavos": null,
-                "expenseCentavos": 250,
-                "incomeCentavos": 0,
-                "otherIncomeCentavos": null,
-                "principalRecoveryCentavos": null,
-              },
-              "referencedPurchaseId": null,
-              "role": null,
-              "transactionId": "b",
-              "typeRevisionId": null,
-            },
-          ],
           "basis": "gross_cashflow",
-          "budgetUsage": {
-            "amountCentavos": null,
-            "complete": false,
-            "issues": [
-              {
-                "code": "fx",
-                "id": "b",
-                "message": "missing_direct_rate",
-              },
-            ],
-            "knownAmountCentavos": 1250,
-            "measure": "expenseCentavos",
-          },
           "byCategory": [
             {
               "amount": 2.5,
@@ -441,6 +369,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
               "transactionCount": 1,
             },
           ],
+          "byCategoryCount": 2,
           "classificationComplete": null,
           "complete": false,
           "contributorCount": 3,
@@ -512,153 +441,12 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "timeZone": "America/Mexico_City",
             "weekStartsOn": 0,
           },
-          "contributors": [
-            {
-              "accountId": "bank",
-              "allocationIds": [
-                "a",
-              ],
-              "classificationIds": [],
-              "currency": "USD",
-              "date": "2026-05-14",
-              "issues": [],
-              "nativeParentAmountCentavos": 1250,
-              "transactionId": "a",
-            },
-            {
-              "accountId": "bank",
-              "allocationIds": [
-                "b",
-              ],
-              "classificationIds": [],
-              "currency": "EUR",
-              "date": "2026-05-14",
-              "issues": [
-                {
-                  "code": "fx",
-                  "id": "b",
-                  "message": "missing_direct_rate",
-                },
-              ],
-              "nativeParentAmountCentavos": 250,
-              "transactionId": "b",
-            },
-            {
-              "accountId": "bank",
-              "allocationIds": [],
-              "classificationIds": [],
-              "currency": "USD",
-              "date": "2026-05-14",
-              "issues": [
-                {
-                  "code": "invalid_allocation",
-                  "id": "c",
-                  "message": "Error: Parent amount must be non-negative safe centavos.",
-                },
-              ],
-              "nativeParentAmountCentavos": -1250,
-              "transactionId": "c",
-            },
-          ],
-          "conversions": [
-            {
-              "conversion": {
-                "amountCentavos": 1250,
-                "asOfDate": "2026-05-14",
-                "complete": true,
-                "direction": "USD->USD",
-                "effectiveFrom": null,
-                "fromCurrency": "USD",
-                "missingReason": null,
-                "rateDecimal": "1",
-                "rateId": null,
-                "toCurrency": "USD",
-              },
-              "id": "a",
-            },
-            {
-              "conversion": {
-                "amountCentavos": null,
-                "asOfDate": "2026-05-14",
-                "complete": false,
-                "direction": "EUR->USD",
-                "effectiveFrom": null,
-                "fromCurrency": "EUR",
-                "missingReason": "missing_direct_rate",
-                "rateDecimal": null,
-                "rateId": null,
-                "toCurrency": "USD",
-              },
-              "id": "b",
-            },
-          ],
-          "coverage": {
-            "complete": false,
-            "evidence": [],
-            "required": false,
-            "selectedAccountIds": [
-              "bank",
-            ],
-            "uncoveredAccountIds": [
-              "bank",
-            ],
-          },
           "currency": "USD",
           "definitionPolicy": "current_definition_as_of",
+          "detail": "full",
           "fxPolicy": "recognition_transaction_date_parent_then_allocation",
           "groupBy": "category",
-          "groups": [
-            {
-              "complete": false,
-              "key": null,
-              "known": {
-                "assetAcquisitionCentavos": null,
-                "consumptionCentavos": null,
-                "earnedIncomeCentavos": null,
-                "expenseCentavos": 0,
-                "incomeCentavos": 0,
-                "otherIncomeCentavos": null,
-                "principalRecoveryCentavos": null,
-              },
-              "totals": {
-                "assetAcquisitionCentavos": null,
-                "consumptionCentavos": null,
-                "earnedIncomeCentavos": null,
-                "expenseCentavos": null,
-                "incomeCentavos": null,
-                "otherIncomeCentavos": null,
-                "principalRecoveryCentavos": null,
-              },
-              "transactionIds": [
-                "b",
-              ],
-            },
-            {
-              "complete": false,
-              "key": "food",
-              "known": {
-                "assetAcquisitionCentavos": null,
-                "consumptionCentavos": null,
-                "earnedIncomeCentavos": null,
-                "expenseCentavos": 1250,
-                "incomeCentavos": 0,
-                "otherIncomeCentavos": null,
-                "principalRecoveryCentavos": null,
-              },
-              "totals": {
-                "assetAcquisitionCentavos": null,
-                "consumptionCentavos": null,
-                "earnedIncomeCentavos": null,
-                "expenseCentavos": null,
-                "incomeCentavos": null,
-                "otherIncomeCentavos": null,
-                "principalRecoveryCentavos": null,
-              },
-              "transactionIds": [
-                "a",
-              ],
-            },
-          ],
+          "issueCount": 2,
           "issues": [
             {
               "code": "fx",
@@ -682,32 +470,6 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
           },
           "message": "Scoped actual spending incomplete; inspect known subtotals and issues.",
           "mixedCurrency": true,
-          "nativeTotals": [
-            {
-              "currency": "EUR",
-              "known": {
-                "assetAcquisitionCentavos": null,
-                "consumptionCentavos": null,
-                "earnedIncomeCentavos": null,
-                "expenseCentavos": 250,
-                "incomeCentavos": 0,
-                "otherIncomeCentavos": null,
-                "principalRecoveryCentavos": null,
-              },
-            },
-            {
-              "currency": "USD",
-              "known": {
-                "assetAcquisitionCentavos": null,
-                "consumptionCentavos": null,
-                "earnedIncomeCentavos": null,
-                "expenseCentavos": 1250,
-                "incomeCentavos": 0,
-                "otherIncomeCentavos": null,
-                "principalRecoveryCentavos": null,
-              },
-            },
-          ],
           "nativeTotalsComplete": false,
           "nativeTotalsReason": "Known native subtotals only; unresolved selected evidence may affect any currency.",
           "netSavings": null,
@@ -716,7 +478,6 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "start": "2026-05-01",
           },
           "reason": "fx",
-          "repayments": [],
           "report": {
             "allocations": [
               {
@@ -1068,11 +829,6 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
               "totalIncome": 0,
             },
           ],
-          "transactionIds": [
-            "a",
-            "b",
-            "c",
-          ],
           "unresolvedClassificationIds": [],
           "window": {
             "asOf": "2026-05-15",
@@ -1095,42 +851,15 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
         "input": {
           "basis": "net_consumption",
           "currency": "USD",
+          "detail": "full",
           "end": "2026-05-31",
           "start": "2026-05-01",
         },
         "name": "get-spending-summary",
         "result": {
-          "allocations": [],
           "basis": "net_consumption",
-          "budgetUsage": {
-            "amountCentavos": null,
-            "complete": false,
-            "issues": [
-              {
-                "code": "coverage",
-                "id": "bank",
-                "message": "Independent source coverage does not verify the selected window.",
-              },
-              {
-                "code": "classification",
-                "id": "a",
-                "message": "Selected allocation classification is missing, invalid or ambiguous.",
-              },
-              {
-                "code": "classification",
-                "id": "b",
-                "message": "Selected allocation classification is missing, invalid or ambiguous.",
-              },
-              {
-                "code": "classification",
-                "id": "c",
-                "message": "Selected allocation classification is missing, invalid or ambiguous.",
-              },
-            ],
-            "knownAmountCentavos": 0,
-            "measure": "consumptionCentavos",
-          },
           "byCategory": [],
+          "byCategoryCount": 0,
           "classificationComplete": false,
           "complete": false,
           "contributorCount": 3,
@@ -1204,75 +933,14 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "timeZone": "America/Mexico_City",
             "weekStartsOn": 0,
           },
-          "contributors": [
-            {
-              "accountId": "bank",
-              "allocationIds": [],
-              "classificationIds": [],
-              "currency": "USD",
-              "date": "2026-05-14",
-              "issues": [
-                {
-                  "code": "classification",
-                  "id": "a",
-                  "message": "Selected allocation classification is missing, invalid or ambiguous.",
-                },
-              ],
-              "nativeParentAmountCentavos": 1250,
-              "transactionId": "a",
-            },
-            {
-              "accountId": "bank",
-              "allocationIds": [],
-              "classificationIds": [],
-              "currency": "EUR",
-              "date": "2026-05-14",
-              "issues": [
-                {
-                  "code": "classification",
-                  "id": "b",
-                  "message": "Selected allocation classification is missing, invalid or ambiguous.",
-                },
-              ],
-              "nativeParentAmountCentavos": 250,
-              "transactionId": "b",
-            },
-            {
-              "accountId": "bank",
-              "allocationIds": [],
-              "classificationIds": [],
-              "currency": "USD",
-              "date": "2026-05-14",
-              "issues": [
-                {
-                  "code": "classification",
-                  "id": "c",
-                  "message": "Selected allocation classification is missing, invalid or ambiguous.",
-                },
-              ],
-              "nativeParentAmountCentavos": -1250,
-              "transactionId": "c",
-            },
-          ],
-          "conversions": [],
-          "coverage": {
-            "complete": false,
-            "evidence": [],
-            "required": true,
-            "selectedAccountIds": [
-              "bank",
-            ],
-            "uncoveredAccountIds": [
-              "bank",
-            ],
-          },
           "coverageComplete": false,
           "currency": "USD",
           "currencyScope": "all",
           "definitionPolicy": "current_definition_as_of",
+          "detail": "full",
           "fxPolicy": "recognition_transaction_date_parent_then_allocation",
           "groupBy": "category",
-          "groups": [],
+          "issueCount": 4,
           "issues": [
             {
               "code": "coverage",
@@ -1305,7 +973,6 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "principalRecoveryCentavos": 0,
           },
           "mainConversion": {
-            "allocations": [],
             "assetAcquisitionCentavos": null,
             "byCategory": [],
             "classificationComplete": false,
@@ -1319,7 +986,6 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
               "totalCentavos": null,
               "unresolvedIds": [],
             },
-            "conversions": [],
             "coverageComplete": false,
             "currency": "USD",
             "earnedIncomeCentavos": null,
@@ -1344,7 +1010,6 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
           },
           "message": "Scoped actual spending incomplete; inspect known subtotals and issues.",
           "mixedCurrency": false,
-          "nativeTotals": [],
           "nativeTotalsComplete": false,
           "nativeTotalsReason": "Known native subtotals only; unresolved selected evidence may affect any currency.",
           "netSavings": null,
@@ -1353,7 +1018,6 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "start": "2026-05-01",
           },
           "reason": "coverage",
-          "repayments": [],
           "report": {
             "allocations": [],
             "basis": "net_consumption",
@@ -1543,11 +1207,6 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
           "totalIncome": null,
           "totals": [],
           "totalsByCurrency": [],
-          "transactionIds": [
-            "a",
-            "b",
-            "c",
-          ],
           "uncoveredAccountIds": [
             "bank",
           ],
@@ -1663,6 +1322,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
       },
       {
         "input": {
+          "detail": "full",
           "redacted": true,
         },
         "name": "automation-context",
@@ -1707,6 +1367,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "statements": [],
             "summary": {
               "cardCount": 0,
+              "cardsWithUnknownDue": [],
+              "dueComplete": true,
               "dueCount": 0,
               "paymentStatusCounts": {
                 "open": 0,
@@ -1718,6 +1380,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
               "totalDueByCurrency": [],
             },
           },
+          "detail": "full",
           "financeProfile": {
             "keys": [],
             "present": false,
@@ -8632,7 +8295,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
   `)
   // Full ordered SQL/transaction traces and every SQLite row, captured on the pre-cut parent.
   expect(createHash('sha256').update(JSON.stringify(actual.trace)).digest('hex')).toBe(
-    'b6ae1a8e4ea0ff9d475a321e6f3e62f72e52f47380d5d9dd7ad7ce1df574aa93'
+    '2c78e6d1703be1a68b7578976c11cff23e6c7cdadafa5cd7d4afd1d7d23520f8'
   )
   expect(createHash('sha256').update(JSON.stringify(actual.dump)).digest('hex')).toBe(
     'f336b6842f29095eee7606b48e639e1fdf38818f852f635e6fa077e7362fb19d'

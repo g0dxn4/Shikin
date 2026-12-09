@@ -1,4 +1,5 @@
 import type { TransactionFxEvidenceSnapshot } from '@shikin/finance-core'
+import { fromCentavos } from './money.js'
 
 export type TransactionStatus = 'pending' | 'posted' | 'cleared'
 export type LedgerTreatment = 'normal' | 'staged_no_balance_impact'
@@ -165,4 +166,46 @@ export function parseStoredTransactionTags(rawTags: string | null | undefined): 
   }
 
   return tags
+}
+
+export function transactionAuditSnapshot(tx: TransactionRow) {
+  const tagDetails = parseStoredTransactionTags(tx.tags)
+  return {
+    id: tx.id,
+    accountId: tx.account_id,
+    categoryId: tx.category_id,
+    subcategoryId: tx.subcategory_id ?? null,
+    transferToAccountId: tx.transfer_to_account_id,
+    type: tx.type,
+    amount: fromCentavos(tx.amount),
+    amountCentavos: tx.amount,
+    currency: tx.currency,
+    description: tx.description,
+    notes: tx.notes,
+    status: normalizeTransactionStatus(tx.status),
+    source: tx.source ?? null,
+    note: tx.note ?? null,
+    recurringRuleId: tx.recurring_rule_id ?? null,
+    ledgerTreatment: normalizeLedgerTreatment(tx.ledger_treatment),
+    reportingTreatment: normalizeReportingTreatment(tx.reporting_treatment),
+    transactionKind: tx.transaction_kind ?? 'standard',
+    stagingBatchId: tx.staging_batch_id ?? null,
+    finalizationId: tx.finalization_id ?? null,
+    importSource: tx.import_source ?? null,
+    importExternalId: tx.import_external_id ?? null,
+    importFingerprint: tx.import_fingerprint ?? null,
+    importContentFingerprint: tx.import_content_fingerprint ?? null,
+    reconciliationId: tx.reconciliation_id ?? null,
+    matchedTransactionId: tx.matched_transaction_id ?? null,
+    isArchived: tx.is_archived === 1,
+    tags: tagDetails.map((tag) => tag.label),
+    tagDetails,
+    isPlaceholder: Boolean(tx.is_placeholder),
+    placeholderStatus: tx.placeholder_status ?? null,
+    resolvedAt: tx.resolved_at ?? null,
+    resolvedByTransactionId: tx.resolved_by_transaction_id ?? null,
+    placeholderReason: tx.placeholder_reason ?? null,
+    placeholderParentTransactionId: tx.placeholder_parent_transaction_id ?? null,
+    date: tx.date,
+  }
 }

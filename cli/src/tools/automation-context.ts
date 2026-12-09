@@ -9,6 +9,7 @@ import {
   getAccountAliases,
   getJsonSetting,
   FINANCE_PROFILE_SETTING_KEY,
+  normalizeCurrencyCode,
   type ToolDefinition,
 } from './shared.js'
 import { parseToolInput } from '../tool-input.js'
@@ -99,6 +100,16 @@ type ContextWarning = {
   severity: 'warning' | 'gap'
   message: string
   hint?: string
+}
+
+const SUMMARY_ITEM_LIMIT = 10
+
+const SUMMARY_ACCOUNT_LIMIT = 25
+type UnknownDueReason = 'statement_missing' | 'statement_currency_missing'
+
+const UNKNOWN_DUE_NOTE: Record<UnknownDueReason, string> = {
+  statement_missing: 'Statement missing; amount due unknown.',
+  statement_currency_missing: 'Statement has no stored currency; amount due unknown.',
 }
 
 const ASSISTANT_CONTEXT_AUDIT_LIMIT = 10
@@ -409,12 +420,22 @@ function getCreditCardsContext(redacted: boolean, warnings: ContextWarning[]) {
           LIMIT 50`
       )
     : []
+  const statementAccounts = hasStatementColumns
+    ? query<{ account_id: string; currency: string | null }>(
+        `SELECT DISTINCT s.account_id, s.currency
+         FROM credit_card_statements s
+         JOIN accounts a ON a.id = s.account_id
+         WHERE a.type = 'credit_card'
+           AND a.is_archived = 0`
+      )
+    : []
 
   const dueTotals = new Map<string, number>()
   const statementRows = statements.map((statement) => {
     const payment = paymentAmounts(statement)
-    if (payment.amountToPayCentavos > 0) {
-      addCurrencyTotal(dueTotals, statement.currency, payment.amountToPayCentavos)
+    const dueCurrency = normalizeCurrencyCode(statement.currency)
+    if (payment.amountToPayCentavos > 0 && dueCurrency) {
+      addCurrencyTotal(dueTotals, dueCurrency, payment.amountToPayCentavos)
     }
     return {
       id: statement.id,
@@ -449,32 +470,91 @@ function getCreditCardsContext(redacted: boolean, warnings: ContextWarning[]) {
   })
   const dues = statementRows.filter((statement) => statement.amountToPayCentavos > 0)
 
-  return {
-    available: true,
-    cards: cards.map((card) => ({
+  // An amount due is known only from a statement with a stored currency. It is never inferred
+  // from the card balance and never defaults to 0.
+  const statementCurrencies = new Map<string, string[]>()
+  for (const { account_id, currency } of statementAccounts)
+    statementCurrencies.set(account_id, [
+      ...(statementCurrencies.get(account_id) ?? []),
+      normalizeCurrencyCode(currency),
+    ])
+  const cardRows = cards.map((card) => {
+    const currencies = statementCurrencies.get(card.id)
+    const dueReason: UnknownDueReason | null = !currencies
+      ? 'statement_missing'
+      : currencies.some(Boolean)
+        ? null
+        : 'statement_currency_missing'
+    return { card, dueReason, currency: normalizeCurrencyCode(card.currency) }
+  })
+  const cardsWithUnknownDue = cardRows
+    .filter((row) => row.dueReason !== null)
+    .map(({ card, dueReason, currency }) => ({
       id: card.id,
       name: redactText(card.name, redacted),
-      currency: card.currency,
-      currentBalance: fromCentavos(Math.abs(card.balance)),
-      currentBalanceCentavos: Math.abs(card.balance),
-      creditLimit: card.credit_limit === null ? null : fromCentavos(card.credit_limit),
-      creditLimitCentavos: card.credit_limit,
-      statementClosingDay: card.statement_closing_day,
-      paymentDueDay: card.payment_due_day,
-      nextClosingDate: card.statement_closing_day
-        ? nextDateForDay(card.statement_closing_day).format('YYYY-MM-DD')
-        : null,
-      nextPaymentDueDate: card.payment_due_day
-        ? nextDateForDay(card.payment_due_day).format('YYYY-MM-DD')
-        : null,
-    })),
+      currency: currency || null,
+      reason: dueReason,
+    }))
+  const dueCurrencies = [
+    ...new Set([
+      ...cardRows.map((row) => row.currency),
+      ...statementRows.map((statement) => normalizeCurrencyCode(statement.currency)),
+    ]),
+  ]
+    .filter(Boolean)
+    .sort()
+  const totalDueByCurrency = dueCurrencies.map((currency) => {
+    const known = statementRows.some(
+      (statement) => normalizeCurrencyCode(statement.currency) === currency
+    )
+    const total = dueTotals.get(currency) ?? 0
+    const unknown = cardsWithUnknownDue.filter((card) => card.currency === currency)
+    return {
+      currency,
+      amount: known ? fromCentavos(total) : null,
+      amountCentavos: known ? total : null,
+      dueComplete: unknown.length === 0,
+      cardsWithUnknownDue: unknown.map(({ id, name, reason }) => ({ id, name, reason })),
+    }
+  })
+
+  return {
+    available: true,
+    cards: cardRows.map(({ card, dueReason }) => {
+      const owed = Math.max(-card.balance, 0)
+      const credit = Math.max(card.balance, 0)
+      return {
+        id: card.id,
+        name: redactText(card.name, redacted),
+        currency: card.currency,
+        // Amount owed; a credit balance (money the issuer owes you) is never shown as debt.
+        currentBalance: fromCentavos(owed),
+        currentBalanceCentavos: owed,
+        creditBalance: fromCentavos(credit),
+        creditBalanceCentavos: credit,
+        creditLimit: card.credit_limit === null ? null : fromCentavos(card.credit_limit),
+        creditLimitCentavos: card.credit_limit,
+        statementClosingDay: card.statement_closing_day,
+        paymentDueDay: card.payment_due_day,
+        nextClosingDate: card.statement_closing_day
+          ? nextDateForDay(card.statement_closing_day).format('YYYY-MM-DD')
+          : null,
+        nextPaymentDueDate: card.payment_due_day
+          ? nextDateForDay(card.payment_due_day).format('YYYY-MM-DD')
+          : null,
+        dueKnown: dueReason === null,
+        dueNote: dueReason ? UNKNOWN_DUE_NOTE[dueReason] : null,
+      }
+    }),
     statements: statementRows,
     dues,
     summary: {
       cardCount: cards.length,
       statementCount: statementRows.length,
       dueCount: dues.length,
-      totalDueByCurrency: currencyTotalsSnapshot(dueTotals),
+      dueComplete: cardsWithUnknownDue.length === 0,
+      cardsWithUnknownDue,
+      totalDueByCurrency,
       paymentStatusCounts: {
         open: statementRows.filter((statement) => statement.paymentStatus === 'open').length,
         partial: statementRows.filter((statement) => statement.paymentStatus === 'partial').length,
@@ -925,8 +1005,15 @@ export const automationContext: ToolDefinition = {
       .describe(
         'Redact free-text and sensitive fields while preserving IDs, dates, amounts, and statuses'
       ),
+    detail: z
+      .enum(['summary', 'full'])
+      .optional()
+      .default('summary')
+      .describe(
+        'summary (default): readiness, accounts, per-section counts and totals, top items and warnings. full: every row, aliases, finance profile, setup checks, statements and recent audit entries.'
+      ),
   }),
-  execute: async ({ redacted }) => {
+  execute: async ({ redacted, detail }) => {
     const generatedAt = dayjs().toISOString()
     const warnings: ContextWarning[] = []
     const setup = await getSetupContext(redacted)
@@ -956,10 +1043,144 @@ export const automationContext: ToolDefinition = {
       ? readAuditRows({ limit: ASSISTANT_CONTEXT_AUDIT_LIMIT, redacted })
       : []
 
+    if (detail === 'summary') {
+      const dues = creditCards.dues
+      return {
+        success: true,
+        generatedAt,
+        redacted,
+        detail,
+        setup: { setupComplete: setup.setupComplete, message: setup.message },
+        accounts: {
+          count: accounts.count,
+          aliasCount: accounts.aliasCount,
+          aliasesRedacted: accounts.aliasesRedacted,
+          rows: accounts.rows
+            .slice(0, SUMMARY_ACCOUNT_LIMIT)
+            .map(({ id, name, type, currency, balance, balanceCentavos, isPrimary, aliases }) => ({
+              id,
+              name,
+              type,
+              currency,
+              balance,
+              balanceCentavos,
+              isPrimary,
+              aliases,
+            })),
+          rowsOmitted: Math.max(accounts.count - SUMMARY_ACCOUNT_LIMIT, 0),
+        },
+        financeProfile: { present: financeProfile.present, keys: financeProfile.keys },
+        budgets: {
+          available: budgets.available,
+          count: budgets.count,
+          summary: 'summary' in budgets ? budgets.summary : null,
+          active: budgets.active
+            .slice(0, SUMMARY_ITEM_LIMIT)
+            .map(({ id, name, categoryName, amount, amountCentavos, currency, period, basis }) => ({
+              id,
+              name,
+              categoryName,
+              amount,
+              amountCentavos,
+              currency,
+              period,
+              basis,
+            })),
+          activeOmitted: Math.max(budgets.count - SUMMARY_ITEM_LIMIT, 0),
+        },
+        subscriptions: {
+          available: subscriptions.available,
+          count: subscriptions.count,
+          summary: 'summary' in subscriptions ? subscriptions.summary : null,
+          active: subscriptions.active
+            .slice(0, SUMMARY_ITEM_LIMIT)
+            .map(
+              ({ id, name, amount, amountCentavos, currency, billingCycle, nextBillingDate }) => ({
+                id,
+                name,
+                amount,
+                amountCentavos,
+                currency,
+                billingCycle,
+                nextBillingDate,
+              })
+            ),
+          activeOmitted: Math.max(subscriptions.count - SUMMARY_ITEM_LIMIT, 0),
+        },
+        creditCards: {
+          available: creditCards.available,
+          cards: creditCards.cards,
+          dues: dues
+            .slice(0, SUMMARY_ITEM_LIMIT)
+            .map(
+              ({
+                id,
+                accountId,
+                accountName,
+                dueDate,
+                amountToPay,
+                amountToPayCentavos,
+                currency,
+                paymentStatus,
+              }) => ({
+                id,
+                accountId,
+                accountName,
+                dueDate,
+                amountToPay,
+                amountToPayCentavos,
+                currency,
+                paymentStatus,
+              })
+            ),
+          duesOmitted: Math.max(dues.length - SUMMARY_ITEM_LIMIT, 0),
+          summary: creditCards.summary,
+        },
+        recurring: {
+          available: recurring.available,
+          success: recurring.success,
+          period: recurring.period,
+          scheduleBasis: recurring.scheduleBasis,
+          summary: recurring.summary,
+          expected: Array.isArray(recurring.expected)
+            ? recurring.expected.slice(0, SUMMARY_ITEM_LIMIT)
+            : [],
+          expectedOmitted: Array.isArray(recurring.expected)
+            ? Math.max(recurring.expected.length - SUMMARY_ITEM_LIMIT, 0)
+            : 0,
+        },
+        support: {
+          goals: {
+            available: support.goals.available,
+            count: support.goals.count,
+            summary: 'summary' in support.goals ? support.goals.summary : null,
+          },
+          debt: {
+            available: support.debt.available,
+            count: support.debt.count,
+            summary: support.debt.summary,
+          },
+          investments: {
+            available: support.investments.available,
+            count: support.investments.count,
+            summary: 'summary' in support.investments ? support.investments.summary : null,
+          },
+          availableTools: supportSummary.availableTools,
+        },
+        recentAuditEntries: { redacted, count: recentAuditRows.length },
+        warnings,
+        gaps: warnings.filter((warning) => warning.severity === 'gap'),
+        message: `Automation context generated with ${warnings.length} warning(s).`,
+        detailNote:
+          'Summary view. Pass detail:"full" for every row, aliases, finance profile, setup checks, statements and recent audit entries.',
+      }
+    }
+
     return {
       success: true,
       generatedAt,
       redacted,
+      detail,
       setup,
       accounts,
       financeProfile,

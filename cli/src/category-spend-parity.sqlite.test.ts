@@ -198,8 +198,8 @@ describe('A: public characterization', () => {
     ['anomalies', 'get-spending-anomalies', {}],
     ['sanity-today', 'finance-sanity-check', { asOf: today }],
     ['sanity-end', 'finance-sanity-check', { asOf: juneEnd }],
-    ['summary-today', 'get-spending-summary', {}],
-    ['summary-end', 'get-spending-summary', { period: 'month', through: 'period_end' }],
+    ['summary-today', 'get-spending-summary', { detail: 'full' }],
+    ['summary-end', 'get-spending-summary', { period: 'month', through: 'period_end', detail: 'full' }],
     ['budget-status', 'get-budget-status', {}],
   ] as const)('%s', async (label, tool, input) => {
     expect(normalizeGenerated(await run(tool, input))).toStrictEqual(expectedOutputs[label])
@@ -1415,24 +1415,14 @@ const expectedOutputs: Record<string, unknown> = {
     message: 'Finance sanity check found 12 finding(s): 2 critical, 10 warning, 0 info.',
   },
   'summary-today': {
-    success: true, reason: null, basis: 'gross_cashflow', currency: 'MXN',
+    success: true, reason: null, detail: 'full', basis: 'gross_cashflow', currency: 'MXN',
     scope: { accountIds: [], excludeAccountIds: [], categoryIds: [], excludeCategoryIds: [], tags: [], excludeTags: [] },
     window: { period: 'month', start: '2026-06-01', end: '2026-06-18', periodStart: '2026-06-01', periodEnd: '2026-06-30', asOf: '2026-06-18', through: 'as_of', weekStartsOn: 0, timeZone: localTimeZone, requested: { start: null, end: null } },
     groupBy: 'category', definitionPolicy: 'current_definition_as_of',
     fxPolicy: 'recognition_transaction_date_parent_then_allocation', complete: true,
     totals: { expenseCentavos: 99655, incomeCentavos: 1500, consumptionCentavos: null, earnedIncomeCentavos: null, otherIncomeCentavos: null, principalRecoveryCentavos: null, assetAcquisitionCentavos: null },
     known: { expenseCentavos: 99655, incomeCentavos: 1500, consumptionCentavos: null, earnedIncomeCentavos: null, otherIncomeCentavos: null, principalRecoveryCentavos: null, assetAcquisitionCentavos: null },
-    budgetUsage: { measure: 'expenseCentavos', complete: true, amountCentavos: 99655, knownAmountCentavos: 99655, issues: [] },
-    nativeTotals: [
-      { currency: 'MXN', known: { expenseCentavos: 97805, incomeCentavos: 1500, consumptionCentavos: null, earnedIncomeCentavos: null, otherIncomeCentavos: null, principalRecoveryCentavos: null, assetAcquisitionCentavos: null } },
-      { currency: 'USD', known: { expenseCentavos: 100, incomeCentavos: 0, consumptionCentavos: null, earnedIncomeCentavos: null, otherIncomeCentavos: null, principalRecoveryCentavos: null, assetAcquisitionCentavos: null } },
-    ],
-    issues: [], allocations: expectedJuneToDateAllocations,
-    transactionIds: [ 'Coffee', 'archived-account', 'coffee', 'deleted-category', 'food-today', 'june-first', 'mxn-split', 'other', 'other-expenses', 'refund', 'uncategorized', 'usd-split' ],
-    contributors: expectedJuneToDateContributors, groups: expectedJuneToDateGroups,
-    conversions: expectedJuneToDateConversions, repayments: [], classificationComplete: null,
-    unresolvedClassificationIds: [],
-    coverage: { required: false, complete: false, selectedAccountIds: [ 'archive', 'mxn', 'usd' ], uncoveredAccountIds: [ 'archive', 'mxn', 'usd' ], evidence: [] },
+    issueCount: 0, issues: [], classificationComplete: null, unresolvedClassificationIds: [],
     report: {
       basis: 'gross_cashflow', currency: 'MXN',
       scope: { accountIds: [], excludeAccountIds: [], categoryIds: [], excludeCategoryIds: [], tags: [], excludeTags: [] },
@@ -1455,7 +1445,7 @@ const expectedOutputs: Record<string, unknown> = {
     },
     period: { start: '2026-06-01', end: '2026-06-18' }, totalExpenses: 996.55, totalIncome: 15, netSavings: -981.55,
     totalsByCurrency: [ { currency: 'MXN', totalExpenses: 978.05, totalIncome: 15, netSavings: -963.05 }, { currency: 'USD', totalExpenses: 1, totalIncome: 0, netSavings: -1 } ],
-    nativeTotalsComplete: true, nativeTotalsReason: null, mixedCurrency: true,
+    nativeTotalsComplete: true, nativeTotalsReason: null, mixedCurrency: true, byCategoryCount: 10,
     byCategory: [
       { currency: 'MXN', categoryId: 'a-coffee', category: 'coffee', categoryKey: 'a-coffee', amount: 120.01, transactionCount: 1, percentage: 12 },
       { currency: 'MXN', categoryId: 'a-other', category: 'Other', categoryKey: 'a-other', amount: 260, transactionCount: 1, percentage: 27 },
@@ -1477,24 +1467,14 @@ const expectedOutputs: Record<string, unknown> = {
     message: 'Scoped actual spending is complete.',
   },
   'summary-end': {
-    success: true, reason: null, basis: 'gross_cashflow', currency: 'MXN',
+    success: true, reason: null, detail: 'full', basis: 'gross_cashflow', currency: 'MXN',
     scope: { accountIds: [], excludeAccountIds: [], categoryIds: [], excludeCategoryIds: [], tags: [], excludeTags: [] },
     window: { period: 'month', start: '2026-06-01', end: '2026-06-30', periodStart: '2026-06-01', periodEnd: '2026-06-30', asOf: '2026-06-18', through: 'period_end', weekStartsOn: 0, timeZone: localTimeZone, requested: { start: null, end: null } },
     groupBy: 'category', definitionPolicy: 'current_definition_as_of',
     fxPolicy: 'recognition_transaction_date_parent_then_allocation', complete: true,
     totals: { expenseCentavos: 110156, incomeCentavos: 1500, consumptionCentavos: null, earnedIncomeCentavos: null, otherIncomeCentavos: null, principalRecoveryCentavos: null, assetAcquisitionCentavos: null },
     known: { expenseCentavos: 110156, incomeCentavos: 1500, consumptionCentavos: null, earnedIncomeCentavos: null, otherIncomeCentavos: null, principalRecoveryCentavos: null, assetAcquisitionCentavos: null },
-    budgetUsage: { measure: 'expenseCentavos', complete: true, amountCentavos: 110156, knownAmountCentavos: 110156, issues: [] },
-    nativeTotals: [
-      { currency: 'MXN', known: { expenseCentavos: 108306, incomeCentavos: 1500, consumptionCentavos: null, earnedIncomeCentavos: null, otherIncomeCentavos: null, principalRecoveryCentavos: null, assetAcquisitionCentavos: null } },
-      { currency: 'USD', known: { expenseCentavos: 100, incomeCentavos: 0, consumptionCentavos: null, earnedIncomeCentavos: null, otherIncomeCentavos: null, principalRecoveryCentavos: null, assetAcquisitionCentavos: null } },
-    ],
-    issues: [], allocations: expectedFullJuneAllocations,
-    transactionIds: [ 'Coffee', 'archived-account', 'coffee', 'deleted-category', 'food-today', 'future-food', 'june-first', 'june-last', 'mxn-split', 'other', 'other-expenses', 'refund', 'uncategorized', 'usd-split' ],
-    contributors: expectedFullJuneContributors, groups: expectedFullJuneGroups,
-    conversions: expectedFullJuneConversions, repayments: [], classificationComplete: null,
-    unresolvedClassificationIds: [],
-    coverage: { required: false, complete: false, selectedAccountIds: [ 'archive', 'mxn', 'usd' ], uncoveredAccountIds: [ 'archive', 'mxn', 'usd' ], evidence: [] },
+    issueCount: 0, issues: [], classificationComplete: null, unresolvedClassificationIds: [],
     report: {
       basis: 'gross_cashflow', currency: 'MXN',
       scope: { accountIds: [], excludeAccountIds: [], categoryIds: [], excludeCategoryIds: [], tags: [], excludeTags: [] },
@@ -1517,7 +1497,7 @@ const expectedOutputs: Record<string, unknown> = {
     },
     period: { start: '2026-06-01', end: '2026-06-30' }, totalExpenses: 1101.56, totalIncome: 15, netSavings: -1086.56,
     totalsByCurrency: [ { currency: 'MXN', totalExpenses: 1083.06, totalIncome: 15, netSavings: -1068.06 }, { currency: 'USD', totalExpenses: 1, totalIncome: 0, netSavings: -1 } ],
-    nativeTotalsComplete: true, nativeTotalsReason: null, mixedCurrency: true,
+    nativeTotalsComplete: true, nativeTotalsReason: null, mixedCurrency: true, byCategoryCount: 10,
     byCategory: [
       { currency: 'MXN', categoryId: 'a-coffee', category: 'coffee', categoryKey: 'a-coffee', amount: 120.01, transactionCount: 1, percentage: 11 },
       { currency: 'MXN', categoryId: 'a-other', category: 'Other', categoryKey: 'a-other', amount: 285, transactionCount: 2, percentage: 26 },
@@ -1620,7 +1600,7 @@ const monthly = () => run('get-spending-recap', { type: 'monthly' })
 const trends = () => run('analyze-spending-trends', { months: 3 })
 const anomalies = () => run('get-spending-anomalies')
 const sanity = (asOf = today) => run('finance-sanity-check', { asOf })
-const summary = () => run('get-spending-summary')
+const summary = () => run('get-spending-summary', { detail: 'full' })
 const budgetStatus = () => run('get-budget-status')
 
 function anomalySpikes(result: { anomalies: Array<{ type: string; title: string; amount: number; description: string }> }) {
@@ -1657,7 +1637,7 @@ describe('C: current behavior, not desired behavior (open questions and known bu
       spikes: anomalySpikes(await anomalies()),
       sanity: otherFindings(await sanity()),
       summary: scoped.byCategory,
-      repayments: scoped.repayments,
+      repayments: scoped.report.repayments,
       budget: status.budgets[0].spentAmount,
     }).toStrictEqual({
       trends: [ { category: 'Other', categoryKey: 'a-other', amount: 10 } ],
@@ -1693,7 +1673,7 @@ describe('C: current behavior, not desired behavior (open questions and known bu
       summary: scoped.byCategory,
       summaryComplete: scoped.complete,
       issues: scoped.issues,
-      groupOrder: scoped.groups.map((row: { key: string | null }) => row.key),
+      groupOrder: scoped.report.groups.map((row: { key: string | null }) => row.key),
       budget: [status.spentAmount, status.knownSpentAmount, status.complete],
     }).toStrictEqual({
       trends: [ { category: 'Deleted category', categoryKey: 'legacy-id', amount: 75 }, { category: 'Uncategorized', categoryKey: '__uncategorized__', amount: 50 } ],
@@ -2023,7 +2003,7 @@ describe('B: category spending read parity', () => {
       ]))).toStrictEqual(Object.fromEntries(native
       .filter((row) => ['Other', 'Other Expenses'].includes(row.category_name) && row.total >= 25000)
       .map((row) => [JSON.stringify([row.currency, row.category_id]), row.total])))
-    const scoped = await run('get-spending-summary', { asOf })
+    const scoped = await run('get-spending-summary', { asOf, detail: 'full' })
     expect(Object.fromEntries(scoped.byCategory.map((row: {
       currency: string; categoryId: string | null; amount: number; transactionCount: number
     }) => [JSON.stringify([row.currency, row.categoryId]), [row.amount, row.transactionCount]])))
@@ -2086,7 +2066,7 @@ async function spendingFigures() {
     summary: scoped.byCategory,
     summaryComplete: scoped.complete,
     issues: scoped.issues.map((issue: { code: string; id: string }) => [issue.code, issue.id]),
-    repayments: scoped.repayments,
+    repayments: scoped.report.repayments,
     budget: [status.spentAmount, status.knownSpentAmount, status.complete],
   }
 }
@@ -2203,7 +2183,7 @@ describe('D: linked card payments and deleted categories', () => {
     expect({
       trends: [june.totalIncome, june.net],
       summary: scoped.totalIncome,
-      repayments: scoped.repayments,
+      repayments: scoped.report.repayments,
     }).toStrictEqual({
       trends: [ 50, 50 ],
       summary: 50,

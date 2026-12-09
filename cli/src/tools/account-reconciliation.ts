@@ -39,6 +39,27 @@ type Account = {
   account_mode: string
   is_archived: number
 }
+/** Public account fields: `balance` is units beside `balanceCentavos`, never raw centavos. */
+function accountReceipt(account: Account) {
+  return {
+    id: account.id,
+    name: account.name,
+    currency: account.currency,
+    balance: fromCentavos(account.balance),
+    balanceCentavos: account.balance,
+    accountMode: account.account_mode ?? 'transactional',
+    isArchived: account.is_archived === 1,
+  }
+}
+/** Every plan field is centavos: publish units beside `<name>Centavos`, never a bare centavo count. */
+function planReceipt(plan: Record<string, number | null>) {
+  return Object.fromEntries(
+    Object.entries(plan).flatMap(([key, centavos]) => [
+      [key, centavos === null ? null : fromCentavos(centavos)],
+      [`${key}Centavos`, centavos],
+    ])
+  )
+}
 type Observation = {
   id: string
   account_id: string
@@ -331,12 +352,9 @@ const reconcile: ToolDefinition = {
         : context(account, date, observed)
       const differenceCentavos = snapshotOnly ? plan.storedBalanceEffect : plan.adjustment
       const preview = {
-        account: {
-          ...account,
-          accountMode: account.account_mode ?? 'transactional',
-        },
+        account: accountReceipt(account),
         date,
-        ...plan,
+        ...planReceipt(plan),
         storedBalanceCentavos: account.balance,
         storedBalance: fromCentavos(account.balance),
         ledgerBalanceCentavos: plan.asOfLedger,
@@ -387,7 +405,10 @@ const reconcile: ToolDefinition = {
         return {
           success: true,
           ...preview,
-          ...applied,
+          reconciliationId: applied.reconciliationId,
+          adjustmentTransactionId: applied.adjustmentTransactionId,
+          verifiedLedgerBalance: applied.verifiedLedgerBalance,
+          verifiedLedgerBalanceCentavos: applied.verifiedLedgerBalanceCentavos,
           dryRun: false,
           applied: true,
           applyRequired: false,
@@ -731,24 +752,18 @@ const finalize: ToolDefinition = {
         laterAnchorDates: observations(account.id).map((row) => row.reconciliation_date),
       })
       const plan = finalization
-      const netChange = finalization.totalEffectiveLedgerChange
       const currentLedgerBefore = finalization.currentLedgerBefore
       const asOfLedgerBefore = finalization.asOfLedgerBefore
       const preview = {
-        ...plan,
-        account: {
-          ...account,
-          accountMode: account.account_mode ?? 'transactional',
-        },
-        asOfLedger: asOfLedgerBefore,
-        currentLedger: currentLedgerBefore,
-        asOfLedgerAfterSelection: plan.asOfLedgerAfterSelection,
-        currentLedgerAfterSelection: plan.currentLedgerAfterSelection,
-        stagedBalanceEffectCentavos: plan.stagedBalanceEffect,
+        ...planReceipt({
+          ...plan,
+          asOfLedger: asOfLedgerBefore,
+          currentLedger: currentLedgerBefore,
+          storedVsLedgerDiscrepancy: safeMoney(account.balance - currentLedgerBefore),
+        }),
+        account: accountReceipt(account),
         reconciliationBridgeCentavos: plan.adjustment,
         reconciliationBridge: fromCentavos(plan.adjustment),
-        totalEffectiveLedgerChangeCentavos: netChange,
-        storedVsLedgerDiscrepancy: safeMoney(account.balance - currentLedgerBefore),
         transactionIds: rows.map((r) => r.id),
         transactionCount: rows.length,
         coverage,

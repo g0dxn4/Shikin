@@ -68,11 +68,12 @@ import {
   normalizeTransactionTagKey,
   transactionTagFromUnknown,
   parseStoredTransactionTags,
+  transactionAuditSnapshot,
   type TransactionRow,
   type TransactionTag,
   type TransactionFxEvidenceRow,
 } from '../transaction-values.js'
-import { transactionAuditSnapshot, type UndoSplitSnapshot } from '../transaction-audit.js'
+import type { UndoSplitSnapshot } from '../transaction-audit.js'
 
 type PlaceholderSplitInput = {
   amount: number
@@ -1040,21 +1041,7 @@ export const updateTransaction: ToolDefinition = {
         success: true,
         dryRun: false,
         transaction: {
-          id: transactionId,
-          amount: displayAmount,
-          type: updatedTx.type,
-          description: updatedTx.description,
-          accountId: updatedTx.account_id,
-          transferToAccountId: updatedTx.transfer_to_account_id,
-          date: updatedTx.date,
-          notes: updatedTx.notes,
-          status: updatedTx.status,
-          source: updatedTx.source,
-          note: updatedTx.note,
-          recurringRuleId: updatedTx.recurring_rule_id,
-          ledgerTreatment: updatedTx.ledger_treatment,
-          reportingTreatment: updatedTx.reporting_treatment,
-          stagingBatchId: updatedTx.staging_batch_id,
+          ...publicTransactionSnapshot(updatedTx),
           fxEvidence: publicFxEvidence(nextFxEvidence ?? latestFxEvidence),
         },
         message: `Updated transaction ${transactionId}: ${updatedTx.currency} ${displayAmount.toFixed(2)} ${updatedTx.type}`,

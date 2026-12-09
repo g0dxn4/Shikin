@@ -487,6 +487,7 @@ describe('scoped report and contributor traversal', () => {
     tx('two', 2000, '2026-09-15', 'MXN')
     const scope = { categoryIds: ['food'], accountIds: ['cash'] }
     const summary = await run('get-spending-summary', {
+      detail: 'full',
       currency: 'MXN',
       scope,
       asOf: '2026-09-20',
@@ -538,6 +539,7 @@ describe('net evidence and planning sources on SQLite', () => {
       INSERT INTO source_coverage (id,account_id,source_namespace,period_start,period_end,status)
         VALUES ('coverage','cash','statement','2026-09-01','2026-09-30','verified');`)
     const options = {
+      detail: 'full',
       basis: 'net_consumption',
       currency: 'MXN',
       scope: { categoryIds: ['food'], tags: ['business'] },
@@ -548,8 +550,10 @@ describe('net evidence and planning sources on SQLite', () => {
     expect(report).toMatchObject({
       complete: true,
       totals: [{ currency: 'MXN', consumptionCentavos: -2500, earnedIncomeCentavos: 0 }],
-      report: { totals: { consumptionCentavos: -2500, earnedIncomeCentavos: 0 } },
-      allocations: [{ transactionId: 'refund', categoryId: 'food', referencedPurchaseId: 'cp' }],
+      report: {
+        totals: { consumptionCentavos: -2500, earnedIncomeCentavos: 0 },
+        allocations: [{ transactionId: 'refund', categoryId: 'food', referencedPurchaseId: 'cp' }],
+      },
     })
     expect(rows('transactions')).toEqual(before)
     state.db.exec('DELETE FROM source_coverage')
@@ -776,6 +780,7 @@ describe('budget delete audit atomicity', () => {
 describe('resolved summary windows and conversion compatibility', () => {
   it('passes one resolved default-month window unchanged to the canonical report', async () => {
     const result = await run('get-spending-summary', {
+      detail: 'full',
       currency: 'MXN',
       period: 'month',
       asOf: '2026-09-20',
@@ -794,6 +799,7 @@ describe('resolved summary windows and conversion compatibility', () => {
   })
   it('retains requested future boundary while capping custom actual end at asOf', async () => {
     const result = await run('get-spending-summary', {
+      detail: 'full',
       currency: 'MXN',
       start: '2026-09-15',
       end: '2026-09-30',
@@ -816,7 +822,7 @@ describe('resolved summary windows and conversion compatibility', () => {
     state.db
       .exec(`INSERT INTO transaction_consumption_classifications(id,transaction_id,role) VALUES ('c-buy','buy','purchase');
       INSERT INTO source_coverage(id,account_id,source_namespace,period_start,period_end,status) VALUES ('cov','cash','source','2026-09-01','2026-09-30','verified')`)
-    const input = { basis: 'net_consumption', currency: 'MXN', asOf: '2026-09-20' }
+    const input = { basis: 'net_consumption', currency: 'MXN', asOf: '2026-09-20', detail: 'full' }
     const missing = await run('get-spending-summary', input)
     expect(missing.mainConversion.conversion.converted).toEqual([
       {
@@ -882,10 +888,10 @@ describe('budget context scope redaction and one-clock status', () => {
         excludeTags: [exclude],
       },
     })
-    const plain = await run('automation-context', { redacted: false })
+    const plain = await run('automation-context', { redacted: false, detail: 'full' })
     expect(JSON.stringify(plain)).toContain(include.toLowerCase())
     expect(JSON.stringify(plain)).toContain(exclude.toLowerCase())
-    const hidden = await run('automation-context', { redacted: true })
+    const hidden = await run('automation-context', { redacted: true, detail: 'full' })
     expect(JSON.stringify(hidden)).not.toContain(include.toLowerCase())
     expect(JSON.stringify(hidden)).not.toContain(exclude.toLowerCase())
     expect(hidden.budgets.active[0].scope).toMatchObject({

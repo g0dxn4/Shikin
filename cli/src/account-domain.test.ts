@@ -181,13 +181,20 @@ describe('dated reconciliation', () => {
     const originals = rows('transactions')
     const result = await observe(12)
     expect(result).toMatchObject({
-      asOfLedger: 1000,
-      currentLedger: 800,
-      adjustment: 200,
-      currentBalanceAfter: 1000,
-      storedVsLedgerDiscrepancy: -23,
-      storedBalanceEffect: 223,
-      laterActivityRetained: -200,
+      asOfLedger: 10,
+      asOfLedgerCentavos: 1000,
+      currentLedger: 8,
+      currentLedgerCentavos: 800,
+      adjustment: 2,
+      adjustmentCentavos: 200,
+      currentBalanceAfter: 10,
+      currentBalanceAfterCentavos: 1000,
+      storedVsLedgerDiscrepancy: -0.23,
+      storedVsLedgerDiscrepancyCentavos: -23,
+      storedBalanceEffect: 2.23,
+      storedBalanceEffectCentavos: 223,
+      laterActivityRetained: -2,
+      laterActivityRetainedCentavos: -200,
     })
     expect(rows('accounts')[0]?.balance).toBe(1000)
     expect(rows('transactions').slice(0, 2)).toEqual(originals)
@@ -210,9 +217,9 @@ describe('dated reconciliation', () => {
       date: '2025-01-31',
     })
     const dest = await call('reconcile', { accountId: 'b', actualBalance: 0, date: '2025-01-31' })
-    expect(source.asOfLedger).toBe(-1000)
-    expect(dest.asOfLedger).toBe(0)
-    expect(dest.currentLedger).toBe(1000)
+    expect(source.asOfLedgerCentavos).toBe(-1000)
+    expect(dest.asOfLedgerCentavos).toBe(0)
+    expect(dest.currentLedgerCentavos).toBe(1000)
     holder.db.exec("UPDATE transactions SET matched_transaction_id = NULL WHERE id='mirror'")
     const before = snapshot()
     await expect(observe(-10)).rejects.toThrow('Missing matched source')
@@ -490,7 +497,7 @@ describe('additional account boundaries', () => {
         apply: true,
       })
     )
-    expect(result.currentBalanceAfter).toBe(800)
+    expect(result.currentBalanceAfterCentavos).toBe(800)
     expect(
       rows('transactions')
         .slice(0, 2)

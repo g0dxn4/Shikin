@@ -24,11 +24,35 @@ import {
   transaction,
   generateId,
   writeAuditLog,
+  fromCentavos,
   z,
   type ToolDefinition,
 } from './tools/shared.js'
 import { consumptionRoles } from '@shikin/finance-core/corrections'
 import { assertActivePaymentCapacity } from './payment-links.js'
+import { transactionAuditSnapshot, type TransactionRow } from './transaction-values.js'
+
+type StoredSplit = CorrectionSplit & { subcategory_id: string | null; notes: string | null }
+
+/** Public split fields: money is `amount` in units beside `amountCentavos`, like transactions. */
+function splitReceipt(split: {
+  id?: string
+  categoryId: string | null
+  subcategoryId: string | null
+  amountCentavos: number
+  notes: string | null
+}) {
+  return { ...split, amount: fromCentavos(split.amountCentavos) }
+}
+function storedSplitReceipt(split: StoredSplit) {
+  return splitReceipt({
+    id: split.id,
+    categoryId: split.category_id,
+    subcategoryId: split.subcategory_id ?? null,
+    amountCentavos: split.amount,
+    notes: split.notes ?? null,
+  })
+}
 
 export function readConsumptionEvidence(): ConsumptionEvidence {
   return {
@@ -168,12 +192,13 @@ export const correctTransactionMetadata: ToolDefinition = {
 }
 export function correctMetadataMutation(input: z.infer<typeof correctTransactionMetadataSchema>) {
   return transaction(() => {
-    const before = query<CorrectionTransaction>('SELECT * FROM transactions WHERE id = $1', [
-      input.transactionId,
-    ])[0]
+    const before = query<TransactionRow & CorrectionTransaction>(
+      'SELECT * FROM transactions WHERE id = $1',
+      [input.transactionId]
+    )[0]
     if (!before) throw new Error('Transaction not found.')
     assertCorrectionReferences(before.id)
-    const oldSplits = query<CorrectionSplit>(
+    const oldSplits = query<StoredSplit>(
       'SELECT * FROM transaction_splits WHERE transaction_id = $1',
       [before.id]
     )
@@ -234,7 +259,22 @@ export function correctMetadataMutation(input: z.infer<typeof correctTransaction
       })
     }
     if (input.dryRun)
-      return { success: true, dryRun: true, before, after, splits: input.splits ?? oldSplits }
+      return {
+        success: true,
+        dryRun: true,
+        before: transactionAuditSnapshot(before),
+        after: transactionAuditSnapshot(after),
+        splits: input.splits
+          ? input.splits.map((split) =>
+              splitReceipt({
+                categoryId: split.categoryId,
+                subcategoryId: split.subcategoryId ?? null,
+                amountCentavos: split.amountCentavos,
+                notes: split.notes ?? null,
+              })
+            )
+          : oldSplits.map(storedSplitReceipt),
+      }
     execute(
       "UPDATE transactions SET description = $1, category_id = $2, subcategory_id = $3, notes = $4, reporting_treatment = $5, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = $6",
       [
@@ -270,7 +310,7 @@ export function correctMetadataMutation(input: z.infer<typeof correctTransaction
       source: input.auditSource ?? 'correct-transaction-metadata',
       note: input.auditNote,
     })
-    return { success: true, transaction: after }
+    return { success: true, transaction: transactionAuditSnapshot(after) }
   })
 }
 

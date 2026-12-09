@@ -1,0 +1,251 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import Database from 'better-sqlite3'
+import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
+
+const state = vi.hoisted(() => ({ db: null as Database.Database | null }))
+vi.mock('./database.js', () => ({
+  query: (sql: string, params: unknown[] = []) =>
+    state.db!.prepare(sql.replace(/\$\d+/g, '?')).all(...params),
+  execute: (sql: string, params: unknown[] = []) => {
+    const result = state.db!.prepare(sql.replace(/\$\d+/g, '?')).run(...params)
+    return { rowsAffected: result.changes, lastInsertId: Number(result.lastInsertRowid) }
+  },
+  transaction: (fn: () => unknown) => state.db!.transaction(fn).immediate(),
+  DATABASE_BACKUP_SETTING_KEY: 'database_backups',
+}))
+vi.mock('./notebook.js', () => ({
+  readNote: vi.fn(),
+  writeNote: vi.fn(),
+  appendNote: vi.fn(),
+  noteExists: vi.fn(),
+  listNotes: vi.fn(),
+}))
+vi.mock('./notebook-path.js', () => ({ isSafeNotebookPathInput: () => true }))
+
+import { builtInTools as tools } from './tools/index.js'
+
+function run(name: string, input: Record<string, unknown> = {}) {
+  const tool = tools.find((t) => t.name === name)!
+  return tool.execute(tool.schema.parse(input))
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-09T12:00:00Z'))
+  const db = (state.db = new Database(':memory:'))
+  db.pragma('foreign_keys = ON')
+  runHostedTestMigrations(db)
+  db.exec(`
+    INSERT OR REPLACE INTO settings (key,value,updated_at) VALUES ('main_currency','MXN','2026-01-01');
+    INSERT INTO accounts (id,name,type,currency,balance,account_mode) VALUES
+      ('cash','Efectivo','cash','MXN',203226,'transactional'),
+      ('bank','BBVA','checking','MXN',1520000,'transactional'),
+      ('sav','Ahorro','savings','MXN',3000000,'transactional'),
+      ('usd','Wise','checking','USD',250000,'transactional');
+    INSERT INTO accounts (id,name,type,currency,balance,credit_limit,account_mode,statement_closing_day,payment_due_day)
+      VALUES ('card','Banamex Oro','credit_card','MXN',-3931319,6000000,'transactional',5,25);
+    DELETE FROM categories;
+    INSERT INTO manual_exchange_rates (id,from_currency,to_currency,rate_decimal,effective_from,created_at)
+      VALUES ('r1','USD','MXN','17.25','2026-01-01','2026-01-01');
+  `)
+  const cats = [
+    'Groceries',
+    'Restaurants',
+    'Delivery',
+    'Coffee',
+    'Bars',
+    'Transport',
+    'Fuel',
+    'Rent',
+    'Utilities',
+    'Phone',
+    'Health',
+    'Gym',
+    'Fun',
+    'Travel',
+    'Clothes',
+    'Gifts',
+    'Education',
+    'Other',
+  ]
+  const ins = db.prepare("INSERT INTO categories (id,name,type) VALUES (?,?,'expense')")
+  cats.forEach((c, i) => ins.run(`c${i}`, c))
+  const tx = db.prepare(
+    "INSERT INTO transactions (id,account_id,type,amount,currency,description,date,category_id) VALUES (?,?,'expense',?,?,?,?,?)"
+  )
+  for (let i = 0; i < 150; i += 1) {
+    const day = String((i % 28) + 1).padStart(2, '0')
+    const usd = i % 10 === 0
+    tx.run(
+      `t${i}`,
+      usd ? 'usd' : i % 2 ? 'cash' : 'bank',
+      10000 + i * 731,
+      usd ? 'USD' : 'MXN',
+      `Purchase ${i} merchant`,
+      `2026-11-${day}`,
+      `c${i % 18}`
+    )
+  }
+  for (let i = 0; i < 40; i += 1) {
+    tx.run(
+      `d${i}`,
+      'bank',
+      8000 + i * 311,
+      'MXN',
+      `Recent ${i}`,
+      `2026-12-0${(i % 8) + 1}`,
+      `c${i % 18}`
+    )
+  }
+  db.exec(`
+    INSERT INTO transactions (id,account_id,type,amount,currency,description,date) VALUES
+      ('inc1','bank','income',3500000,'MXN','Salary','2026-11-15'),('inc2','bank','income',3500000,'MXN','Salary','2026-12-01');
+    INSERT INTO transaction_splits (id,transaction_id,category_id,amount) VALUES ('s1','t1','c0',5000),('s2','t1','c1',5731);
+    INSERT INTO budgets (id,name,category_id,amount,period,currency) VALUES ('b1','Restaurants','c1',300000,'monthly','MXN'),('b2','Groceries','c0',500000,'monthly','MXN');
+    INSERT INTO subscriptions (id,name,amount,currency,billing_cycle,next_billing_date,account_id,category_id,is_active) VALUES
+      ('sub1','Netflix',22900,'MXN','monthly','2026-12-20','bank','c12',1),('sub2','Spotify',1099,'USD','monthly','2026-12-22','usd','c12',1),
+      ('sub3','Smart Fit',69900,'MXN','monthly','2026-12-12','bank','c11',1);
+    INSERT INTO goals (id,name,target_amount,current_amount,currency) VALUES ('g1','Emergency fund',12000000,7850000,'MXN');
+    INSERT INTO credit_card_statements (id,account_id,statement_end_date,due_date,statement_balance,paid_amount,currency)
+      VALUES ('st1','card','2026-11-05','2026-11-25',3000000,0,'MXN');
+  `)
+})
+afterEach(() => {
+  state.db?.close()
+  vi.useRealTimers()
+})
+
+describe('spending summary: short by default, full on request', () => {
+  const window = { start: '2026-11-01', end: '2026-11-30' }
+
+  it('keeps completeness, currencies and top categories in the short form, with no raw report', async () => {
+    const result = await run('get-spending-summary', window)
+    expect(result).toMatchObject({
+      success: true,
+      detail: 'summary',
+      complete: true,
+      reason: null,
+      mixedCurrency: true,
+    })
+    expect(result.totalsByCurrency.map((row: { currency: string }) => row.currency)).toEqual([
+      'MXN',
+      'USD',
+    ])
+    expect(result.report).toBeUndefined()
+    expect(result.allocations).toBeUndefined()
+    expect(result.contributors).toBeUndefined()
+    expect(result.issues.length).toBeLessThanOrEqual(10)
+    expect(result.issueCount).toBeGreaterThanOrEqual(result.issues.length)
+    const perCurrency = new Map<string, number>()
+    for (const row of result.byCategory as { currency: string }[])
+      perCurrency.set(row.currency, (perCurrency.get(row.currency) ?? 0) + 1)
+    expect([...perCurrency.values()].every((count) => count <= 5)).toBe(true)
+    expect(result.byCategoryCount).toBeGreaterThan(result.byCategory.length)
+    expect(JSON.stringify(result).length).toBeLessThan(20_000)
+  })
+
+  it('returns one report copy with detail "full" and pages it only on request', async () => {
+    const full = await run('get-spending-summary', { ...window, detail: 'full' })
+    expect(full.detail).toBe('full')
+    expect(full.allocations).toBeUndefined()
+    expect(full.report.allocations.length).toBeGreaterThan(50)
+    expect(full.byCategory.length).toBe(full.byCategoryCount)
+
+    const page = await run('get-spending-summary', {
+      ...window,
+      detail: 'full',
+      limit: 5,
+      offset: 2,
+    })
+    expect(page.report.allocations).toEqual(full.report.allocations.slice(2, 7))
+    expect(page.paging).toBeDefined()
+    expect(page.complete).toBe(full.complete)
+  })
+
+  it('refuses limit and offset on the short form instead of ignoring them', async () => {
+    expect(await run('get-spending-summary', { ...window, limit: 5 })).toEqual({
+      success: false,
+      message: 'limit and offset page the full report; also pass detail: "full".',
+    })
+  })
+})
+
+describe('forecast: short by default, full on request', () => {
+  it('drops the daily points but keeps the horizon end and conversion completeness', async () => {
+    const short = await run('get-forecasted-cash-flow', { days: 30 })
+    const full = await run('get-forecasted-cash-flow', { days: 30, detail: 'full' })
+    expect(short.detail).toBe('summary')
+    const [shortMxn] = short.forecastsByCurrency
+    const [fullMxn] = full.forecastsByCurrency
+    expect(shortMxn.points).toBeUndefined()
+    expect(fullMxn.points).toHaveLength(31)
+    expect(fullMxn.points.at(-1)).toMatchObject(shortMxn.endOfHorizon)
+    expect(short.mainConversion.complete).toBe(full.mainConversion.complete)
+    expect(short.mainConversion.converted).toBeUndefined()
+    expect(JSON.stringify(short).length).toBeLessThan(JSON.stringify(full).length / 5)
+  })
+})
+
+describe('automation-context: short by default, full on request', () => {
+  it('caps lists, counts what it omitted and keeps the card dues contract', async () => {
+    const short = await run('automation-context')
+    const full = await run('automation-context', { detail: 'full' })
+    expect(short.detail).toBe('summary')
+    expect(short.accounts.rows.length).toBeLessThanOrEqual(25)
+    expect(full.detail).toBe('full')
+    expect(full.creditCards.statements.length).toBeGreaterThan(0)
+    expect(JSON.stringify(short).length).toBeLessThan(JSON.stringify(full).length)
+    expect(short.creditCards.summary.totalDueByCurrency).toEqual(
+      full.creditCards.summary.totalDueByCurrency
+    )
+  })
+
+  it('never turns a card without a statement into a zero due', async () => {
+    state.db!.exec('DELETE FROM credit_card_statements')
+    const context = await run('automation-context')
+    expect(context.creditCards.summary).toMatchObject({
+      dueComplete: false,
+      cardsWithUnknownDue: [{ id: 'card', currency: 'MXN' }],
+      totalDueByCurrency: [
+        { currency: 'MXN', amount: null, amountCentavos: null, dueComplete: false },
+      ],
+    })
+  })
+})
+
+describe('receipts and previews carry units beside centavos', () => {
+  it('update-transaction preview and receipt return amount, amountCentavos and currency', async () => {
+    state
+      .db!.prepare('UPDATE transactions SET amount = 25000, currency = ? WHERE id = ?')
+      .run('MXN', 'd0')
+    const input = { transactionId: 'd0', description: 'Corrected' }
+    const preview = await run('update-transaction', { ...input, dryRun: true })
+    for (const side of [preview.before, preview.after])
+      expect(side).toMatchObject({ amount: 250, amountCentavos: 25000, currency: 'MXN' })
+    const applied = await run('update-transaction', input)
+    expect(applied.transaction).toMatchObject({
+      amount: 250,
+      amountCentavos: 25000,
+      currency: 'MXN',
+      description: 'Corrected',
+    })
+  })
+
+  it('reconcile preview and apply publish the plan in units with Centavos beside it', async () => {
+    const preview = await run('reconcile', { accountId: 'bank', actualBalance: 15000 })
+    expect(preview.account).toMatchObject({ balance: 15200, balanceCentavos: 1520000 })
+    for (const key of ['asOfLedger', 'currentLedger', 'adjustment', 'currentBalanceAfter']) {
+      expect(preview[key]).toBe(preview[`${key}Centavos`] / 100)
+    }
+    const applied = await run('reconcile', {
+      accountId: 'bank',
+      actualBalance: 15000,
+      apply: true,
+      basis: 'effective_ledger',
+    })
+    expect(applied.applied).toBe(true)
+    expect(applied.adjustment).toBe(applied.adjustmentCentavos / 100)
+    expect(applied.currentBalanceAfter).toBe(applied.currentBalanceAfterCentavos / 100)
+  })
+})

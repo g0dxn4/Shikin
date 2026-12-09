@@ -2,6 +2,39 @@ import { z, type ToolDefinition } from './shared.js'
 
 import { detectSpendingAnomaliesSummary, generateCashFlowForecastSummary } from '../insights.js'
 
+/** A copy of `value` without the named keys. */
+function omit(value: object, ...keys: string[]) {
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)))
+}
+
+/** Daily points collapse to the last projected day; every other field is kept. */
+function shortProjection(projection: object | null | undefined) {
+  if (!projection) return projection
+  const points = 'points' in projection && Array.isArray(projection.points) ? projection.points : []
+  return { ...omit(projection, 'points'), endOfHorizon: points.at(-1) ?? null }
+}
+
+/** Keeps every completeness flag, reason, total and unresolved id; drops per-row conversion lists. */
+function shortMainConversion(mainConversion: {
+  balances: object
+  realized: object
+  subscriptions: object
+  forecast: object | null
+}) {
+  const { realized } = mainConversion
+  return {
+    ...mainConversion,
+    balances: omit(mainConversion.balances, 'converted'),
+    realized: {
+      ...omit(realized, 'allocations', 'categories', 'conversion'),
+      ...('conversion' in realized && realized.conversion && typeof realized.conversion === 'object'
+        ? { conversion: omit(realized.conversion, 'converted') }
+        : {}),
+    },
+    subscriptions: omit(mainConversion.subscriptions, 'converted', 'estimates'),
+    forecast: shortProjection(mainConversion.forecast),
+  }
+}
 const getSpendingAnomalies: ToolDefinition = {
   name: 'get-spending-anomalies',
   effects: { readOnly: true, writesTo: [] },
@@ -34,8 +67,31 @@ const getForecastedCashFlow: ToolDefinition = {
       .optional()
       .default(30)
       .describe('Number of days to forecast (default 30, max 90)'),
+    detail: z
+      .enum(['summary', 'full'])
+      .optional()
+      .default('summary')
+      .describe(
+        'summary (default): balances, burn rate, danger dates, end-of-horizon projection and completeness. full: adds daily points and per-account, per-transaction and per-subscription conversion detail.'
+      ),
   }),
-  execute: async ({ days }) => generateCashFlowForecastSummary(days),
+  execute: async ({ days, detail }) => {
+    const result = await generateCashFlowForecastSummary(days)
+    if (detail === 'full') return { ...result, detail }
+    return {
+      ...result,
+      detail,
+      ...(result.mainConversion
+        ? { mainConversion: shortMainConversion(result.mainConversion) }
+        : {}),
+      ...(result.forecast !== undefined ? { forecast: shortProjection(result.forecast) } : {}),
+      ...(result.forecastsByCurrency
+        ? { forecastsByCurrency: result.forecastsByCurrency.map(shortProjection) }
+        : {}),
+      detailNote:
+        'Summary view. Pass detail:"full" for daily points and per-account, per-transaction and per-subscription conversion detail.',
+    }
+  },
 }
 
 // ---------------------------------------------------------------------------

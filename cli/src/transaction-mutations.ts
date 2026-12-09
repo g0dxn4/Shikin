@@ -41,13 +41,14 @@ import {
 } from './duplicate-detection.js'
 import {
   publicFxEvidence,
+  transactionAuditSnapshot,
   type TransactionRow,
   type TransactionStatus,
   type LedgerTreatment,
   type ReportingTreatment,
   type TransactionFxEvidenceRow,
 } from './transaction-values.js'
-import { transactionAuditSnapshot, type UndoSplitSnapshot } from './transaction-audit.js'
+import type { UndoSplitSnapshot } from './transaction-audit.js'
 
 type AccountRef = {
   id: string

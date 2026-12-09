@@ -12,17 +12,29 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Upcoming } from '@/components/transactions/upcoming'
+import { useUpcomingSchedule } from '@/hooks/use-upcoming-schedule'
 import i18n from '@/i18n'
 import { useRecurringStore } from '@/stores/recurring-store'
 import { OverviewUpcoming } from '../overview-upcoming'
+import { upcomingPreviewEnd } from '../upcoming-preview'
 
 vi.mock('@/lib/database', () => databaseAdapter)
+
+/** Home's own wiring: the page reads the schedule and hands it to the preview. */
+function HomePreview({ today }: { today: string }) {
+  return (
+    <OverviewUpcoming
+      today={today}
+      schedule={useUpcomingSchedule(today, upcomingPreviewEnd(today))}
+    />
+  )
+}
 
 function renderHome() {
   return render(
     <MemoryRouter initialEntries={['/']}>
       <Routes>
-        <Route path="/" element={<OverviewUpcoming today="2028-02-01" />} />
+        <Route path="/" element={<HomePreview today="2028-02-01" />} />
         <Route path="/transactions" element={<Upcoming />} />
       </Routes>
     </MemoryRouter>

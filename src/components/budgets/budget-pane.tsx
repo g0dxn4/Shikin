@@ -17,6 +17,7 @@ import {
   formatBudgetDateRange,
 } from '@/components/budgets/budget-table-model'
 import { useBudgetMonthlySpending } from '@/components/budgets/use-budget-monthly-spending'
+import { usePageReady } from '@/hooks/use-page-ready'
 import type { BudgetMonthlySpendingRead } from '@/lib/budget-dated-read'
 import { formatCompactChartMoney } from '@/components/dashboard/chart-money'
 import { MoneyChartTable } from '@/components/insights/money-chart-table'
@@ -216,7 +217,9 @@ export function BudgetPane({
   const largest = useMemo(() => largestBudgetContributors(budget.result), [budget.result])
   const describe = useMemo(() => largest.rows.map((row) => row.transactionId), [largest])
   const monthly = useBudgetMonthlySpending(budget, describe)
-  const descriptions = monthly.status === 'ready' ? monthly.data.descriptions : {}
+  const descriptions = monthly.status === 'ready' ? monthly.data.descriptions : null
+  // A newly opened Budgets page waits for the pane's read too, so its list arrives with names.
+  usePageReady(monthly.status !== 'loading')
 
   const remaining = budget.remaining
   const over = typeof remaining === 'number' && remaining < 0
@@ -408,7 +411,7 @@ export function BudgetPane({
           {largest.rows.length === 0 ? (
             <p className="text-muted-foreground mt-2 text-sm">{t('pane.largestEmpty')}</p>
           ) : (
-            <ul className="mt-1">
+            <ul className="mt-1" aria-busy={monthly.status === 'loading' || undefined}>
               {largest.rows.map((row) => (
                 <li key={row.transactionId} className="border-border border-t first:border-t-0">
                   <button
@@ -417,9 +420,19 @@ export function BudgetPane({
                     onClick={() => openTransactionDialog(row.transactionId)}
                   >
                     <span className="min-w-0">
-                      <span className="block truncate text-sm">
-                        {descriptions[row.transactionId] ?? t('pane.untitled')}
-                      </span>
+                      {descriptions ? (
+                        <span className="block truncate text-sm">
+                          {descriptions[row.transactionId] ?? t('pane.untitled')}
+                        </span>
+                      ) : monthly.status === 'loading' ? (
+                        // Same line box as the name; never a made-up name while it is read.
+                        <span
+                          aria-hidden="true"
+                          className="skeleton my-1 block h-4 w-40 max-w-full"
+                        />
+                      ) : (
+                        <span className="text-muted-foreground block text-sm">—</span>
+                      )}
                       {row.date ? (
                         <span className="text-muted-foreground block text-xs">
                           {formatBudgetDateRange(row.date, row.date, locale)}

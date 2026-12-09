@@ -27,6 +27,7 @@ import { currencyAuthorityKey } from '@/stores/currency-authority'
 import { OverviewBalanceSheet } from '@/components/dashboard/overview-balance-sheet'
 import { useDashboardSplits } from '@/components/dashboard/use-dashboard-splits'
 import { usePageReady } from '@/hooks/use-page-ready'
+import { useUpcomingSchedule } from '@/hooks/use-upcoming-schedule'
 import { useRevealTogether } from '@/hooks/use-reveal-together'
 import { SpendingAnalytics } from '@/components/dashboard/spending-analytics'
 import { OverviewNetWorth } from '@/components/dashboard/overview-net-worth'
@@ -34,6 +35,7 @@ import type { NetWorthPeriod } from '@/components/dashboard/overview-account-com
 import type { OverviewCashFlow } from '@/components/dashboard/overview-kpi'
 import { OverviewCategories } from '@/components/dashboard/overview-categories'
 import { OverviewUpcoming } from '@/components/dashboard/overview-upcoming'
+import { upcomingPreviewEnd } from '@/components/dashboard/upcoming-preview'
 import { SummarySupportGrid } from '@/components/dashboard/summary-support'
 import { GoalIcon } from '@/components/goals/goal-icon'
 
@@ -189,6 +191,10 @@ export function Dashboard() {
     void loadHistory(historyPeriod).catch(() => {})
   }, [authorityKey, historyPeriod, loadHistory])
 
+  // Coming up starts in the same pass as the reads above, so the page reveals with it.
+  const today = now.format('YYYY-MM-DD')
+  const upcoming = useUpcomingSchedule(today, upcomingPreviewEnd(today))
+
   const analytics = useMemo(
     () =>
       buildDashboardAnalytics({
@@ -234,7 +240,7 @@ export function Dashboard() {
         : describeIncompleteConversion(analytics.trend.conversion, conversionLabels)),
     months: analytics.trend.months,
     monthsComplete: cashFlowDisplayable && trendComplete,
-    today: now.format('YYYY-MM-DD'),
+    today,
   }
   const monthStart = now.startOf('month').format('YYYY-MM-DD')
   const monthEnd = now.format('YYYY-MM-DD')
@@ -328,7 +334,7 @@ export function Dashboard() {
   // the placeholder keeps every section's final frame meanwhile.
   const revealed = useRevealTogether(
     firstLoad,
-    currentNetWorthPending || historyPending || splitsLoading
+    currentNetWorthPending || historyPending || splitsLoading || upcoming.loading
   )
   usePageReady(revealed)
 
@@ -416,7 +422,7 @@ export function Dashboard() {
               pending={currentNetWorthPending}
               unavailableMessage={currentNetWorthUnavailableMessage}
             />
-            <OverviewUpcoming today={monthEnd} />
+            <OverviewUpcoming today={today} schedule={upcoming} />
           </SummarySupportGrid>
         )}
       />

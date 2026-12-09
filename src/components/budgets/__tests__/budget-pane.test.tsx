@@ -1,12 +1,12 @@
 import type * as ScopedResultModule from '@/components/budgets/scoped-result'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@/i18n'
 import i18n from '@/i18n'
 import { formatMoney } from '@/lib/money'
 import { useUIStore } from '@/stores/ui-store'
-import { readBudgetMonthlySpending } from '@/lib/budget-dated-read'
+import { readBudgetMonthlySpending, type BudgetMonthlySpendingRead } from '@/lib/budget-dated-read'
 import { BudgetPane } from '@/components/budgets/budget-pane'
 import type { DisplayBudget } from '@/components/budgets/use-budget-display'
 import type { ScopedReferences } from '@/lib/scoped-report-read'
@@ -234,6 +234,24 @@ describe('budget pane', () => {
     ])
     await user.click(largest[0])
     expect(open).toHaveBeenCalledWith('expense')
+  })
+
+  it('never names a largest row before its description is read', async () => {
+    let resolve!: (value: BudgetMonthlySpendingRead) => void
+    monthly.mockReturnValueOnce(new Promise((settle) => (resolve = settle)))
+    renderPane(
+      budgetFixture({ allocations: [{ id: 'expense', date: '2026-01-10', centavos: 25000 }] })
+    )
+    const list = screen.getByRole('heading', { name: 'Largest in this period' }).nextElementSibling
+    expect(list).toHaveAttribute('aria-busy', 'true')
+    expect(list).toHaveTextContent(`Jan 10${formatMoney(25000, 'USD')}`)
+    expect(screen.queryByText('Untitled transaction')).not.toBeInTheDocument()
+
+    await act(async () =>
+      resolve({ currency: 'USD', months: months([0, 0, 0, 0, 0, 25000]), descriptions: {} })
+    )
+    expect(list).not.toHaveAttribute('aria-busy')
+    expect(list).toHaveTextContent(`Untitled transactionJan 10${formatMoney(25000, 'USD')}`)
   })
 
   it('keeps unknown months unknown, never zero', async () => {

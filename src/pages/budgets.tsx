@@ -1,6 +1,7 @@
 import { useBudgetDisplay } from '@/components/budgets/use-budget-display'
 import { useFirstLoad } from '@/hooks/use-first-load'
 import { usePageReady } from '@/hooks/use-page-ready'
+import { cn } from '@/lib/utils'
 import { useCurrencyStore } from '@/stores/currency-store'
 import { currencyAuthorityKey } from '@/stores/currency-authority'
 import { useSearchParams } from 'react-router'
@@ -388,7 +389,11 @@ function BudgetPlans({
           ) : (
             <div
               aria-busy={refreshing || undefined}
-              className="refresh-hold flex min-w-0 flex-col gap-3"
+              className={cn(
+                'refresh-hold flex min-w-0 flex-col gap-3',
+                // The column's last module runs to its bottom, level with the docked pane.
+                categoryActuals.length === 0 && 'min-[1920px]:flex-1 [&>section:last-child]:flex-1'
+              )}
             >
               {scopedBudgets.length > 0 ? (
                 <BudgetKpi model={model} mainCurrency={mainCurrency} />
@@ -418,17 +423,17 @@ function BudgetPlans({
               />
             </div>
           )}
-          <div hidden={firstLoad || categoryActuals.length === 0} className="min-w-0">
+          <div
+            hidden={firstLoad || categoryActuals.length === 0}
+            className="flex min-w-0 flex-col min-[1920px]:flex-1 [&>section]:flex-1"
+          >
             <CategorySpendingPanel categories={categoryActuals} />
           </div>
         </div>
 
         {isDocked ? (
-          <aside
-            aria-label={t('pane.label')}
-            // Pinned to the window's right and bottom edges: the bleed cancels the shell padding.
-            className="native-pane -mr-10 -mb-8 flex h-auto flex-col overflow-hidden rounded-tl-xl border-t min-[160rem]:-mr-12"
-          >
+          // The shared docked pane: pinned to the window's right edge, level with the list column.
+          <aside aria-label={t('pane.label')} className="native-pane">
             {pane(
               <h2 className="text-xl font-semibold [overflow-wrap:anywhere]">{selected.name}</h2>
             )}

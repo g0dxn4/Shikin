@@ -669,14 +669,27 @@ html[data-appearance='custom'].dark {
     font-weight: 600;
   }
 
-  /* The selected-item pane pinned beside a list: recessed fill, left hairline, full height. */
+  /* The selected-item pane docked beside a list from 1920px: recessed fill with hairlines, pinned
+     to the window's right edge (the bleed cancels the shell's 2xl:px-10, then px-12 from 160rem)
+     and exactly as tall as the list column, so the two share their top and bottom edges. Its
+     content scrolls inside. */
   .native-pane {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
     min-height: 0;
-    height: 100%;
-    overflow-y: auto;
+    overflow: hidden;
+    margin-right: -2.5rem;
     background: var(--color-surface-recessed);
-    border-left: 1px solid var(--color-border);
+    border: 1px solid var(--color-border);
+    border-right: 0;
+    border-radius: var(--radius-xl) 0 0 var(--radius-xl);
+  }
+
+  @media (width >= 160rem) {
+    .native-pane {
+      margin-right: -3rem;
+    }
   }
 
   .metric-strip {
@@ -721,8 +734,10 @@ html[data-appearance='custom'].dark {
   }
 }
 
-/* Chart ticks follow the type step instead of per-chart pixel sizes. */
-.recharts-cartesian-axis-tick text {
+/* Chart ticks follow the type step instead of per-chart pixel sizes. Recharts 3 draws tick
+   labels in their own group, apart from `.recharts-cartesian-axis-tick` (the tick lines); axis
+   widths in src/lib/type-scale.ts assume this size, so a label set larger would be clipped. */
+.recharts-cartesian-axis-tick-labels text {
   font-size: var(--text-axis);
 }
 

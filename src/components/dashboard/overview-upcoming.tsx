@@ -1,20 +1,26 @@
 import { useTranslation } from 'react-i18next'
-import dayjs from 'dayjs'
 import { Button } from '@/components/ui/button'
 import { UpcomingAmount } from '@/components/transactions/upcoming-amount'
 import { formatScheduleDate } from '@/components/transactions/upcoming-date'
-import { useUpcomingSchedule } from '@/hooks/use-upcoming-schedule'
+import type { UpcomingScheduleState } from '@/hooks/use-upcoming-schedule'
 import { SummaryPanelLoading, SummarySupportPanel } from './summary-support'
+import { UPCOMING_PREVIEW_DAYS } from './upcoming-preview'
 
-const HORIZON_DAYS = 14
 const PREVIEW_COUNT = 4
 
-export function OverviewUpcoming({ today }: { today: string }) {
+/**
+ * Home reads the schedule itself (`useUpcomingSchedule(today, upcomingPreviewEnd(today))`) with
+ * its other first reads, so this preview arrives with the rest of the page.
+ */
+export function OverviewUpcoming({
+  today,
+  schedule,
+}: {
+  today: string
+  schedule: UpcomingScheduleState
+}) {
   const { t, i18n } = useTranslation('dashboard')
-  const end = dayjs(today)
-    .add(HORIZON_DAYS - 1, 'day')
-    .format('YYYY-MM-DD')
-  const { data, loading, error, retry } = useUpcomingSchedule(today, end)
+  const { data, loading, error, retry } = schedule
   const due = data?.items.filter((item) => !item.settled && item.date >= today) ?? []
   const overdue = data?.items.filter((item) => !item.settled && item.date < today).length ?? 0
   const locale = i18n.resolvedLanguage ?? i18n.language
@@ -28,7 +34,7 @@ export function OverviewUpcoming({ today }: { today: string }) {
           ? t('summarySupport.upcoming.count', { count: due.length })
           : undefined
       }
-      subtitle={t('summarySupport.upcoming.horizon', { count: HORIZON_DAYS })}
+      subtitle={t('summarySupport.upcoming.horizon', { count: UPCOMING_PREVIEW_DAYS })}
       link={{ to: '/transactions?tab=upcoming', label: t('summarySupport.upcoming.details') }}
       busy={loading}
       className="@xl:col-span-2 @4xl:col-span-1"

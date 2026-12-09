@@ -18,9 +18,16 @@ export function Upcoming() {
   const rules = useRecurringStore((state) => state.rules)
   const rulesLoading = useRecurringStore((state) => state.isLoading)
   const rulesError = useRecurringStore((state) => state.fetchError)
+  const fetchRules = useRecurringStore((state) => state.fetch)
+  const [rulesAttempt, setRulesAttempt] = useState(0)
   const rulesById = useMemo(() => new Map(rules.map((rule) => [rule.id, rule])), [rules])
   const repeatingHeadingId = useId()
   const { hash } = useLocation()
+
+  // The rule list is the store's; the schedule beside it reads its own rules in one go.
+  useEffect(() => {
+    void fetchRules().catch(() => {})
+  }, [fetchRules, rulesAttempt])
 
   useEffect(() => {
     if (hash !== '#repeating') return
@@ -45,7 +52,10 @@ export function Upcoming() {
         rules={rules}
         loading={rules.length === 0 && !rulesError && (rulesLoading || schedule.loading)}
         error={rules.length === 0 ? rulesError : null}
-        onRetry={schedule.retry}
+        onRetry={() => {
+          setRulesAttempt((value) => value + 1)
+          schedule.retry()
+        }}
         today={today}
         headingId={repeatingHeadingId}
       />

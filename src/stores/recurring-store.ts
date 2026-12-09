@@ -46,12 +46,23 @@ export interface RecurringRuleFormData {
   anchorKind?: 'fixed_day' | 'end_of_month'
 }
 
+/** Every rule with its account and category labels; the store and the schedule read share it. */
+export const RECURRING_RULES_SQL = `SELECT r.*, a.name as account_name,
+        CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.is_archived, 0) END as account_is_archived,
+        c.name as category_name, c.color as category_color
+  FROM recurring_rules r
+  LEFT JOIN accounts a ON r.account_id = a.id
+  LEFT JOIN categories c ON r.category_id = c.id
+ ORDER BY r.active DESC, r.next_date ASC`
+
 interface RecurringState {
   rules: RecurringRuleWithDetails[]
   isLoading: boolean
   fetchError: string | null
   error: string | null
   refreshWarning: string | null
+  /** Counts committed rule edits here, so schedules read elsewhere know to read again. */
+  revision: number
   fetch: () => Promise<void>
   create: (data: RecurringRuleFormData) => Promise<void>
   update: (id: string, data: RecurringRuleFormData) => Promise<void>
@@ -140,19 +151,12 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
   fetchError: null,
   error: null,
   refreshWarning: null,
+  revision: 0,
 
   fetch: async () => {
     set({ isLoading: true, fetchError: null })
     try {
-      const rules = await query<RecurringRuleWithDetails>(
-        `SELECT r.*, a.name as account_name,
-                CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.is_archived, 0) END as account_is_archived,
-                c.name as category_name, c.color as category_color
-          FROM recurring_rules r
-          LEFT JOIN accounts a ON r.account_id = a.id
-          LEFT JOIN categories c ON r.category_id = c.id
-         ORDER BY r.active DESC, r.next_date ASC`
-      )
+      const rules = await query<RecurringRuleWithDetails>(RECURRING_RULES_SQL)
       set({ rules, fetchError: null })
     } catch (error) {
       set({ fetchError: getErrorMessage(error) })
@@ -206,6 +210,7 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
       set({ error: getErrorMessage(error) })
       throw error
     }
+    set((state) => ({ revision: state.revision + 1 }))
 
     try {
       await get().fetch()
@@ -295,6 +300,7 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
       set({ error: getErrorMessage(error) })
       throw error
     }
+    set((state) => ({ revision: state.revision + 1 }))
 
     try {
       await get().fetch()
@@ -317,6 +323,7 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
       set({ error: getErrorMessage(error) })
       throw error
     }
+    set((state) => ({ revision: state.revision + 1 }))
 
     try {
       await get().fetch()
@@ -341,6 +348,7 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
       set({ error: getErrorMessage(error) })
       throw error
     }
+    set((state) => ({ revision: state.revision + 1 }))
 
     try {
       await get().fetch()

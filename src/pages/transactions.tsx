@@ -676,9 +676,8 @@ function AllTransactions({
             className={
               frozenDock
                 ? `native-panel sticky top-0 flex min-h-0 min-w-0 flex-col self-start overflow-hidden pt-5 ${FROZEN_DOCK_HEIGHT}`
-                : // Pinned to the window's right and bottom edges: the bleed cancels the shell's
-                  // padding there (lg:pb-8, 2xl:px-10, then px-12 from 160rem).
-                  'native-pane -mr-10 -mb-8 flex h-auto flex-col overflow-hidden rounded-tl-xl border-t pt-5 min-[160rem]:-mr-12'
+                : // The shared docked pane: pinned to the window's right edge, level with the list.
+                  'native-pane pt-5'
             }
           >
             <h2 id="transaction-detail-heading" className="sr-only">

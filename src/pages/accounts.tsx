@@ -445,13 +445,9 @@ export function Accounts() {
         </div>
 
         {dockedPane ? (
-          // Pinned to the window's right and bottom edges like the Transactions pane: the bleed
-          // cancels the shell's padding there (lg:pb-8, 2xl:px-10, then px-12 from 160rem).
-          <aside
-            aria-label={t('pane.heading')}
-            className="native-pane -mr-10 -mb-8 flex h-auto flex-col overflow-hidden rounded-tl-xl border-t min-[160rem]:-mr-12"
-          >
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-8">
+          // The shared docked pane: pinned to the window's right edge, level with the list column.
+          <aside aria-label={t('pane.heading')} className="native-pane">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-5">
               {renderDetail(dockedPane)}
             </div>
           </aside>

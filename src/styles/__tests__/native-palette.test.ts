@@ -561,7 +561,10 @@ describe('type scale', () => {
     expect(block(css, '.rail-link,\n.bottom-nav-link {')).toContain('font-size: var(--text-rail)')
     expect(css).toMatch(/\.bottom-nav-link \{[^}]*font-size: var\(--text-dock\)/)
     expect(css).toMatch(/\.bottom-nav-link \{[^}]*font-size: var\(--text-dock-narrow\)/)
-    expect(css).toMatch(/\.recharts-cartesian-axis-tick text \{[^}]*font-size: var\(--text-axis\)/)
+    // Recharts 3 draws tick labels in `.recharts-cartesian-axis-tick-labels`, not with the lines.
+    expect(css).toMatch(
+      /\.recharts-cartesian-axis-tick-labels text \{[^}]*font-size: var\(--text-axis\)/
+    )
   })
 
   it('keeps the text step in one @theme block; themes only change figures', () => {

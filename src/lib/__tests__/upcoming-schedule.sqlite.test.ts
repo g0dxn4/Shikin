@@ -23,7 +23,8 @@ async function schedule(from: string, to: string) {
   await useRecurringStore.getState().fetch()
   const before = tableCounts()
   sqlLog.length = 0
-  const result = await readUpcomingSchedule(useRecurringStore.getState().rules, from, to)
+  // One read: the schedule loads its own rules in the same transaction as their occurrences.
+  const result = await readUpcomingSchedule(from, to)
   // Report reads do not materialize or write anything.
   expect(tableCounts()).toEqual(before)
   expect(sqlLog.every((sql) => /^\s*SELECT/i.test(sql))).toBe(true)

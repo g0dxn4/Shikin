@@ -5,7 +5,7 @@
  * instead of assuming a pixel size, so changing the step stays a one-block edit in `@theme`.
  */
 
-/** CSS custom property for chart tick labels (`.recharts-cartesian-axis-tick text`). */
+/** CSS custom property for chart tick labels (`.recharts-cartesian-axis-tick-labels text`). */
 const AXIS_TEXT_TOKEN = '--text-axis'
 
 /** The M step's axis size; used when no stylesheet is loaded (unit tests, detached documents). */

@@ -611,13 +611,12 @@ test.describe('Transactions', () => {
           ])
           const listBottom = listBox!.y + listBox!.height
           const dockBottom = dockBox!.y + dockBox!.height
-          // The pane starts level with the filters and runs to the window's right and bottom
-          // edges; the list ends at the shell's bottom padding.
+          // The pane starts level with the filters, runs to the window's right edge and ends
+          // level with the list, both at the shell's bottom padding.
           expect(Math.abs(dockBox!.y - filterBox!.y)).toBeLessThanOrEqual(1)
-          expect(Math.abs(dockBottom - viewport.height)).toBeLessThanOrEqual(1)
+          expect(Math.abs(dockBottom - listBottom)).toBeLessThanOrEqual(1)
           expect(Math.abs(dockBox!.x + dockBox!.width - viewport.width)).toBeLessThanOrEqual(1)
-          expect(viewport.height - listBottom).toBeGreaterThanOrEqual(0)
-          expect(viewport.height - listBottom).toBeLessThanOrEqual(padding + 1)
+          expect(Math.abs(viewport.height - padding - listBottom)).toBeLessThanOrEqual(1)
           expect(Math.abs(dockBottom - (footerBox!.y + footerBox!.height))).toBeLessThanOrEqual(1)
           await expect(actions).toBeInViewport({ ratio: 1 })
           await expect(shown).not.toBeInViewport()

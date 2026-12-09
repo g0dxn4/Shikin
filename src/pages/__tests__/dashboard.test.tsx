@@ -344,8 +344,8 @@ describe('Dashboard', () => {
     mockUpcomingRetry.mockReset()
     mockUseUpcomingSchedule.mockReset()
     mockUseUpcomingSchedule.mockReturnValue({
-      data: null,
-      loading: true,
+      data: { items: [], unresolved: false },
+      loading: false,
       error: null,
       retry: mockUpcomingRetry,
     })
@@ -605,6 +605,36 @@ describe('Dashboard', () => {
       .setup()
       .click(upcoming.getByRole('button', { name: 'summarySupport.upcoming.retry' }))
     expect(mockUpcomingRetry).toHaveBeenCalledTimes(1)
+  })
+
+  it('reveals a first-loading Home with Coming up instead of its placeholder after the rest', async () => {
+    // No main currency: net worth and history have nothing to wait for, so only Coming up can.
+    mockMainCurrency = null
+    mockLinkedPaymentIds = null
+    const loading: UpcomingScheduleState = {
+      data: null,
+      loading: true,
+      error: null,
+      retry: mockUpcomingRetry,
+    }
+    mockUseUpcomingSchedule.mockReturnValue(loading)
+    const { rerender } = render(<Dashboard />)
+    // Read in the same pass as Home's other first reads, not after the page appears.
+    expect(mockUseUpcomingSchedule).toHaveBeenCalled()
+
+    mockLinkedPaymentIds = new Set()
+    rerender(<Dashboard />)
+    await act(async () => {})
+    expect(screen.queryByText('summarySupport.upcoming.title')).not.toBeInTheDocument()
+
+    mockUseUpcomingSchedule.mockReturnValue({
+      ...loading,
+      data: { items: [], unresolved: false },
+      loading: false,
+    })
+    rerender(<Dashboard />)
+    const upcoming = within(screen.getByRole('region', { name: 'summarySupport.upcoming.title' }))
+    expect(upcoming.queryByText('summarySupport.upcoming.loading')).not.toBeInTheDocument()
   })
 
   it('does not draw a composition bar when the breakdown does not reconcile', async () => {

@@ -61,7 +61,7 @@ export function GoalsView({ panel }: { panel?: HTMLAttributes<HTMLDivElement> })
   const { t } = useTranslation('goals')
   const { t: tCommon } = useTranslation('common')
   const { openGoalDialog } = useUIStore()
-  const { goals, isLoading, fetchError, fetch, remove } = useGoalStore()
+  const { goals, isLoading, loaded, fetchError, fetch, remove } = useGoalStore()
   const mainCurrency = useCurrencyStore((state) => state.mainCurrency)
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -69,7 +69,8 @@ export function GoalsView({ panel }: { panel?: HTMLAttributes<HTMLDivElement> })
   const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null)
 
   const hasInitialLoadError = !!fetchError && goals.length === 0
-  const firstLoad = useFirstLoad(isLoading, goals.length > 0)
+  // Before the first read starts (it runs in an effect), an empty list means "not read yet".
+  const firstLoad = useFirstLoad(isLoading || !loaded, goals.length > 0)
   usePageReady(!firstLoad)
   const orderedGoals = orderGoalCollection(goals)
   const visibleOrderedGoals = orderedGoals.slice(0, visibleGoalCount)

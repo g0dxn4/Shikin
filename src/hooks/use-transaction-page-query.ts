@@ -35,7 +35,8 @@ interface SettledQuery {
   scope: string
   /** The filters plus order and page: the rows answer this request. */
   request: string
-  result: TransactionPageResult
+  /** Null when this request failed with nothing of its own to keep: never an empty ledger. */
+  result: TransactionPageResult | null
   error: string | null
 }
 
@@ -47,8 +48,9 @@ interface ReadFigures {
 }
 
 /**
- * Reads one page of the filtered ledger. Until the first read settles there is nothing to show
- * (`hasResult` is false). After that, the last settled result stays on screen while the next one
+ * Reads one page of the filtered ledger. Until a read succeeds there is nothing to show
+ * (`hasResult` is false); a failed read reports `error` and never stands in as an empty ledger.
+ * After a success, the last settled result stays on screen while the next one
  * is read, and the flags say what it no longer answers: `isLoading` while the rows are not this
  * request's settled rows, `totalsLoading` while the counts and money are not this filter scope's
  * settled figures. Changing only the page, page size or order re-reads the rows alone; the
@@ -122,7 +124,7 @@ export function useTransactionPageQuery(request: TransactionPageRequest) {
         setSettled((previous) => ({
           scope,
           request: key,
-          result: previous?.request === key ? previous.result : EMPTY_RESULT,
+          result: previous?.request === key ? previous.result : null,
           error,
         }))
       })
@@ -136,10 +138,11 @@ export function useTransactionPageQuery(request: TransactionPageRequest) {
   }, [key, scope, revision])
 
   const rowsCurrent = settled?.request === key
-  const totalsCurrent = settled?.scope === scope && settled.error === null
+  // A failed read settles the figures too: they are unavailable, not still updating.
+  const totalsCurrent = settled?.scope === scope
   return {
     ...(settled?.result ?? EMPTY_RESULT),
-    hasResult: settled !== null,
+    hasResult: (settled?.result ?? null) !== null,
     isLoading: inFlight !== 'none' || !rowsCurrent,
     totalsLoading: inFlight === 'all' || !totalsCurrent,
     error: inFlight !== 'none' || !rowsCurrent ? null : settled.error,

@@ -69,6 +69,8 @@ interface NetWorthState {
     amountCentavos: number
   }>
   isLoading: boolean
+  /** Whether a refresh has settled once; before it, empty breakdowns mean "not read yet". */
+  loaded: boolean
   calculateCurrent: () => Promise<void>
   takeSnapshot: () => Promise<void>
   loadHistory: (period: string) => Promise<void>
@@ -119,6 +121,7 @@ export const useNetWorthStore = create<NetWorthState>((set, get) => ({
   historyMissingCurrencies: [],
   historyNativeSnapshots: [],
   isLoading: false,
+  loaded: false,
 
   calculateCurrent: () =>
     enqueueRead(async () => {
@@ -441,7 +444,7 @@ export const useNetWorthStore = create<NetWorthState>((set, get) => ({
       }
       throw error
     } finally {
-      if (requestId === netWorthRequestId) set({ isLoading: false })
+      if (requestId === netWorthRequestId) set({ isLoading: false, loaded: true })
     }
   },
 }))

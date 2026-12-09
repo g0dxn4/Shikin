@@ -328,16 +328,22 @@ function BudgetPlans({
     }
   }
 
+  // The pane's "left of" figures are the previous period's until the plans are read again.
   const pane = (title: ReactNode) =>
     selected ? (
-      <BudgetPane
-        key={selected.id}
-        budget={selected}
-        references={references}
-        title={title}
-        onEdit={() => openBudgetDialog(selected.id)}
-        onDelete={() => setDeleteId(selected.id)}
-      />
+      <div
+        aria-busy={refreshing || undefined}
+        className="refresh-hold flex min-h-0 min-w-0 flex-1 flex-col"
+      >
+        <BudgetPane
+          key={selected.id}
+          budget={selected}
+          references={references}
+          title={title}
+          onEdit={() => openBudgetDialog(selected.id)}
+          onDelete={() => setDeleteId(selected.id)}
+        />
+      </div>
     ) : null
 
   const isDocked = docked && selected !== null

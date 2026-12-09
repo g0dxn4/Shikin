@@ -269,7 +269,30 @@ describe('useTransactionPageQuery', () => {
 
     await waitFor(() => expect(result.current.error).toBe('read failed'))
     expect(result.current.isLoading).toBe(false)
+    expect(result.current.hasResult).toBe(false)
     expect(result.current.rows).toEqual([])
-    expect(result.current.total).toBe(0)
+  })
+
+  it('never presents a failed first read as an empty ledger, also while it is retried', async () => {
+    let resolveRetry!: (value: typeof emptyResult) => void
+    mockQueryTransactionPage
+      .mockRejectedValueOnce(new Error('read failed'))
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveRetry = resolve)))
+
+    const { result } = renderHook(() => useTransactionPageQuery({ page: 1, pageSize: 25 }))
+    await waitFor(() => expect(result.current.error).toBe('read failed'))
+    // The failure settles the figures as unavailable; they are not left marked as updating.
+    expect(result.current.hasResult).toBe(false)
+    expect(result.current.totalsLoading).toBe(false)
+    expect(result.current.isLoading).toBe(false)
+
+    act(() => invalidateTransactionPage('review'))
+    await waitFor(() => expect(result.current.error).toBeNull())
+    expect(result.current.hasResult).toBe(false)
+    expect(result.current.totalsLoading).toBe(true)
+
+    await act(async () => resolveRetry({ ...emptyResult, total: 3, rows: [{ id: 'r' }] as never }))
+    expect(result.current.hasResult).toBe(true)
+    expect(result.current.total).toBe(3)
   })
 })

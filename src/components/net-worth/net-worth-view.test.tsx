@@ -44,6 +44,7 @@ globalThis.ResizeObserver = class {
 const mockRefresh = vi.fn().mockResolvedValue(undefined)
 
 let mockState = {
+  loaded: true,
   totalAssets: 200000,
   totalLiabilities: 50000,
   totalInvestments: 0,

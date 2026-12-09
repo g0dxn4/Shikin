@@ -468,6 +468,8 @@ function AllTransactions({
   // The figures answer this filter scope only once its read has settled (and the search typed is
   // the one read); until then the previous figures stay on screen, marked as updating.
   const totalsRefreshing = pageQuery.totalsLoading || deferredSearch !== searchDraft
+  // Shown figures, page count and currency options that still answer the previous filter.
+  const totalsBusy = pageQuery.hasResult && totalsRefreshing
   const settled = pageQuery.hasResult && !totalsRefreshing && !pageQuery.error
   const unfilteredTotal = location.reviewReason === null ? pageQuery.total : null
   const reviewCounts = settledReviewCounts(pageQuery.reviewCounts, { settled, unfilteredTotal })
@@ -489,6 +491,9 @@ function AllTransactions({
   )
   const hasActiveFilters = countActiveTransactionFilters(location) > 0
   const shownId = location.selected ?? (docked ? (pageQuery.rows[0]?.id ?? null) : null)
+  // Docked with no record chosen, the pane shows the first listed row, which is the previous
+  // page's or filter's until the new rows arrive.
+  const paneBusy = location.selected === null && pageQuery.hasResult && pageQuery.isLoading
   const totalsState: TransactionTotalsState = pageQuery.error
     ? 'unavailable'
     : pageQuery.hasResult
@@ -538,7 +543,14 @@ function AllTransactions({
     onSavingChange: markSaving,
   }
 
-  const emptyState = !pageQuery.hasResult ? (
+  const emptyState = pageQuery.error ? (
+    <ErrorState
+      title={t('loadError.title')}
+      description={pageQuery.error}
+      onRetry={() => invalidateTransactionPage('review')}
+      className="py-8"
+    />
+  ) : !pageQuery.hasResult ? (
     <div className="flex flex-col gap-2 p-3" aria-busy="true">
       <span className="sr-only" role="status">
         {t('list.loading')}
@@ -547,13 +559,6 @@ function AllTransactions({
         <Skeleton key={index} className="h-12 w-full" />
       ))}
     </div>
-  ) : pageQuery.error ? (
-    <ErrorState
-      title={t('loadError.title')}
-      description={pageQuery.error}
-      onRetry={() => invalidateTransactionPage('review')}
-      className="py-8"
-    />
   ) : !hasActiveFilters ? (
     <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
       <span className="native-inset text-muted-foreground mb-3 grid size-10 place-items-center">
@@ -606,6 +611,7 @@ function AllTransactions({
             accounts={allAccounts}
             categories={categories}
             currencies={pageQuery.currencies}
+            currenciesBusy={totalsBusy}
             reviewCounts={reviewCounts}
             onSearchChange={(search) =>
               leaveEdit(() => {
@@ -619,7 +625,7 @@ function AllTransactions({
           <TransactionKpi
             result={pageQuery}
             state={totalsState}
-            refreshing={pageQuery.hasResult && totalsRefreshing}
+            refreshing={totalsBusy}
             request={scopeRequest}
             preset={transactionPeriodPreset(location)}
             // Review counts ignore the review reason: under another reason the pending count
@@ -645,6 +651,7 @@ function AllTransactions({
           <TransactionList
             rows={pageQuery.rows}
             busy={pageQuery.hasResult && pageQuery.isLoading}
+            totalBusy={totalsBusy}
             total={pageQuery.total}
             page={location.page}
             pageSize={location.pageSize}
@@ -677,15 +684,20 @@ function AllTransactions({
             <h2 id="transaction-detail-heading" className="sr-only">
               {t('detail.heading')}
             </h2>
-            <TransactionDetail
-              key={shownId}
-              id={shownId}
-              listed={pageQuery.rows.find((row) => row.id === shownId)}
-              onClose={endSelection}
-              onOpen={openRecord}
-              onShowRelated={showRelated}
-              {...detailEditProps}
-            />
+            <div
+              aria-busy={paneBusy || undefined}
+              className="refresh-hold flex min-h-0 min-w-0 flex-1 flex-col"
+            >
+              <TransactionDetail
+                key={shownId}
+                id={shownId}
+                listed={pageQuery.rows.find((row) => row.id === shownId)}
+                onClose={endSelection}
+                onOpen={openRecord}
+                onShowRelated={showRelated}
+                {...detailEditProps}
+              />
+            </div>
           </aside>
         ) : null}
       </div>

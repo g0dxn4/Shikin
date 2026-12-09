@@ -359,6 +359,8 @@ interface TransactionListProps {
    * rows arrive and swap in place, marked busy (and dimmed once the read is slow).
    */
   busy: boolean
+  /** `total`, and so the page count, still answers the previous filter while the new one reads. */
+  totalBusy: boolean
   total: number
   page: number
   pageSize: TransactionPageSize
@@ -386,6 +388,7 @@ const TABLE_COLUMNS =
 export function TransactionList({
   rows,
   busy,
+  totalBusy,
   total,
   page,
   pageSize,
@@ -434,7 +437,10 @@ export function TransactionList({
   }, [busy, page, firstRowId])
 
   const pager = (
-    <div className="flex min-w-0 flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
+    <div
+      aria-busy={totalBusy || undefined}
+      className="refresh-hold flex min-w-0 flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1"
+    >
       <p
         className="text-muted-foreground min-w-0 flex-1 text-xs tabular-nums sm:flex-none"
         aria-live="polite"

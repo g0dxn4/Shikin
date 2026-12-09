@@ -35,6 +35,8 @@ interface TransactionFiltersProps {
   accounts: FilterAccountOption[]
   categories: { id: string; name: string }[]
   currencies: string[]
+  /** The currency options still come from the previous filter while the new one reads. */
+  currenciesBusy: boolean
   reviewCounts: TransactionReviewCounts | null
   onSearchChange: (search: string) => void
   onScope: (patch: TransactionScopePatch, options?: { replace?: boolean }) => void
@@ -47,6 +49,7 @@ export function TransactionFilters({
   accounts,
   categories,
   currencies,
+  currenciesBusy,
   reviewCounts,
   onSearchChange,
   onScope,
@@ -316,7 +319,8 @@ export function TransactionFilters({
         </FilterField>
         <FilterField label={t('filters.currency')}>
           <select
-            className={SELECT_CLASS}
+            className={`${SELECT_CLASS} refresh-hold`}
+            aria-busy={currenciesBusy || undefined}
             value={location.currency}
             onChange={(event) => onScope({ currency: event.target.value })}
           >

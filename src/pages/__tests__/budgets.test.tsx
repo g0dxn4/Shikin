@@ -1,4 +1,5 @@
 import type * as ScopedReadModule from '@/lib/scoped-report-read'
+import type { ScopedSnapshot } from '@/lib/scoped-report-read'
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -48,6 +49,7 @@ beforeEach(() => {
   useGoalStore.setState({
     goals: [],
     isLoading: false,
+    loaded: true,
     fetchError: null,
     fetch: vi.fn().mockResolvedValue(undefined),
   })
@@ -153,6 +155,22 @@ describe('Budgets scoped page', () => {
     await screen.findByText('snapshot failure')
     expect(screen.queryByText('Food plan')).not.toBeInTheDocument()
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+  })
+  it('marks the open plan as updating while its plans are read again', async () => {
+    renderPage('/budgets?budget=budget')
+    const sheet = await screen.findByRole('dialog', { name: 'Food plan' })
+    const pane = () => sheet.querySelector('[data-budget-pane]')!.parentElement
+    expect(pane()).not.toHaveAttribute('aria-busy')
+
+    let resolve!: (snapshot: ScopedSnapshot) => void
+    read.mockImplementationOnce(() => new Promise((settle) => (resolve = settle)))
+    act(() => window.dispatchEvent(new CustomEvent(TRANSACTION_PAGE_INVALIDATION_EVENT)))
+    // The previous figures ("left of") stay on screen, marked as updating, never as current.
+    await waitFor(() => expect(pane()).toHaveAttribute('aria-busy', 'true'))
+    expect(pane()).toHaveClass('refresh-hold')
+
+    await act(async () => resolve(scopedFixture()))
+    await waitFor(() => expect(pane()).not.toHaveAttribute('aria-busy'))
   })
 
   it('shows known January amounts and opens a contributing transaction', async () => {

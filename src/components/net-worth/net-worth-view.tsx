@@ -149,6 +149,7 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
     historyMissingCurrencies = [],
     historyNativeSnapshots = [],
     isLoading,
+    loaded,
     refresh,
   } = useNetWorthStore()
   const { mainCurrency, manualRates } = useCurrencyStore()
@@ -168,7 +169,8 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
   // While another range is read, the previous range's series stays (marked as updating), but only
   // in the same currency and authority. The placeholder covers a first read with nothing to show.
   const hasData = assetBreakdown.length > 0 || liabilityBreakdown.length > 0
-  const firstLoad = useFirstLoad(isLoading, hasData)
+  // Before the first refresh starts (it runs in an effect), empty breakdowns mean "not read yet".
+  const firstLoad = useFirstLoad(isLoading || !loaded, hasData)
   usePageReady(!firstLoad)
   const heldHistory = useHeldValue(
     history,

@@ -636,6 +636,39 @@ describe('Transactions', () => {
     expect(screen.queryByText('totals.countUnit')).not.toBeInTheDocument()
   })
 
+  it('never shows the empty ledger or zero totals for a failed read, also while it is retried', () => {
+    pageResult = { ...pageResult, hasResult: false, error: 'read failed' }
+    renderPage()
+    expect(screen.getAllByText('loadError.title').length).toBeGreaterThan(0)
+    expect(screen.queryByText('empty.title')).not.toBeInTheDocument()
+    expect(screen.getAllByText('kpi.unavailable')).toHaveLength(3)
+
+    // Retrying clears the error before the read settles: placeholders, never "no transactions".
+    pageResult = { ...pageResult, error: null, isLoading: true, totalsLoading: true }
+    rerenderPage()
+    expect(screen.queryByText('empty.title')).not.toBeInTheDocument()
+    expect(screen.getAllByText('kpi.loading')).toHaveLength(3)
+    expect(screen.queryByText('totals.countUnit')).not.toBeInTheDocument()
+  })
+
+  it('marks the docked record, pager and currency options busy while a new filter reads', () => {
+    dock(true)
+    setRows([makeRow({ id: 'first' })], 60)
+    renderPage()
+    const pager = screen.getByText('pagination.range').parentElement!
+    const currency = screen.getByLabelText('filters.currency')
+    const pane = () => screen.getByRole('complementary').querySelector(':scope > .refresh-hold')
+    expect(pager).not.toHaveAttribute('aria-busy')
+    expect(currency).not.toHaveAttribute('aria-busy')
+    expect(pane()).not.toHaveAttribute('aria-busy')
+
+    pageResult = { ...pageResult, isLoading: true, totalsLoading: true }
+    rerenderPage()
+    expect(pager).toHaveAttribute('aria-busy', 'true')
+    expect(currency).toHaveAttribute('aria-busy', 'true')
+    expect(pane()).toHaveAttribute('aria-busy', 'true')
+  })
+
   it('compares a bounded period with its complete previous period only', () => {
     // A ready series draws the chart, which measures its container.
     vi.stubGlobal(

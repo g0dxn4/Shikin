@@ -17,6 +17,7 @@ const mockOpenGoalDialog = vi.hoisted(() => vi.fn())
 let mockGoals: Array<Record<string, unknown>> = []
 let mockFetchError: string | null = null
 let mockIsLoading = false
+let mockLoaded = true
 
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
@@ -40,6 +41,7 @@ vi.mock('@/stores/goal-store', () => ({
   useGoalStore: () => ({
     goals: mockGoals,
     isLoading: mockIsLoading,
+    loaded: mockLoaded,
     fetchError: mockFetchError,
     fetch: mockFetch,
     remove: mockRemove,
@@ -71,6 +73,7 @@ describe('GoalsView', () => {
     mockGoals = []
     mockFetchError = null
     mockIsLoading = false
+    mockLoaded = true
     useCurrencyStore.setState({
       mainCurrency: null,
       preferredCurrency: 'USD',
@@ -240,6 +243,16 @@ describe('GoalsView', () => {
 
       const busyContainer = document.querySelector('[aria-busy="true"]')
       expect(busyContainer).toBeInTheDocument()
+    })
+
+    it('shows the placeholder, not the empty state, before the first read has started', () => {
+      mockLoaded = false
+      mockGoals = []
+
+      render(<GoalsView />)
+
+      expect(document.querySelector('[aria-busy="true"] .skeleton')).toBeInTheDocument()
+      expect(screen.queryByText('empty.title')).not.toBeInTheDocument()
     })
   })
 

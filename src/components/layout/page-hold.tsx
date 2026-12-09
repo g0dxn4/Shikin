@@ -32,7 +32,13 @@ export class PageHold extends Component<PageHoldProps> {
     report: (id, ready) => {
       if (ready) this.waiting.delete(id)
       else this.waiting.add(id)
-      if (this.waiting.size === 0) this.release()
+      // StrictMode replays a new page's effects (ready on cleanup, then not ready again) in one
+      // task, so the hold releases only if nothing is waiting once that task has finished.
+      if (this.waiting.size === 0) {
+        queueMicrotask(() => {
+          if (this.waiting.size === 0) this.release()
+        })
+      }
     },
   }
 
@@ -47,10 +53,11 @@ export class PageHold extends Component<PageHoldProps> {
         scrolls.push([index, element.scrollTop, element.scrollLeft])
       }
       if (
-        element instanceof HTMLInputElement ||
+        (element instanceof HTMLInputElement && element.type !== 'file') ||
         element instanceof HTMLSelectElement ||
         element instanceof HTMLTextAreaElement
       ) {
+        // A file input's value can only be cleared, never set, so its copy keeps its default.
         values.push([index, element.value])
       }
     })
@@ -64,7 +71,16 @@ export class PageHold extends Component<PageHoldProps> {
 
   componentDidUpdate(_previous: PageHoldProps, _state: unknown, held: HeldPage | null) {
     const live = this.live.current
-    if (!held || !live?.parentElement || this.waiting.size === 0) return
+    // Nothing waits to load, or focus stayed inside the page (a tab switched in place, whose
+    // button must not disappear under the keyboard): show the new screen at once.
+    if (
+      !held ||
+      !live?.parentElement ||
+      this.waiting.size === 0 ||
+      live.contains(document.activeElement)
+    ) {
+      return
+    }
     const { clone } = held
     clone.inert = true
     clone.setAttribute('aria-hidden', 'true')

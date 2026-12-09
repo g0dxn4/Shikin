@@ -46,6 +46,8 @@ interface GoalFormData {
 interface GoalState {
   goals: GoalWithProgress[]
   isLoading: boolean
+  /** Whether a read has settled once; before it, `goals` being empty means "not read yet". */
+  loaded: boolean
   fetchError: string | null
   error: string | null
   fetch: () => Promise<void>
@@ -95,6 +97,7 @@ let goalFetchRequest = 0
 export const useGoalStore = create<GoalState>((set, get) => ({
   goals: [],
   isLoading: false,
+  loaded: false,
   fetchError: null,
   error: null,
 
@@ -159,7 +162,7 @@ export const useGoalStore = create<GoalState>((set, get) => ({
       if (requestId === goalFetchRequest) set({ fetchError: getErrorMessage(error) })
       throw error
     } finally {
-      if (requestId === goalFetchRequest) set({ isLoading: false })
+      if (requestId === goalFetchRequest) set({ isLoading: false, loaded: true })
     }
   },
 

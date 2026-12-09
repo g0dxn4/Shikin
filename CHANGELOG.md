@@ -31,7 +31,7 @@ These affect AI assistants and scripts that use the CLI or MCP; the desktop app 
 
 ### Fixed
 
-- Budgets no longer shows "Untitled transaction" in the side panel while it loads, chart axis labels are no longer cut off, and side panels end level with the list beside them. Home's "Coming up" now loads with the rest of Home.
+- Budgets no longer shows "Untitled transaction" in the side panel while it loads, chart axis labels are no longer cut off, and side panels end level with the list beside them. Home's "Coming up" now loads with the rest of Home, and going back to Home shows the figures you last saw, marked as updating, instead of placeholders.
 - Accounts: an amount never shows its currency code twice or breaks inside it on a narrow screen, the balance chart stays inside the side panel, and a holding whose price you enter by hand says "Price may be outdated" when the price is old instead of "Price refresh failed".
 - CLI and MCP: credit card status and debt payoff plans no longer add balances in different currencies into one total. They report a total for each currency and a combined main-currency figure only when your saved exchange rates cover every amount; otherwise the combined figure is reported as incomplete with the reason. The single-number totals in their output are empty unless every card shares one currency, and a debt plan with an extra payment across several currencies asks which currency the payment is in.
 - CLI and MCP: creating an account, bucket, investment, receivable, or subscription without naming a currency now uses your main currency instead of US dollars. If no main currency is set, nothing is created and the error says so. Amounts in messages show their currency code instead of `$`.

@@ -5,7 +5,7 @@ import { APPLICATION_VERSION } from './version.js'
 import { tools, type ToolDefinition } from './tools.js'
 import { close } from './database.js'
 import { startWebHost } from './web-host.js'
-import { parseToolInput } from './tool-input.js'
+import { parseStrictToolInput } from './tool-input.js'
 import { parseRecordEntry } from './record-parser.js'
 import {
   addOutputOptions,
@@ -196,7 +196,7 @@ async function runToolCommand(tool: ToolDefinition, opts: Record<string, unknown
     }
 
     const input = coerceInput(opts, tool.schema)
-    const parsed = parseToolInput(tool.schema, input)
+    const parsed = parseStrictToolInput(tool.schema, input)
     const result = await tool.execute(parsed)
 
     writeOutput(result, outputOptions)

@@ -88,3 +88,53 @@ it('exits with code 1 and lists valid names when the startup preset is invalid',
     expect(result.stderr).toContain(name)
   }
 })
+
+it.each([
+  ['--read-only', ['--read-only'], {}],
+  ['SHIKIN_MCP_READ_ONLY=1', [], { SHIKIN_MCP_READ_ONLY: '1' }],
+])('serves a questions-only connection from %s', async (_label, extraArgs, extraEnv) => {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [...args, ...extraArgs],
+    env: { HOME: home, SHIKIN_EXTENSIONS_DIR: join(home, 'extensions'), ...extraEnv },
+  })
+  const client = new Client({ name: 'questions-only-stdio-test', version: '1.0.0' })
+
+  try {
+    await client.connect(transport)
+    expect(client.getInstructions()).toContain('for questions only')
+    expect(client.getInstructions()).not.toContain('call-tool')
+    const listed = (await client.listTools()).tools
+    const names = listed.map(({ name }) => name)
+    expect(names).toEqual(expect.arrayContaining(['automation-context', 'call-read-only-tool']))
+    for (const absent of ['call-tool', 'add-transaction', 'delete-transaction', 'enable-plugin']) {
+      expect(names).not.toContain(absent)
+    }
+    expect(listed.every(({ annotations }) => annotations?.readOnlyHint === true)).toBe(true)
+  } finally {
+    await client.close()
+  }
+})
+
+it.each([
+  ['an unknown option', ['--read-onyl'], {}, '--read-onyl'],
+  [
+    'an invalid SHIKIN_MCP_READ_ONLY',
+    [],
+    { SHIKIN_MCP_READ_ONLY: 'maybe' },
+    'SHIKIN_MCP_READ_ONLY',
+  ],
+])(
+  'exits with code 1 for %s instead of serving a writable ledger',
+  (_label, extraArgs, extraEnv, message) => {
+    const result = spawnSync(process.execPath, [...args, ...extraArgs], {
+      env: { HOME: home, ...extraEnv },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    expect(result.error).toBeUndefined()
+    expect(result.status).toBe(1)
+    expect(result.stdout).toBe('')
+    expect(result.stderr).toContain(message)
+  }
+)

@@ -39,7 +39,11 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { PRIVATE_FILE_MODE, ensurePrivateDirectory, hardenPathMode } from './app-data-dir.js'
-import { prepareStorageForWrite, storageContext } from './storage-context.js'
+import {
+  prepareStorageForWrite,
+  storageContext,
+  validateNativeSqliteBinding,
+} from './storage-context.js'
 
 const DB_PATH = storageContext.databasePath
 const BACKUP_DIR = storageContext.backupDir
@@ -305,6 +309,7 @@ function convertParams(sql: string): string {
 }
 
 let _db: Database.Database | null = null
+let readOnlyLedger = false
 
 function formatTimestampForFileName(date: Date): string {
   return date
@@ -1232,27 +1237,43 @@ function databaseInitializationError(error: unknown): DatabaseInitializationErro
 
 function openDb(): Database.Database {
   try {
-    return new Database(DB_PATH, { fileMustExist: true })
+    return new Database(DB_PATH, { fileMustExist: true, readonly: readOnlyLedger })
   } catch (error) {
     throw databaseInitializationError(error)
   }
+}
+
+/**
+ * Open the ledger read-only for this process: SQLite itself then refuses every write, so a bug in
+ * a tool cannot change data. It never prepares or migrates storage, changes the journal mode or
+ * file permissions, and `transaction` takes a deferred read snapshot. Call it before the first
+ * query; the mode lasts until the process ends.
+ */
+export function openDatabaseReadOnly(): void {
+  if (_db && !_db.readonly) {
+    throw new Error('The ledger is already open for writing; open it read-only before any query.')
+  }
+  readOnlyLedger = true
 }
 
 function getDb(): Database.Database {
   if (!_db) {
     // The in-memory constructor/close probe must happen before preparation can
     // inspect or migrate any existing user files.
-    prepareStorageForWrite()
+    if (readOnlyLedger) validateNativeSqliteBinding()
+    else prepareStorageForWrite()
 
     let db: Database.Database | null = null
     try {
       db = openDb()
-      db.pragma('journal_mode = WAL')
+      if (!readOnlyLedger) db.pragma('journal_mode = WAL')
       db.pragma('foreign_keys = ON')
-      hardenPathMode(DB_PATH, PRIVATE_FILE_MODE)
-      hardenPathMode(`${DB_PATH}-wal`, PRIVATE_FILE_MODE)
-      hardenPathMode(`${DB_PATH}-shm`, PRIVATE_FILE_MODE)
-      hardenPathMode(`${DB_PATH}-journal`, PRIVATE_FILE_MODE)
+      if (!readOnlyLedger) {
+        hardenPathMode(DB_PATH, PRIVATE_FILE_MODE)
+        hardenPathMode(`${DB_PATH}-wal`, PRIVATE_FILE_MODE)
+        hardenPathMode(`${DB_PATH}-shm`, PRIVATE_FILE_MODE)
+        hardenPathMode(`${DB_PATH}-journal`, PRIVATE_FILE_MODE)
+      }
       assertShikinSchemaReady(db)
       _db = db
     } catch (error) {
@@ -1465,7 +1486,8 @@ export function execute(
 
 export function transaction<T>(fn: () => T): T {
   const db = getDb()
-  return db.transaction(fn).immediate()
+  // BEGIN IMMEDIATE needs write access; a read-only ledger still gets a consistent snapshot.
+  return readOnlyLedger ? db.transaction(fn)() : db.transaction(fn).immediate()
 }
 
 export function close(): void {

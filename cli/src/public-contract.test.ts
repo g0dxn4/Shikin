@@ -65,7 +65,7 @@ describe('public automation contract', () => {
     expect(builtInTools.map((tool) => tool.name)).toEqual(inventory.toolOrder)
     expect(program.commands.map((command) => command.name())).toEqual(inventory.commandOrder)
     const mcpTool = vi.fn()
-    registerMcpTools({ tool: mcpTool } as never, builtInTools)
+    registerMcpTools({ registerTool: mcpTool } as never, builtInTools)
     expect(mcpTool.mock.calls.map(([name]) => name)).toEqual(inventory.toolOrder)
     expect(program.version()).toBe(cliPackageVersion)
     expect(APPLICATION_VERSION).toBe(cliPackageVersion)
@@ -254,7 +254,7 @@ describe('public automation contract', () => {
     const failure = await failureHandler({ value: 2 })
 
     expect(success).toEqual({
-      content: [{ type: 'text', text: JSON.stringify({ success: true, result: 4 }, null, 2) }],
+      content: [{ type: 'text', text: JSON.stringify({ success: true, result: 4 }) }],
     })
     expect(failure.isError).toBe(true)
     expect(JSON.parse(failure.content[0]!.text)).toEqual({

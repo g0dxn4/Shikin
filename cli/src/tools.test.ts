@@ -5256,10 +5256,7 @@ describe('CLI tool validation regressions', () => {
       integrityCheck: 'ok',
       foreignKeyViolations: 0,
     }
-    mockRestoreDatabase
-      .mockResolvedValueOnce(previewRestore)
-      .mockResolvedValueOnce(appliedRestore)
-      .mockResolvedValueOnce(appliedRestore)
+    mockRestoreDatabase.mockResolvedValueOnce(previewRestore).mockResolvedValueOnce(appliedRestore)
 
     const backupResult = await backupDatabaseTool.execute(backupDatabaseTool.schema.parse({}))
     const previewResult = await restoreDatabaseTool.execute(
@@ -5268,7 +5265,7 @@ describe('CLI tool validation regressions', () => {
     const applyResult = await restoreDatabaseTool.execute(
       restoreDatabaseTool.schema.parse({ file: backup.path, apply: true })
     )
-    const legacyApplyResult = await restoreDatabaseTool.execute(
+    const dryRunFalseResult = await restoreDatabaseTool.execute(
       restoreDatabaseTool.schema.parse({ file: backup.path, dryRun: false })
     )
 
@@ -5295,10 +5292,12 @@ describe('CLI tool validation regressions', () => {
       dryRun: false,
       rollbackPath: '/tmp/shikin-backups/rollback-shikin-20260507T120100000Z.db',
     })
-    expect(legacyApplyResult).toMatchObject({
-      success: true,
-      warning: expect.stringMatching(/deprecated/i),
+    expect(dryRunFalseResult).toEqual({
+      success: false,
+      reason: 'apply_required',
+      message: expect.stringContaining('dryRun:false does not apply'),
     })
+    expect(mockRestoreDatabase).toHaveBeenCalledTimes(2)
   })
 
   it('reports stale balance snapshots, recent backups, and automation context readiness', async () => {

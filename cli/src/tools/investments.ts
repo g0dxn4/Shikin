@@ -289,7 +289,7 @@ export const manageInvestment: ToolDefinition = {
       apply:
         'Apply a delete action. Omit to preview the delete without writing changes. Not used by add or update.',
       dryRun:
-        'Validate and preview the investment change without writing it. Delete previews unless apply:true; explicit false still deletes when apply is omitted, for one compatibility cycle.',
+        'Validate and preview the investment change without writing it. Delete previews unless apply:true; dryRun:false alone does not delete.',
     }),
   }),
   effects: {
@@ -793,7 +793,6 @@ export const manageInvestment: ToolDefinition = {
         action: 'deleted' as const,
         dryRun: false,
         investment: beforeSnapshot,
-        ...(gate.warning ? { warning: gate.warning } : {}),
         message: `Deleted investment "${existing.name}" (${existing.symbol}).`,
       }
     }

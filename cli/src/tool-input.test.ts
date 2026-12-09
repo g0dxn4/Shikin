@@ -15,7 +15,7 @@ vi.mock('./database.js', () => ({
 // Loaded after the database mock, following the module-mock pattern of the other CLI tests.
 const { builtInTools } = await import('./tools.js')
 const { createProgram } = await import('./cli.js')
-const { safeParseToolInput } = await import('./tool-input.js')
+const { parseStrictToolInput, safeParseToolInput } = await import('./tool-input.js')
 const { toolInputJsonSchema } = await import('./tool-input-json-schema.js')
 
 afterEach(() => {
@@ -350,6 +350,81 @@ describe('tool input issues keep the published Zod 3 wire format', () => {
         path: ['since'],
       },
     ])
+  })
+})
+
+describe('strict tool input rejects keys the schema does not declare', () => {
+  const strictIssues = (
+    toolName: string,
+    input: unknown,
+    options?: { unknownKeyHint?: string }
+  ) => {
+    const tool = builtInTools.find((candidate) => candidate.name === toolName)
+    if (!tool) throw new Error(`Missing built-in tool ${toolName}`)
+    try {
+      parseStrictToolInput(tool.schema, input, options)
+    } catch (error) {
+      if (error instanceof z.ZodError) return error.issues
+      throw error
+    }
+    return undefined
+  }
+
+  it('returns the parsed input, with defaults, when every key is declared', () => {
+    const tool = builtInTools.find((candidate) => candidate.name === 'get-spending-summary')!
+    expect(
+      parseStrictToolInput(tool.schema, { scope: { categoryIds: ['food'] }, period: 'month' })
+    ).toMatchObject({ basis: 'gross_cashflow', period: 'month', scope: { categoryIds: ['food'] } })
+  })
+
+  it('names the scope field when a category filter is misplaced at the top level', () => {
+    expect(strictIssues('get-spending-summary', { period: 'month', categoryId: 'food' })).toEqual([
+      {
+        code: 'unrecognized_keys',
+        keys: ['categoryId'],
+        path: [],
+        message:
+          "Unrecognized key(s) in object: 'categoryId'. Did you mean 'scope.categoryIds' instead of 'categoryId'?",
+      },
+    ])
+  })
+
+  it('reports a strict object once, with the sibling it resembles', () => {
+    expect(strictIssues('get-spending-summary', { scope: { categoryId: ['food'] } })).toEqual([
+      {
+        code: 'unrecognized_keys',
+        keys: ['categoryId'],
+        path: ['scope'],
+        message:
+          "Unrecognized key(s) in object: 'categoryId'. Did you mean 'scope.categoryIds' instead of 'categoryId'?",
+      },
+    ])
+  })
+
+  it('keeps the plain message when nothing resembles the key, and adds a caller hint at the top', () => {
+    expect(strictIssues('correct-transaction-metadata', { transactionId: 't', bogus: 1 })).toEqual([
+      {
+        code: 'unrecognized_keys',
+        keys: ['bogus'],
+        path: [],
+        message: "Unrecognized key(s) in object: 'bogus'",
+      },
+    ])
+    expect(
+      strictIssues(
+        'correct-transaction-metadata',
+        { transactionId: 't', bogus: 1 },
+        { unknownKeyHint: 'Check the field name.' }
+      )?.[0]?.message
+    ).toBe("Unrecognized key(s) in object: 'bogus'. Check the field name.")
+  })
+
+  it('lists the unknown keys together with the input errors', () => {
+    expect(
+      strictIssues('get-spending-summary', { period: 'decade', categoryId: 'food' })?.map(
+        ({ code }) => code
+      )
+    ).toEqual(['unrecognized_keys', 'invalid_enum_value'])
   })
 })
 

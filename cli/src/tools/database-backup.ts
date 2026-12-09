@@ -89,13 +89,7 @@ export const restoreDatabaseTool: ToolDefinition = {
     ...applyGateFields('restore', { apply: 'Apply the restore after validation' }),
   }),
   execute: async ({ file, apply, dryRun }) => {
-    const gate = resolveApplyGate(
-      { apply, dryRun },
-      {
-        conflictReason: 'restore_apply_conflict',
-        legacyWarning: 'dryRun:false is deprecated; use apply:true for future restores.',
-      }
-    )
+    const gate = resolveApplyGate({ apply, dryRun }, { conflictReason: 'restore_apply_conflict' })
     if (!gate.success) return gate
 
     try {
@@ -107,7 +101,6 @@ export const restoreDatabaseTool: ToolDefinition = {
         requiresApply: restore.dryRun,
         sourcePath: restore.sourcePath,
         ...(rollbackPath ? { rollbackPath } : {}),
-        ...(gate.warning ? { warning: gate.warning } : {}),
         restore,
         message: restore.dryRun
           ? applyGatePreview(

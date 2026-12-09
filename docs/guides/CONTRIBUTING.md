@@ -563,7 +563,7 @@ test(cli): add unit tests for addTransaction tool
 
 ## Adding a New CLI or MCP Tool
 
-Add new tools under `cli/src/tools/` and export them from `cli/src/tools/index.ts`, then wire any CLI- or MCP-specific behavior through `cli/src/cli.ts` and `cli/src/mcp-server.ts` as needed. Every new built-in tool also needs a group in `cli/src/mcp-toolsets.ts`; the MCP server lists only the everyday tools by default, and a structure test fails when a built-in tool has no group. See `../reference/BACKEND-MAP.md` for the current backend entry points.
+Add new tools under `cli/src/tools/` and export them from `cli/src/tools/index.ts`, then wire any CLI- or MCP-specific behavior through `cli/src/cli.ts` and `cli/src/mcp-server.ts` as needed. Every new built-in tool also needs a group in `cli/src/mcp-toolsets.ts`; the MCP server lists only the everyday tools by default, and a structure test fails when a built-in tool has no group. Declare `effects` truthfully: the questions-only MCP mode (`shikin mcp --read-only`, or `SHIKIN_MCP_READ_ONLY=1`) serves only tools declared `readOnly: true` with no `writesTo`, and it opens the ledger read-only, so a read tool that writes will fail there. Tool inputs reject unknown keys, so declare every field the tool accepts. See `../reference/BACKEND-MAP.md` for the current backend entry points.
 
 ---
 

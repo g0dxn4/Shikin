@@ -45,7 +45,7 @@ describe('MCP tool registration', () => {
   it('registers the current shared tool catalog', () => {
     const registerTool = vi.fn()
 
-    registerMcpTools({ tool: registerTool } as never, tools)
+    registerMcpTools({ registerTool } as never, tools)
 
     const toolNames = registerTool.mock.calls.map(([name]) => name)
 
@@ -124,22 +124,23 @@ describe('MCP tool registration', () => {
       schema: z.object({}),
       execute: async () => ({ success: true }),
     }
-    registerMcpTools({ tool: registerTool } as never, [...tools, unauditedTool])
+    registerMcpTools({ registerTool } as never, [...tools, unauditedTool])
 
-    const byName = new Map(registerTool.mock.calls.map((call) => [call[0], call]))
-    const getRecap = byName.get('get-spending-recap')
-    const saveRecap = byName.get('save-spending-recap')
-    const listAccounts = byName.get('list-accounts')
+    type Registration = [string, { annotations?: unknown; inputSchema: unknown }, unknown]
+    const byName = new Map(
+      (registerTool.mock.calls as Registration[]).map((call) => [call[0], call])
+    )
+    const annotationsOf = (name: string) => byName.get(name)?.[1].annotations
+    expect(typeof byName.get('get-spending-recap')?.[2]).toBe('function')
+    expect(annotationsOf('get-spending-recap')).toEqual({ readOnlyHint: true })
+    expect(annotationsOf('save-spending-recap')).toEqual({
+      readOnlyHint: false,
+      idempotentHint: true,
+    })
+    expect(annotationsOf('list-accounts')).toEqual({ readOnlyHint: true })
 
-    expect(getRecap?.[3]).toEqual({ readOnlyHint: true })
-    expect(typeof getRecap?.[4]).toBe('function')
-    expect(saveRecap?.[3]).toEqual({ readOnlyHint: false, idempotentHint: true })
-    expect(typeof saveRecap?.[4]).toBe('function')
-    expect(listAccounts?.[3]).toEqual({ readOnlyHint: true })
-    expect(typeof listAccounts?.[4]).toBe('function')
-
-    const annotated = registerTool.mock.calls
-      .filter((call) => typeof call[3] !== 'function')
+    const annotated = (registerTool.mock.calls as Registration[])
+      .filter((call) => call[1].annotations !== undefined)
       .map(([name]) => name)
       .sort()
     const declaredAnnotations = tools
@@ -153,14 +154,14 @@ describe('MCP tool registration', () => {
       .map((tool) => tool.name)
       .sort()
     expect(annotated).toEqual(declaredAnnotations)
-    expect(byName.get('query-transactions')?.[3]).toEqual({ readOnlyHint: true })
-    expect(byName.get('get-runtime-diagnostics')?.[3]).toEqual({
+    expect(annotationsOf('query-transactions')).toEqual({ readOnlyHint: true })
+    expect(annotationsOf('get-runtime-diagnostics')).toEqual({
       readOnlyHint: true,
       idempotentHint: true,
     })
-    expect(byName.get('import-transactions')?.[3]).toMatchObject({ readOnlyHint: false })
-    expect(typeof byName.get('unaudited-tool')?.[3]).toBe('function')
-    expect(byName.get('unaudited-tool')?.[4]).toBeUndefined()
+    expect(annotationsOf('import-transactions')).toMatchObject({ readOnlyHint: false })
+    expect(annotationsOf('unaudited-tool')).toBeUndefined()
+    expect(typeof byName.get('unaudited-tool')?.[2]).toBe('function')
   })
 
   it('lists a destructive delete and a read tool with the right MCP hints', async () => {
@@ -276,6 +277,95 @@ describe('MCP tool registration', () => {
     expect(result.isError).toBeUndefined()
     expect(execute).toHaveBeenCalledWith({ id: 'item-1' })
     expect(payload).toEqual({ success: true, id: 'item-1' })
+  })
+
+  it('rejects a misplaced key instead of dropping it, naming the field that was meant', async () => {
+    const execute = vi.fn(async () => ({ success: true }))
+    const handler = createMcpToolHandler({
+      name: 'scoped-tool',
+      description: 'Test unknown key handling',
+      schema: z.object({
+        period: z.string().optional(),
+        scope: z.object({ categoryIds: z.array(z.string()).optional() }).optional(),
+      }),
+      execute,
+    })
+
+    const result = await handler({ period: 'month', categoryId: 'food' })
+
+    expect(result.isError).toBe(true)
+    expect(execute).not.toHaveBeenCalled()
+    expect(JSON.parse(result.content[0]!.text)).toEqual({
+      success: false,
+      message: 'Tool input validation failed.',
+      error: 'Tool input validation failed.',
+      errorType: 'validation_error',
+      issues: [
+        {
+          code: 'unrecognized_keys',
+          path: [],
+          message:
+            "Unrecognized key(s) in object: 'categoryId'. Did you mean 'scope.categoryIds' instead of 'categoryId'?",
+        },
+      ],
+    })
+  })
+
+  it('rejects unknown keys inside nested objects and array items, alongside other failures', async () => {
+    const execute = vi.fn(async () => ({ success: true }))
+    const handler = createMcpToolHandler({
+      name: 'nested-tool',
+      description: 'Test nested unknown key handling',
+      schema: z.object({
+        amount: z.number(),
+        splits: z.array(z.object({ categoryId: z.string(), amountCentavos: z.number() })),
+      }),
+      execute,
+    })
+
+    const result = await handler({
+      amount: 'ten',
+      splits: [
+        { categoryId: 'a', amountCentavos: 1 },
+        { categoryId: 'b', amountCentavos: 2, amountCentavo: 3 },
+      ],
+    })
+
+    expect(result.isError).toBe(true)
+    expect(execute).not.toHaveBeenCalled()
+    const { issues } = JSON.parse(result.content[0]!.text) as {
+      issues: Array<{ code: string; field?: string; message: string }>
+    }
+    expect(issues.map(({ code, field }) => [code, field])).toEqual([
+      ['unrecognized_keys', 'splits.1'],
+      ['invalid_type', 'amount'],
+    ])
+    expect(issues[0]!.message).toBe(
+      "Unrecognized key(s) in object: 'amountCentavo'. Did you mean 'splits[].amountCentavos' instead of 'amountCentavo'?"
+    )
+  })
+
+  it('still accepts keys that open objects declare and keys a strict schema allows', async () => {
+    const execute = vi.fn(async (input: unknown) => ({ success: true, input }))
+    const handler = createMcpToolHandler({
+      name: 'open-tool',
+      description: 'Test open objects',
+      schema: z.object({
+        label: z.string(),
+        extra: z.looseObject({ kept: z.string().optional() }).optional(),
+        tags: z.record(z.string(), z.string()).optional(),
+      }),
+      execute,
+    })
+
+    const result = await handler({
+      label: 'x',
+      extra: { kept: 'a', anything: 1 },
+      tags: { whatever: 'y' },
+    })
+
+    expect(result.isError).toBeUndefined()
+    expect(execute).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -626,10 +716,11 @@ describe('MCP tool group discovery', () => {
   })
 
   it('opens a group before connection without sending a notification', async () => {
-    const register = vi.spyOn(McpServer.prototype, 'tool')
+    const register = vi.spyOn(McpServer.prototype, 'registerTool')
     try {
       const server = createMcpServer()
-      const open = register.mock.calls.find(([name]) => name === 'open-tool-group')?.at(-1) as
+      const calls: unknown[][] = register.mock.calls
+      const open = calls.find(([name]) => name === 'open-tool-group')?.at(-1) as
         | ((args: { group: string }) => Promise<unknown>)
         | undefined
       if (!open) throw new Error('open-tool-group was not registered')

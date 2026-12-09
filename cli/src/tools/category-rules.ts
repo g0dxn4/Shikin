@@ -275,7 +275,7 @@ const manageCategoryRules: ToolDefinition = {
       apply:
         'For delete: apply the deletion. Omit to preview it without writing changes. Not used by list, create, or suggest.',
       dryRun:
-        'For delete only: true previews; explicit false still deletes when apply is omitted, for one compatibility cycle. Not used by list, create, or suggest.',
+        'For delete only: true previews; false alone fails, use apply:true to delete. Not used by list, create, or suggest.',
     }),
   }),
   effects: { writesTo: ['category_rules', 'app_data_state'], destructive: true },
@@ -383,7 +383,6 @@ const manageCategoryRules: ToolDefinition = {
         execute('DELETE FROM category_rules WHERE id = $1', [ruleId])
         return {
           success: true,
-          ...(gate.warning ? { warning: gate.warning } : {}),
           message: 'Rule deleted successfully.',
         }
       }

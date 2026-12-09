@@ -560,7 +560,6 @@ const deleteBudget: ToolDefinition = {
         message: `Deleted budget "${existing.name}".`,
         undoSupport: 'unsupported_budget_undo',
         budgetPeriods: 'deleted_by_foreign_key_cascade_not_restorable_by_generic_undo',
-        ...(gate.warning ? { warning: gate.warning } : {}),
       }
     })
   },

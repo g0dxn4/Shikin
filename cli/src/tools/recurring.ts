@@ -890,7 +890,6 @@ async function deleteRecurringRule(input: RecurringRuleActionInput) {
 
   return {
     success: true,
-    ...(gate.warning ? { warning: gate.warning } : {}),
     message: `Deleted recurring rule "${rule.description}"${linkedTransactionCount > 0 ? ` and unlinked ${linkedTransactionCount} transaction${linkedTransactionCount === 1 ? '' : 's'}` : ''}.`,
   }
 }
@@ -978,7 +977,7 @@ const manageRecurringTransaction: ToolDefinition = {
       apply:
         'Apply a delete action. Omit to preview the delete without writing changes. Not used by create, update, list, or toggle.',
       dryRun:
-        'Validate and preview create/update/delete/toggle actions without writing them. Delete previews unless apply:true; explicit false still deletes when apply is omitted, for one compatibility cycle.',
+        'Validate and preview create/update/delete/toggle actions without writing them. Delete previews unless apply:true; dryRun:false alone does not delete.',
     }),
   }),
   effects: {

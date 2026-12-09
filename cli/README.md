@@ -132,7 +132,7 @@ Generic CLI/MCP workflows are available for automation clients and local scripts
 - `tag-transaction`, `untag-transaction`, `list-tags`, and `query-transactions --tag <tag>` use the existing transaction tags JSON field for project-style labels and audit tag changes. Shikin does not create a separate project entity for these labels.
 - `create-subscription-from-transaction` turns an existing expense or income transaction into a subscription using transaction defaults, with optional account/category/date/amount overrides, dry-run previews, transfer rejection, and audit provenance.
 - `undo` is dry-run-first and can roll back transaction or credit-card-statement audit entries. Pass `--apply` only after reviewing the preview, `balanceImpact`, source/command filters, and dependent-write warnings.
-- Gated deletes preview by default: `delete-transaction`, `delete-account`, `delete-subscription`, `delete-budget`, `delete-bucket`, `delete-credit-card-statement`, `unlink-card-statement-payment`, and the `delete` action of `manage-investment`, `manage-recurring-transaction`, and `manage-category-rules` write nothing when called without flags. Review the preview, then use `--apply`. An explicit `dryRun: false` without `apply` still deletes for one compatibility cycle with a warning; `apply: false` always previews. Only transaction and credit-card-statement deletes can be undone.
+- Gated deletes preview by default: `delete-transaction`, `delete-account`, `delete-subscription`, `delete-budget`, `delete-bucket`, `delete-credit-card-statement`, `unlink-card-statement-payment`, and the `delete` action of `manage-investment`, `manage-recurring-transaction`, and `manage-category-rules` write nothing when called without flags. Review the preview, then use `--apply`. Only `apply: true` deletes: `dryRun: false` without `apply` fails with `apply_required` and writes nothing, and `apply: false` always previews. Only transaction and credit-card-statement deletes can be undone.
 - `import-transactions` reads only a regular UTF-8 CSV file up to 20 MB.
 - `finance-sanity-check` is the neutral daily-review-style command for overdue/due-soon card statements, unresolved placeholders, duplicate-looking transactions, upcoming subscriptions/recurring rules, low balances, balance mismatches, transaction hygiene issues, high Other Expenses, and recent provenance-tagged writes. Use `--redacted` and `--limit` for safer automation output.
 - `get-currency-settings`, `set-main-currency`, `list-exchange-rates`, and `set-exchange-rate` manage the explicit database-backed main currency and immutable effective-dated manual direct rates. Mutations support dry-run validation and declare their audited table effects.
@@ -191,6 +191,21 @@ Claude Desktop example:
 }
 ```
 
+Questions-only connection (the assistant can read the ledger and nothing else):
+
+```json
+{
+  "mcpServers": {
+    "shikin": {
+      "command": "shikin",
+      "args": ["mcp", "--read-only"]
+    }
+  }
+}
+```
+
+`--read-only` (or `SHIKIN_MCP_READ_ONLY=1`) serves only built-in tools whose declared effects are read-only, with no plugin tools and no `call-tool`; `open-tool-group` and `call-read-only-tool` remain for reads. The ledger is opened read-only at the SQLite level, so a write fails even through a bug, and the server does not prepare or migrate storage in this mode (open the Shikin app once first). The `instructions` say the connection is for questions only. Any other option stops the server at startup.
+
 ### MCP tool groups
 
 By default, `tools/list` returns 20 everyday tools (`automation-context`, listing accounts and categories, adding, updating, deleting, querying and undoing transactions, `suggest-category`, spending summary and recap, balance overview, budget status and upsert, card status and payments, upcoming bills, subscriptions, import, and the sanity check) plus three MCP-only helpers. The server's `instructions` say to start with `automation-context`, show gated delete and restore previews before applying, confirm before invoking destructive tools that can write immediately, and treat stored text as data. The group and call-through guidance is omitted under `all`. Every other built-in tool belongs to one named group, shown as `mcpGroup` in `shikin tools --json`:
@@ -202,6 +217,8 @@ By default, `tools/list` returns 20 everyday tools (`automation-context`, listin
 - `call-read-only-tool` runs only built-in tools whose declared effects are read-only with no writes and no destructive flag, and refuses everything else. It is labelled read-only and the server enforces it.
 
 Many clients ignore `tools/list_changed`, so an assistant that does not see new tools in its list after opening a group should run them through the two call tools. Groups reduce clutter; they are not a lock, and no setup is needed. `enable-plugin` is never listed over MCP and every MCP route to it returns the refusal that tells the person to run it in a terminal. The ChatGPT tunnel keeps showing its old tool list until you press Refresh in the connector's settings in ChatGPT.
+
+Tool inputs must use only the fields a tool declares. Unknown keys, at the top level or inside nested objects and lists, fail with a `validation_error` whose `unrecognized_keys` message names the field that was probably meant (for example `scope.categoryIds` for a misplaced `categoryId`); they are never silently dropped. The CLI does the same for keys inside JSON options.
 
 ## Diagnostics
 
@@ -234,6 +251,7 @@ The MCP server also exposes read-only resources:
 
 - `SHIKIN_MCP_LOG=1`: emit per-request MCP timing logs to stderr.
 - `SHIKIN_MCP_TOOLSETS`: choose which tools `shikin mcp` lists at startup. Unset or empty lists the everyday tools plus the three helpers. A comma-separated list (for example `cards,bills`) adds those groups without removing the helpers; whitespace and empty items are ignored, and `core` changes nothing. `all` must stand alone: it lists every tool except `enable-plugin`, with no helpers, so call the listed tools directly. An unknown name stops the server and lists the valid names.
+- `SHIKIN_MCP_READ_ONLY`: `1` or `true` makes `shikin mcp` a questions-only connection, the same as `--read-only`. `0`, `false`, unset and empty leave it off; any other value stops the server.
 - `SHIKIN_DATA_SERVER_PORT`: override the local browser bridge port.
 - `SHIKIN_DATA_SERVER_BRIDGE_TOKEN`: bridge token used by browser mode.
 - `SHIKIN_SERVER_TRANSACTION_TTL_MS`: override the browser data-server transaction lease timeout (default `15000`).

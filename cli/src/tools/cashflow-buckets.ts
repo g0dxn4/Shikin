@@ -1202,7 +1202,6 @@ const deleteBucket: ToolDefinition = {
       matchedBy: resolvedBucket.matchedBy,
       bucket: bucketSnapshot(deleteResult.current),
       message: `Deleted cashflow bucket "${deleteResult.current.name}".`,
-      ...(gate.warning ? { warning: gate.warning } : {}),
     }
   },
 }

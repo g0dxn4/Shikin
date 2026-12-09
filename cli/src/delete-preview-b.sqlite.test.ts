@@ -41,9 +41,6 @@ const LEDGER_TABLES = [
 ]
 const ledger = () => Object.fromEntries(LEDGER_TABLES.map((table) => [table, rows(table)]))
 
-const LEGACY_DELETE_WARNING = 'dryRun:false is deprecated; use apply:true for future deletes.'
-const LEGACY_UNLINK_WARNING = 'dryRun:false is deprecated; use apply:true for future unlinks.'
-
 beforeEach(() => {
   state.db = new Database(':memory:')
   state.db.pragma('foreign_keys = ON')
@@ -125,7 +122,6 @@ async function seedActiveLink() {
 type Case = {
   name: string
   seed: () => Promise<Record<string, unknown>>
-  warning: string
   preview: (result: Result) => void
   applied: (seeded: Record<string, unknown>) => void
 }
@@ -134,7 +130,6 @@ const cases: Case[] = [
   {
     name: 'delete-budget',
     seed: seedBudget,
-    warning: LEGACY_DELETE_WARNING,
     preview: (result) =>
       expect(result).toMatchObject({
         wouldDelete: { id: 'plan', name: 'Food', budgetPeriodCount: 2 },
@@ -152,7 +147,6 @@ const cases: Case[] = [
   {
     name: 'delete-bucket',
     seed: seedBuckets,
-    warning: LEGACY_DELETE_WARNING,
     preview: (result) =>
       expect(result).toMatchObject({ action: 'would_delete', wouldDelete: { name: 'Spare' } }),
     applied: () => {
@@ -163,7 +157,6 @@ const cases: Case[] = [
   {
     name: 'delete-credit-card-statement',
     seed: seedVoidedLinkStatement,
-    warning: LEGACY_DELETE_WARNING,
     preview: (result) =>
       expect(result).toMatchObject({ action: 'would_delete', wouldDelete: { id: 's1' } }),
     applied: ({ linkId }) => {
@@ -177,7 +170,6 @@ const cases: Case[] = [
   {
     name: 'unlink-card-statement-payment',
     seed: seedActiveLink,
-    warning: LEGACY_UNLINK_WARNING,
     preview: (result) =>
       expect(result).toMatchObject({
         wouldVoid: { voidedAt: null },
@@ -192,70 +184,72 @@ const cases: Case[] = [
   },
 ]
 
-describe.each(cases)(
-  '$name apply gate on real SQLite',
-  ({ name, seed, warning, preview, applied }) => {
-    it('declares destructive effects and an optional apply flag', () => {
-      const tool = tools.find((item) => item.name === name)!
-      expect(tool.effects?.destructive).toBe(true)
-      expect(tool.schema.shape.apply.isOptional()).toBe(true)
-      expect(tool.schema.shape.dryRun.isOptional()).toBe(true)
-    })
+describe.each(cases)('$name apply gate on real SQLite', ({ name, seed, preview, applied }) => {
+  it('declares destructive effects and an optional apply flag', () => {
+    const tool = tools.find((item) => item.name === name)!
+    expect(tool.effects?.destructive).toBe(true)
+    expect(tool.schema.shape.apply.isOptional()).toBe(true)
+    expect(tool.schema.shape.dryRun.isOptional()).toBe(true)
+  })
 
-    it('previews without writing when apply and dryRun are omitted', async () => {
-      const seeded = await seed()
-      const before = ledger()
-      const result = await run(name, seeded)
-      expect(result).toMatchObject({
-        success: true,
-        dryRun: true,
-        requiresApply: true,
-        message: expect.stringMatching(
-          /Re-run with apply:true \(--apply on the command line\) to \w+ it\.$/
-        ),
-      })
-      expect(result).not.toHaveProperty('warning')
-      preview(result)
-      expect(ledger()).toEqual(before)
+  it('previews without writing when apply and dryRun are omitted', async () => {
+    const seeded = await seed()
+    const before = ledger()
+    const result = await run(name, seeded)
+    expect(result).toMatchObject({
+      success: true,
+      dryRun: true,
+      requiresApply: true,
+      message: expect.stringMatching(
+        /Re-run with apply:true \(--apply on the command line\) to \w+ it\.$/
+      ),
     })
+    expect(result).not.toHaveProperty('warning')
+    preview(result)
+    expect(ledger()).toEqual(before)
+  })
 
-    it('previews with explicit apply:false even with legacy dryRun:false', async () => {
-      const seeded = await seed()
-      const before = ledger()
-      const result = await run(name, { ...seeded, apply: false, dryRun: false })
-      expect(result).toMatchObject({ success: true, dryRun: true, requiresApply: true })
-      expect(result).not.toHaveProperty('warning')
-      expect(ledger()).toEqual(before)
-    })
+  it('previews with explicit apply:false even with dryRun:false', async () => {
+    const seeded = await seed()
+    const before = ledger()
+    const result = await run(name, { ...seeded, apply: false, dryRun: false })
+    expect(result).toMatchObject({ success: true, dryRun: true, requiresApply: true })
+    expect(result).not.toHaveProperty('warning')
+    expect(ledger()).toEqual(before)
+  })
 
-    it('acts with apply:true and no warning', async () => {
-      const seeded = await seed()
-      const result = await run(name, { ...seeded, apply: true })
-      expect(result).toMatchObject({ success: true })
-      expect(result).not.toHaveProperty('requiresApply')
-      expect(result).not.toHaveProperty('warning')
-      applied(seeded)
-    })
+  it('acts with apply:true and no warning', async () => {
+    const seeded = await seed()
+    const result = await run(name, { ...seeded, apply: true })
+    expect(result).toMatchObject({ success: true })
+    expect(result).not.toHaveProperty('requiresApply')
+    expect(result).not.toHaveProperty('warning')
+    applied(seeded)
+  })
 
-    it('still acts with legacy dryRun:false and warns', async () => {
-      const seeded = await seed()
-      const result = await run(name, { ...seeded, dryRun: false })
-      expect(result).toMatchObject({ success: true, warning })
-      applied(seeded)
+  it('refuses dryRun:false without apply and writes nothing', async () => {
+    const seeded = await seed()
+    const before = ledger()
+    expect(await run(name, { ...seeded, dryRun: false })).toEqual({
+      success: false,
+      reason: 'apply_required',
+      message:
+        'dryRun:false does not apply changes. Omit dryRun to preview, or pass apply:true to apply.',
     })
+    expect(ledger()).toEqual(before)
+  })
 
-    it('refuses apply:true with dryRun:true without writing', async () => {
-      const seeded = await seed()
-      const before = ledger()
-      expect(await run(name, { ...seeded, apply: true, dryRun: true })).toEqual({
-        success: false,
-        reason:
-          name === 'unlink-card-statement-payment'
-            ? 'unlink_apply_conflict'
-            : 'delete_apply_conflict',
-        message: 'Use either apply:true or dryRun:true, not both.',
-      })
-      expect(ledger()).toEqual(before)
+  it('refuses apply:true with dryRun:true without writing', async () => {
+    const seeded = await seed()
+    const before = ledger()
+    expect(await run(name, { ...seeded, apply: true, dryRun: true })).toEqual({
+      success: false,
+      reason:
+        name === 'unlink-card-statement-payment'
+          ? 'unlink_apply_conflict'
+          : 'delete_apply_conflict',
+      message: 'Use either apply:true or dryRun:true, not both.',
     })
-  }
-)
+    expect(ledger()).toEqual(before)
+  })
+})

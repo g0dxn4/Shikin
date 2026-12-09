@@ -806,7 +806,6 @@ export const deleteSubscription: ToolDefinition = {
       success: true,
       action: 'deleted' as const,
       subscription: subscriptionSnapshot(existing),
-      ...(gate.warning ? { warning: gate.warning } : {}),
       message: `Deleted subscription "${existing.name}".`,
     }
   },

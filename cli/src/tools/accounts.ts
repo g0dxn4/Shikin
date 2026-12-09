@@ -1800,7 +1800,6 @@ const deleteAccount: ToolDefinition = {
           success: true,
           action: 'archived',
           aliasesRemoved,
-          ...(gate.warning ? { warning: gate.warning } : {}),
           message: `Archived account "${account.name}" (has ${appliedLinkedReferenceCount} linked reference${appliedLinkedReferenceCount === 1 ? '' : 's'}).${aliasesRemoved.length > 0 ? ` Removed ${aliasesRemoved.length} alias${aliasesRemoved.length === 1 ? '' : 'es'}.` : ''}`,
         }
       }
@@ -1819,7 +1818,6 @@ const deleteAccount: ToolDefinition = {
         success: true,
         action: 'deleted',
         aliasesRemoved,
-        ...(gate.warning ? { warning: gate.warning } : {}),
         message: `Deleted account "${account.name}".${aliasesRemoved.length > 0 ? ` Removed ${aliasesRemoved.length} alias${aliasesRemoved.length === 1 ? '' : 'es'}.` : ''}`,
       }
     })

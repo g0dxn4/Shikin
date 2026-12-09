@@ -96,6 +96,163 @@ export function parseToolInput<T extends z.ZodType>(schema: T, input: unknown): 
   throw new z.ZodRealError(toLegacyIssues(schema, result.error.issues) as never)
 }
 
+type UnknownKeys = {
+  path: Array<string | number>
+  keys: string[]
+  shape: Record<string, z.ZodType>
+}
+
+/**
+ * `parseToolInput` for MCP and CLI tool calls: Zod strips unknown keys by default, which turns a
+ * misplaced filter into a silently broader answer. Every object the schema does not declare as
+ * open reports its extra keys as `unrecognized_keys`, with a hint naming the field that was
+ * probably meant. `unknownKeyHint` is appended for top-level keys with no close match.
+ */
+export function parseStrictToolInput<T extends z.ZodType>(
+  schema: T,
+  input: unknown,
+  { unknownKeyHint }: { unknownKeyHint?: string } = {}
+): z.output<T> {
+  const found: UnknownKeys[] = []
+  collectUnknownKeys(schema, input, [], found)
+  const result = schema.safeParse(input, { reportInput: true })
+  if (result.success && found.length === 0) return result.data
+
+  const unknown = found.map((entry) => unknownKeysIssue(schema, entry, unknownKeyHint))
+  const reported = new Set(unknown.map((issue) => JSON.stringify(issue.path)))
+  // Zod reports extra keys of `.strict()` objects itself; keep only the hinted copy.
+  const parsed = result.success ? [] : toLegacyIssues(schema, result.error.issues)
+  throw new z.ZodRealError([
+    ...unknown,
+    ...parsed.filter(
+      (issue) => !(issue.code === 'unrecognized_keys' && reported.has(JSON.stringify(issue.path)))
+    ),
+  ] as never)
+}
+
+function collectUnknownKeys(
+  schema: z.ZodType,
+  input: unknown,
+  path: Array<string | number>,
+  found: UnknownKeys[]
+): void {
+  const leaf = unwrapSchema(schema)
+  if (leaf instanceof z.ZodObject) {
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) return
+    const shape = leaf.shape as Record<string, z.ZodType>
+    const { catchall } = leaf.def
+    if (!catchall || catchall instanceof z.ZodNever) {
+      const keys = Object.keys(input).filter((key) => !Object.hasOwn(shape, key))
+      if (keys.length > 0) found.push({ path, keys, shape })
+    }
+    for (const [key, field] of Object.entries(shape)) {
+      if (!Object.hasOwn(input, key)) continue
+      const value = (input as Record<string, unknown>)[key]
+      if (value !== undefined) collectUnknownKeys(field, value, [...path, key], found)
+    }
+  } else if (leaf instanceof z.ZodArray) {
+    if (Array.isArray(input)) {
+      input.forEach((item, index) =>
+        collectUnknownKeys(leaf.element as z.ZodType, item, [...path, index], found)
+      )
+    }
+  } else if (leaf instanceof z.ZodRecord) {
+    if (typeof input === 'object' && input !== null && !Array.isArray(input)) {
+      for (const [key, value] of Object.entries(input)) {
+        collectUnknownKeys(leaf.valueType as z.ZodType, value, [...path, key], found)
+      }
+    }
+  }
+}
+
+function unknownKeysIssue(
+  root: z.ZodType,
+  { path, keys, shape }: UnknownKeys,
+  unknownKeyHint: string | undefined
+): ToolInputIssue {
+  const deepPaths = listFieldPaths(root, '', 0)
+  const hints = keys.map((key) => {
+    const suggestion = suggestField(key, shape, path, deepPaths)
+    if (suggestion) return `'${suggestion}' instead of '${key}'`
+    return undefined
+  })
+  const suggestions = hints.filter((hint) => hint !== undefined)
+  let message = `Unrecognized key(s) in object: ${joinValues(keys, ', ')}`
+  if (suggestions.length > 0) message += `. Did you mean ${suggestions.join(', ')}?`
+  else if (path.length === 0 && unknownKeyHint) message += `. ${unknownKeyHint}`
+  return { code: 'unrecognized_keys', keys, path, message }
+}
+
+function suggestField(
+  key: string,
+  shape: Record<string, z.ZodType>,
+  path: ReadonlyArray<string | number>,
+  deepPaths: ReadonlyArray<{ label: string; key: string }>
+): string | undefined {
+  const wanted = normalizeFieldName(key)
+  const prefix = fieldLabel(path)
+  const sibling = Object.keys(shape).find((candidate) => {
+    const normalized = normalizeFieldName(candidate)
+    const tolerance = wanted.length >= 6 ? 2 : wanted.length >= 4 ? 1 : 0
+    return editDistance(wanted, normalized) <= tolerance
+  })
+  if (sibling) return `${prefix}${sibling}`
+  return deepPaths.find((candidate) => normalizeFieldName(candidate.key) === wanted)?.label
+}
+
+/** Case, punctuation and plural-insensitive field name: `categoryId` matches `categoryIds`. */
+function normalizeFieldName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .replace(/s$/, '')
+}
+
+/** A tool input path as clients write it: `scope.categoryIds`, `splits[].amountCentavos`. */
+function fieldLabel(path: ReadonlyArray<string | number>): string {
+  if (path.length === 0) return ''
+  const label = path.map((part) => (typeof part === 'number' ? '[]' : `.${part}`)).join('')
+  return `${label.replace(/^\./, '')}.`
+}
+
+function listFieldPaths(
+  schema: z.ZodType,
+  prefix: string,
+  depth: number
+): Array<{ label: string; key: string }> {
+  const leaf = unwrapSchema(schema)
+  if (!(leaf instanceof z.ZodObject) || depth > 3) return []
+  const paths: Array<{ label: string; key: string }> = []
+  const nested: Array<{ field: z.ZodType; prefix: string }> = []
+  for (const [key, field] of Object.entries(leaf.shape as Record<string, z.ZodType>)) {
+    paths.push({ label: `${prefix}${key}`, key })
+    const inner = unwrapSchema(field)
+    nested.push(
+      inner instanceof z.ZodArray
+        ? { field: inner.element as z.ZodType, prefix: `${prefix}${key}[].` }
+        : { field: inner, prefix: `${prefix}${key}.` }
+    )
+  }
+  for (const entry of nested) paths.push(...listFieldPaths(entry.field, entry.prefix, depth + 1))
+  return paths
+}
+
+function editDistance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index)
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i]
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(
+        previous[j] + 1,
+        row[j - 1] + 1,
+        previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      )
+    }
+    previous = row
+  }
+  return previous[b.length]
+}
+
 function toLegacyIssues(root: z.ZodType, issues: readonly z.core.$ZodIssue[]): ToolInputIssue[] {
   const legacy: ToolInputIssue[] = []
   const typeFailures = new Set<string>()

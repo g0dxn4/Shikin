@@ -20,9 +20,7 @@ vi.mock('./notebook.js', () => ({
   listNotes: vi.fn(),
 }))
 import { builtInTools as tools } from './tools/index.js'
-import { APPLY_GATE_CONFLICT_MESSAGE } from './tools/shared.js'
-
-const LEGACY_WARNING = 'dryRun:false is deprecated; use apply:true for future deletes.'
+import { APPLY_GATE_CONFLICT_MESSAGE, APPLY_GATE_REQUIRED_MESSAGE } from './tools/shared.js'
 
 // Tool results are untyped JSON records.
 type ToolResult = Record<string, unknown>
@@ -206,14 +204,29 @@ describe.each(cases)('$tool apply gate', ({ tool, seed, exists, auditEntity }) =
     if (auditEntity) expect(deleteAudits(auditEntity)).toBe(1)
   })
 
-  it('still deletes with legacy dryRun:false and warns', async () => {
+  it('refuses dryRun:false without apply and deletes nothing', async () => {
     const input = await seed()
+    const before = snapshot()
 
-    const result = await run(tool, { ...input, dryRun: false })
+    expect(await run(tool, { ...input, dryRun: false })).toEqual({
+      success: false,
+      reason: 'apply_required',
+      message: APPLY_GATE_REQUIRED_MESSAGE,
+    })
+    expect(exists(input)).toBe(true)
+    expect(snapshot()).toEqual(before)
+  })
 
-    expect(result).toMatchObject({ success: true, warning: LEGACY_WARNING })
-    expect(exists(input)).toBe(false)
-    if (auditEntity) expect(deleteAudits(auditEntity)).toBe(1)
+  it('previews with apply:false even when dryRun:false is also given', async () => {
+    const input = await seed()
+    const before = snapshot()
+
+    expect(await run(tool, { ...input, apply: false, dryRun: false })).toMatchObject({
+      success: true,
+      dryRun: true,
+      requiresApply: true,
+    })
+    expect(snapshot()).toEqual(before)
   })
 
   it('refuses apply:true with dryRun:true and writes nothing', async () => {

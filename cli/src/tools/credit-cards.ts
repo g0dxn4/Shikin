@@ -2243,7 +2243,6 @@ const deleteCreditCardStatement: ToolDefinition = {
       action: 'deleted' as const,
       statement: statementSnapshot(existing),
       message: `Deleted statement ${statementId}.`,
-      ...(gate.warning ? { warning: gate.warning } : {}),
     }
   },
 }

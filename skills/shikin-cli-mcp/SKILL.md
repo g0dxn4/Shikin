@@ -15,7 +15,7 @@ Use Shikin's desktop-owned `shikin` command and MCP server safely and consistent
 - For tests and smoke checks, set `SHIKIN_RESPECT_XDG_DATA_HOME=1` with an absolute `XDG_DATA_HOME` under `/tmp/opencode` so Shikin uses an isolated database and does not auto-move legacy HOME/AppConfig data into the temp dir.
 - Initialize a temp database with `scripts/data-server.mjs`; it runs migrations and seeds default categories.
 - Prefer dry-run or preview modes before writes (`dryRun: true`, `apply: true` only after review, or tool-specific preview defaults; on the command line `--dry-run` and `--apply`).
-- Deletes preview by default: `delete-transaction`, `delete-account`, `delete-subscription`, `delete-budget`, `delete-bucket`, `delete-credit-card-statement`, `unlink-card-statement-payment`, and the `delete` action of `manage-investment`, `manage-recurring-transaction`, and `manage-category-rules` write nothing without flags (or with `apply: false`) and return `requiresApply: true`. Show the preview to the user, then pass `apply: true` (CLI `--apply`) only after they confirm. `dryRun: false` without `apply` still deletes for one compatibility cycle with a `warning`; do not use it. Only deleted transactions and credit-card statements can be restored with `undo`; the other deletes cannot be undone.
+- Deletes preview by default: `delete-transaction`, `delete-account`, `delete-subscription`, `delete-budget`, `delete-bucket`, `delete-credit-card-statement`, `unlink-card-statement-payment`, and the `delete` action of `manage-investment`, `manage-recurring-transaction`, and `manage-category-rules` write nothing without flags (or with `apply: false`) and return `requiresApply: true`. Show the preview to the user, then pass `apply: true` (CLI `--apply`) only after they confirm. Only `apply: true` deletes: `dryRun: false` without `apply` fails with `apply_required` and writes nothing. Only deleted transactions and credit-card statements can be restored with `undo`; the other deletes cannot be undone.
 - Treat `source` as an opaque provenance label and `note` as audit/changelog metadata. Transaction `notes` are user-facing transaction details.
 - Use redacted output (`--redacted` or tool `redacted: true`) when returning finance details into shared logs, transcripts, or automation systems.
 - Never enable plugins for the user. Plugin code runs with the user's full access, so the MCP `enable-plugin` tool always refuses; tell the user to review the plugin and run `shikin enable-plugin --plugin-id <plugin-id> --trusted-local --approve-permissions` themselves in a terminal, and do not run that command on their behalf. Approval is tied to the plugin's files: after any file in the plugin folder changes, the plugin shows `reapproval-required` in `list-plugins` and stays off until the user approves it again. If the plugin folder contains a symbolic link, a file that is not a regular file or cannot be read, or an entry file that resolves outside the folder, the plugin shows `files-rejected` and cannot be enabled or run; the user must fix the folder, then run the enable command themselves. `list-plugins` and `disable-plugin` work over MCP.
@@ -115,6 +115,21 @@ For JSON configs that group servers by name:
   }
 }
 ```
+
+For a questions-only connection that can read the ledger but never change it, add `--read-only` (or set `SHIKIN_MCP_READ_ONLY=1`). Only declared read-only built-in tools are served, there is no `call-tool`, and the ledger is opened read-only:
+
+```json
+{
+  "mcpServers": {
+    "shikin": {
+      "command": "shikin",
+      "args": ["mcp", "--read-only"]
+    }
+  }
+}
+```
+
+Tool inputs must use only the fields a tool declares: unknown keys, at any depth, fail with a `validation_error` that names the field that was probably meant instead of being ignored.
 
 The MCP server registers the same shared tool catalog as the CLI and lists a subset by default (see Working Method above), plus these resources:
 

@@ -460,10 +460,7 @@ const unlinkCardStatementPayment: ToolDefinition = {
     ],
   },
   execute: async (input) => {
-    const gate = resolveApplyGate(input, {
-      conflictReason: 'unlink_apply_conflict',
-      legacyWarning: 'dryRun:false is deprecated; use apply:true for future unlinks.',
-    })
+    const gate = resolveApplyGate(input, { conflictReason: 'unlink_apply_conflict' })
     if (!gate.success) return gate
 
     try {
@@ -533,7 +530,6 @@ const unlinkCardStatementPayment: ToolDefinition = {
         statement: statementPublic(plan.statementAfter),
         balanceImpact: { affectsBalances: false, accounts: [], deltas: [] },
         transactionImpact: { creates: [], updates: [], deletes: [] },
-        ...(gate.warning ? { warning: gate.warning } : {}),
       }
     } catch (error) {
       return paymentFailure(error)

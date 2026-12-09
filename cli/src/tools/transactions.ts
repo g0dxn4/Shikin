@@ -1173,7 +1173,6 @@ export const deleteTransaction: ToolDefinition = {
       return {
         success: true,
         dryRun: false,
-        ...(gate.warning ? { warning: gate.warning } : {}),
         message: `Deleted ${tx.type}: ${normalizeCurrencyCode(tx.currency) || 'unknown-currency'} ${fromCentavos(tx.amount).toFixed(2)} "${tx.description}" from ${tx.date}`,
       }
     })

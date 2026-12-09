@@ -125,15 +125,49 @@ it('reads hidden card statements through the read-only helper without opening ca
   expect(await delegated(name, args, true)).toEqual(statements)
 })
 
-it('drops extra top-level arguments like the SDK, even for strict target schemas', async () => {
+it('rejects extra top-level arguments on every path, even for strict target schemas', async () => {
   const name = 'preview-consumption-classifications'
   const args = { allocations: [{ transactionId: 'purchase', builtinRole: 'purchase' }] }
   const withExtra = { ...args, clientExtra: 'ignored' }
-  const expected = await direct(name, args)
-  expect(expected.isError).toBeUndefined()
-  expect(await direct(name, withExtra)).toEqual(expected)
-  expect(await delegated(name, withExtra)).toEqual(expected)
-  expect(await delegated(name, withExtra, true)).toEqual(expected)
+  expect((await direct(name, args)).isError).toBeUndefined()
+  const rejected = await direct(name, withExtra)
+  expect(rejected.isError).toBe(true)
+  expect(JSON.parse(text(rejected))).toMatchObject({
+    errorType: 'validation_error',
+    issues: [
+      { code: 'unrecognized_keys', message: "Unrecognized key(s) in object: 'clientExtra'" },
+    ],
+  })
+  expect(await delegated(name, withExtra)).toEqual(rejected)
+  expect(await delegated(name, withExtra, true)).toEqual(rejected)
+})
+
+it('rejects a misplaced category filter instead of answering for all categories', async () => {
+  const name = 'get-spending-summary'
+  const window = { period: 'custom', startDate: '2026-05-01', endDate: '2026-05-31' }
+  const misplaced = { ...window, categoryId: 'fixture-food' }
+  const changes = query('SELECT total_changes() AS changes')
+  const rejected = await direct(name, misplaced)
+  expect(rejected.isError).toBe(true)
+  const payload = JSON.parse(text(rejected))
+  expect(payload).toMatchObject({ errorType: 'validation_error' })
+  expect(payload.issues[0].message).toContain("'scope.categoryIds' instead of 'categoryId'")
+  expect(await delegated(name, misplaced)).toEqual(rejected)
+  expect(await delegated(name, misplaced, true)).toEqual(rejected)
+
+  const scoped = await direct(name, { ...window, scope: { categoryIds: ['fixture-food'] } })
+  expect(scoped.isError).toBeUndefined()
+  expect(query('SELECT total_changes() AS changes')).toEqual(changes)
+})
+
+it('rejects tool inputs placed beside the arguments of a call-through helper', async () => {
+  for (const helper of ['call-tool', 'call-read-only-tool']) {
+    const result = await direct(helper, { name: 'list-accounts', arguments: {}, accountId: 'bank' })
+    expect(result.isError).toBe(true)
+    const { issues } = JSON.parse(text(result))
+    expect(issues[0]).toMatchObject({ code: 'unrecognized_keys' })
+    expect(issues[0].message).toContain('inside "arguments"')
+  }
 })
 
 it('accepts an omitted arguments object through both helpers', async () => {
@@ -200,6 +234,14 @@ it('previews the same delete without changing rows, and deletes only on explicit
   expect(rows()).toEqual(before)
   expect(count()).toEqual(countBefore)
 
+  // dryRun:false alone is not consent: nothing is deleted and the failure says what to pass.
+  const legacy = await direct(name, { ...args, dryRun: false })
+  expect(legacy.isError).toBe(true)
+  expect(JSON.parse(text(legacy))).toMatchObject({ success: false, reason: 'apply_required' })
+  expect(await delegated(name, { ...args, dryRun: false })).toEqual(legacy)
+  expect(rows()).toEqual(before)
+  expect(count()).toEqual(countBefore)
+
   // Roll back the direct call so the delegated apply starts against the identical rows.
   const apply = { ...args, apply: true }
   execute('SAVEPOINT direct_delete')
@@ -217,18 +259,16 @@ it('previews the same delete without changing rows, and deletes only on explicit
   expect(rows()).toEqual([])
 })
 
-it('pins the SDK-versus-Shikin schema failure difference without changing rows', async () => {
+it('fails schema errors with the same envelope on direct and delegated calls', async () => {
   const name = 'delete-transaction'
   const args = { transactionId: 42, apply: true }
   const before = query('SELECT total_changes() AS changes')
-  const sdkFailure = await direct(name, args)
-  expect(sdkFailure.isError).toBe(true)
-  expect(text(sdkFailure)).toContain('Input validation error')
-  const delegatedFailure = await delegated(name, args)
-  expect(delegatedFailure.isError).toBe(true)
-  expect(JSON.parse(text(delegatedFailure))).toMatchObject({
+  const directFailure = await direct(name, args)
+  expect(directFailure.isError).toBe(true)
+  expect(JSON.parse(text(directFailure))).toMatchObject({
     errorType: 'validation_error',
     issues: [{ field: 'transactionId', code: 'invalid_type' }],
   })
+  expect(await delegated(name, args)).toEqual(directFailure)
   expect(query('SELECT total_changes() AS changes')).toEqual(before)
 })

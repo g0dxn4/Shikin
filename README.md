@@ -125,6 +125,19 @@ shikin mcp
 }
 ```
 
+To let an assistant answer questions without being able to change anything, connect it with `--read-only` (or set `SHIKIN_MCP_READ_ONLY=1`). That connection serves only read tools and opens your ledger read-only:
+
+```json
+{
+  "mcpServers": {
+    "shikin": {
+      "command": "shikin",
+      "args": ["mcp", "--read-only"]
+    }
+  }
+}
+```
+
 `shikin tools --json` is the catalog. Every built-in tool declares its effects; a plugin tool without `effects` is unaudited, not read-only. Gated deletes preview by default; review the preview before applying. Other destructive tools may write immediately, so confirm first. More: [cli/README.md](cli/README.md) and [Automation Workflows](docs/reference/AUTOMATION-WORKFLOWS.md).
 
 ## Development

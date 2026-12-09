@@ -4,13 +4,14 @@ import { schemaDescription } from './tool-input.js'
 /**
  * Tool input JSON Schema exactly as MCP clients have always received it from Shikin.
  *
- * Tools are registered with the MCP SDK as raw shapes, and the SDK lists each one as a plain
- * (unknown-key-stripping) object built from that shape. Under Zod 3 it serialized that object with
- * zod-to-json-schema 3.x: shared field schemas reused through `$ref`, objects closed with
- * `additionalProperties: false`, wrapper descriptions inherited from the wrapped schema, and
- * check-free nullable primitives as type arrays. Parameterless tools always went through the
- * SDK's Zod 4 Mini empty object instead. Zod 4's own converter emits different documents, so this
- * module reproduces the established ones from the Zod 4 schemas. It supports exactly the schema
+ * Tools are registered with the MCP SDK as a loose object so every argument reaches Shikin's own
+ * strict validation (`parseStrictToolInput`), and `tools/list` serves the documents below instead
+ * of the SDK's. Under Zod 3 the SDK serialized each tool's raw shape with zod-to-json-schema 3.x:
+ * shared field schemas reused through `$ref`, objects closed with `additionalProperties: false`,
+ * wrapper descriptions inherited from the wrapped schema, and check-free nullable primitives as
+ * type arrays. Zod 4's own converter emits different documents, so this module reproduces the
+ * established ones from the Zod 4 schemas. A parameterless tool is closed too, because unknown
+ * keys are rejected for it as well. It supports exactly the schema
  * kinds tool inputs use and throws, naming the tool and field, on anything else; the `tools/list`
  * fixture test in `public-contract.test.ts` lists every built-in tool, so a new kind fails there.
  */
@@ -40,7 +41,9 @@ type CheckDef = {
 const DRAFT_07 = 'http://json-schema.org/draft-07/schema#'
 
 export function toolInputJsonSchema(tool: string, shape: Record<string, z.ZodType>): JsonSchema {
-  if (Object.keys(shape).length === 0) return { $schema: DRAFT_07, type: 'object', properties: {} }
+  if (Object.keys(shape).length === 0) {
+    return { $schema: DRAFT_07, type: 'object', properties: {}, additionalProperties: false }
+  }
   const root = parseShape(shape, undefined, {
     tool,
     currentPath: ['#'],

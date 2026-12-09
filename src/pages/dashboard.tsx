@@ -103,6 +103,7 @@ export function Dashboard() {
     netWorth,
     totalsComplete: netWorthComplete,
     preferredCurrency: netWorthCurrency,
+    currentAuthorityKey: netWorthValuationAuthorityKey,
     missingCurrencies: netWorthMissingCurrencies,
     incompleteHoldingIds: netWorthIncompleteHoldingIds,
     unresolvedAccountIds: netWorthUnresolvedAccountIds,
@@ -144,6 +145,7 @@ export function Dashboard() {
     splits: dashboardSplits,
     linkedPaymentIds,
     isLoading: splitsLoading,
+    refreshing: splitsRefreshing,
     error: splitsFetchError,
     linkedPaymentsError,
     retry: retrySplits,
@@ -270,23 +272,39 @@ export function Dashboard() {
   // ledger has no main currency configured.
   const isLoading = accountsLoading || txLoading || linkedPaymentsPending || currencyLoading
   // The placeholder covers only the first load; later re-reads keep the page on screen, marked busy.
-  // Card payment links are read per visit and every figure depends on them, so nothing earlier
-  // counts as data at hand.
-  const firstLoad = useFirstLoad(isLoading, false)
+  // Every figure depends on the card payment links, which this page reads itself: Home has data at
+  // hand when it opens with them (a return visit) and the stores hold an earlier read, even if a
+  // re-read is already in flight because something changed elsewhere.
+  const [dataAtHand] = useState(
+    () =>
+      linkedPaymentIds !== null &&
+      (!accountsLoading || accounts.length > 0) &&
+      (!txLoading || transactions.length > 0) &&
+      (!currencyLoading || mainCurrency !== null)
+  )
+  const firstLoad = useFirstLoad(isLoading, dataAtHand)
+  // Figures held from an earlier read (a return visit, or a change made elsewhere) stay marked busy
+  // until the fresh transactions, rates, splits and card payment links land.
+  const cashFlowRefreshing = txLoading || currencyLoading || splitsRefreshing
   const netWorthCalculationCurrent =
     netWorthCalculation.authorityKey === authorityKey &&
     netWorthCalculation.accounts === accounts &&
     netWorthCalculation.investments === investments
   const currentNetWorthPending =
     mainCurrency !== null && (!netWorthCalculationCurrent || netWorthLoading)
-  const currentNetWorthComplete =
-    netWorthCalculationCurrent &&
+  const netWorthValued =
     mainCurrency !== null &&
     netWorthCurrency === mainCurrency &&
-    !netWorthLoading &&
-    !netWorthCalculation.error &&
     netWorthComplete &&
     netWorth !== null
+  // A return visit shows the last complete valuation under the same currency authority, marked as
+  // updating, until its own first valuation settles. Later recalculations withhold the figure.
+  const valuedThisVisit = netWorthCalculation.accounts !== null
+  const currentNetWorthComplete =
+    netWorthValued &&
+    (currentNetWorthPending
+      ? !valuedThisVisit && netWorthValuationAuthorityKey === authorityKey
+      : !netWorthCalculation.error)
   const currentNetWorthUnavailableMessage = !mainCurrency
     ? t('currency.mainRequired')
     : ((netWorthCalculationCurrent ? netWorthCalculation.error : null) ??
@@ -360,6 +378,7 @@ export function Dashboard() {
         currentPending={currentNetWorthPending}
         unavailableMessage={currentNetWorthUnavailableMessage}
         cashFlow={cashFlow}
+        cashFlowRefreshing={cashFlowRefreshing}
         monthlySummaryLabel={t('summarySupport.outflows.period', { month: monthLabel })}
         currentAsOfLabel={t('overview.currentValuationAsOf', { date: valuationDate })}
         historyAsOfLabel={t('overview.historyValuationThrough', {
@@ -413,6 +432,7 @@ export function Dashboard() {
               dateFrom={monthStart}
               dateTo={monthEnd}
               loading={splitsLoading}
+              refreshing={cashFlowRefreshing}
               unavailable={Boolean(categoryUnavailableMessage)}
               unavailableMessage={categoryUnavailableMessage}
             />
@@ -431,7 +451,8 @@ export function Dashboard() {
         <NativePanel className="flex min-h-0 flex-col p-4 sm:p-5">
           <SpendingAnalytics
             analytics={analytics}
-            isLoading={txLoading || splitsLoading}
+            isLoading={splitsLoading}
+            refreshing={cashFlowRefreshing}
             dataError={cashFlowSourceError}
             categoriesError={splitsFetchError}
           />
@@ -467,7 +488,10 @@ export function Dashboard() {
               </div>
             )
           ) : (
-            <div className="divide-border min-h-0 divide-y">
+            <div
+              aria-busy={cashFlowRefreshing || undefined}
+              className="divide-border refresh-hold min-h-0 divide-y"
+            >
               {recentTransactions.map((tx) => (
                 <RecentTransactionRow key={tx.id} transaction={tx} compact />
               ))}

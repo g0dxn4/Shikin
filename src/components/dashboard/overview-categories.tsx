@@ -24,6 +24,8 @@ interface OverviewCategoriesProps {
   dateFrom: string
   dateTo: string
   loading?: boolean
+  /** The figures shown come from an earlier read while a fresh one is in flight. */
+  refreshing?: boolean
   unavailable?: boolean
   unavailableMessage?: string
 }
@@ -36,6 +38,7 @@ export function OverviewCategories({
   dateFrom,
   dateTo,
   loading = false,
+  refreshing = false,
   unavailable = false,
   unavailableMessage,
 }: OverviewCategoriesProps) {
@@ -59,6 +62,7 @@ export function OverviewCategories({
       }
       link={{ to: '/reports', label: t('summarySupport.outflows.details') }}
       busy={loading}
+      refreshing={refreshing && !loading}
       footerAction={
         hasExpenses ? (
           <Sheet>

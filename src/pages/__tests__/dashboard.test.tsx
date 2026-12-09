@@ -94,6 +94,7 @@ let mockNetWorthIncompleteHoldingIds: string[] = []
 let mockNetWorthLoading = false
 let mockNetWorthHistoryComplete = true
 let mockNetWorthHistoryAuthorityKey = 'USD|'
+let mockNetWorthValuationAuthorityKey: string | null = null
 let mockNetWorthHistoryCurrency: string | null = 'USD'
 let mockNetWorthHistoryRequestedPeriod = '6m'
 let mockNetWorthHistoryLoading = false
@@ -181,6 +182,7 @@ let mockTransactions: unknown[] = []
 let mockGoals: unknown[] = []
 let mockAccountError: string | null = null
 let mockTransactionError: string | null = null
+let mockTransactionsLoading = false
 let mockGoalError: string | null = null
 let mockCurrencyError: string | null = null
 let mockSplitsError: string | null = null
@@ -206,7 +208,7 @@ vi.mock('@/stores/investment-store', () => ({
 vi.mock('@/stores/transaction-store', () => ({
   useTransactionStore: () => ({
     transactions: mockTransactions,
-    isLoading: false,
+    isLoading: mockTransactionsLoading,
     fetchError: mockTransactionError,
     error: mockTransactionError,
     fetch: mockFetchTransactions,
@@ -255,6 +257,7 @@ vi.mock('@/stores/net-worth-store', () => ({
     totalsComplete: mockNetWorthComplete,
     netWorth: mockNetWorth,
     preferredCurrency: mockNetWorthCurrency,
+    currentAuthorityKey: mockNetWorthValuationAuthorityKey,
     totalAssets: mockNetWorthTotalAssets,
     totalLiabilities: mockNetWorthTotalLiabilities,
     totalInvestments: mockNetWorthTotalInvestments,
@@ -310,6 +313,7 @@ describe('Dashboard', () => {
     mockGoals = []
     mockAccountError = null
     mockTransactionError = null
+    mockTransactionsLoading = false
     mockGoalError = null
     mockCurrencyError = null
     mockSplitsError = null
@@ -325,6 +329,7 @@ describe('Dashboard', () => {
     mockNetWorthLoading = false
     mockNetWorthHistoryComplete = true
     mockNetWorthHistoryAuthorityKey = 'USD|'
+    mockNetWorthValuationAuthorityKey = null
     mockNetWorthHistoryCurrency = 'USD'
     mockNetWorthHistoryRequestedPeriod = '6m'
     mockNetWorthHistoryLoading = false
@@ -346,6 +351,7 @@ describe('Dashboard', () => {
     mockUseUpcomingSchedule.mockReturnValue({
       data: { items: [], unresolved: false },
       loading: false,
+      refreshing: false,
       error: null,
       retry: mockUpcomingRetry,
     })
@@ -571,6 +577,7 @@ describe('Dashboard', () => {
           unresolved: false,
         },
         loading: false,
+        refreshing: false,
         error: null,
         retry: mockUpcomingRetry,
       })
@@ -592,6 +599,7 @@ describe('Dashboard', () => {
     mockUseUpcomingSchedule.mockReturnValue({
       data: null,
       loading: false,
+      refreshing: false,
       error: 'Read failed',
       retry: mockUpcomingRetry,
     })
@@ -614,6 +622,7 @@ describe('Dashboard', () => {
     const loading: UpcomingScheduleState = {
       data: null,
       loading: true,
+      refreshing: false,
       error: null,
       retry: mockUpcomingRetry,
     }
@@ -631,6 +640,7 @@ describe('Dashboard', () => {
       ...loading,
       data: { items: [], unresolved: false },
       loading: false,
+      refreshing: false,
     })
     rerender(<Dashboard />)
     const upcoming = within(screen.getByRole('region', { name: 'summarySupport.upcoming.title' }))
@@ -1088,6 +1098,40 @@ describe('Dashboard', () => {
         }
       }
     )
+
+    it('keeps held cash flow marked busy on a return visit until a purchase made elsewhere lands', () => {
+      const expense = (id: string, amount: number) => ({
+        id,
+        description: id,
+        type: 'expense',
+        amount,
+        currency: 'USD',
+        date: dayjs().format('YYYY-MM-DD'),
+        category_color: null,
+        category_name: null,
+        account_name: 'Checking',
+      })
+      // The figure's own dimming hold, not the page-wide busy state.
+      const busy = (element: HTMLElement) =>
+        element.closest('.refresh-hold')?.getAttribute('aria-busy') === 'true'
+      const outflows = () => screen.getByRole('region', { name: 'summarySupport.outflows.title' })
+      mockTransactions = [expense('rent', 200000)]
+      const first = render(<Dashboard />)
+      expect(busy(within(kpiTab('cards.spent')).getByText('$2,000.00'))).toBe(false)
+      first.unmount()
+
+      // A purchase was recorded on Transactions; back on Home the store is still re-reading.
+      mockTransactionsLoading = true
+      const view = render(<Dashboard />)
+      expect(busy(within(kpiTab('cards.spent')).getByText('$2,000.00'))).toBe(true)
+      expect(outflows()).toHaveAttribute('aria-busy', 'true')
+
+      mockTransactions = [expense('rent', 200000), expense('groceries', 5000)]
+      mockTransactionsLoading = false
+      view.rerender(<Dashboard />)
+      expect(busy(within(kpiTab('cards.spent')).getByText('$2,050.00'))).toBe(false)
+      expect(outflows()).toHaveAttribute('aria-busy', 'false')
+    })
 
     it('withholds cash-flow figures while card payment links cannot be loaded', () => {
       mockTransactions = [
@@ -1690,6 +1734,40 @@ describe('Dashboard', () => {
         expect(kpiTab('overview.netWorth')).toHaveTextContent('Net worth query failed')
       )
       expect(screen.queryByText('$5,000.00')).not.toBeInTheDocument()
+    })
+
+    it('returns showing the last complete valuation, marked updating, until this visit values', async () => {
+      mockNetWorth = 195000
+      mockNetWorthTotalAssets = 195000
+      mockNetWorthTotalLiabilities = 0
+      mockNetWorthTotalInvestments = 0
+      mockNetWorthAssetBreakdown = [
+        {
+          id: 'checking',
+          name: 'Checking',
+          type: 'checking',
+          currency: 'USD',
+          balance: 195000,
+          convertedBalance: 195000,
+        },
+      ]
+      mockNetWorthValuationAuthorityKey = 'USD|'
+      const view = render(<Dashboard />)
+
+      const figure = within(kpiTab('overview.netWorth')).getByText('$1,950.00')
+      expect(figure.closest('[aria-busy="true"]')).not.toBeNull()
+      const balance = within(screen.getByRole('region', { name: 'summarySupport.balance.title' }))
+      expect(balance.getByRole('button', { name: /groups\.cashAndBank/ })).toHaveTextContent(
+        '$1,950.00'
+      )
+      view.unmount()
+
+      // A valuation under other manual rates is never shown as the current one.
+      mockNetWorthValuationAuthorityKey = 'USD|obsolete-rate'
+      render(<Dashboard />)
+      expect(kpiTab('overview.netWorth')).toHaveTextContent('kpi.loading')
+      expect(screen.queryByText('$1,950.00')).not.toBeInTheDocument()
+      expect(screen.getByText('summarySupport.balance.loading')).toBeInTheDocument()
     })
   })
 

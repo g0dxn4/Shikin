@@ -42,6 +42,7 @@ export function Upcoming() {
       <UpcomingDue
         schedule={schedule.data}
         loading={schedule.loading}
+        refreshing={schedule.refreshing}
         error={schedule.error}
         onRetry={schedule.retry}
         today={today}

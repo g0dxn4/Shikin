@@ -148,6 +148,7 @@ function DueRow({
 export function UpcomingDue({
   schedule,
   loading,
+  refreshing,
   error,
   onRetry,
   today,
@@ -156,6 +157,8 @@ export function UpcomingDue({
 }: {
   schedule: UpcomingSchedule | null
   loading: boolean
+  /** The schedule shown comes from an earlier read while a fresh one is in flight. */
+  refreshing: boolean
   error: string | null
   onRetry: () => void
   today: string
@@ -224,7 +227,10 @@ export function UpcomingDue({
           </Button>
         </div>
       ) : (
-        <>
+        <div
+          aria-busy={refreshing || undefined}
+          className="refresh-hold flex min-w-0 flex-1 flex-col xl:min-h-0"
+        >
           <dl
             aria-label={t('due.counts')}
             className="border-border divide-border grid divide-y border-b py-1 sm:grid-cols-3 sm:divide-x sm:divide-y-0 sm:py-3"
@@ -321,7 +327,7 @@ export function UpcomingDue({
               </Button>
             </footer>
           ) : null}
-        </>
+        </div>
       )}
     </NativePanel>
   )

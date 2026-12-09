@@ -48,6 +48,8 @@ function conversionForMode(
 interface SpendingAnalyticsProps {
   analytics: DashboardAnalyticsResult | null
   isLoading: boolean
+  /** The data shown comes from an earlier read while a fresh one is in flight. */
+  refreshing?: boolean
   dataError?: string | null
   categoriesError?: string | null
 }
@@ -55,6 +57,7 @@ interface SpendingAnalyticsProps {
 export function SpendingAnalytics({
   analytics,
   isLoading,
+  refreshing = false,
   dataError = null,
   categoriesError = null,
 }: SpendingAnalyticsProps) {
@@ -177,7 +180,8 @@ export function SpendingAnalytics({
         id={`spending-${mode}-panel`}
         role="tabpanel"
         aria-labelledby={`spending-${mode}-tab`}
-        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        aria-busy={(refreshing && !placeholder) || undefined}
+        className="refresh-hold flex min-h-0 min-w-0 flex-1 flex-col"
       >
         {placeholder ? (
           <div className="skeleton min-h-60 flex-1 rounded-xl" role="status">

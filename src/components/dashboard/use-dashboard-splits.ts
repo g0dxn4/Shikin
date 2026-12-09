@@ -7,49 +7,62 @@ export interface UseDashboardSplitsResult {
   splits: DashboardSplit[]
   /** Card payments linked to a statement; null until first loaded or while the read fails. */
   linkedPaymentIds: ReadonlySet<string> | null
+  /** Only while no rows for this range have been read yet; a re-read keeps the rows shown. */
   isLoading: boolean
+  /** Rows or links shown come from an earlier read while a fresh one is in flight. */
+  refreshing: boolean
   error: string | null
   linkedPaymentsError: string | null
   retry: () => void
 }
 
+interface SplitRows {
+  key: string
+  rows: DashboardSplit[]
+}
+
+/** A settled read, tagged with the attempt that made it; -1 is a read held from an earlier visit. */
+type Read<T> = T & { attempt: number }
+
+// The last settled reads outlive Home, so returning to it shows them at once while it re-reads.
+let heldSplits: SplitRows | null = null
+let heldLinkedPaymentIds: ReadonlySet<string> | null = null
+
 export function useDashboardSplits(
   dateRange: { start: string; end: string } | null
 ): UseDashboardSplitsResult {
-  const [splits, setSplits] = useState<DashboardSplit[]>([])
-  const [linkedPaymentIds, setLinkedPaymentIds] = useState<ReadonlySet<string> | null>(null)
-  const [isLoading, setIsLoading] = useState(false)
+  const rangeKey = dateRange ? `${dateRange.start}|${dateRange.end}` : null
+  const [splits, setSplits] = useState<Read<SplitRows> | null>(() =>
+    heldSplits ? { ...heldSplits, attempt: -1 } : null
+  )
+  const [linked, setLinked] = useState<Read<{ ids: ReadonlySet<string> | null }>>(() => ({
+    ids: heldLinkedPaymentIds,
+    attempt: -1,
+  }))
   const [error, setError] = useState<string | null>(null)
   const [linkedPaymentsError, setLinkedPaymentsError] = useState<string | null>(null)
   const [retryToken, setRetryToken] = useState(0)
-  const retry = useCallback(() => setRetryToken((token) => token + 1), [])
+  const retry = useCallback(() => {
+    setError(null)
+    setRetryToken((token) => token + 1)
+  }, [])
 
   useEffect(() => {
     if (!dateRange) return
 
     let cancelled = false
-
-    const doFetch = async () => {
-      setIsLoading(true)
-      setError(null)
-      try {
-        const rows = await getDashboardSplitRows(dateRange.start, dateRange.end)
-        if (!cancelled) {
-          setSplits(rows)
-          setError(null)
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(getErrorMessage(err))
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoading(false)
-        }
+    const key = `${dateRange.start}|${dateRange.end}`
+    getDashboardSplitRows(dateRange.start, dateRange.end).then(
+      (rows) => {
+        if (cancelled) return
+        heldSplits = { key, rows }
+        setSplits({ key, rows, attempt: retryToken })
+        setError(null)
+      },
+      (err: unknown) => {
+        if (!cancelled) setError(getErrorMessage(err))
       }
-    }
-
-    void doFetch()
+    )
 
     return () => {
       cancelled = true
@@ -63,12 +76,14 @@ export function useDashboardSplits(
     getDashboardLinkedPaymentIds().then(
       (ids) => {
         if (cancelled) return
-        setLinkedPaymentIds(ids)
+        heldLinkedPaymentIds = ids
+        setLinked({ ids, attempt: retryToken })
         setLinkedPaymentsError(null)
       },
       (err: unknown) => {
         if (cancelled) return
-        setLinkedPaymentIds(null)
+        heldLinkedPaymentIds = null
+        setLinked({ ids: null, attempt: retryToken })
         setLinkedPaymentsError(getErrorMessage(err))
       }
     )
@@ -77,5 +92,19 @@ export function useDashboardSplits(
     }
   }, [retryToken])
 
-  return { splits, linkedPaymentIds, isLoading, error, linkedPaymentsError, retry }
+  const rangeRows = splits !== null && splits.key === rangeKey ? splits.rows : null
+  const splitsRefreshing = !error && rangeRows !== null && splits?.attempt !== retryToken
+  const linkedRefreshing =
+    !linkedPaymentsError && linked.ids !== null && linked.attempt !== retryToken
+  return {
+    splits: rangeRows ?? NO_SPLITS,
+    linkedPaymentIds: linked.ids,
+    isLoading: rangeKey !== null && rangeRows === null && !error,
+    refreshing: splitsRefreshing || linkedRefreshing,
+    error,
+    linkedPaymentsError,
+    retry,
+  }
 }
+
+const NO_SPLITS: DashboardSplit[] = []

@@ -29,6 +29,7 @@ export function SummarySupportPanel({
   link,
   footerAction,
   busy,
+  refreshing = false,
   className,
   children,
 }: {
@@ -41,14 +42,20 @@ export function SummarySupportPanel({
   footerAction?: ReactNode
   /** The section's own read is still loading; its content and height are not final yet. */
   busy: boolean
+  /** The content shown comes from an earlier read while a fresh one is in flight. */
+  refreshing?: boolean
   className?: string
   children: ReactNode
 }) {
   return (
     <section
       aria-labelledby={headingId}
-      aria-busy={busy}
-      className={cn('bg-surface flex min-w-0 flex-col px-4 pt-4 pb-1 sm:px-5', className)}
+      aria-busy={busy || refreshing}
+      className={cn(
+        'bg-surface flex min-w-0 flex-col px-4 pt-4 pb-1 sm:px-5',
+        refreshing && 'refresh-hold',
+        className
+      )}
     >
       <header className="mb-2 space-y-1.5">
         <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3">

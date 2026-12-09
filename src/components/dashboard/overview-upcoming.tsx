@@ -20,7 +20,7 @@ export function OverviewUpcoming({
   schedule: UpcomingScheduleState
 }) {
   const { t, i18n } = useTranslation('dashboard')
-  const { data, loading, error, retry } = schedule
+  const { data, loading, refreshing, error, retry } = schedule
   const due = data?.items.filter((item) => !item.settled && item.date >= today) ?? []
   const overdue = data?.items.filter((item) => !item.settled && item.date < today).length ?? 0
   const locale = i18n.resolvedLanguage ?? i18n.language
@@ -37,6 +37,7 @@ export function OverviewUpcoming({
       subtitle={t('summarySupport.upcoming.horizon', { count: UPCOMING_PREVIEW_DAYS })}
       link={{ to: '/transactions?tab=upcoming', label: t('summarySupport.upcoming.details') }}
       busy={loading}
+      refreshing={refreshing}
       className="@xl:col-span-2 @4xl:col-span-1"
     >
       {loading ? (

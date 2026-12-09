@@ -114,6 +114,24 @@ describe('OverviewUpcoming', () => {
     expect(within(upcoming).queryByText('Paused gym')).not.toBeInTheDocument()
   })
 
+  it('shows the last schedule at once on a return visit while it is read again', async () => {
+    seed()
+    const first = renderHome()
+    await preview()
+    first.unmount()
+
+    addRule({ id: 'i', description: 'Streaming', amount: 500, next_date: '2028-02-02' })
+    renderHome()
+    expect(screen.queryByText('Loading the schedule')).not.toBeInTheDocument()
+    const panel = screen.getByRole('region', { name: 'Coming up' })
+    const held = within(panel).getByRole('list')
+    expect(within(held).getByText('Insurance')).toBeInTheDocument()
+    expect(panel).toHaveAttribute('aria-busy', 'true')
+    expect(await within(held).findByText('Streaming')).toBeInTheDocument()
+    expect(within(held).queryByText('Insurance')).not.toBeInTheDocument()
+    expect(panel).toHaveAttribute('aria-busy', 'false')
+  })
+
   it('points the link at the Upcoming tab', async () => {
     renderHome()
     expect(await screen.findByText('Nothing unsettled is due in this window.')).toBeInTheDocument()

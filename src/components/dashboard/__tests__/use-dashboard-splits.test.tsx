@@ -50,4 +50,25 @@ describe('useDashboardSplits linked card payments', () => {
     expect(result.current.linkedPaymentsError).toBeNull()
     expect(result.current.linkedPaymentIds).toEqual(new Set(['card-payment']))
   })
+
+  it('starts a return visit from the last settled reads while it reads them again', async () => {
+    const rows = [{ id: 'split' }]
+    mockSplits.mockResolvedValue(rows)
+    mockLinkedIds.mockResolvedValue(new Set(['card-payment']))
+    const first = renderHook(() => useDashboardSplits(range))
+    await waitFor(() => expect(first.result.current.splits).toBe(rows))
+    await waitFor(() => expect(first.result.current.linkedPaymentIds).not.toBeNull())
+    first.unmount()
+
+    mockSplits.mockReturnValue(new Promise(() => {}))
+    mockLinkedIds.mockReturnValue(new Promise(() => {}))
+    const { result } = renderHook(() => useDashboardSplits(range))
+
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.refreshing).toBe(true)
+    expect(result.current.splits).toBe(rows)
+    expect(result.current.linkedPaymentIds).toEqual(new Set(['card-payment']))
+    expect(mockSplits).toHaveBeenCalledTimes(2)
+    expect(mockLinkedIds).toHaveBeenCalledTimes(2)
+  })
 })

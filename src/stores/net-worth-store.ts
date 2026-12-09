@@ -48,6 +48,8 @@ interface NetWorthState {
   netWorth: number | null
   totalsComplete: boolean
   preferredCurrency: string | null
+  /** Currency authority the current totals were valued under; null before the first valuation. */
+  currentAuthorityKey: string | null
   missingCurrencies: string[]
   unresolvedAccountIds: string[]
   incompleteHoldingIds: string[]
@@ -105,6 +107,7 @@ export const useNetWorthStore = create<NetWorthState>((set, get) => ({
   netWorth: null,
   totalsComplete: false,
   preferredCurrency: null,
+  currentAuthorityKey: null,
   missingCurrencies: [],
   unresolvedAccountIds: [],
   incompleteHoldingIds: [],
@@ -182,6 +185,7 @@ export const useNetWorthStore = create<NetWorthState>((set, get) => ({
         netWorth: valuation.netWorthCentavos,
         totalsComplete: valuation.complete,
         preferredCurrency: valuation.targetCurrency,
+        currentAuthorityKey: authority.key,
         missingCurrencies: valuation.missingCurrencies,
         unresolvedAccountIds: valuation.unresolvedAccountIds,
         incompleteHoldingIds: valuation.incompleteHoldingIds,

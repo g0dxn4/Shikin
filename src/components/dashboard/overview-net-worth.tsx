@@ -114,11 +114,16 @@ interface OverviewNetWorthProps {
   currentComplete: boolean
   currentAmount: number | null
   currentCurrency: string | null
-  /** The current valuation is being recalculated; its figure shows as loading. */
+  /**
+   * The current valuation is being recalculated: a held complete figure stays on screen marked as
+   * updating; without one the figure shows as loading.
+   */
   currentPending?: boolean
   unavailableMessage?: string
   /** Month-to-date income and spending plus the monthly trend, in one converted currency. */
   cashFlow: OverviewCashFlow
+  /** The cash-flow figures come from an earlier read while a fresh one is in flight. */
+  cashFlowRefreshing?: boolean
   /** Names the cash-flow period, e.g. "November 2026 to date". */
   monthlySummaryLabel: string
   currentAsOfLabel: string
@@ -150,6 +155,7 @@ export function OverviewNetWorth({
   currentPending = false,
   unavailableMessage,
   cashFlow,
+  cashFlowRefreshing = false,
   monthlySummaryLabel,
   currentAsOfLabel,
   historyAsOfLabel,
@@ -253,7 +259,7 @@ export function OverviewNetWorth({
       label: t('overview.netWorth'),
       figure: netWorthFigure,
       range: snapshotRange,
-      refreshing: historyRefreshing,
+      refreshing: historyRefreshing || (currentPending && hasCurrentValue),
       detail: hasCurrentValue ? (
         <>
           <span>{currentAsOfLabel}</span>
@@ -278,6 +284,7 @@ export function OverviewNetWorth({
       label: t('cards.income'),
       tone: 'income',
       figure: cashFlowFigure(cashFlow, 'income'),
+      refreshing: cashFlowRefreshing,
       detail: current ? monthlySummaryLabel : undefined,
       series: cashFlowSeries(cashFlow, 'income', cashFlowText(t('overview.kpi.incomeCaption'))),
     },
@@ -285,6 +292,7 @@ export function OverviewNetWorth({
       id: 'spent',
       label: t('cards.spent'),
       figure: cashFlowFigure(cashFlow, 'expenses'),
+      refreshing: cashFlowRefreshing,
       detail: current ? monthlySummaryLabel : undefined,
       series: cashFlowSeries(cashFlow, 'expenses', cashFlowText(t('overview.kpi.spentCaption'))),
     },
@@ -292,6 +300,7 @@ export function OverviewNetWorth({
       id: 'saved',
       label: t('cards.saved'),
       figure: cashFlowFigure(cashFlow, 'net'),
+      refreshing: cashFlowRefreshing,
       detail:
         savingsRate !== null
           ? t('overview.kpi.ofIncome', { rate: `${savingsRate}%` })

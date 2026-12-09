@@ -214,8 +214,7 @@ test.describe('Transactions workspace geometry', () => {
       expect(rules.height).toBeCloseTo(due.height, 0)
       // Both end at the shell's bottom padding; nothing scrolls the page, only their lists.
       const padding = await page
-        .locator('.page-content')
-        .locator('..')
+        .locator('#main-content > div')
         .evaluate((shell) => Number.parseFloat(getComputedStyle(shell).paddingBottom))
       expect(Math.abs(due.y + due.height - (1000 - padding))).toBeLessThanOrEqual(1)
       expect(Math.abs(rules.y + rules.height - (1000 - padding))).toBeLessThanOrEqual(1)
@@ -241,8 +240,7 @@ test.describe('Transactions workspace geometry', () => {
       // The dock column is clamp(420px, 26vw, 600px); the pane bleeds through the shell's right
       // padding to the window edge. The list takes the rest.
       const shellPadding = await page
-        .locator('.page-content')
-        .locator('..')
+        .locator('#main-content > div')
         .evaluate((shell) => Number.parseFloat(getComputedStyle(shell).paddingRight))
       expect(
         Math.abs(dock.width - Math.min(600, Math.max(420, width * 0.26)) - shellPadding)

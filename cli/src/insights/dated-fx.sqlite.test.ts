@@ -263,7 +263,7 @@ describe('dated main-currency insight adapters', () => {
     tx('before', 10000)
     tx('after', 10000, '2026-09-15')
     subscription()
-    const forecast = await run('get-forecasted-cash-flow', { days: 2 })
+    const forecast = await run('get-forecasted-cash-flow', { days: 2, detail: 'full' })
     expect(forecast.mainConversion).toMatchObject({
       complete: true,
       asOfDate: '2026-09-20',

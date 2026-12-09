@@ -268,23 +268,35 @@ describe('budget definition literal parent pins and SQLite mutations', () => {
     await expect(run({ budgetId: 'plan', amount: 2 })).rejects.toThrow('audit failure')
     expect(snapshot()).toEqual(before)
   })
-  it.each([true, false])(
-    'rejects malformed-scope deletion with dryRun=%s without changing cascading periods or evidence',
-    async (dryRun) => {
-      state.db.exec(`UPDATE budgets SET scope_json='{"categoryIds":"bad"}' WHERE id='plan';
+  const malformedScopeState = () => ({
+    ...snapshot(),
+    periods: state.db.prepare('SELECT * FROM budget_periods').all(),
+  })
+  const malformedScopeBudget = () => {
+    state.db.exec(`UPDATE budgets SET scope_json='{"categoryIds":"bad"}' WHERE id='plan';
         INSERT INTO budget_periods(id,budget_id,start_date,end_date,spent)
           VALUES('period','plan','2026-01-01','2026-01-31',25)`)
-      const before = {
-        ...snapshot(),
-        periods: state.db.prepare('SELECT * FROM budget_periods').all(),
-      }
-      await expect(run({ budgetId: 'plan', dryRun }, 'delete-budget')).rejects.toThrow(
+    return malformedScopeState()
+  }
+  it.each([
+    { mode: 'preview', flags: { dryRun: true } },
+    { mode: 'apply', flags: { apply: true } },
+  ])(
+    'rejects malformed-scope deletion in $mode mode without changing cascading periods or evidence',
+    async ({ flags }) => {
+      const before = malformedScopeBudget()
+      await expect(run({ budgetId: 'plan', ...flags }, 'delete-budget')).rejects.toThrow(
         'categoryIds must be an array.'
       )
-      expect({
-        ...snapshot(),
-        periods: state.db.prepare('SELECT * FROM budget_periods').all(),
-      }).toEqual(before)
+      expect(malformedScopeState()).toEqual(before)
     }
   )
+  it('refuses dryRun=false deletion until apply is explicit, leaving a malformed-scope budget and its evidence untouched', async () => {
+    const before = malformedScopeBudget()
+    expect(await run({ budgetId: 'plan', dryRun: false }, 'delete-budget')).toMatchObject({
+      success: false,
+      reason: 'apply_required',
+    })
+    expect(malformedScopeState()).toEqual(before)
+  })
 })

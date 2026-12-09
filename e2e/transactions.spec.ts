@@ -606,8 +606,7 @@ test.describe('Transactions', () => {
             actions.boundingBox(),
             heading.boundingBox(),
             page
-              .locator('.page-content')
-              .locator('..')
+              .locator('#main-content > div')
               .evaluate((shell) => Number.parseFloat(getComputedStyle(shell).paddingBottom)),
           ])
           const listBottom = listBox!.y + listBox!.height

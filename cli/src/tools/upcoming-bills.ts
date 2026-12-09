@@ -17,7 +17,7 @@ type CardRow = {
   name: string
   currency: string | null
   balance: number
-  payment_due_day: number
+  payment_due_day: number | null
 }
 
 const ISO = 'YYYY-MM-DD'
@@ -109,28 +109,42 @@ export const getUpcomingBills: ToolDefinition = {
     }))
     const unknownAmountBills = owed.filter((item) => item.amountCentavos === null).length
     const incompleteReasons: string[] = []
+    // Machine-readable first cause, reused as the converted total's reason.
+    const incompleteCodes: string[] = []
+    const markIncomplete = (code: string, reason: string) => {
+      incompleteCodes.push(code)
+      incompleteReasons.push(reason)
+    }
     if (schedule.unresolved)
-      incompleteReasons.push('some recurring dates could not be projected; bills may be missing')
+      markIncomplete(
+        'recurring_dates_unresolved',
+        'some recurring dates could not be projected; bills may be missing'
+      )
     if (sums.unknownCurrency > 0)
-      incompleteReasons.push(`${sums.unknownCurrency} bill(s) have no recorded currency`)
+      markIncomplete(
+        'unknown_currency',
+        `${sums.unknownCurrency} bill(s) have no recorded currency`
+      )
     if (unknownAmountBills > 0)
-      incompleteReasons.push(`${unknownAmountBills} bill(s) have an unknown amount`)
+      markIncomplete('unknown_amount', `${unknownAmountBills} bill(s) have an unknown amount`)
     for (const total of totalsByCurrency)
-      if (!total.complete) incompleteReasons.push(`${total.currency} total is unknown`)
-    const complete = incompleteReasons.length === 0
+      if (!total.complete) markIncomplete('unknown_total', `${total.currency} total is unknown`)
 
-    // Balance-based guess for owed cards without any unpaid statement; never part of the totals.
-    const estimated = query<CardRow>(
+    // Owed cards without any unpaid statement. With a due day the balance is a guess for that
+    // day, kept out of the totals; without one the due date is unknown and the answer incomplete.
+    const owedCards = query<CardRow>(
       `SELECT a.id, a.name, a.currency, a.balance, a.payment_due_day
          FROM accounts a
         WHERE a.type = 'credit_card' AND COALESCE(a.is_archived, 0) = 0
-          AND a.payment_due_day IS NOT NULL AND a.balance < 0
+          AND a.balance < 0
           AND NOT EXISTS (
             SELECT 1 FROM credit_card_statements s
              WHERE s.account_id = a.id AND s.status <> 'paid'
           )
         ORDER BY a.id`
-    ).flatMap((card) => {
+    )
+    const estimated = owedCards.flatMap((card) => {
+      if (card.payment_due_day === null) return []
       const dueDate = nextDateForDay(card.payment_due_day).format(ISO)
       if (dueDate < today || dueDate > to) return []
       return [
@@ -146,6 +160,24 @@ export const getUpcomingBills: ToolDefinition = {
         },
       ]
     })
+    const dueDateUnknown = owedCards
+      .filter((card) => card.payment_due_day === null)
+      .map((card) => ({
+        name: `${card.name} payment`,
+        basis: 'card_balance' as const,
+        reason: 'payment_due_day_missing' as const,
+        dueDate: null,
+        amount: fromCentavos(Math.abs(card.balance)),
+        amountCentavos: Math.abs(card.balance),
+        currency: card.currency,
+        accountId: card.id,
+      }))
+    if (dueDateUnknown.length > 0)
+      markIncomplete(
+        'card_due_date_unknown',
+        `${dueDateUnknown.length} owed card(s) have no statement and no payment due day; due date unknown`
+      )
+    const complete = incompleteReasons.length === 0
 
     const known = bills.filter(
       (entry): entry is typeof entry & { amountCentavos: number } => entry.amountCentavos !== null
@@ -171,9 +203,13 @@ export const getUpcomingBills: ToolDefinition = {
       bills,
       paid,
       estimated,
+      dueDateUnknown,
       mainConversion: {
         ...conversion,
-        complete: conversion.complete && unknownAmountBills === 0,
+        // A converted total is only as complete as the bills behind it.
+        complete: conversion.complete && complete,
+        totalCentavos: complete ? conversion.totalCentavos : null,
+        reason: conversion.reason ?? incompleteCodes[0] ?? null,
         policy: 'planning_estimate_today',
       },
       summary: {
@@ -189,6 +225,7 @@ export const getUpcomingBills: ToolDefinition = {
           savedSchedule: bills.filter((entry) => entry.source === 'saved_schedule').length,
         },
         estimatedCount: estimated.length,
+        dueDateUnknownCount: dueDateUnknown.length,
       },
       message:
         bills.length === 0

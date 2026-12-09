@@ -61,6 +61,7 @@ beforeEach(() => {
   holder.db.pragma('foreign_keys = ON')
   runHostedTestMigrations(holder.db)
   holder.db.exec(`
+    INSERT OR REPLACE INTO settings (key, value) VALUES ('main_currency', 'MXN');
     INSERT INTO accounts (id, name, type, currency, balance)
       VALUES ('checking', 'Checking', 'checking', 'MXN', 0);
     INSERT INTO accounts (id, name, type, currency, balance, payment_due_day)
@@ -203,5 +204,100 @@ describe('get-upcoming-bills reads the saved schedule', () => {
       { currency: 'USD', totalAmount: 100, totalCentavos: 10000, complete: true },
     ])
     expect(result.message).toContain('no FX conversion was applied')
+  })
+
+  it('withholds the converted total when a recurring date cannot be projected', async () => {
+    addRule('gnp', 'Seguro de auto GNP', 432000, '2026-12-20')
+    // Legacy day 29 without a stored anchor: January 29 or the clamped date cannot be told apart.
+    holder.db
+      .prepare(
+        `INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, account_id, active)
+         VALUES ('legacy', 'Legacy', 100000, 'MXN', 'expense', 'monthly', '2026-12-29', 'checking', 1)`
+      )
+      .run()
+
+    const result = await call(60)
+
+    expect(result.summary).toMatchObject({ complete: false })
+    expect(result.summary.incompleteReasons).toContain(
+      'some recurring dates could not be projected; bills may be missing'
+    )
+    expect(result.mainConversion).toMatchObject({
+      complete: false,
+      totalCentavos: null,
+      reason: 'recurring_dates_unresolved',
+    })
+  })
+
+  it('gives an unknown statement amount a reason and no partial converted total', async () => {
+    addRule('gnp', 'Seguro de auto GNP', 432000, '2026-12-20')
+    addStatement('stmt-odd', 'card', '2026-12-28', 250000, 50000)
+    holder.db
+      .prepare('UPDATE credit_card_statements SET unattributed_paid_amount = 0 WHERE id = ?')
+      .run('stmt-odd')
+
+    const result = await call()
+
+    expect(result.mainConversion).toMatchObject({
+      complete: false,
+      totalCentavos: null,
+      reason: 'unknown_amount',
+    })
+  })
+
+  it('reports a complete converted total when nothing is missing', async () => {
+    addRule('gnp', 'Seguro de auto GNP', 432000, '2026-12-20')
+    addStatement('stmt-1', 'card', '2026-12-28', 250000)
+
+    const result = await call()
+
+    expect(result.summary).toMatchObject({ complete: true })
+    expect(result.mainConversion).toMatchObject({
+      complete: true,
+      totalCentavos: 682000,
+      reason: null,
+    })
+  })
+
+  it('lists an owed card with no statement and no due day as unknown and incomplete', async () => {
+    holder.db.exec(`
+      INSERT INTO accounts (id, name, type, currency, balance)
+        VALUES ('card-nodue', 'Nu', 'credit_card', 'MXN', -150000);
+    `)
+
+    const result = await call()
+
+    expect(result.bills).toEqual([])
+    expect(result.dueDateUnknown).toEqual([
+      expect.objectContaining({
+        name: 'Nu payment',
+        reason: 'payment_due_day_missing',
+        dueDate: null,
+        amountCentavos: 150000,
+        currency: 'MXN',
+      }),
+    ])
+    expect(result.summary).toMatchObject({ complete: false, dueDateUnknownCount: 1 })
+    expect(result.summary.incompleteReasons).toEqual([
+      '1 owed card(s) have no statement and no payment due day; due date unknown',
+    ])
+    expect(result.mainConversion).toMatchObject({ complete: false, totalCentavos: null })
+    expect(result.message).toContain('incomplete: 1 owed card(s)')
+  })
+
+  it('still estimates a card whose only statement is already paid', async () => {
+    holder.db
+      .prepare(
+        `INSERT INTO credit_card_statements
+         (id, account_id, statement_end_date, due_date, statement_balance, minimum_payment, paid_amount, unattributed_paid_amount, currency, status)
+         VALUES ('old', 'card-guess', '2026-10-15', '2026-11-15', 100000, 0, 100000, 100000, 'MXN', 'paid')`
+      )
+      .run()
+
+    const result = await call()
+
+    expect(result.estimated).toContainEqual(
+      expect.objectContaining({ accountId: 'card-guess', dueDate: '2026-12-15' })
+    )
   })
 })

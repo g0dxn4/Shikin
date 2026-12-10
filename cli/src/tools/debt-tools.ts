@@ -3,7 +3,9 @@ import {
   z,
   query,
   fromCentavos,
+  toCentavos,
   currencyCode,
+  nonNegativeMoneyAmount,
   normalizeCurrencyCode,
   type ToolDefinition,
 } from './shared.js'
@@ -30,6 +32,13 @@ const APR_LIMITATION =
 const MIN_PAYMENT_ESTIMATE =
   'Monthly minimums are estimates (2% of the balance, at least 25.00 in the card currency), not statement minimums or amounts due.'
 
+function describePayoff(currency: string, totalDebt: number, monthsToPayoff: number | null) {
+  const debt = `${currency} ${totalDebt.toFixed(2)}`
+  return monthsToPayoff === null
+    ? `No payoff horizon at the estimated monthly payment for ${debt}`
+    : `~${monthsToPayoff} months to pay off ${debt}`
+}
+
 /** One payoff plan per currency; balances and payments are never added across currencies. */
 function planForCurrency(
   currency: string,
@@ -51,7 +60,7 @@ function planForCurrency(
     currency,
     totalDebt: fromCentavos(totalDebt),
     // Simple estimate: total / monthly (no interest since APR defaults to 0)
-    monthsToPayoff: monthlyPayment > 0 ? Math.ceil(totalDebt / monthlyPayment) : 0,
+    monthsToPayoff: monthlyPayment > 0 ? Math.ceil(totalDebt / monthlyPayment) : null,
     estimatedTotalMinimumPayment: fromCentavos(totalEstimatedMinPayment),
     extraMonthlyPayment: fromCentavos(extraCentavos),
     payoffOrder: sorted.map((debt) => debt.name),
@@ -71,13 +80,11 @@ const getDebtPayoffPlan: ToolDefinition = {
       .describe(
         'Payoff strategy. Avalanche uses highest APR first when APR data exists; in this MVP accounts do not store APR, so avalanche falls back to smallest balance first. Snowball = smallest balance first.'
       ),
-    extraPayment: z
-      .number()
+    extraPayment: nonNegativeMoneyAmount(
+      'Extra monthly payment on top of minimums, in the plan currency. Pass currency when debts span several currencies.'
+    )
       .optional()
-      .default(0)
-      .describe(
-        'Extra monthly payment on top of minimums, in the plan currency. Pass currency when debts span several currencies.'
-      ),
+      .default(0),
     currency: currencyCode(
       'Plan only credit card debts in this currency. Required with extraPayment when debts span several currencies.'
     ).optional(),
@@ -116,7 +123,7 @@ const getDebtPayoffPlan: ToolDefinition = {
       .filter((debt) => debt.currency === null)
       .map((debt) => ({ id: debt.id, name: debt.name, balance: fromCentavos(debt.balance) }))
     const currencies = [...new Set(knownDebts.map((debt) => debt.currency))].sort()
-    const extraCentavos = Math.round((extraPayment ?? 0) * 100)
+    const extraCentavos = toCentavos(extraPayment ?? 0)
     if (extraCentavos !== 0 && currencies.length > 1) {
       return {
         success: false,
@@ -161,12 +168,12 @@ const getDebtPayoffPlan: ToolDefinition = {
       unknownCurrencyDebts,
       mainConversion,
       message: single
-        ? `${resolvedStrategy} strategy: ~${single.monthsToPayoff} months to pay off ${single.currency} ${single.totalDebt.toFixed(2)} in debt.${extraPayment ? ` With ${single.currency} ${single.extraMonthlyPayment.toFixed(2)}/month extra payment.` : ''} ${MIN_PAYMENT_ESTIMATE} ${APR_LIMITATION}`
+        ? `${resolvedStrategy} strategy: ${describePayoff(single.currency, single.totalDebt, single.monthsToPayoff)} in debt.${extraPayment ? ` With ${single.currency} ${single.extraMonthlyPayment.toFixed(2)}/month extra payment.` : ''} ${MIN_PAYMENT_ESTIMATE} ${APR_LIMITATION}`
         : [
             `${resolvedStrategy} strategy, planned separately per currency because amounts are never added across currencies:`,
             ...plansByCurrency.map(
               (plan) =>
-                `${plan.currency}: ~${plan.monthsToPayoff} months to pay off ${plan.currency} ${plan.totalDebt.toFixed(2)}${plan.extraMonthlyPayment ? ` with ${plan.currency} ${plan.extraMonthlyPayment.toFixed(2)}/month extra` : ''}.`
+                `${plan.currency}: ${describePayoff(plan.currency, plan.totalDebt, plan.monthsToPayoff)}${plan.extraMonthlyPayment ? ` with ${plan.currency} ${plan.extraMonthlyPayment.toFixed(2)}/month extra` : ''}.`
             ),
             unknownCurrencyDebts.length > 0
               ? `${unknownCurrencyDebts.length} debt(s) have no stored currency and are not planned${extraPayment ? '; the extra payment is not applied to them' : ''}.`

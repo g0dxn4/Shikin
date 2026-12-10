@@ -320,6 +320,13 @@ const manageCategoryRules: ToolDefinition = {
         }
 
         const target = transaction(() => {
+          const category = validateCategoryForSuggestion(categoryId)
+          if (!category.success) return category
+          if (subcategoryId !== undefined) {
+            const subcategory = validateSubcategoryForSuggestion(subcategoryId, categoryId)
+            if (!subcategory.success) return subcategory
+          }
+
           const target = planCategoryRuleSave(normalized, categoryId, subcategoryId ?? null)
           if (target.success) {
             saveCategoryRule({

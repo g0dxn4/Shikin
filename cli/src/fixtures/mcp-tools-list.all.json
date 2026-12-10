@@ -6187,6 +6187,7 @@
           },
           "deadline": {
             "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])-([0-2]\\d|3[01])$",
             "description": "Target date in YYYY-MM-DD format (optional)"
           },
           "accountId": {
@@ -6490,8 +6491,10 @@
           },
           "extraPayment": {
             "type": "number",
-            "default": 0,
-            "description": "Extra monthly payment on top of minimums, in the plan currency. Pass currency when debts span several currencies."
+            "minimum": 0,
+            "maximum": 1000000000,
+            "description": "Extra monthly payment on top of minimums, in the plan currency. Pass currency when debts span several currencies.",
+            "default": 0
           },
           "currency": {
             "type": "string",

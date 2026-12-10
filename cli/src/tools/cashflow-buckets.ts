@@ -395,23 +395,29 @@ function revalidateTargetBucketForAllocation(
   }
 }
 
-function revalidateReliedAccountCurrency(accountId: string, allocationCurrency: string) {
-  const currentAccount = resolveAccountId(accountId)
-  if (!currentAccount.success) return currentAccount
-  const accountCurrency = parseCurrencyCode(currentAccount.currency)
+function validateSourceAccountCurrency(
+  account: { id: string; currency: string },
+  allocationCurrency: string
+) {
+  const accountCurrency = parseCurrencyCode(account.currency)
   if (!accountCurrency) {
     return malformedCurrencyFailure(
-      `Account ${currentAccount.id} has malformed or ambiguous currency evidence.`
+      `Account ${account.id} has malformed or ambiguous currency evidence.`
     )
   }
   if (accountCurrency !== allocationCurrency) {
     return {
       success: false as const,
       reason: 'source_account_currency_changed',
-      message: `Source account ${currentAccount.id} currency is ${accountCurrency}, not ${allocationCurrency}.`,
+      message: `Source account ${account.id} currency is ${accountCurrency}, not ${allocationCurrency}.`,
     }
   }
   return { success: true as const }
+}
+
+function revalidateSourceAccountCurrency(accountId: string, allocationCurrency: string) {
+  const account = resolveAccountId(accountId)
+  return account.success ? validateSourceAccountCurrency(account, allocationCurrency) : account
 }
 
 function bucketPolicySnapshot(bucket: CashflowBucketRow): BucketPolicySnapshot {
@@ -805,6 +811,10 @@ const allocateIncome: ToolDefinition = {
         }
       }
     }
+    if (resolvedAccount?.success) {
+      const accountCurrency = validateSourceAccountCurrency(resolvedAccount, allocationCurrency)
+      if (!accountCurrency.success) return accountCurrency
+    }
 
     if (sourceTx?.success) {
       const alreadyAllocated = sourceAllocatedTotal(sourceTx.transaction.id)
@@ -871,8 +881,6 @@ const allocateIncome: ToolDefinition = {
       }
     }
 
-    const reliedOnAccountCurrency = Boolean(!currency && !transactionId && resolvedAccount?.success)
-
     const allocationResult = transaction(() => {
       const currentTarget = revalidateTargetBucketForAllocation(
         bucket.id,
@@ -881,8 +889,8 @@ const allocateIncome: ToolDefinition = {
       )
       if (!currentTarget.success) return currentTarget
 
-      if (reliedOnAccountCurrency && resolvedAccount?.success) {
-        const currentAccount = revalidateReliedAccountCurrency(
+      if (resolvedAccount?.success) {
+        const currentAccount = revalidateSourceAccountCurrency(
           resolvedAccount.id,
           allocation.currency
         )
@@ -1512,6 +1520,10 @@ const correctBucketAllocation: ToolDefinition = {
             )
       }
     }
+    if (resolvedAccount?.success) {
+      const accountCurrency = validateSourceAccountCurrency(resolvedAccount, replacementCurrency)
+      if (!accountCurrency.success) return accountCurrency
+    }
 
     if (sourceTx?.success) {
       const alreadyAllocated = sourceAllocatedTotal(sourceTx.transaction.id)
@@ -1649,6 +1661,14 @@ const correctBucketAllocation: ToolDefinition = {
         return malformedCurrencyFailure(
           'Bucket or allocation currency evidence is malformed, ambiguous, or no longer matches; refusing to guess.'
         )
+      }
+
+      if (resolvedAccount?.success) {
+        const currentAccount = revalidateSourceAccountCurrency(
+          resolvedAccount.id,
+          replacement.currency
+        )
+        if (!currentAccount.success) return currentAccount
       }
 
       if (replacement.transaction_id) {

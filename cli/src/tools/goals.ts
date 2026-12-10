@@ -1,5 +1,10 @@
 import { getCurrencySettings } from '../fx-service.js'
-import { goalTotalsByCurrency, mainCurrencySetupNeeded, readCurrentAmounts } from '../dated-read.js'
+import {
+  goalTotalsByCurrency,
+  mainCurrencySetupNeeded,
+  readCurrentAmounts,
+  sumCentavos,
+} from '../dated-read.js'
 import {
   z,
   query,
@@ -78,7 +83,7 @@ const createGoal: ToolDefinition = {
       .optional()
       .default(0)
       .describe('Current amount already saved (default: 0)'),
-    deadline: z.string().optional().describe('Target date in YYYY-MM-DD format (optional)'),
+    deadline: isoDate('Target date in YYYY-MM-DD format (optional)').optional(),
     accountId: z.string().optional().describe('Account ID to link this goal to (optional)'),
     icon: z.string().optional().default('🎯').describe('Emoji icon for the goal'),
     color: z.string().optional().default('#bf5af2').describe('Color hex code for the goal'),
@@ -335,10 +340,17 @@ const getGoalStatus: ToolDefinition = {
       }
     }
 
+    const now = dayjs()
+    const today = now.startOf('day')
+    const remainingByCurrency = new Map<string, number[]>()
     const statuses = goals.map((goal) => {
       const targetAmount = fromCentavos(goal.target_amount)
       const currentAmount = fromCentavos(goal.current_amount)
-      const remaining = Math.max(0, targetAmount - currentAmount)
+      const remainingCentavos = Math.max(0, goal.target_amount - goal.current_amount)
+      const shortfalls = remainingByCurrency.get(goal.currency)
+      if (shortfalls) shortfalls.push(remainingCentavos)
+      else remainingByCurrency.set(goal.currency, [remainingCentavos])
+      const remaining = fromCentavos(remainingCentavos)
       const progress = targetAmount > 0 ? Math.round((currentAmount / targetAmount) * 100) : 0
       const isCompleted = currentAmount >= targetAmount
 
@@ -346,8 +358,9 @@ const getGoalStatus: ToolDefinition = {
       let monthlyNeeded = 0
 
       if (goal.deadline) {
-        daysRemaining = Math.max(0, dayjs(goal.deadline).diff(dayjs(), 'day'))
-        const monthsLeft = dayjs(goal.deadline).diff(dayjs(), 'month', true)
+        const deadline = dayjs(goal.deadline).startOf('day')
+        daysRemaining = Math.max(0, deadline.diff(today, 'day'))
+        const monthsLeft = deadline.diff(now, 'month', true)
         if (monthsLeft > 0 && remaining > 0) {
           monthlyNeeded = Math.ceil(remaining / monthsLeft)
         } else if (remaining > 0) {
@@ -390,7 +403,7 @@ const getGoalStatus: ToolDefinition = {
           currency,
           totalTarget,
           totalSaved,
-          totalRemaining: totalTarget - totalSaved,
+          totalRemaining: fromCentavos(sumCentavos(remainingByCurrency.get(currency)!)),
           overallProgress: totalTarget > 0 ? Math.round((totalSaved / totalTarget) * 100) : 0,
         }
       }

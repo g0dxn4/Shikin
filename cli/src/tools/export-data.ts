@@ -215,7 +215,7 @@ const EXPORT_TABLES: ExportTableSpec[] = [
   },
   {
     name: 'stock_prices',
-    columns: ['id', 'symbol', 'price', 'currency', 'date', 'created_at'],
+    columns: ['id', 'symbol', 'price', 'currency', 'date', 'created_at', 'quote_currency'],
     orderBy: 'symbol ASC, date ASC, id ASC',
   },
   {
@@ -267,6 +267,8 @@ const EXPORT_TABLES: ExportTableSpec[] = [
       'currency',
       'created_at',
       'updated_at',
+      'anchor_kind',
+      'anchor_day',
     ],
     orderBy: 'next_date ASC, id ASC',
   },
@@ -328,6 +330,7 @@ const EXPORT_TABLES: ExportTableSpec[] = [
       'total_investments',
       'breakdown_json',
       'created_at',
+      'currency',
     ],
     orderBy: 'date ASC, id ASC',
   },

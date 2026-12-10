@@ -9548,7 +9548,7 @@ describe('CLI tool validation regressions', () => {
   })
 
   it('creates category rules in the migrated category_rules table', async () => {
-    mockQuery.mockReturnValueOnce([])
+    mockQuery.mockReturnValueOnce([{ id: 'cat-1', name: 'Food' }]).mockReturnValueOnce([])
 
     const input = manageCategoryRules.schema.parse({
       action: 'create',

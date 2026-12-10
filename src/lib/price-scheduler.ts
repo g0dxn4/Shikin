@@ -90,7 +90,12 @@ async function refresh(investments: ScheduledInvestment[]) {
   const result = await fetchAllCurrentPrices(refreshable, selections)
   await publishInvestmentPriceRefresh(
     result,
-    (failures) => useInvestmentStore.getState().setRefreshFailures(failures),
+    (failures) => {
+      const state = useInvestmentStore.getState()
+      const next = { ...state.refreshFailures }
+      for (const { id } of refreshable) delete next[id]
+      state.setRefreshFailures(Object.assign(next, failures))
+    },
     () => useInvestmentStore.getState().fetch()
   )
 }

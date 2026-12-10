@@ -3923,7 +3923,8 @@
           },
           "symbol": {
             "type": "string",
-            "pattern": "^[A-Z0-9]{2,10}$",
+            "maxLength": 32,
+            "pattern": "^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$",
             "description": "Ticker symbol (e.g. \"AAPL\")"
           },
           "type": {
@@ -4089,7 +4090,8 @@
           },
           "symbol": {
             "type": "string",
-            "pattern": "^[A-Z0-9]{2,10}$",
+            "maxLength": 32,
+            "pattern": "^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$",
             "description": "Filter by exact ticker symbol"
           },
           "search": {

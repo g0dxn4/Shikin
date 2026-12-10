@@ -23,10 +23,10 @@ import {
 import {
   canonicalDecimal,
   decimalFromCentavos,
+  decodeInstrumentIdentityKey,
   instrumentIdentityKey,
   valueHolding,
   type InstrumentIdentity,
-  type PriceProvider,
 } from '@shikin/finance-core/valuation'
 import {
   readInvestmentValuationRows,
@@ -55,6 +55,16 @@ function normalizeOptionalText(value: string | null | undefined): string | null 
   if (typeof value !== 'string') return null
   const normalized = value.trim()
   return normalized || null
+}
+
+function tickerSymbol(description: string) {
+  return z
+    .string()
+    .trim()
+    .toUpperCase()
+    .max(32)
+    .regex(/^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$/, 'Enter a ticker such as F or BRK.B')
+    .describe(description)
 }
 
 function normalizeInvestmentSymbol(value: string): string {
@@ -179,14 +189,13 @@ function getInvestment(investmentId: string): InvestmentWithPriceRow | null {
 function manualPriceIdentity(input: {
   type: InvestmentType
   symbol: string
-  provider?: PriceProvider
   instrumentId?: string
   exchange?: string
   quoteCurrency: string
 }): InstrumentIdentity {
   return {
     assetType: input.type,
-    provider: input.provider ?? 'manual',
+    provider: 'manual',
     instrumentId: normalizeOptionalText(input.instrumentId) ?? input.symbol,
     exchange: normalizeOptionalText(input.exchange) ?? '',
     quoteCurrency: normalizeCurrencyCode(input.quoteCurrency),
@@ -205,7 +214,7 @@ export const manageInvestment: ToolDefinition = {
       128
     ).optional(),
     name: boundedText('Investment name', 'Investment name (e.g. "Apple Inc.")', 200).optional(),
-    symbol: assetCode('Ticker symbol (e.g. "AAPL")').optional(),
+    symbol: tickerSymbol('Ticker symbol (e.g. "AAPL")').optional(),
     type: z
       .enum(INVESTMENT_TYPES)
       .optional()
@@ -381,7 +390,6 @@ export const manageInvestment: ToolDefinition = {
         ? manualPriceIdentity({
             type: resolvedType,
             symbol: normalizedSymbol,
-            provider: 'manual',
             instrumentId,
             exchange,
             quoteCurrency: quoteCurrency ?? resolvedCurrency,
@@ -420,17 +428,32 @@ export const manageInvestment: ToolDefinition = {
       }
       const snapshot = investmentSnapshot(investment)
 
-      if (dryRun) {
-        return {
-          success: true,
-          action: 'added' as const,
-          dryRun: true,
-          wouldCreate: snapshot,
-          message: `Dry run: investment ${name} (${normalizedSymbol}) would be added.`,
+      const addHolding = () => {
+        const priorQuote = acceptedInstrumentKey
+          ? query<{ unit_price_decimal: string }>(
+              `SELECT unit_price_decimal FROM instrument_prices
+               WHERE instrument_key = $1 AND quote_date = $2`,
+              [acceptedInstrumentKey, today]
+            )[0]
+          : undefined
+        if (priorQuote && priorQuote.unit_price_decimal !== exactPrice) {
+          return {
+            success: false,
+            reason: 'conflicting_daily_quote',
+            message:
+              'This instrument already has a different price for today. Use an explicit price update to change the shared quote.',
+          }
         }
-      }
+        if (dryRun) {
+          return {
+            success: true,
+            action: 'added' as const,
+            dryRun: true,
+            wouldCreate: snapshot,
+            message: `Dry run: investment ${name} (${normalizedSymbol}) would be added.`,
+          }
+        }
 
-      transaction(() => {
         confirmCreateCurrency(currency, resolvedCurrency)
         execute(
           `INSERT INTO investments (id, account_id, symbol, name, type, shares, quantity_decimal, avg_cost_basis, avg_cost_basis_decimal, cost_basis_known, instrument_key, currency, notes, created_at, updated_at)
@@ -454,7 +477,7 @@ export const manageInvestment: ToolDefinition = {
           ]
         )
 
-        if (identity && exactPrice && acceptedInstrumentKey) {
+        if (identity && exactPrice && acceptedInstrumentKey && !priorQuote) {
           execute(
             `INSERT INTO instrument_prices (id, instrument_key, asset_type, provider, instrument_id, exchange, quote_currency, unit_price_decimal, quote_date, created_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
@@ -482,15 +505,16 @@ export const manageInvestment: ToolDefinition = {
           source: source ?? null,
           note: note ?? null,
         })
-      })
 
-      return {
-        success: true,
-        action: 'added' as const,
-        dryRun: false,
-        investment: snapshot,
-        message: `Added investment: ${name} (${normalizedSymbol}) — ${exactQuantity} units.`,
+        return {
+          success: true,
+          action: 'added' as const,
+          dryRun: false,
+          investment: snapshot,
+          message: `Added investment: ${name} (${normalizedSymbol}) — ${exactQuantity} units.`,
+        }
       }
+      return dryRun ? addHolding() : transaction(addHolding)
     }
 
     if (action === 'update') {
@@ -560,6 +584,23 @@ export const manageInvestment: ToolDefinition = {
             'CLI-entered prices must use provider manual. Provider identities activate only after a validated provider response.',
         }
       }
+      const existingIdentity = existing.instrument_key
+        ? decodeInstrumentIdentityKey(existing.instrument_key)
+        : null
+      if (
+        hasManualPrice &&
+        existingIdentity &&
+        existingIdentity.provider !== 'manual' &&
+        !priceProvider
+      ) {
+        return {
+          success: false,
+          reason: 'manual_replacement_required',
+          message:
+            'This holding uses a verified provider quote. Set priceProvider to manual to replace it with a manual price.',
+        }
+      }
+      const priorListing = existingIdentity?.assetType === resolvedType ? existingIdentity : null
       const exactPrice = hasManualPrice
         ? nonNegativeDecimal(currentPriceDecimal ?? String(currentPrice), 'Current price')
         : null
@@ -567,10 +608,9 @@ export const manageInvestment: ToolDefinition = {
         ? manualPriceIdentity({
             type: resolvedType,
             symbol: normalizedSymbol,
-            provider: 'manual',
-            instrumentId,
-            exchange,
-            quoteCurrency: quoteCurrency ?? resolvedCurrency,
+            instrumentId: instrumentId ?? priorListing?.instrumentId,
+            exchange: exchange ?? priorListing?.exchange,
+            quoteCurrency: quoteCurrency ?? priorListing?.quoteCurrency ?? resolvedCurrency,
           })
         : null
       const replacementInstrumentKey = replacementIdentity
@@ -813,7 +853,7 @@ export const listInvestments: ToolDefinition = {
       'Filter by account alias, exact account ID, or exact account name',
       128
     ).optional(),
-    symbol: assetCode('Filter by exact ticker symbol').optional(),
+    symbol: tickerSymbol('Filter by exact ticker symbol').optional(),
     search: boundedText('Search term', 'Search symbol, investment name, or notes', 200).optional(),
     redacted: z
       .boolean()

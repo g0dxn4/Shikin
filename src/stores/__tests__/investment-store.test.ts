@@ -4,7 +4,11 @@ import type { DatedExchangeRate } from '@shikin/finance-core/fx'
 import type * as PriceService from '@/lib/price-service'
 import type { InvestmentValuationRow } from '@/lib/valuation-read'
 
-vi.mock('@/lib/database', () => ({ query: vi.fn(), execute: vi.fn() }))
+const dbMocks = vi.hoisted(() => ({ query: vi.fn(), execute: vi.fn() }))
+vi.mock('@/lib/database', () => ({
+  ...dbMocks,
+  withTransaction: async (run: (tx: typeof dbMocks) => Promise<unknown>) => run(dbMocks),
+}))
 vi.mock('@/lib/ulid', () => ({ generateId: vi.fn(() => 'inv-test-id') }))
 vi.mock('@/lib/price-service', async (importOriginal) => {
   const original = await importOriginal<typeof PriceService>()

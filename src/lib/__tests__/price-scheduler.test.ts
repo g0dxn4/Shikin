@@ -51,6 +51,7 @@ describe('price-scheduler', () => {
     vi.mocked(useInvestmentStore.getState)
       .mockReset()
       .mockReturnValue({
+        refreshFailures: {},
         setRefreshFailures: vi.fn(),
         fetch: vi.fn().mockResolvedValue(undefined),
       } as never)
@@ -82,6 +83,36 @@ describe('price-scheduler', () => {
       expect.stringContaining('ip.created_at AS price_retrieved_at')
     )
     expect(fetchAllCurrentPrices).not.toHaveBeenCalled()
+  })
+
+  it('clears warnings only for holdings retried by the scheduled refresh', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-08T12:00:00.000Z'))
+    vi.mocked(query).mockResolvedValue([
+      scheduledHolding({ id: 'recovered' }),
+      scheduledHolding({ id: 'still-failing' }),
+      scheduledHolding({ id: 'not-retried', price_retrieved_at: '2026-11-08T11:00:00Z' }),
+    ])
+    vi.mocked(fetchAllCurrentPrices).mockResolvedValue({
+      quotes: new Map([['recovered', publicationQuote]]),
+      failures: [{ investmentId: 'still-failing', symbol: 'S', reason: 'new failure' }],
+    })
+    const state = useInvestmentStore.getState()
+    state.refreshFailures = {
+      recovered: 'old failure',
+      'still-failing': 'old failure',
+      'not-retried': 'untouched failure',
+    }
+    state.setRefreshFailures = (failures) => {
+      state.refreshFailures = failures
+    }
+
+    await initPriceScheduler()
+
+    expect(state.refreshFailures).toEqual({
+      'still-failing': 'new failure',
+      'not-retried': 'untouched failure',
+    })
   })
 
   describe('scheduled quote publication', () => {

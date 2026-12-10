@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import { create } from 'zustand'
-import { execute } from '@/lib/database'
+import { execute, withTransaction } from '@/lib/database'
 import { getErrorMessage } from '@/lib/errors'
 import { generateId } from '@/lib/ulid'
 import { toCentavos } from '@/lib/money'
@@ -14,7 +14,11 @@ import {
   type VerifiedInstrumentPrice,
 } from '@shikin/finance-core/valuation'
 import { readInvestmentValuationRows, rowToHoldingInput } from '@/lib/valuation-read'
-import { fetchVerifiedPrice, type PriceIdentitySelection } from '@/lib/price-service'
+import {
+  fetchVerifiedPrice,
+  upsertInstrumentPrice,
+  type PriceIdentitySelection,
+} from '@/lib/price-service'
 import { useCurrencyStore } from './currency-store'
 import { currencyAuthorityKey } from './currency-authority'
 import type { Investment } from '@/types/database'
@@ -51,6 +55,7 @@ export interface InvestmentWithPrice extends Investment {
   priceInstrumentId: string | null
   priceExchange: string | null
   marketValue: number | null
+  valuationTargetCurrency: string | null
   convertedMarketValue: number | null
   costBasis: number | null
   convertedCostBasis: number | null
@@ -150,28 +155,6 @@ async function resolvedQuote(
   return fetchVerifiedPrice(investment, selection)
 }
 
-async function persistQuoteEvidence(quote: VerifiedInstrumentPrice) {
-  await execute(
-    `INSERT INTO instrument_prices
-     (id, instrument_key, asset_type, provider, instrument_id, exchange, quote_currency, unit_price_decimal, quote_date)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(instrument_key, quote_date) DO UPDATE SET
-       unit_price_decimal = excluded.unit_price_decimal,
-       created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
-    [
-      generateId(),
-      quote.instrumentKey,
-      quote.assetType,
-      quote.provider,
-      quote.instrumentId,
-      quote.exchange,
-      quote.quoteCurrency,
-      quote.unitPriceDecimal,
-      quote.quoteDate,
-    ]
-  )
-}
-
 let investmentFetchRequest = 0
 export const useInvestmentStore = create<InvestmentState>((set, get) => ({
   investments: [],
@@ -230,6 +213,7 @@ export const useInvestmentStore = create<InvestmentState>((set, get) => ({
           priceInstrumentId: valuation.price?.instrumentId ?? null,
           priceExchange: valuation.price?.exchange ?? null,
           marketValue: valuation.valueCentavos,
+          valuationTargetCurrency: targetCurrency,
           convertedMarketValue: targetCurrency ? valuation.convertedValueCentavos : null,
           costBasis,
           convertedCostBasis: targetCurrency ? valuation.convertedCostBasisCentavos : null,
@@ -281,29 +265,31 @@ export const useInvestmentStore = create<InvestmentState>((set, get) => ({
       // Validate and fetch a replacement quote before activating its identity.
       const quote = await resolvedQuote(data, investment, today)
       investment.instrument_key = quote?.instrumentKey ?? null
-      if (quote) await persistQuoteEvidence(quote)
-      await execute(
-        `INSERT INTO investments
-         (id, account_id, symbol, name, type, shares, quantity_decimal, avg_cost_basis, avg_cost_basis_decimal, cost_basis_known, instrument_key, currency, notes, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          id,
-          investment.account_id,
-          investment.symbol,
-          investment.name,
-          investment.type,
-          investment.shares,
-          investment.quantity_decimal,
-          investment.avg_cost_basis,
-          investment.avg_cost_basis_decimal,
-          investment.cost_basis_known,
-          investment.instrument_key,
-          investment.currency,
-          investment.notes,
-          now,
-          now,
-        ]
-      )
+      await withTransaction(async (tx) => {
+        if (quote) await upsertInstrumentPrice(quote, tx.execute)
+        await tx.execute(
+          `INSERT INTO investments
+           (id, account_id, symbol, name, type, shares, quantity_decimal, avg_cost_basis, avg_cost_basis_decimal, cost_basis_known, instrument_key, currency, notes, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+          [
+            id,
+            investment.account_id,
+            investment.symbol,
+            investment.name,
+            investment.type,
+            investment.shares,
+            investment.quantity_decimal,
+            investment.avg_cost_basis,
+            investment.avg_cost_basis_decimal,
+            investment.cost_basis_known,
+            investment.instrument_key,
+            investment.currency,
+            investment.notes,
+            now,
+            now,
+          ]
+        )
+      })
       try {
         await get().fetch()
       } catch {
@@ -341,27 +327,31 @@ export const useInvestmentStore = create<InvestmentState>((set, get) => ({
       // A failed provider refresh throws before this UPDATE, preserving the accepted binding/quote.
       const quote = await resolvedQuote(data, candidate, dayjs(updated).format('YYYY-MM-DD'))
       const nextInstrumentKey = quote?.instrumentKey ?? existing.instrument_key ?? null
-      if (quote) await persistQuoteEvidence(quote)
-      await execute(
-        `UPDATE investments SET account_id = ?, symbol = ?, name = ?, type = ?, shares = ?, quantity_decimal = ?, avg_cost_basis = ?, avg_cost_basis_decimal = ?, cost_basis_known = ?, instrument_key = ?, currency = ?, notes = ?, updated_at = ?
-         WHERE id = ?`,
-        [
-          candidate.account_id,
-          candidate.symbol,
-          candidate.name,
-          candidate.type,
-          candidate.shares,
-          candidate.quantity_decimal,
-          candidate.avg_cost_basis,
-          candidate.avg_cost_basis_decimal,
-          candidate.cost_basis_known,
-          nextInstrumentKey,
-          candidate.currency,
-          candidate.notes,
-          now,
-          id,
-        ]
-      )
+      await withTransaction(async (tx) => {
+        if (quote) await upsertInstrumentPrice(quote, tx.execute)
+        const result = await tx.execute(
+          `UPDATE investments SET account_id = $1, symbol = $2, name = $3, type = $4, shares = $5, quantity_decimal = $6, avg_cost_basis = $7, avg_cost_basis_decimal = $8, cost_basis_known = $9, instrument_key = $10, currency = $11, notes = $12, updated_at = $13
+           WHERE id = $14`,
+          [
+            candidate.account_id,
+            candidate.symbol,
+            candidate.name,
+            candidate.type,
+            candidate.shares,
+            candidate.quantity_decimal,
+            candidate.avg_cost_basis,
+            candidate.avg_cost_basis_decimal,
+            candidate.cost_basis_known,
+            nextInstrumentKey,
+            candidate.currency,
+            candidate.notes,
+            now,
+            id,
+          ]
+        )
+        if (result.rowsAffected !== 1)
+          throw new Error(`Investment ${id} could not be updated safely`)
+      })
       try {
         await get().fetch()
       } catch {

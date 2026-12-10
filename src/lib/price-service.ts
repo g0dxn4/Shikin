@@ -1,5 +1,5 @@
 import { load } from '@/lib/storage'
-import { execute } from '@/lib/database'
+import { execute, type TransactionClient } from '@/lib/database'
 import { generateId } from '@/lib/ulid'
 import {
   canonicalDecimal,
@@ -357,38 +357,40 @@ export async function fetchAllCurrentPrices(
   return selections ? { quotes, failures } : quotes
 }
 
+export async function upsertInstrumentPrice(
+  quote: PriceQuote,
+  write: TransactionClient['execute']
+): Promise<void> {
+  await write(
+    `INSERT INTO instrument_prices
+     (id, instrument_key, asset_type, provider, instrument_id, exchange, quote_currency, unit_price_decimal, quote_date)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     ON CONFLICT(instrument_key, quote_date) DO UPDATE SET
+       unit_price_decimal = excluded.unit_price_decimal,
+       created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+    [
+      generateId(),
+      quote.instrumentKey,
+      quote.assetType,
+      quote.provider,
+      quote.instrumentId,
+      quote.exchange,
+      quote.quoteCurrency,
+      quote.unitPriceDecimal,
+      quote.quoteDate,
+    ]
+  )
+}
+
 type LegacyPriceQuote = { price: number; quoteCurrency: string }
 
 export async function savePricesToDB(
   prices: Map<string, PriceQuote | LegacyPriceQuote>
 ): Promise<void> {
-  for (const [investmentId, candidate] of prices) {
-    if (!('instrumentKey' in candidate)) continue
-    const quote = candidate
-    if (!isVerifiedInstrumentPrice(quote)) continue
-    await execute(
-      `INSERT INTO instrument_prices
-       (id, instrument_key, asset_type, provider, instrument_id, exchange, quote_currency, unit_price_decimal, quote_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(instrument_key, quote_date) DO UPDATE SET
-         unit_price_decimal = excluded.unit_price_decimal,
-         created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
-      [
-        generateId(),
-        quote.instrumentKey,
-        quote.assetType,
-        quote.provider,
-        quote.instrumentId,
-        quote.exchange,
-        quote.quoteCurrency,
-        quote.unitPriceDecimal,
-        quote.quoteDate,
-      ]
-    )
-    await execute('UPDATE investments SET instrument_key = ?, updated_at = ? WHERE id = ?', [
-      quote.instrumentKey,
-      new Date().toISOString(),
-      investmentId,
-    ])
+  // Refreshes store evidence for the fetched identity; only an explicit edit binds a holding.
+  for (const candidate of prices.values()) {
+    if ('instrumentKey' in candidate && isVerifiedInstrumentPrice(candidate)) {
+      await upsertInstrumentPrice(candidate, execute)
+    }
   }
 }

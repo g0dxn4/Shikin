@@ -119,6 +119,7 @@ type SummarizableHolding = {
   type: string
   marketValue: number | null
   currentPriceCurrency: string | null
+  valuationTargetCurrency: string | null
   convertedMarketValue: number | null
   convertedCostBasis: number | null
   gainLoss: number | null
@@ -164,6 +165,11 @@ export function summarizeHoldings(
     if (holding.marketValue !== null && holding.currentPriceCurrency) {
       const currency = holding.currentPriceCurrency
       native.set(currency, safeSum(native.get(currency) ?? 0, holding.marketValue))
+    }
+    if (holding.valuationTargetCurrency !== mainCurrency) {
+      totalsComplete = false
+      gainsComplete = false
+      continue
     }
     if (!holding.valuationComplete || holding.convertedMarketValue === null) {
       totalsComplete = false

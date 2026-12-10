@@ -633,6 +633,7 @@ function HoldingRow({
   const locale = formatLocale(i18n)
   const id = useId()
   const valueCurrency = holding.currentPriceCurrency
+  const hasCurrentConversion = mainCurrency === holding.valuationTargetCurrency
   // Prefer the gain in the value's own currency; unlike currencies are compared in the main one.
   const nativeGain =
     holding.marketValue !== null &&
@@ -650,7 +651,7 @@ function HoldingRow({
       : null
   const rowGain =
     nativeGain ??
-    (holding.gainLoss !== null && mainCurrency
+    (holding.gainLoss !== null && mainCurrency && hasCurrentConversion
       ? { amount: holding.gainLoss, currency: mainCurrency, percent: holding.gainLossPercent }
       : null)
   const gainInMain = rowGain !== null && rowGain.currency !== valueCurrency
@@ -664,7 +665,7 @@ function HoldingRow({
             holding.type === 'crypto' ? 'crypto' : 'stock'
           )
         ? t('holdings.stale')
-        : mainCurrency && holding.convertedMarketValue === null
+        : mainCurrency && (!hasCurrentConversion || holding.convertedMarketValue === null)
           ? t('holdings.unconverted', { currency: mainCurrency })
           : null
   const statusDetail = refreshFailure ?? (holding.valuationReasons.join(', ') || undefined)

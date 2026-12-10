@@ -341,15 +341,9 @@ describe('identity-verified price service', () => {
       quoteDate: '2026-04-18',
     }
     await savePricesToDB(new Map([['inv-1', quote]]))
-    expect(execute).toHaveBeenNthCalledWith(
-      1,
+    expect(execute).toHaveBeenCalledExactlyOnceWith(
       expect.stringContaining('INSERT INTO instrument_prices'),
       expect.arrayContaining([quote.instrumentKey])
-    )
-    expect(execute).toHaveBeenNthCalledWith(
-      2,
-      expect.stringContaining('UPDATE investments SET instrument_key'),
-      expect.arrayContaining(['inv-1'])
     )
   })
 })

@@ -178,7 +178,6 @@ describe('investment price publication', () => {
     const error = new Error('second quote write failed')
     vi.mocked(execute)
       .mockResolvedValueOnce({ rowsAffected: 1, lastInsertId: 1 })
-      .mockResolvedValueOnce({ rowsAffected: 1, lastInsertId: 1 })
       .mockRejectedValueOnce(error)
     const result: PriceRefreshResult = {
       quotes: new Map([
@@ -191,13 +190,9 @@ describe('investment price publication', () => {
 
     await expect(publishInvestmentPriceRefresh(result, vi.fn(), fetch)).rejects.toBe(error)
 
-    expect(execute).toHaveBeenCalledTimes(3)
+    expect(execute).toHaveBeenCalledTimes(2)
     expect(vi.mocked(execute).mock.calls[0][0]).toContain('INSERT INTO instrument_prices')
-    expect(vi.mocked(execute).mock.calls[1]).toEqual([
-      'UPDATE investments SET instrument_key = ?, updated_at = ? WHERE id = ?',
-      [quote.instrumentKey, '2026-11-08T12:00:00.000Z', 'second'],
-    ])
-    expect(vi.mocked(execute).mock.calls[2][0]).toContain('INSERT INTO instrument_prices')
+    expect(vi.mocked(execute).mock.calls[1][0]).toContain('INSERT INTO instrument_prices')
     expect(fetch).not.toHaveBeenCalled()
   })
 })

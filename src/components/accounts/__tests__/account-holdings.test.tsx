@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { AccountHoldings, UnlinkedHoldingsButton } from '../account-holdings'
 import { useInvestmentStore, type InvestmentWithPrice } from '@/stores/investment-store'
 import { useCurrencyStore } from '@/stores/currency-store'
+import { query } from '@/lib/database'
 import type { Account } from '@/types/database'
 
 const mocks = vi.hoisted(() => ({
@@ -80,6 +81,7 @@ function holding(overrides: Partial<InvestmentWithPrice> & { id: string }): Inve
     priceInstrumentId: null,
     priceExchange: null,
     marketValue: 10_000,
+    valuationTargetCurrency: 'USD',
     convertedMarketValue: 10_000,
     costBasis: 8_000,
     convertedCostBasis: 8_000,
@@ -93,6 +95,7 @@ function holding(overrides: Partial<InvestmentWithPrice> & { id: string }): Inve
 }
 
 const fetchHoldings = vi.fn()
+const readHoldings = useInvestmentStore.getState().fetch
 const removeHolding = vi.fn()
 
 function setHoldings(investments: InvestmentWithPrice[], state: object = {}) {
@@ -126,6 +129,8 @@ describe('AccountHoldings', () => {
     mocks.language = 'en'
     fetchHoldings.mockReset().mockResolvedValue(undefined)
     removeHolding.mockReset().mockResolvedValue(undefined)
+    vi.mocked(query).mockReset()
+    setHoldings([])
     useCurrencyStore.setState({ mainCurrency: 'USD', manualRates: [] })
     // Quote ages count from local noon on Monday 2026-09-21 in every time zone.
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 8, 21, 12), shouldAdvanceTime: true })
@@ -156,6 +161,43 @@ describe('AccountHoldings', () => {
     expect(screen.getByTestId('holding-row')).toHaveTextContent('VT')
     expect(screen.queryByText('holdings.loading')).not.toBeInTheDocument()
   })
+
+  it.each([
+    { language: 'en', nativePrice: '€100.00EUR', oldGain: '+$20.00 USD (+25.00%)' },
+    { language: 'es', nativePrice: '100.00EUR', oldGain: '+20.00 USD (+25.00%)' },
+  ])(
+    'keeps native values but withholds old converted figures during and after a failed currency refresh ($language)',
+    async ({ language, nativePrice, oldGain }) => {
+      mocks.language = language
+      let rejectRead!: (error: Error) => void
+      vi.mocked(query).mockReturnValueOnce(
+        new Promise<never>((_, reject) => {
+          rejectRead = reject
+        })
+      )
+      setHoldings([holding({ id: 'vt', currentPriceCurrency: 'EUR' })], { fetch: readHoldings })
+      renderPane()
+      const pane = screen.getByRole('region', { name: 'holdings.title' })
+      const row = screen.getByTestId('holding-row')
+      expect(row.querySelector('[data-holding-gain]')).toHaveTextContent(oldGain)
+      expect(pane.querySelector('[data-holdings-total]')).toBeInTheDocument()
+
+      act(() => useCurrencyStore.setState({ mainCurrency: 'MXN' }))
+      expect(pane.querySelector('[data-holdings-total]')).not.toBeInTheDocument()
+      expect(row.querySelector('[data-holding-gain]')).not.toBeInTheDocument()
+      expect(row.querySelector('[data-holding-value]')?.parentElement).toHaveTextContent(
+        nativePrice
+      )
+
+      await act(async () => rejectRead(new Error('read failed')))
+      expect(screen.getByText('read failed')).toBeInTheDocument()
+      expect(pane.querySelector('[data-holdings-total]')).not.toBeInTheDocument()
+      expect(row.querySelector('[data-holding-gain]')).not.toBeInTheDocument()
+      expect(row.querySelector('[data-holding-value]')?.parentElement).toHaveTextContent(
+        nativePrice
+      )
+    }
+  )
 
   it('appears for other account types only once they hold something', () => {
     const checking = { ...broker, id: 'acc-check', type: 'checking' } as Account

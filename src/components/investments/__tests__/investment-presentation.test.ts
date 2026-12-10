@@ -12,6 +12,7 @@ function holding(overrides: Partial<Holding> & { id: string }): Holding {
     type: 'stock',
     marketValue: 10_000,
     currentPriceCurrency: 'USD',
+    valuationTargetCurrency: 'USD',
     convertedMarketValue: 10_000,
     convertedCostBasis: 8_000,
     gainLoss: 2_000,

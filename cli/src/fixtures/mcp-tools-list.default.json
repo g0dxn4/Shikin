@@ -1387,6 +1387,14 @@
             "maxLength": 128,
             "description": "Account alias, exact account ID, or exact account name to import transactions into"
           },
+          "decimalSeparator": {
+            "type": "string",
+            "enum": [
+              ".",
+              ","
+            ],
+            "description": "Decimal separator for the entire CSV. Omit to infer it from the amount column."
+          },
           "apply": {
             "type": "boolean",
             "default": false,

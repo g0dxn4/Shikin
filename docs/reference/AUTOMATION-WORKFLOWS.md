@@ -103,6 +103,8 @@ Results are compact JSON. These shapes matter to scripts and assistants:
 
 `import-transactions` reads only a regular UTF-8 CSV file up to 20 MB. Directories, devices, and other special files are refused.
 
+Shikin reads one number format across the CSV amount column. If the file does not make the format clear, set `decimalSeparator` (`--decimal-separator` on the CLI) to `.` for amounts like `"1,234.56"` or `,` for amounts like `"1.234,56"`. Quote any amount containing a comma. A file that mixes formats is refused, as are amounts with more than two decimal places in the chosen format. Use the same option for preview and apply.
+
 ## Added And Hardened Workflows
 
 | Workflow                      | What changed                                                                                                                                                                                                                                                        |

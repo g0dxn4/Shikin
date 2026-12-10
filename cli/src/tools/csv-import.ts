@@ -12,7 +12,11 @@ import {
 } from './shared.js'
 import { addTransactionInputSchema, prepareAddTransaction } from '../transaction-mutations.js'
 import { safeParseToolInput } from '../tool-input.js'
-import { executeAtomicImport, type AtomicImportRow } from '../import-transactions.js'
+import {
+  executeAtomicImport,
+  type AtomicImportOptions,
+  type AtomicImportRow,
+} from '../import-transactions.js'
 import type { ImportReviewDecision } from '@shikin/finance-core/imports'
 import { findTransactionDuplicate, type TransactionDuplicateMatch } from '../duplicate-detection.js'
 
@@ -52,10 +56,13 @@ type ImportDuplicateMatch =
     }
   | null
 
+type CsvDecimalSeparator = NonNullable<AtomicImportOptions['decimalSeparator']>
+
 type ImportTransactionsExecutionInput = {
   file: string
   accountId?: string
   account?: string
+  decimalSeparator?: CsvDecimalSeparator
   apply: boolean
   dryRun: boolean
   allowDuplicate: boolean
@@ -195,34 +202,68 @@ function normalizeHeader(value: string): string {
     .toLowerCase()
 }
 
-function normalizeMoneyDigits(digits: string): string {
-  // A single separator is a decimal point. Grouping must be unambiguous.
-  if (/^\d{1,3}(?:,\d{3})+\.\d*$|^\d{1,3}(?:,\d{3}){2,}$/.test(digits)) {
-    return digits.replace(/,/g, '')
+const MONEY_CELL_PATTERN =
+  /^(?<open>\()?\s*(?<leadingSign>[+-])?\s*(?<prefix>[$€£¥])?\s*(?<innerSign>[+-])?\s*(?<digits>[\d.,]+)(?:\s*(?<suffix>[$€£¥]))?\s*(?<close>\))?$/
+const CSV_AMOUNT_PATTERNS = {
+  '.': /^(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)$/,
+  ',': /^(?:(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d*)?|,\d+)$/,
+}
+
+function amountCellParts(value: string) {
+  const parts = MONEY_CELL_PATTERN.exec(value.trim())?.groups
+  return parts && Boolean(parts.open) === Boolean(parts.close) ? parts : undefined
+}
+
+function hasConflictingSigns({ open, leadingSign, innerSign }: Record<string, string>) {
+  return (open && (leadingSign || innerSign)) || (leadingSign && innerSign)
+}
+
+function inferDecimalSeparator(
+  rows: readonly CsvRow[],
+  amountColumn: number
+): { separator?: CsvDecimalSeparator; conflict?: ImportValidationIssue } {
+  let separator: CsvDecimalSeparator | undefined
+  let sourceLine = 0
+  for (const [index, row] of rows.entries()) {
+    const value = row.fields[amountColumn]
+    if (!value || !/[.,]/.test(value)) continue
+    const parts = amountCellParts(value)
+    if (!parts || hasConflictingSigns(parts) || (parts.prefix && parts.suffix)) continue
+    const point = CSV_AMOUNT_PATTERNS['.'].test(parts.digits)
+    const comma = CSV_AMOUNT_PATTERNS[','].test(parts.digits)
+    if (point === comma) continue
+    const candidate = point ? '.' : ','
+    if (separator === undefined) {
+      separator = candidate
+      sourceLine = row.lineNumber
+    } else if (separator !== candidate) {
+      return {
+        conflict: {
+          row: index + 2,
+          lineNumber: row.lineNumber,
+          messages: [
+            `Line ${row.lineNumber} uses a different decimal separator than line ${sourceLine}. Use one decimal separator throughout the file, then import again.`,
+          ],
+        },
+      }
+    }
   }
-  if (/^\d{1,3}(?:\.\d{3})+,\d*$|^\d{1,3}(?:\.\d{3}){2,}$/.test(digits)) {
-    return digits.replace(/\./g, '').replace(',', '.')
-  }
-  return digits.replace(',', '.')
+  return { separator }
 }
 
 function parseMoneyCell(
   value: string,
   accountCurrency: string,
-  accountCurrencySymbol: string | undefined
+  accountCurrencySymbol: string | undefined,
+  decimalSeparator: CsvDecimalSeparator | undefined,
+  lineNumber: number
 ): { centavos: number } | { error: string } {
-  const trimmed = value.trim()
-  const parentheses = trimmed.startsWith('(') && trimmed.endsWith(')')
-  const token = parentheses ? trimmed.slice(1, -1).trim() : trimmed
-  const match =
-    /^(?<leadingSign>[+-])?\s*(?<prefix>[$€£¥])?\s*(?<innerSign>[+-])?\s*(?<digits>[\d.,]+)(?:\s*(?<suffix>[$€£¥]))?$/.exec(
-      token
-    )
-  if (!match?.groups) return { error: 'Invalid amount.' }
-  const { leadingSign, prefix, innerSign, digits, suffix } = match.groups
-  if ((parentheses && (leadingSign || innerSign)) || (leadingSign && innerSign)) {
+  const parts = amountCellParts(value)
+  if (!parts) return { error: 'Invalid amount.' }
+  if (hasConflictingSigns(parts)) {
     return { error: 'Amount must not contain more than one sign.' }
   }
+  const { open, leadingSign, prefix, innerSign, digits, suffix } = parts
   if (prefix && suffix) return { error: 'Amount must not contain more than one currency symbol.' }
   const symbol = prefix ?? suffix
   if (symbol && symbol !== accountCurrencySymbol) {
@@ -232,8 +273,18 @@ function parseMoneyCell(
     }
   }
 
-  const sign = parentheses ? '-' : (leadingSign ?? innerSign ?? '')
-  const result = parseDecimalCentavos(sign + normalizeMoneyDigits(digits))
+  const separator = decimalSeparator ?? '.'
+  if (!CSV_AMOUNT_PATTERNS[separator].test(digits)) return { error: 'Invalid amount.' }
+  if (!decimalSeparator && /[.,]/.test(digits)) {
+    if (!CSV_AMOUNT_PATTERNS[','].test(digits)) return { error: 'Invalid amount.' }
+    return {
+      error: `Line ${lineNumber}: "${value.trim()}" could use its separator for thousands or decimals. Set decimalSeparator to "." or ",".`,
+    }
+  }
+  const sign = open ? '-' : (leadingSign ?? innerSign ?? '')
+  const normalized =
+    separator === '.' ? digits.replace(/,/g, '') : digits.replace(/\./g, '').replace(',', '.')
+  const result = parseDecimalCentavos(sign + normalized)
   if (result.ok) return { centavos: result.centavos }
   switch (result.reason) {
     case 'invalid_decimal':
@@ -255,6 +306,7 @@ function buildImportRowInput({
   headers,
   accountCurrencySymbol,
   accountCurrency,
+  decimalSeparator,
   defaultSource,
   ledgerTreatment,
   reportingTreatment,
@@ -264,6 +316,7 @@ function buildImportRowInput({
   headers: string[]
   accountCurrencySymbol: string | undefined
   accountCurrency: string
+  decimalSeparator?: CsvDecimalSeparator
   defaultSource: string
   ledgerTreatment: 'normal' | 'staged_no_balance_impact'
   reportingTreatment: 'normal' | 'exclude_from_cashflow'
@@ -289,7 +342,13 @@ function buildImportRowInput({
     errors.push(`Row has ${row.fields.length} cells but header has ${headers.length}.`)
   }
 
-  const money = parseMoneyCell(values.amount ?? '', accountCurrency, accountCurrencySymbol)
+  const money = parseMoneyCell(
+    values.amount ?? '',
+    accountCurrency,
+    accountCurrencySymbol,
+    decimalSeparator,
+    row.lineNumber
+  )
   const amount = 'centavos' in money ? money.centavos : null
   if ('error' in money) errors.push(money.error)
   if (amount === 0) errors.push('amount must be non-zero.')
@@ -618,6 +677,7 @@ async function planCsvImportRow({
   headers,
   account,
   accountCurrencySymbol,
+  decimalSeparator,
   defaultSource,
   ledgerTreatment,
   reportingTreatment,
@@ -629,6 +689,7 @@ async function planCsvImportRow({
   headers: string[]
   account: ResolvedImportAccount
   accountCurrencySymbol: string | undefined
+  decimalSeparator?: CsvDecimalSeparator
   defaultSource: string
   ledgerTreatment: 'normal' | 'staged_no_balance_impact'
   reportingTreatment: 'normal' | 'exclude_from_cashflow'
@@ -640,6 +701,7 @@ async function planCsvImportRow({
     headers,
     accountCurrencySymbol,
     accountCurrency: account.currency,
+    decimalSeparator,
     defaultSource,
     ledgerTreatment,
     reportingTreatment,
@@ -759,6 +821,7 @@ async function planCsvImportRows({
   dataRows,
   headers,
   account,
+  decimalSeparator,
   defaultSource,
   ledgerTreatment,
   reportingTreatment,
@@ -768,6 +831,7 @@ async function planCsvImportRows({
   dataRows: CsvRow[]
   headers: string[]
   account: ResolvedImportAccount
+  decimalSeparator?: CsvDecimalSeparator
   defaultSource: string
   ledgerTreatment: 'normal' | 'staged_no_balance_impact'
   reportingTreatment: 'normal' | 'exclude_from_cashflow'
@@ -799,6 +863,7 @@ async function planCsvImportRows({
       headers,
       accountCurrencySymbol,
       account,
+      decimalSeparator,
       defaultSource,
       ledgerTreatment,
       reportingTreatment,
@@ -816,6 +881,7 @@ async function planCsvImportRows({
 async function planCsvImport({
   text,
   account,
+  decimalSeparator,
   defaultSource,
   ledgerTreatment,
   reportingTreatment,
@@ -824,6 +890,7 @@ async function planCsvImport({
 }: {
   text: string
   account: ResolvedImportAccount
+  decimalSeparator?: CsvDecimalSeparator
   defaultSource: string
   ledgerTreatment: 'normal' | 'staged_no_balance_impact'
   reportingTreatment: 'normal' | 'exclude_from_cashflow'
@@ -833,10 +900,23 @@ async function planCsvImport({
   const planResult = createCsvImportPlan(text)
   if (planResult.kind === 'empty' || planResult.plan.errors.length > 0) return planResult
 
+  if (decimalSeparator === undefined) {
+    const { separator, conflict } = inferDecimalSeparator(
+      planResult.plan.dataRows,
+      planResult.plan.headers.indexOf('amount')
+    )
+    if (conflict) {
+      planResult.plan.errors.push(conflict)
+      return planResult
+    }
+    decimalSeparator = separator
+  }
+
   const plannedRows = await planCsvImportRows({
     dataRows: planResult.plan.dataRows,
     headers: planResult.plan.headers,
     account,
+    decimalSeparator,
     defaultSource,
     ledgerTreatment,
     reportingTreatment,
@@ -904,6 +984,10 @@ export const importTransactions: ToolDefinition = {
       'Account alias, exact account ID, or exact account name to import transactions into',
       128
     ).optional(),
+    decimalSeparator: z
+      .enum(['.', ','])
+      .optional()
+      .describe('Decimal separator for the entire CSV. Omit to infer it from the amount column.'),
     apply: z.boolean().optional().default(false).describe('Apply the import. Omit for preview.'),
     dryRun: z.boolean().optional().default(false).describe('Force preview mode without writes'),
     allowDuplicate: z
@@ -979,6 +1063,7 @@ export const importTransactions: ToolDefinition = {
       file,
       accountId,
       account,
+      decimalSeparator,
       apply,
       dryRun,
       allowDuplicate,
@@ -1006,6 +1091,7 @@ export const importTransactions: ToolDefinition = {
     const planResult = await planCsvImport({
       text: fileContents.text,
       account: resolvedAccount,
+      decimalSeparator,
       defaultSource: source,
       ledgerTreatment,
       reportingTreatment,
@@ -1038,6 +1124,7 @@ export const importTransactions: ToolDefinition = {
         options: {
           accountId: resolvedAccount.id,
           accountCurrency: resolvedAccount.currency,
+          decimalSeparator,
           sourceNamespace: source,
           ledgerTreatment,
           reportingTreatment,

@@ -234,7 +234,7 @@ describe('CSV import plan and apply', () => {
       file,
       'date,description,amount,currency\n' +
         '2026-05-01,European debit,"(€1.234,56)",EUR\n' +
-        '2026-05-02,Grouped credit,"€1,234.57",EUR\n'
+        '2026-05-02,Grouped credit,"€1.234,57",EUR\n'
     )
     expect(await run({ apply: true })).toMatchObject({ success: true })
     expect(
@@ -243,6 +243,86 @@ describe('CSV import plan and apply', () => {
       { type: 'expense', amount: 123456, currency: 'EUR' },
       { type: 'income', amount: 123457, currency: 'EUR' },
     ])
+  })
+
+  it.each([
+    { separator: '.', grouped: '$1,234', decimal: '$1,234.56' },
+    { separator: ',', grouped: '$1.234', decimal: '$1.234,56' },
+  ])(
+    'imports grouped integers when decimal separator "$separator" is declared or inferred',
+    async ({ separator, grouped, decimal }) => {
+      writeFileSync(file, `date,description,amount\n2026-05-01,Grouped,"${grouped}"\n`)
+      expect(await run({ apply: true, decimalSeparator: separator })).toMatchObject({
+        success: true,
+      })
+      writeFileSync(
+        file,
+        `date,description,amount\n2026-05-03,Grouped,"${grouped}"\n2026-05-04,Decimal,"${decimal}"\n`
+      )
+      expect(await run({ apply: true })).toMatchObject({ success: true })
+      expect(state.db.prepare('SELECT amount FROM transactions ORDER BY date').all()).toEqual([
+        { amount: 123400 },
+        { amount: 123400 },
+        { amount: 123456 },
+      ])
+    }
+  )
+
+  it.each([
+    ['.', '10.005'],
+    [',', '10,005'],
+  ])('rejects excess precision under the declared separator %s', async (separator, amount) => {
+    writeFileSync(file, `date,description,amount\n2026-05-01,Overprecise,"${amount}"\n`)
+    expect(await run({ apply: true, decimalSeparator: separator })).toMatchObject({
+      success: false,
+      errors: [{ lineNumber: 2, messages: [expect.stringMatching(/at most two decimal places/i)] }],
+    })
+    expect(state.db.prepare('SELECT amount FROM transactions').all()).toEqual([])
+  })
+
+  it('explains an unresolved separator and refuses the whole CSV', async () => {
+    writeFileSync(
+      file,
+      'date,description,amount\n2026-05-01,Whole,20\n\n2026-05-02,Ambiguous,"$1,234"\n'
+    )
+    const before = state.db.serialize()
+    expect(await run({ apply: true })).toMatchObject({
+      success: false,
+      errors: [
+        {
+          lineNumber: 4,
+          messages: [
+            expect.stringMatching(/line 4.*1,234.*thousands.*decimals.*decimalSeparator/i),
+          ],
+        },
+      ],
+    })
+    expect(state.db.serialize()).toEqual(before)
+  })
+
+  it('refuses contradictory decimal formats before importing any row', async () => {
+    writeFileSync(
+      file,
+      'date,description,amount\n2026-05-01,Point,"1,234.56"\n\n2026-05-02,Comma,"1.234,56"\n'
+    )
+    const before = state.db.serialize()
+    expect(await run({ apply: true })).toMatchObject({
+      success: false,
+      errors: [
+        { lineNumber: 4, messages: [expect.stringMatching(/line 4.*line 2.*one.*separator/i)] },
+      ],
+    })
+    expect(state.db.serialize()).toEqual(before)
+  })
+
+  it('binds the declared decimal separator to the preview token', async () => {
+    writeFileSync(file, 'date,description,amount\n2026-05-01,Whole,20\n')
+    const preview = await run({ decimalSeparator: '.' })
+    expect(preview).toMatchObject({ success: true, previewToken: expect.any(String) })
+    expect(
+      await run({ apply: true, decimalSeparator: ',', previewToken: preview.previewToken })
+    ).toMatchObject({ success: false, reason: 'import_preview_stale_or_apply_failed' })
+    expect(state.db.prepare('SELECT amount FROM transactions').all()).toEqual([])
   })
 
   it.each([false, true])(

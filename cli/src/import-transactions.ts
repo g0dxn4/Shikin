@@ -40,6 +40,7 @@ export type AtomicImportRow = {
 export type AtomicImportOptions = {
   accountId: string
   accountCurrency: string
+  decimalSeparator?: '.' | ','
   sourceNamespace: string
   ledgerTreatment: 'normal' | 'staged_no_balance_impact'
   reportingTreatment: 'normal' | 'exclude_from_cashflow'

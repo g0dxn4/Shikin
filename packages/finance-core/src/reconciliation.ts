@@ -535,6 +535,37 @@ export function assertReconciliationPeriodCovered(
   }
 }
 
+function activateSelectedRows(
+  rows: readonly ReconciliationSelectionRow[],
+  selectedRows: readonly ReconciliationSelectionRow[],
+  archivedBridgeId?: string
+) {
+  const ids = new Set(selectedRows.map((row) => row.id))
+  return rows.map((row) => {
+    if (ids.has(row.id)) return { ...row, ledger_treatment: 'normal' as const }
+    if (row.id === archivedBridgeId) return { ...row, is_archived: 1 as const }
+    return row
+  })
+}
+
+function earliestChangedDate(boundary: string, rows: readonly ReconciliationSelectionRow[]) {
+  return rows.reduce((date, row) => (row.date < date ? row.date : date), boundary)
+}
+
+function assertAnchorUnchanged(
+  activatedRows: readonly DatedLedgerRow[],
+  accountId: string,
+  date: string,
+  effectiveBefore: number,
+  bridgeDeltaByDate: number
+) {
+  const effectiveAfter = safeMoney(
+    projectDatedLedger(activatedRows, accountId, date) + bridgeDeltaByDate
+  )
+  if (effectiveAfter !== effectiveBefore)
+    throw new Error(`Cannot change the reconciled balance at the existing anchor on ${date}.`)
+}
+
 export function planStatementFinalization(input: {
   rows: readonly ReconciliationSelectionRow[]
   selectedRows: readonly ReconciliationSelectionRow[]
@@ -545,10 +576,7 @@ export function planStatementFinalization(input: {
   observedBalance: number
   laterAnchorDates: readonly string[]
 }) {
-  const ids = new Set(input.selectedRows.map((row) => row.id))
-  const effectiveRows = input.rows.map((row) =>
-    ids.has(row.id) ? { ...row, ledger_treatment: 'normal' as const } : row
-  )
+  const effectiveRows = activateSelectedRows(input.rows, input.selectedRows)
   const plan = planDatedReconciliation({
     rows: effectiveRows,
     accountId: input.accountId,
@@ -556,13 +584,25 @@ export function planStatementFinalization(input: {
     today: input.today,
     observedBalance: input.observedBalance,
     storedBalance: input.accountBalance,
-    laterAnchorDates: input.laterAnchorDates,
+    // The intermediate ledger is not the proposed result: the bridge can offset activation.
+    laterAnchorDates: [],
   })
   const currentLedgerBefore = projectDatedLedger(input.rows, input.accountId)
   const asOfLedgerBefore = projectDatedLedger(input.rows, input.accountId, input.date)
   const totalEffectiveLedgerChange = safeMoney(plan.currentBalanceAfter - currentLedgerBefore)
-  if (totalEffectiveLedgerChange !== 0 && input.laterAnchorDates.some((date) => date > input.date))
-    throw new Error('Finalization crosses later anchors; use reviewed bridge supersession.')
+  const firstChangedDate = earliestChangedDate(input.date, input.selectedRows)
+  for (const date of new Set(input.laterAnchorDates)) {
+    if (date < firstChangedDate) continue
+    assertAnchorUnchanged(
+      effectiveRows,
+      input.accountId,
+      date,
+      date === input.date
+        ? asOfLedgerBefore
+        : projectDatedLedger(input.rows, input.accountId, date),
+      date >= input.date ? plan.adjustment : 0
+    )
+  }
   return {
     ...plan,
     asOfLedgerBefore,
@@ -615,13 +655,23 @@ export function planReconciliationBridgeSupersession(input: {
   if (safeMoney(safeMoney(replacementEffect + successorSignedBridge) - originalSignedBridge) !== 0)
     throw new Error('Supersession conservation failed.')
   const currentEffective = projectDatedLedger(input.rows, input.accountId)
+  const firstChangedDate = earliestChangedDate(original.reconciliation_date, input.selectedRows)
+  const activatedRows = activateSelectedRows(input.rows, input.selectedRows, bridge.id)
+  // Keep the receipt name, but include every potentially affected anchor in the postcondition.
   const laterAnchors = input.observations
-    .filter((row) => row.reconciliation_date >= original.reconciliation_date)
+    .filter((row) => row.reconciliation_date >= firstChangedDate)
     .map((row) => {
       const effectiveBalance = projectDatedLedger(
         input.rows,
         input.accountId,
         row.reconciliation_date
+      )
+      assertAnchorUnchanged(
+        activatedRows,
+        input.accountId,
+        row.reconciliation_date,
+        effectiveBalance,
+        row.reconciliation_date >= original.reconciliation_date ? successorSignedBridge : 0
       )
       return {
         id: row.id,

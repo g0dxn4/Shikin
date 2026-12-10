@@ -1,12 +1,22 @@
 // @vitest-environment node
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 
-const holder = vi.hoisted(() => ({ db: null as unknown as Database.Database, fail: '' }))
+const holder = vi.hoisted(() => ({
+  db: null as unknown as Database.Database,
+  fail: '',
+  afterAliasRead: undefined as (() => void) | undefined,
+}))
 vi.mock('./database.js', () => ({
-  query: (sql: string, params: unknown[] = []) =>
-    holder.db.prepare(sql.replace(/\$\d+/g, '?')).all(...params),
+  query: (sql: string, params: unknown[] = []) => {
+    const result = holder.db.prepare(sql.replace(/\$\d+/g, '?')).all(...params)
+    if (params[0] === 'account_aliases') holder.afterAliasRead?.()
+    return result
+  },
   execute: (sql: string, params: unknown[] = []) => {
     if (holder.fail && sql.includes(holder.fail)) throw new Error('Injected failure')
     return { rowsAffected: holder.db.prepare(sql.replace(/\$\d+/g, '?')).run(...params).changes }
@@ -14,6 +24,7 @@ vi.mock('./database.js', () => ({
   transaction: (fn: () => unknown) => holder.db.transaction(fn).immediate(),
 }))
 import { accountsTools } from './tools/accounts.js'
+import { receivablesTools } from './tools/receivables.js'
 const call = (name: string, input: Record<string, unknown>) => {
   const tool = accountsTools.find((t) => t.name === name)!
   return tool.execute(tool.schema.parse(input))
@@ -98,6 +109,7 @@ beforeEach(() => {
     "INSERT INTO accounts (id, name, type, currency, balance) VALUES ('a', 'Synthetic cash', 'checking', 'USD', 0), ('b', 'Synthetic bank', 'checking', 'USD', 0)"
   )
   holder.fail = ''
+  holder.afterAliasRead = undefined
 })
 afterEach(() => holder.db.close())
 
@@ -171,9 +183,125 @@ describe('account declarations and nullable maintenance', () => {
     })
     expect(rows('transactions')).toHaveLength(0)
   })
+
+  it('blocks relabeling an account and archives it instead of severing its only receivable', async () => {
+    const tool = receivablesTools.find((candidate) => candidate.name === 'manage-receivable')!
+    const created = await tool.execute(
+      tool.schema.parse({
+        action: 'create',
+        accountId: 'a',
+        payer: 'Synthetic client',
+        amount: 100,
+        dueDate: '2025-02-01',
+        apply: true,
+      })
+    )
+    expect(created.success).toBe(true)
+    const before = snapshot()
+    for (const dryRun of [true, false]) {
+      for (const name of ['update-account', 'upsert-account']) {
+        expect(await call(name, { accountId: 'a', currency: 'EUR', dryRun })).toMatchObject({
+          success: false,
+          message: expect.stringContaining('1 linked monetary reference'),
+        })
+      }
+    }
+    expect(await call('delete-account', { accountId: 'a' })).toMatchObject({
+      action: 'would_archive',
+      wouldArchive: { linkedReceivableCount: 1 },
+    })
+    expect(snapshot()).toEqual(before)
+    expect(await call('delete-account', { accountId: 'a', apply: true })).toMatchObject({
+      action: 'archived',
+    })
+    expect(rows('receivables')).toEqual(before.receivables)
+    expect(rows('accounts')[0]).toMatchObject({ is_archived: 1, currency: 'USD' })
+  })
+
+  it('preserves both successful alias assignments across competing SQLite connections', async ({
+    onTestFinished,
+  }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'shikin-alias-test-'))
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+    const path = join(dir, 'ledger.sqlite')
+    await holder.db.backup(path)
+    holder.db.close()
+    holder.db = new Database(path)
+    const competing = new Database(path, { timeout: 0 })
+    onTestFinished(() => competing.close())
+    const addOtherAlias = competing.prepare(
+      `INSERT INTO settings (key, value) VALUES ('account_aliases', '{"other":"b"}')
+       ON CONFLICT(key) DO UPDATE SET value = json_set(value, '$.other', 'b')`
+    )
+    let mustRetry = false
+    holder.afterAliasRead = () => {
+      holder.afterAliasRead = undefined
+      try {
+        addOtherAlias.run()
+      } catch (error) {
+        if (!(error instanceof Database.SqliteError) || error.code !== 'SQLITE_BUSY') throw error
+        mustRetry = true
+      }
+    }
+    expect(await call('set-account-alias', { accountId: 'a', alias: 'primary' })).toMatchObject({
+      success: true,
+    })
+    if (mustRetry) addOtherAlias.run()
+    const accounts = (await call('list-accounts', {})).accounts
+    expect(accounts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'a', aliases: ['primary'] }),
+        expect.objectContaining({ id: 'b', aliases: ['other'] }),
+      ])
+    )
+  })
+
+  it('returns the persisted snapshot ID when replacing the balance for the same day', async () => {
+    const input = { accountId: 'a', date: '2025-02-01' }
+    const first = await call('balance-snapshot', { ...input, balance: 30 })
+    const second = await call('balance-snapshot', { ...input, balance: 40 })
+    expect(second.snapshot).toMatchObject({ id: first.snapshot.id, balance: 40 })
+    expect(rows('account_balance_history')).toMatchObject([
+      { id: second.snapshot.id, date: input.date, balance: 4_000 },
+    ])
+  })
 })
 
 describe('dated reconciliation', () => {
+  it('records an older snapshot statement with its period without rolling back the current balance', async () => {
+    holder.db.exec("UPDATE accounts SET account_mode = 'snapshot_only' WHERE id = 'a'")
+    await observe(200, '2025-02-15')
+    const input = {
+      accountId: 'a',
+      date: '2025-01-15',
+      actualBalance: 100,
+      statementStartDate: '2024-12-16',
+      statementEndDate: '2025-01-15',
+      basis: 'effective_ledger',
+    }
+    const before = snapshot()
+    const plan = { currentBalanceAfterCentavos: 20_000, storedBalanceEffectCentavos: 0 }
+    expect(await call('reconcile', input)).toMatchObject({
+      ...plan,
+      dryRun: true,
+      applyRequired: true,
+      requiresConfirmation: false,
+    })
+    expect(snapshot()).toEqual(before)
+    const applied = await call('reconcile', { ...input, apply: true })
+    expect(applied).toMatchObject({ ...plan, applied: true })
+    expect(rows('accounts')[0]?.balance).toBe(20_000)
+    expect(rows('account_balance_history')).toMatchObject([
+      { date: '2025-02-15', balance: 20_000 },
+      { date: '2025-01-15', balance: 10_000 },
+    ])
+    expect(rows('account_reconciliations')[1]).toMatchObject({
+      id: applied.reconciliationId,
+      statement_start_date: input.statementStartDate,
+      statement_end_date: input.statementEndDate,
+    })
+    expect(rows('transactions')).toHaveLength(0)
+  })
   it('retains later activity, discloses discrepancy, keeps history and rejects crossing anchors atomically', async () => {
     tx('early', 1000)
     tx('late', 200, '2025-02-03', { type: 'expense' })
@@ -243,11 +371,11 @@ describe('explicit membership, settlement and independent coverage', () => {
       original = rows('transactions')
     const first = await call(
       'finalize-staged-statement-history',
-      finalInput(coverageId, { transactionIds: ['one'], actualBalance: 4, apply: true })
+      finalInput(coverageId, { transactionIds: ['one'], actualBalance: 11, apply: true })
     )
     const second = await call(
       'finalize-staged-statement-history',
-      finalInput(coverageId, { actualBalance: 10, apply: true })
+      finalInput(coverageId, { actualBalance: 11, apply: true })
     )
     expect(first.reconciliationId).not.toBe(second.reconciliationId)
     expect(rows('account_reconciliations').map((r) => r.selection_mode)).toEqual([
@@ -447,6 +575,42 @@ describe('reviewed invariant-preserving bridge supersession', () => {
       })
     }
   )
+
+  it('rolls back supersession if the actual write changes an earlier protected anchor', async () => {
+    const earlier = await observe(0, '2025-01-15')
+    const original = await observe(100)
+    tx('replacement-income', 4_000, '2025-01-10', { staged: true })
+    tx('replacement-expense', 4_000, '2025-01-10', { staged: true, type: 'expense' })
+    holder.db.exec(`
+      CREATE TRIGGER move_expense_after_anchor AFTER UPDATE OF is_archived ON transactions
+      WHEN NEW.transaction_kind = 'reconciliation_bridge'
+      BEGIN
+        UPDATE transactions SET date = '2025-01-16' WHERE id = 'replacement-expense';
+      END;
+    `)
+    const input = {
+      accountId: 'a',
+      reconciliationId: original.reconciliationId,
+      bridgeId: original.adjustmentTransactionId,
+      transactionIds: ['replacement-income', 'replacement-expense'],
+      coverageIds: [await coverage()],
+    }
+    const preview = await call('supersede-reconciliation-bridge', input)
+    expect(preview.plan.laterAnchors).toMatchObject([
+      { id: earlier.reconciliationId, effectiveBalanceCentavos: 0 },
+      { id: original.reconciliationId, effectiveBalanceCentavos: 10_000 },
+    ])
+    const before = snapshot()
+    await expect(
+      call('supersede-reconciliation-bridge', {
+        ...input,
+        apply: true,
+        previewToken: preview.previewToken,
+      })
+    ).rejects.toThrow('postcondition')
+    expect(snapshot()).toEqual(before)
+  })
+
   it('rejects stale/changed tokens and boundary crossings and rolls back injected and postcondition failures exactly', async () => {
     const original = await observe(10)
     tx('replacement', 400, undefined, { staged: true })
@@ -550,7 +714,10 @@ describe('additional account boundaries', () => {
     const legacy = rows('account_reconciliations')[0],
       original = rows('transactions')[0]
     tx('leftover', 600, undefined, { staged: true })
-    await call('finalize-staged-statement-history', finalInput(await coverage(), { apply: true }))
+    await call(
+      'finalize-staged-statement-history',
+      finalInput(await coverage(), { actualBalance: 4, apply: true })
+    )
     expect(rows('account_reconciliations')[0]).toEqual(legacy)
     expect(rows('transactions')[0]).toEqual(original)
     expect(rows('transactions')[1]?.finalization_id).toBeTruthy()

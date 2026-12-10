@@ -117,14 +117,14 @@ function accountUpdateAuditPayload(account: AccountRow, balanceChanged: boolean)
 }
 
 function upsertBalanceSnapshot(accountId: string, date: string, balanceCentavos: number) {
-  const id = generateId()
-  execute(
+  const [{ id }] = query<{ id: string }>(
     `INSERT INTO account_balance_history (id, account_id, date, balance)
      VALUES ($1, $2, $3, $4)
      ON CONFLICT(account_id, date) DO UPDATE SET
        balance = excluded.balance,
-       created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
-    [id, accountId, date, balanceCentavos]
+       created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+     RETURNING id`,
+    [generateId(), accountId, date, balanceCentavos]
   )
 
   return {
@@ -221,6 +221,8 @@ function countAccountCurrencyBlockers(sql: string, params: unknown[]): number {
   const rows = query<{ count: number }>(sql, params) as Array<{ count: number }> | undefined
   return rows?.[0]?.count ?? 0
 }
+
+const countReceivablesSql = 'SELECT COUNT(*) as count FROM receivables WHERE account_id = $1'
 
 function findExactNameAccount(name: string): AccountUpsertMatch {
   const matches = query<AccountRow>(
@@ -377,6 +379,7 @@ function accountCurrencyChangeFailure(
     linkedGoalCount +
     linkedReconciliationCount +
     linkedCoverageCount +
+    countAccountCurrencyBlockers(countReceivablesSql, [accountId]) +
     (accountBalance === 0 ? 0 : 1)
 
   return blockingReferenceCount > 0
@@ -1506,66 +1509,53 @@ const setAccountAliasTool: ToolDefinition = {
   }),
   effects: { writesTo: ['settings', 'app_data_state'] },
   execute: async ({ accountId, alias, dryRun }) => {
-    const existing = await query<AccountRow>('SELECT * FROM accounts WHERE id = $1 LIMIT 1', [
-      accountId,
-    ])
-
-    if (existing.length === 0) {
-      return { success: false, message: `Account ${accountId} not found.` }
-    }
-
-    if (!isAccountWriteEligible(existing[0])) return archivedAccountResult(existing[0])
-
-    if (dryRun) {
-      const normalizedAlias = normalizeAccountAlias(alias)
-      if (!validateAccountAlias(normalizedAlias)) {
-        return {
-          success: false,
-          message:
-            'Alias must start with a letter or number and use only lowercase letters, numbers, dots, underscores, or hyphens.',
-        }
-      }
-      const existingAliasTarget = getAccountAliases()[normalizedAlias]
-      if (existingAliasTarget && existingAliasTarget !== accountId) {
-        return {
-          success: false,
-          reason: 'alias_conflict',
-          message: `Alias "${normalizedAlias}" already points to account ${existingAliasTarget}. Remove or choose a different alias before reassigning it.`,
-        }
+    const run = () => {
+      const account = getAccountById(accountId)
+      if (!account) return { success: false, message: `Account ${accountId} not found.` }
+      if (!isAccountWriteEligible(account)) return archivedAccountResult(account)
+      const accountSummary = {
+        id: account.id,
+        name: account.name,
+        type: account.type,
+        currency: account.currency,
       }
 
+      if (dryRun) {
+        const normalizedAlias = normalizeAccountAlias(alias)
+        if (!validateAccountAlias(normalizedAlias)) {
+          return {
+            success: false,
+            message:
+              'Alias must start with a letter or number and use only lowercase letters, numbers, dots, underscores, or hyphens.',
+          }
+        }
+        const existingAliasTarget = getAccountAliases()[normalizedAlias]
+        if (existingAliasTarget && existingAliasTarget !== accountId) {
+          return {
+            success: false,
+            reason: 'alias_conflict',
+            message: `Alias "${normalizedAlias}" already points to account ${existingAliasTarget}. Remove or choose a different alias before reassigning it.`,
+          }
+        }
+        return {
+          success: true,
+          dryRun: true,
+          wouldSetAlias: { alias: normalizedAlias, accountId, account: accountSummary },
+          message: `Dry run: alias "${normalizedAlias}" would point to account "${account.name}".`,
+        }
+      }
+
+      const result = setAccountAlias(accountId, alias)
+      if (!result.success) return result
       return {
         success: true,
-        dryRun: true,
-        wouldSetAlias: {
-          alias: normalizedAlias,
-          accountId,
-          account: {
-            id: existing[0].id,
-            name: existing[0].name,
-            type: existing[0].type,
-            currency: existing[0].currency,
-          },
-        },
-        message: `Dry run: alias "${normalizedAlias}" would point to account "${existing[0].name}".`,
+        alias: result.alias,
+        accountId,
+        account: accountSummary,
+        message: `Alias "${result.alias}" now points to account "${account.name}".`,
       }
     }
-
-    const result = setAccountAlias(accountId, alias)
-    if (!result.success) return result
-
-    return {
-      success: true,
-      alias: result.alias,
-      accountId,
-      account: {
-        id: existing[0].id,
-        name: existing[0].name,
-        type: existing[0].type,
-        currency: existing[0].currency,
-      },
-      message: `Alias "${result.alias}" now points to account "${existing[0].name}".`,
-    }
+    return dryRun ? run() : transaction(run)
   },
 }
 
@@ -1709,12 +1699,13 @@ const deleteAccount: ToolDefinition = {
         linkedCreditCardStatementCount: statementCount[0]?.count ?? 0,
         linkedInvestmentCount: investmentCount[0]?.count ?? 0,
         linkedSubscriptionCount: subscriptionCount[0]?.count ?? 0,
+        linkedReceivableCount: countAccountCurrencyBlockers(countReceivablesSql, [accountId]),
         linkedCoverageCount: countAccountCurrencyBlockers(
-          'SELECT COUNT(*) AS count FROM source_coverage WHERE account_id = ?',
+          'SELECT COUNT(*) AS count FROM source_coverage WHERE account_id = $1',
           [accountId]
         ),
         linkedReconciliationCount: countAccountCurrencyBlockers(
-          'SELECT COUNT(*) AS count FROM account_reconciliations WHERE account_id = ?',
+          'SELECT COUNT(*) AS count FROM account_reconciliations WHERE account_id = $1',
           [accountId]
         ),
       }
@@ -1737,6 +1728,7 @@ const deleteAccount: ToolDefinition = {
       linkedCreditCardStatementCount,
       linkedInvestmentCount,
       linkedSubscriptionCount,
+      linkedReceivableCount,
       linkedAliasCount,
       aliasesForAccount,
       linkedReferenceCount,
@@ -1765,6 +1757,7 @@ const deleteAccount: ToolDefinition = {
               linkedCreditCardStatementCount,
               linkedInvestmentCount,
               linkedSubscriptionCount,
+              linkedReceivableCount,
               linkedAliasCount,
               aliasesRemoved: aliasesForAccount,
             }

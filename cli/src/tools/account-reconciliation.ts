@@ -124,6 +124,14 @@ function observations(id: string) {
     [id]
   )
 }
+function hasNewerObservation(accountId: string, date: string): boolean {
+  return (
+    query(
+      'SELECT 1 FROM account_reconciliations WHERE account_id = $1 AND reconciliation_date > $2 LIMIT 1',
+      [accountId, date]
+    ).length > 0
+  )
+}
 function one(result: { rowsAffected: number }) {
   if (result.rowsAffected !== 1)
     throw new Error('Concurrent account evidence change; no changes applied.')
@@ -351,14 +359,16 @@ const reconcile: ToolDefinition = {
       )
         throw new Error('Invalid statement period.')
       const snapshotOnly = account.account_mode === 'snapshot_only'
+      const historicalSnapshot = snapshotOnly && hasNewerObservation(account.id, date)
+      const snapshotBalanceAfter = historicalSnapshot ? account.balance : observed
       const plan = snapshotOnly
         ? {
             asOfLedger: 0,
             currentLedger: 0,
             adjustment: 0,
-            currentBalanceAfter: observed,
+            currentBalanceAfter: snapshotBalanceAfter,
             storedVsLedgerDiscrepancy: null,
-            storedBalanceEffect: safeMoney(observed - account.balance),
+            storedBalanceEffect: safeMoney(snapshotBalanceAfter - account.balance),
             laterActivityRetained: null,
           }
         : context(account, date, observed)
@@ -384,15 +394,17 @@ const reconcile: ToolDefinition = {
           startDate: input.statementStartDate ?? null,
           endDate: input.statementEndDate ?? null,
         },
-        applyRequired: differenceCentavos !== 0,
+        applyRequired: historicalSnapshot || differenceCentavos !== 0,
         requiresConfirmation: differenceCentavos !== 0,
-        message: snapshotOnly
-          ? differenceCentavos === 0
-            ? `Account "${account.name}" already records the observed ${account.currency} ${fromCentavos(observed).toFixed(2)} snapshot value.`
-            : `Account "${account.name}" needs a ${account.currency} ${fromCentavos(differenceCentavos).toFixed(2)} observed snapshot change. Re-run with --apply.`
-          : differenceCentavos === 0
-            ? `Account "${account.name}" as-of ledger already matches ${account.currency} ${fromCentavos(observed).toFixed(2)}. Later activity is retained.`
-            : `Account "${account.name}" needs a ${account.currency} ${fromCentavos(differenceCentavos).toFixed(2)} as-of reconciliation change. Current stored balance will keep later activity. Re-run with --apply.`,
+        message: historicalSnapshot
+          ? `Dry run: the observed snapshot on ${date} would be recorded without changing the current balance. Re-run with --apply.`
+          : snapshotOnly
+            ? differenceCentavos === 0
+              ? `Account "${account.name}" already records the observed ${account.currency} ${fromCentavos(observed).toFixed(2)} snapshot value.`
+              : `Account "${account.name}" needs a ${account.currency} ${fromCentavos(differenceCentavos).toFixed(2)} observed snapshot change. Re-run with --apply.`
+            : differenceCentavos === 0
+              ? `Account "${account.name}" as-of ledger already matches ${account.currency} ${fromCentavos(observed).toFixed(2)}. Later activity is retained.`
+              : `Account "${account.name}" needs a ${account.currency} ${fromCentavos(differenceCentavos).toFixed(2)} as-of reconciliation change. Current stored balance will keep later activity. Re-run with --apply.`,
       }
       if (!input.apply) return { success: true, dryRun: true, applied: false, ...preview }
       if (input.basis !== 'effective_ledger') {
@@ -436,10 +448,13 @@ const reconcile: ToolDefinition = {
         observed,
         before: 0,
         adjustment: 0,
+        start: input.statementStartDate,
+        end: input.statementEndDate,
         source: input.source,
         note: input.note,
       })
-      one(execute('UPDATE accounts SET balance = ? WHERE id = ?', [observed, account.id]))
+      if (!historicalSnapshot)
+        one(execute('UPDATE accounts SET balance = $1 WHERE id = $2', [observed, account.id]))
       snapshot(account.id, date, observed)
       writeAuditLog({
         entity: 'account',
@@ -459,7 +474,9 @@ const reconcile: ToolDefinition = {
         applied: true,
         applyRequired: false,
         requiresConfirmation: false,
-        message: `Applied observed snapshot for account "${account.name}". No transaction ledger match is implied.`,
+        message: historicalSnapshot
+          ? `Recorded the historical observed snapshot for account "${account.name}". The current balance was unchanged.`
+          : `Applied observed snapshot for account "${account.name}". No transaction ledger match is implied.`,
       }
     }
     return transaction(run)
@@ -1024,9 +1041,10 @@ const supersede: ToolDefinition = {
         ...o,
         effectiveBalance: projectDatedLedger(after, account.id, o.date),
       }))
+      const currentEffectiveAfter = projectDatedLedger(after, account.id)
       if (
         storedAfter !== account.balance ||
-        projectDatedLedger(after, account.id) !== currentEffective ||
+        currentEffectiveAfter !== currentEffective ||
         afterAnchors.some((o, i) => o.effectiveBalance !== laterAnchors[i]?.effectiveBalance)
       )
         throw new Error('Supersession postcondition failed; all writes rolled back.')
@@ -1035,7 +1053,7 @@ const supersede: ToolDefinition = {
         successorReconciliationId: successorId,
         successorBridgeId,
         currentStoredAfter: storedAfter,
-        currentEffectiveAfter: projectDatedLedger(after, account.id),
+        currentEffectiveAfter,
         laterAnchorsAfter: afterAnchors,
       }
       writeAuditLog({

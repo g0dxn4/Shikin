@@ -200,4 +200,76 @@ describe('statement-history maintenance policy', () => {
       expect(plan.replacementEffect + plan.successorSignedBridge).toBe(plan.originalSignedBridge)
     }
   })
+
+  it('rejects Jan 10 activation that changes the Jan 15 anchor despite a net-zero Jan 31 finalization', () => {
+    const staged = row('staged', 4_000, { date: '2025-01-10' })
+    expect(() =>
+      planStatementFinalization({
+        rows: [staged],
+        selectedRows: [staged],
+        accountId: 'a',
+        accountBalance: 0,
+        date: '2025-01-31',
+        today: '2025-02-01',
+        observedBalance: 0,
+        laterAnchorDates: ['2025-01-15'],
+      })
+    ).toThrow(/anchor.*2025-01-15/i)
+  })
+
+  it('allows a residual bridge that offsets activation at every applicable anchor', () => {
+    const staged = row('staged', 4_000, { date: '2025-01-10' })
+    expect(
+      planStatementFinalization({
+        rows: [staged],
+        selectedRows: [staged],
+        accountId: 'a',
+        accountBalance: 0,
+        date: '2025-01-31',
+        today: '2025-02-02',
+        observedBalance: 0,
+        laterAnchorDates: ['2025-01-09', '2025-01-31', '2025-02-01'],
+      })
+    ).toMatchObject({ adjustment: -4_000, totalEffectiveLedgerChange: 0 })
+  })
+
+  it('rejects a Jan 31 bridge supersession that changes the Jan 15 anchor', () => {
+    const bridge = row('bridge', 10_000, {
+      ledger_treatment: 'normal',
+      transaction_kind: 'reconciliation_bridge',
+      reporting_treatment: 'exclude_from_cashflow',
+      reconciliation_id: 'original',
+      date: '2025-01-31',
+    })
+    const original = {
+      id: 'original',
+      account_id: 'a',
+      reconciliation_date: bridge.date,
+      actual_balance: 10_000,
+      adjustment_amount: 10_000,
+      adjustment_transaction_id: bridge.id,
+    }
+    const staged = row('staged', 4_000, { date: '2025-01-10' })
+    expect(() =>
+      planReconciliationBridgeSupersession({
+        rows: [bridge, staged],
+        selectedRows: [staged],
+        accountId: 'a',
+        accountBalance: 10_000,
+        original,
+        bridge,
+        observations: [
+          {
+            ...original,
+            id: 'earlier',
+            reconciliation_date: '2025-01-15',
+            actual_balance: 0,
+            adjustment_amount: 0,
+            adjustment_transaction_id: null,
+          },
+          original,
+        ],
+      })
+    ).toThrow(/anchor.*2025-01-15/i)
+  })
 })

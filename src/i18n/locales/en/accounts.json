@@ -98,11 +98,18 @@
     "edit": "Edit account",
     "delete": "Delete account"
   },
+  "discard": {
+    "title": "Discard changes?",
+    "description": "You have unsaved changes. Close this form without saving?",
+    "confirm": "Discard"
+  },
   "form": {
     "name": "Account Name",
     "namePlaceholder": "e.g. Checking Account",
     "type": "Account Type",
     "currency": "Currency",
+    "chooseCurrency": "Choose a currency",
+    "currencyRequired": "Choose the currency this account is held in.",
     "balance": "Observed balance",
     "creditDetails": "Credit card details",
     "creditDetailsDescription": "Track limit, utilization, and monthly statement timing.",

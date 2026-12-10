@@ -12,6 +12,12 @@
     "new": "Nueva",
     "newTransaction": "Nueva transacción"
   },
+  "prerequisites": {
+    "title": "No se pudieron cargar los datos necesarios",
+    "accounts": "Cuentas",
+    "categories": "Categorías",
+    "retry": "Reintentar"
+  },
   "form": {
     "amount": "Monto",
     "amountPlaceholder": "0.00",
@@ -40,6 +46,8 @@
     "inputCurrency": "Moneda ingresada",
     "inputCurrencyHint": "El libro permanece en la moneda de la cuenta seleccionada. Otra moneda requiere aceptar una tasa manual fechada.",
     "previewLoading": "Resolviendo la tasa de cambio fechada…",
+    "evidenceReadFailed": "No se pudo leer el monto y la moneda originales de esta transacción, por lo que siguen bloqueados hasta que carguen.",
+    "evidenceRetry": "Reintentar",
     "previewTitle": "Vista previa del movimiento de cuenta",
     "rateProvenance": "{{direction}} a {{rate}}, vigente desde {{effectiveFrom}}, para la fecha {{date}}",
     "acceptedEvidence": "Entrada aceptada {{input}} → {{account}} a la tasa {{rate}} el {{date}}. Los cambios de metadatos conservan esta aceptación inmutable.",

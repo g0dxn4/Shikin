@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { TransactionDetail } from '../transaction-detail'
 import { formatNativeMoney } from '@/lib/money'
+import type * as QueryEvents from '@/lib/transaction-query-events'
 import type { TransactionPageRow } from '@/lib/transaction-query'
 import type { TransactionFormValues } from '../transaction-form'
 
@@ -130,7 +131,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/transaction-query', () => ({ getTransactionById: mocks.get }))
 vi.mock('@/lib/transaction-related', () => ({ readRelatedTransactions: mocks.related }))
-vi.mock('@/lib/transaction-query-events', () => ({
+vi.mock('@/lib/transaction-query-events', async (importOriginal) => ({
+  ...(await importOriginal<typeof QueryEvents>()),
   TRANSACTION_PAGE_INVALIDATION_EVENT: 'test:invalidate',
   invalidateTransactionPage: mocks.invalidate,
 }))
@@ -689,7 +691,7 @@ describe('TransactionDetail', () => {
       await user.click(screen.getByText('Confirm delete'))
 
       await waitFor(() => expect(mocks.remove).toHaveBeenCalledExactlyOnceWith('tx-1'))
-      expect(mocks.invalidate).toHaveBeenCalledWith('delete')
+      expect(mocks.invalidate).toHaveBeenCalledWith('delete', 'tx-1')
       expect(toast.success).toHaveBeenCalledWith('toast.deleted')
       expect(toast.error).not.toHaveBeenCalled()
       if (incomplete) expect(toast.warning).toHaveBeenCalledWith('toast.savedRefreshFailed')
@@ -697,6 +699,45 @@ describe('TransactionDetail', () => {
       expect(onClose).toHaveBeenCalledOnce()
     }
   )
+
+  it('keeps a just-deleted record on screen, not as missing, while the post-commit refresh runs', async () => {
+    const events = await vi.importActual<typeof QueryEvents>('@/lib/transaction-query-events')
+    let finishRefresh!: () => void
+    const refresh = new Promise<void>((resolve) => {
+      finishRefresh = resolve
+    })
+    mocks.remove.mockImplementationOnce(async (id: string) => {
+      // What the store does once the delete commits, before its slow view refresh finishes.
+      events.invalidateTransactionPage('delete', id)
+      window.dispatchEvent(new Event('test:invalidate'))
+      await refresh
+    })
+    const user = userEvent.setup()
+    const onClose = await renderDetail(makeRow({ id: 'tx-deleted' }))
+    mocks.get.mockResolvedValue(null)
+
+    await user.click(screen.getByRole('button', { name: 'deleteTransaction' }))
+    await user.click(screen.getByText('Confirm delete'))
+    await waitFor(() => expect(mocks.remove).toHaveBeenCalledExactlyOnceWith('tx-deleted'))
+    await act(async () => {})
+
+    expect(screen.queryByText('detail.missing')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 3, name: 'Coffee' })).toBeInTheDocument()
+    expect(screen.getByRole('alertdialog', { name: 'deleteConfirm' })).toBeInTheDocument()
+    expect(mocks.get).toHaveBeenCalledTimes(1)
+
+    finishRefresh()
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+  })
+
+  it('still reports a record deleted elsewhere as missing', async () => {
+    await renderDetail(makeRow({ id: 'tx-elsewhere' }))
+    mocks.get.mockResolvedValue(null)
+    act(() => {
+      window.dispatchEvent(new Event('test:invalidate'))
+    })
+    expect(await screen.findByText('detail.missing')).toBeInTheDocument()
+  })
 
   describe('pane structure', () => {
     it('keeps the header on top, scrolls the middle, and pins the actions at the bottom', async () => {

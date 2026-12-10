@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { TransactionDialog } from '../transaction-dialog'
+import type * as QueryEvents from '@/lib/transaction-query-events'
 import type { TransactionPageRow } from '@/lib/transaction-query'
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -39,7 +40,10 @@ vi.mock('@/lib/database', () => ({
 }))
 vi.mock('@/lib/transaction-query', () => ({ getTransactionById: mocks.get }))
 vi.mock('@/lib/split-service', () => ({ getSplits: mocks.splits }))
-vi.mock('@/lib/transaction-query-events', () => ({ invalidateTransactionPage: vi.fn() }))
+vi.mock('@/lib/transaction-query-events', async (importOriginal) => ({
+  ...(await importOriginal<typeof QueryEvents>()),
+  invalidateTransactionPage: vi.fn(),
+}))
 vi.mock('@/stores/ui-store', () => ({
   useUIStore: () => ({
     transactionDialogOpen: true,

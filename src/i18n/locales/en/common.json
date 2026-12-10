@@ -6,6 +6,18 @@
     "title": "Recurring entries saved",
     "description": "Your recurring entries were saved, but some views could not be refreshed. Reload the app to refresh them. {{error}}"
   },
+  "startup": {
+    "title": "Startup tasks need attention",
+    "retry": "Retry startup",
+    "retrying": "Retrying...",
+    "errors": {
+      "recurring": "Recurring transactions could not be prepared",
+      "rates": "Currency settings and manual exchange rates could not be loaded",
+      "accounts": "Accounts could not be loaded",
+      "snapshots": "Balance snapshots could not be updated",
+      "netWorth": "Net worth data could not be refreshed"
+    }
+  },
   "savedRefreshWarning": {
     "title": "Saved; views need refreshing",
     "reload": "Reload view"

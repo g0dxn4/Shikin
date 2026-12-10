@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { TransactionForm } from '../transaction-form'
 import type { TransactionWithDetails } from '@/stores/transaction-store'
@@ -298,6 +298,136 @@ describe('TransactionForm', () => {
     expect(screen.getByLabelText('form.notes')).toHaveValue('Some notes')
   })
 
+  describe('original FX input read', () => {
+    const evidenceRow = {
+      id: 'evidence-1',
+      transaction_id: 'tx-sub',
+      original_transaction_id: 'tx-sub',
+      original_account_id: 'acc-1',
+      transaction_type: 'expense',
+      status: 'posted',
+      ledger_treatment: 'normal',
+      input_amount_centavos: 1000,
+      input_currency: 'EUR',
+      account_amount_centavos: 1100,
+      account_currency: 'USD',
+      account_balance_delta_centavos: -1100,
+      transaction_date: '2024-06-15',
+      rate_id: 'rate-1',
+      rate_decimal: '1.1',
+      created_at: '2024-06-15T00:00:00Z',
+    }
+    const foreign = { ...editable, amount: 1100 }
+
+    it('locks the amount until the original input is read, then starts clean from it', async () => {
+      const user = userEvent.setup()
+      const onDirtyChange = vi.fn()
+      let resolveHeld!: (value: unknown) => void
+      const held = new Promise<unknown>((resolve) => {
+        resolveHeld = resolve
+      })
+      fxMocks.getLatestTransactionFxEvidence.mockReturnValueOnce(held)
+      render(
+        <TransactionForm transaction={foreign} onSubmit={vi.fn()} onDirtyChange={onDirtyChange} />
+      )
+      const amount = screen.getByLabelText('form.amount')
+
+      expect(amount).toHaveAttribute('readonly')
+      expect(screen.getByRole('button', { name: 'actions.save' })).toBeDisabled()
+      await user.type(amount, '99')
+      expect(amount).toHaveValue('11.00')
+
+      await act(async () => resolveHeld(evidenceRow))
+      await waitFor(() => expect(amount).not.toHaveAttribute('readonly'))
+      expect(amount).toHaveValue('10.00')
+      expect(nativeSelectWith('EUR')).toHaveValue('EUR')
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+      await user.clear(amount)
+      await user.type(amount, '25')
+      expect(amount).toHaveValue('25')
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+    })
+
+    it('says so and keeps the amount locked when the read fails, until a retry succeeds', async () => {
+      const user = userEvent.setup()
+      fxMocks.getLatestTransactionFxEvidence.mockRejectedValueOnce(new Error('database busy'))
+      render(<TransactionForm transaction={foreign} onSubmit={vi.fn()} />)
+
+      expect(await screen.findByText('fx.evidenceReadFailed')).toBeInTheDocument()
+      expect(screen.getByLabelText('form.amount')).toHaveAttribute('readonly')
+      expect(screen.getByRole('button', { name: 'actions.save' })).toBeDisabled()
+
+      fxMocks.getLatestTransactionFxEvidence.mockResolvedValueOnce(evidenceRow)
+      await user.click(screen.getByRole('button', { name: 'fx.evidenceRetry' }))
+
+      await waitFor(() =>
+        expect(screen.getByLabelText('form.amount')).not.toHaveAttribute('readonly')
+      )
+      expect(screen.getByLabelText('form.amount')).toHaveValue('10.00')
+      expect(screen.queryByText('fx.evidenceReadFailed')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('unsaved-change tracking for selectors', () => {
+    const settled = () =>
+      waitFor(() => expect(screen.getByLabelText('form.amount')).not.toHaveAttribute('readonly'))
+    const selectWithOptions = (...values: string[]) =>
+      [...document.querySelectorAll('select')].find((select) =>
+        values.every((value) => [...select.options].some((option) => option.value === value))
+      )!
+
+    it('marks an account-only change as unsaved and clears it when put back', async () => {
+      const onDirtyChange = vi.fn()
+      render(
+        <TransactionForm transaction={editable} onSubmit={vi.fn()} onDirtyChange={onDirtyChange} />
+      )
+      await settled()
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+      const account = selectWithOptions('acc-1', 'acc-2', 'acc-3')
+      fireEvent.change(account, { target: { value: 'acc-2' } })
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+      fireEvent.change(account, { target: { value: 'acc-1' } })
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+    })
+
+    it('marks a type-only change as unsaved', async () => {
+      const onDirtyChange = vi.fn()
+      render(
+        <TransactionForm transaction={editable} onSubmit={vi.fn()} onDirtyChange={onDirtyChange} />
+      )
+      await settled()
+
+      fireEvent.change(nativeSelectWith('transfer'), { target: { value: 'income' } })
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+    })
+
+    it('marks a destination-only change as unsaved', async () => {
+      const onDirtyChange = vi.fn()
+      render(
+        <TransactionForm
+          transaction={{
+            ...editable,
+            type: 'transfer',
+            category_id: null,
+            subcategory_id: null,
+            transfer_to_account_id: 'acc-2',
+          }}
+          onSubmit={vi.fn()}
+          onDirtyChange={onDirtyChange}
+        />
+      )
+      await settled()
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+      fireEvent.change(selectWithOptions('__none__', 'acc-2', 'acc-3'), {
+        target: { value: 'acc-3' },
+      })
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+    })
+  })
+
   it('amount input has font-heading text-2xl class', () => {
     render(<TransactionForm onSubmit={vi.fn()} />)
 
@@ -318,9 +448,9 @@ describe('TransactionForm', () => {
 
     render(<TransactionForm onSubmit={vi.fn()} />)
 
-    expect(screen.getByText('Prerequisite data couldn’t be loaded')).toBeInTheDocument()
-    expect(screen.getByText('Accounts: Accounts unavailable')).toBeInTheDocument()
-    expect(screen.getByText('Categories: Categories unavailable')).toBeInTheDocument()
+    expect(screen.getByText('prerequisites.title')).toBeInTheDocument()
+    expect(screen.getByText('prerequisites.accounts: Accounts unavailable')).toBeInTheDocument()
+    expect(screen.getByText('prerequisites.categories: Categories unavailable')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'actions.save' })).toBeDisabled()
   })
 
@@ -351,7 +481,9 @@ describe('TransactionForm', () => {
 
     render(<TransactionForm transaction={transaction} onSubmit={onSubmit} />)
 
-    expect(screen.getByRole('button', { name: 'actions.save' })).not.toBeDisabled()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'actions.save' })).not.toBeDisabled()
+    )
 
     await user.click(screen.getByRole('button', { name: 'actions.save' }))
 
@@ -388,7 +520,9 @@ describe('TransactionForm', () => {
 
     render(<TransactionForm transaction={transaction} onSubmit={onSubmit} />)
 
-    expect(screen.getByRole('button', { name: 'actions.save' })).not.toBeDisabled()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'actions.save' })).not.toBeDisabled()
+    )
 
     await user.click(screen.getByRole('button', { name: 'actions.save' }))
 

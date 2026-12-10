@@ -21,6 +21,7 @@ import { formatTransactionDate } from '@/lib/transaction-dates'
 import {
   TRANSACTION_PAGE_INVALIDATION_EVENT,
   invalidateTransactionPage,
+  isTransactionDeleted,
 } from '@/lib/transaction-query-events'
 import { getErrorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
@@ -159,6 +160,9 @@ export function TransactionDetail({
 
   useEffect(() => {
     const current = ++sequence.current
+    // A deletion this window just committed is not a missing record: keep what is on screen
+    // until the pane closes. Deep links and external deletions still read and report as missing.
+    if (reloadToken > 0 && isTransactionDeleted(id)) return
     void (async () => {
       try {
         const transaction = await getTransactionById(id)
@@ -337,7 +341,7 @@ function ReadyDetail({
     setDeleting(true)
     try {
       await remove(transaction.id)
-      invalidateTransactionPage('delete')
+      invalidateTransactionPage('delete', transaction.id)
       toast.success(t('toast.deleted'))
       if (useTransactionStore.getState().fetchError) toast.warning(t('toast.savedRefreshFailed'))
       setConfirmDelete(false)

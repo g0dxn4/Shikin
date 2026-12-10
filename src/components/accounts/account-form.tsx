@@ -16,6 +16,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { SUPPORTED_CURRENCIES } from '@/lib/constants'
+import { useCurrencyStore } from '@/stores/currency-store'
 import type { Account } from '@/types/database'
 import { accountValuationDeclaration } from '@shikin/finance-core/reconciliation'
 import dayjs from 'dayjs'
@@ -94,7 +95,9 @@ export function AccountForm({ account, onSubmit, isLoading, onDirtyChange }: Acc
     defaultValues: {
       name: account?.name ?? '',
       type: account && isAccountFormType(account.type) ? account.type : 'checking',
-      currency: account?.currency ?? 'USD',
+      // A new account is denominated in the ledger's main currency; when none is configured the
+      // owner must choose one. There is no USD fallback.
+      currency: account?.currency ?? useCurrencyStore.getState().mainCurrency ?? '',
       balance: account ? formatAmountInput(account.balance) : '0.00',
       accountMode: account?.account_mode ?? 'transactional',
       valuationMode: account
@@ -187,9 +190,18 @@ export function AccountForm({ account, onSubmit, isLoading, onDirtyChange }: Acc
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-1.5">
           <Label htmlFor="account-currency">{t('form.currency')}</Label>
-          <Select value={currencyValue} onValueChange={(val) => setValue('currency', val)}>
-            <SelectTrigger id="account-currency">
-              <SelectValue />
+          <Select
+            value={currencyValue}
+            onValueChange={(val) =>
+              setValue('currency', val, { shouldDirty: true, shouldValidate: true })
+            }
+          >
+            <SelectTrigger
+              id="account-currency"
+              aria-invalid={!!errors.currency}
+              aria-describedby={errors.currency ? 'account-currency-error' : undefined}
+            >
+              <SelectValue placeholder={t('form.chooseCurrency')} />
             </SelectTrigger>
             <SelectContent>
               {SUPPORTED_CURRENCIES.map((cur) => (
@@ -199,6 +211,11 @@ export function AccountForm({ account, onSubmit, isLoading, onDirtyChange }: Acc
               ))}
             </SelectContent>
           </Select>
+          {errors.currency && (
+            <p id="account-currency-error" className="text-destructive text-xs" role="alert">
+              {t('form.currencyRequired')}
+            </p>
+          )}
         </div>
 
         <div className="space-y-1.5">

@@ -39,7 +39,8 @@
       "vacation": "Vacation",
       "wedding": "Wedding",
       "health": "Health",
-      "phone": "Phone"
+      "phone": "Phone",
+      "custom": "Current"
     },
     "targetAmountWithCurrency": "Target Amount ({{currency}})",
     "currentAmountWithCurrency": "Current Amount ({{currency}})"

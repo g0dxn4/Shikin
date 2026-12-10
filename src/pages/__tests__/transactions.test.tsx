@@ -4,6 +4,7 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event'
 import { flushSync } from 'react-dom'
 import { RouterProvider, createBrowserRouter } from 'react-router'
+import type * as QueryEvents from '@/lib/transaction-query-events'
 import { Transactions } from '../transactions'
 import {
   previousTransactionDateBounds,
@@ -132,7 +133,8 @@ vi.mock('@/stores/category-store', () => ({
 vi.mock('@/hooks/use-transaction-page-query', () => ({
   useTransactionPageQuery: (request: unknown) => mockUseQuery(request),
 }))
-vi.mock('@/lib/transaction-query-events', () => ({
+vi.mock('@/lib/transaction-query-events', async (importOriginal) => ({
+  ...(await importOriginal<typeof QueryEvents>()),
   invalidateTransactionPage: (reason: string) => mockInvalidate(reason),
 }))
 const mockDailyTotals = vi.fn()
@@ -1414,6 +1416,18 @@ describe('Transactions', () => {
     expect(params().get('selected')).toBeNull()
     expect(params().get('type')).toBe('expense')
     push.mockRestore()
+  })
+
+  it('opens the first row that was not just deleted while the list still shows the deleted one', async () => {
+    const events = await vi.importActual<typeof QueryEvents>('@/lib/transaction-query-events')
+    dock(true)
+    setRows([
+      makeRow({ id: 'just-deleted', description: 'Gone' }),
+      makeRow({ id: 'still-here', description: 'Kept' }),
+    ])
+    events.invalidateTransactionPage('delete', 'just-deleted')
+    renderPage()
+    expect(screen.getByTestId('transaction-detail')).toHaveAttribute('data-id', 'still-here')
   })
 
   it('does not dock an empty result', () => {

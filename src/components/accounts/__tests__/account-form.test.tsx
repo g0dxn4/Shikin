@@ -2,6 +2,7 @@ import { beforeAll, describe, it, expect, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AccountForm } from '../account-form'
+import { useCurrencyStore } from '@/stores/currency-store'
 import type { Account } from '@/types/database'
 
 vi.mock('react-i18next', () => ({
@@ -98,7 +99,8 @@ describe('AccountForm', () => {
     })
   })
 
-  it('calls onSubmit with form values on valid submission', async () => {
+  it('denominates a new account in the configured main currency', async () => {
+    useCurrencyStore.setState({ mainCurrency: 'MXN' })
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     render(<AccountForm onSubmit={onSubmit} />)
@@ -111,12 +113,56 @@ describe('AccountForm', () => {
         expect.objectContaining({
           name: 'My Account',
           type: 'checking',
-          currency: 'USD',
+          currency: 'MXN',
           balance: 0,
         }),
         expect.anything()
       )
     })
+  })
+
+  it('requires an explicit currency when no main currency is configured', async () => {
+    useCurrencyStore.setState({ mainCurrency: null })
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    render(<AccountForm onSubmit={onSubmit} />)
+
+    await user.type(screen.getByLabelText('form.name'), 'My Account')
+    await user.click(screen.getByRole('button', { name: 'actions.save' }))
+
+    expect(await screen.findByText('form.currencyRequired')).toBeInTheDocument()
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    await user.click(screen.getByLabelText('form.currency'))
+    await user.click(await screen.findByRole('option', { name: 'EUR' }))
+    await user.click(screen.getByRole('button', { name: 'actions.save' }))
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({ currency: 'EUR' }),
+        expect.anything()
+      )
+    })
+  })
+
+  it('keeps an existing account in its own currency whatever the main currency is', () => {
+    useCurrencyStore.setState({ mainCurrency: 'MXN' })
+    render(<AccountForm account={mockAccount} onSubmit={vi.fn()} />)
+
+    expect(screen.getByLabelText('form.currency')).toHaveTextContent('EUR')
+  })
+
+  it('marks a currency-only change as an unsaved edit', async () => {
+    useCurrencyStore.setState({ mainCurrency: 'MXN' })
+    const user = userEvent.setup()
+    const onDirtyChange = vi.fn()
+    render(<AccountForm onSubmit={vi.fn()} onDirtyChange={onDirtyChange} />)
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+
+    await user.click(screen.getByLabelText('form.currency'))
+    await user.click(await screen.findByRole('option', { name: 'EUR' }))
+
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
   })
 
   it('includes investment and crypto in informed portfolio type choices', async () => {

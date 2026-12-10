@@ -239,7 +239,7 @@ export function TransactionDialog() {
     setIsLoading(true)
     try {
       await remove(activeEditingId)
-      invalidateTransactionPage('delete')
+      invalidateTransactionPage('delete', activeEditingId)
       toast.success(t('toast.deleted'))
       if (useTransactionStore.getState().fetchError) toast.warning(t('toast.savedRefreshFailed'))
       if (!mountedRef.current) return

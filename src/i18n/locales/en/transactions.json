@@ -12,6 +12,12 @@
     "new": "New",
     "newTransaction": "New transaction"
   },
+  "prerequisites": {
+    "title": "Prerequisite data couldn’t be loaded",
+    "accounts": "Accounts",
+    "categories": "Categories",
+    "retry": "Try again"
+  },
   "form": {
     "amount": "Amount",
     "amountPlaceholder": "0.00",
@@ -40,6 +46,8 @@
     "inputCurrency": "Entered currency",
     "inputCurrencyHint": "The ledger remains in the selected account’s currency. A different currency requires an accepted dated manual rate.",
     "previewLoading": "Resolving the dated exchange rate…",
+    "evidenceReadFailed": "Couldn’t read this transaction’s original amount and currency, so they stay locked until it loads.",
+    "evidenceRetry": "Try again",
     "previewTitle": "Account movement preview",
     "rateProvenance": "{{direction}} at {{rate}}, effective {{effectiveFrom}}, for transaction date {{date}}",
     "acceptedEvidence": "Accepted input {{input}} → {{account}} at rate {{rate}} on {{date}}. Metadata edits keep this immutable acceptance.",

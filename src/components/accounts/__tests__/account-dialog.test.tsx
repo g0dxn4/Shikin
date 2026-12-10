@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AccountDialog } from '../account-dialog'
+import { useCurrencyStore } from '@/stores/currency-store'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -59,6 +60,7 @@ describe('AccountDialog', () => {
     mockAdd.mockReset()
     mockUpdate.mockReset()
     mockGetById.mockReset()
+    useCurrencyStore.setState({ mainCurrency: 'USD' })
   })
 
   it('prevents dialog closure while mutation is in flight', async () => {
@@ -106,6 +108,22 @@ describe('AccountDialog', () => {
     })
 
     expect(mockCloseAccountDialog).toHaveBeenCalled()
+  })
+
+  it('asks before closing after only the currency was changed, with a translated prompt', async () => {
+    HTMLElement.prototype.hasPointerCapture ??= () => false
+    HTMLElement.prototype.setPointerCapture ??= () => {}
+    HTMLElement.prototype.releasePointerCapture ??= () => {}
+    HTMLElement.prototype.scrollIntoView ??= () => {}
+    const user = userEvent.setup()
+    render(<AccountDialog />)
+
+    await user.click(screen.getByLabelText('form.currency'))
+    await user.click(await screen.findByRole('option', { name: 'EUR' }))
+    await user.keyboard('{Escape}')
+
+    expect(await screen.findByTestId('discard-confirm')).toHaveTextContent('discard.title')
+    expect(mockCloseAccountDialog).not.toHaveBeenCalled()
   })
 
   it('renders dialog with create mode title', () => {

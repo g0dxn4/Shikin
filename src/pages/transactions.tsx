@@ -43,7 +43,7 @@ import { useAccountStore } from '@/stores/account-store'
 import { useCategoryStore } from '@/stores/category-store'
 import { useTransactionPageQuery } from '@/hooks/use-transaction-page-query'
 import { usePageReady } from '@/hooks/use-page-ready'
-import { invalidateTransactionPage } from '@/lib/transaction-query-events'
+import { invalidateTransactionPage, isTransactionDeleted } from '@/lib/transaction-query-events'
 import { isTauri } from '@/lib/runtime'
 import { settledReviewCounts } from '@/lib/transaction-review-counts'
 import {
@@ -490,7 +490,10 @@ function AllTransactions({
     [accounts, archivedAccounts]
   )
   const hasActiveFilters = countActiveTransactionFilters(location) > 0
-  const shownId = location.selected ?? (docked ? (pageQuery.rows[0]?.id ?? null) : null)
+  // Docked with nothing chosen, the pane opens the first listed row that was not just deleted.
+  const shownId =
+    location.selected ??
+    (docked ? (pageQuery.rows.find((row) => !isTransactionDeleted(row.id))?.id ?? null) : null)
   // Docked with no record chosen, the pane shows the first listed row, which is the previous
   // page's or filter's until the new rows arrive.
   const paneBusy = location.selected === null && pageQuery.hasResult && pageQuery.isLoading

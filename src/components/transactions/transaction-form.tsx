@@ -173,6 +173,11 @@ export function TransactionForm({
   )
 
   const [isSplitMode, setIsSplitMode] = useState(!!initialSplits?.length)
+  const [fxEvidenceRead, setFxEvidenceRead] = useState<{
+    transactionId: string
+    failed: boolean
+  } | null>(null)
+  const [fxEvidenceAttempt, setFxEvidenceAttempt] = useState(0)
   // New entries keep rarely used inputs folded; editing shows everything already recorded.
   const [moreOpen, setMoreOpen] = useState(false)
   const showMore = !!transaction || moreOpen
@@ -194,6 +199,8 @@ export function TransactionForm({
     register,
     handleSubmit,
     setValue,
+    reset,
+    getValues,
     watch,
     formState: { errors, isDirty },
   } = useForm<TransactionFormFields, unknown, TransactionFormValues>({
@@ -251,14 +258,18 @@ export function TransactionForm({
   const selectedAccount = accounts.find((a) => a.id === accountIdValue)
   const selectedAccountId = selectedAccount?.id
   const selectedAccountCurrency = selectedAccount?.currency
-  useEffect(() => {
-    if (selectedAccountId && selectedAccountCurrency) {
-      setValue('currency', selectedAccountCurrency)
+  const applyAccountCurrency = useCallback(
+    (currency: string) => {
+      setValue('currency', currency)
       if (!transaction || typeValue === 'transfer') {
-        setValue('inputCurrency', selectedAccountCurrency)
+        setValue('inputCurrency', currency)
       }
-    }
-  }, [selectedAccountCurrency, selectedAccountId, setValue, transaction, typeValue])
+    },
+    [setValue, transaction, typeValue]
+  )
+  useEffect(() => {
+    if (selectedAccountId && selectedAccountCurrency) applyAccountCurrency(selectedAccountCurrency)
+  }, [selectedAccountCurrency, selectedAccountId, applyAccountCurrency])
 
   // Only the chosen category's subcategories are offered; a category change starts empty.
   const readsSubcategories = !!transaction && !isSplitMode && !!categoryIdValue
@@ -282,28 +293,44 @@ export function TransactionForm({
   const subcategoriesFailed =
     subcategoryRead.categoryId === categoryIdValue && subcategoryRead.failed
 
+  // The editable amount and currency are initialised once from the accepted original input. They
+  // stay locked until that read settles, so a late answer can never replace what was typed.
+  const transactionId = transaction?.id
   useEffect(() => {
+    if (!transactionId) return
     let cancelled = false
-    if (!transaction) return
-    void getLatestTransactionFxEvidence(transaction.id)
+    void getLatestTransactionFxEvidence(transactionId)
       .then((evidence) => {
         if (cancelled) return
         setAcceptedFxEvidence(evidence)
         storedInputAmountCentavos.current = evidence?.input_amount_centavos ?? null
         if (evidence) {
-          setValue('amount', formatAmountInput(evidence.input_amount_centavos), {
-            shouldDirty: false,
-          })
-          setValue('inputCurrency', evidence.input_currency, { shouldDirty: false })
+          // The original input becomes the new baseline, so it never counts as an edit; anything
+          // already changed elsewhere in the form stays changed.
+          reset(
+            {
+              ...getValues(),
+              amount: formatAmountInput(evidence.input_amount_centavos),
+              inputCurrency: evidence.input_currency,
+            },
+            { keepDirtyValues: true }
+          )
         }
+        setFxEvidenceRead({ transactionId, failed: false })
       })
       .catch(() => {
-        if (!cancelled) setAcceptedFxEvidence(null)
+        if (cancelled) return
+        setAcceptedFxEvidence(null)
+        setFxEvidenceRead({ transactionId, failed: true })
       })
     return () => {
       cancelled = true
     }
-  }, [setValue, transaction])
+  }, [getValues, reset, transactionId, fxEvidenceAttempt])
+  const fxEvidenceFailed =
+    !!fxEvidenceRead && fxEvidenceRead.transactionId === transactionId && fxEvidenceRead.failed
+  const fxEvidenceLocked =
+    !!transactionId && !(fxEvidenceRead?.transactionId === transactionId && !fxEvidenceRead.failed)
 
   const fxFinancialEdit = Boolean(
     transaction &&
@@ -409,7 +436,7 @@ export function TransactionForm({
 
   const handleAcceptSuggestion = () => {
     if (!suggestion) return
-    setValue('categoryId', suggestion.category_id)
+    setValue('categoryId', suggestion.category_id, { shouldDirty: true })
     setSuggestion(null)
   }
 
@@ -461,7 +488,7 @@ export function TransactionForm({
   }, [])
 
   const handleFormSubmit = (data: TransactionFormValues) => {
-    if (requiresFxPreview && !fxPreview) return
+    if (fxEvidenceLocked || (requiresFxPreview && !fxPreview)) return
     const acceptedData: TransactionFormValues = {
       ...data,
       inputCurrency: inputCurrencyValue,
@@ -495,6 +522,7 @@ export function TransactionForm({
       remainingCentavos === 0)
   const isSubmitDisabled =
     isLoading ||
+    fxEvidenceLocked ||
     isFxPreviewLoading ||
     (requiresFxPreview && !fxPreview) ||
     !splitsValid ||
@@ -515,7 +543,7 @@ export function TransactionForm({
         onValueChange={(value) =>
           setValue('inputCurrency', value, { shouldDirty: true, shouldValidate: true })
         }
-        disabled={metadataOnly}
+        disabled={metadataOnly || fxEvidenceLocked}
       >
         <SelectTrigger
           id="tx-input-currency"
@@ -544,11 +572,12 @@ export function TransactionForm({
   const fields = (
     <>
       <ErrorBanner
-        title="Prerequisite data couldn’t be loaded"
+        title={t('prerequisites.title')}
         messages={[
-          accountsFetchError ? `Accounts: ${accountsFetchError}` : null,
-          categoriesFetchError ? `Categories: ${categoriesFetchError}` : null,
+          accountsFetchError ? `${t('prerequisites.accounts')}: ${accountsFetchError}` : null,
+          categoriesFetchError ? `${t('prerequisites.categories')}: ${categoriesFetchError}` : null,
         ]}
+        retryLabel={t('prerequisites.retry')}
         onRetry={() => {
           void fetchAccounts().catch(() => {})
           void fetchCategories().catch(() => {})
@@ -561,11 +590,11 @@ export function TransactionForm({
           disabled={metadataOnly}
           value={typeValue}
           onValueChange={(val) => {
-            setValue('type', val as TransactionFormValues['type'])
-            setValue('categoryId', null)
-            setValue('subcategoryId', null)
+            setValue('type', val as TransactionFormValues['type'], { shouldDirty: true })
+            setValue('categoryId', null, { shouldDirty: true })
+            setValue('subcategoryId', null, { shouldDirty: true })
             if (val !== 'transfer') {
-              setValue('transferToAccountId', null)
+              setValue('transferToAccountId', null, { shouldDirty: true })
             }
           }}
         >
@@ -586,7 +615,7 @@ export function TransactionForm({
         <Label htmlFor="tx-amount">{t('form.amount')}</Label>
         <AmountInput
           id="tx-amount"
-          readOnly={metadataOnly}
+          readOnly={metadataOnly || fxEvidenceLocked}
           placeholder={t('form.amountPlaceholder')}
           className="font-heading text-2xl font-semibold"
           autoFocus
@@ -600,6 +629,23 @@ export function TransactionForm({
           </p>
         )}
       </div>
+
+      {fxEvidenceFailed && (
+        <div role="alert" className="text-destructive flex flex-wrap items-center gap-2 text-xs">
+          <p className="min-w-0 flex-1">{t('fx.evidenceReadFailed')}</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setFxEvidenceRead(null)
+              setFxEvidenceAttempt((attempt) => attempt + 1)
+            }}
+          >
+            {t('fx.evidenceRetry')}
+          </Button>
+        </div>
+      )}
 
       {typeValue !== 'transfer' && !!transaction && inputCurrencyField}
 
@@ -678,7 +724,13 @@ export function TransactionForm({
           <Label htmlFor="tx-account">{t('form.account')}</Label>
           <Select
             value={accountIdValue}
-            onValueChange={(val) => setValue('accountId', val)}
+            onValueChange={(val) => {
+              const chosen = accounts.find((account) => account.id === val)
+              // The derived currency lands before the dirty check, so putting the account back
+              // leaves the form clean.
+              if (chosen?.currency) applyAccountCurrency(chosen.currency)
+              setValue('accountId', val, { shouldDirty: true })
+            }}
             disabled={metadataOnly || areAccountsUnavailable}
           >
             <SelectTrigger
@@ -805,7 +857,9 @@ export function TransactionForm({
           <Select
             value={transferToAccountIdValue ?? '__none__'}
             onValueChange={(val) =>
-              setValue('transferToAccountId', val === '__none__' ? null : val)
+              setValue('transferToAccountId', val === '__none__' ? null : val, {
+                shouldDirty: true,
+              })
             }
             disabled={metadataOnly || areAccountsUnavailable}
           >

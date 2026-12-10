@@ -1316,7 +1316,7 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
       throw error
     }
 
-    invalidateTransactionPage('delete')
+    invalidateTransactionPage('delete', id)
     await refreshTransactionViews()
   },
 

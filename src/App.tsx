@@ -69,10 +69,14 @@ export function AppRoutes() {
   )
 }
 
+/** The startup tasks that can fail, in the order their failures are listed. */
+const STARTUP_ERROR_KEYS = ['recurring', 'rates', 'accounts', 'snapshots', 'netWorth'] as const
+type StartupErrorKey = (typeof STARTUP_ERROR_KEYS)[number]
+
 /** Startup work, app-wide banners and the routes, inside the router so they can link. */
 function AppFrame() {
   const { t } = useTranslation('common')
-  const [startupErrors, setStartupErrors] = useState<Record<string, string>>({})
+  const [startupErrors, setStartupErrors] = useState<Partial<Record<StartupErrorKey, string>>>({})
   const [startupInProgress, setStartupInProgress] = useState(false)
   const [startupCompleted, setStartupCompleted] = useState(false)
   const [startupUpdate, setStartupUpdate] = useState<AvailableUpdate | null>(null)
@@ -94,7 +98,7 @@ function AppFrame() {
   const snapshotBalances = useAccountStore((s) => s.snapshotBalances)
   const refreshNetWorth = useNetWorthStore((s) => s.refresh)
 
-  const clearStartupError = useCallback((key: string) => {
+  const clearStartupError = useCallback((key: StartupErrorKey) => {
     setStartupErrors((current) => {
       if (!(key in current)) return current
       const next = { ...current }
@@ -103,12 +107,12 @@ function AppFrame() {
     })
   }, [])
 
-  const reportStartupError = useCallback((key: string, label: string, error: unknown) => {
-    const message = `${label}: ${getErrorMessage(error)}`
-    console.warn(`[startup] ${label}`, error)
+  const reportStartupError = useCallback((key: StartupErrorKey, error: unknown) => {
+    const detail = getErrorMessage(error)
+    console.warn(`[startup] ${key}`, error)
     setStartupErrors((current) => {
-      if (current[key] === message) return current
-      return { ...current, [key]: message }
+      if (current[key] === detail) return current
+      return { ...current, [key]: detail }
     })
   }, [])
 
@@ -187,19 +191,11 @@ function AppFrame() {
 
     const recurringTask = materializeTransactions()
       .then(() => clearStartupError('recurring'))
-      .catch((error) =>
-        reportStartupError('recurring', 'Recurring transactions could not be prepared', error)
-      )
+      .catch((error) => reportStartupError('recurring', error))
 
     const rateTask = loadRates()
       .then(() => clearStartupError('rates'))
-      .catch((error) =>
-        reportStartupError(
-          'rates',
-          'Currency settings and manual exchange rates could not be loaded',
-          error
-        )
-      )
+      .catch((error) => reportStartupError('rates', error))
 
     const accountTask = recurringTask
       .then(() => fetchAccounts())
@@ -209,17 +205,13 @@ function AppFrame() {
         return Promise.allSettled([
           snapshotBalances()
             .then(() => clearStartupError('snapshots'))
-            .catch((error) =>
-              reportStartupError('snapshots', 'Balance snapshots could not be updated', error)
-            ),
+            .catch((error) => reportStartupError('snapshots', error)),
           refreshNetWorth()
             .then(() => clearStartupError('netWorth'))
-            .catch((error) =>
-              reportStartupError('netWorth', 'Net worth data could not be refreshed', error)
-            ),
+            .catch((error) => reportStartupError('netWorth', error)),
         ])
       })
-      .catch((error) => reportStartupError('accounts', 'Accounts could not be loaded', error))
+      .catch((error) => reportStartupError('accounts', error))
 
     void Promise.allSettled([recurringTask, rateTask, accountTask]).finally(() => {
       startupInFlightRef.current = false
@@ -260,7 +252,11 @@ function AppFrame() {
       ? 'downloading'
       : updatePhase
 
-  const startupMessages = Object.values(startupErrors)
+  // The kind of failure is named at render time, so a language change reaches a shown banner.
+  const startupMessages = STARTUP_ERROR_KEYS.flatMap((key) => {
+    const detail = startupErrors[key]
+    return detail === undefined ? [] : [`${t(`startup.errors.${key}`)}: ${detail}`]
+  })
   const startupState = startupInProgress
     ? 'running'
     : !startupCompleted
@@ -318,9 +314,9 @@ function AppFrame() {
         >
           <div className="pointer-events-auto mx-auto max-w-3xl">
             <ErrorBanner
-              title="Startup tasks need attention"
+              title={t('startup.title')}
               messages={startupMessages}
-              retryLabel={startupInProgress ? 'Retrying...' : 'Retry startup'}
+              retryLabel={startupInProgress ? t('startup.retrying') : t('startup.retry')}
               onRetry={startupInProgress ? undefined : runStartupTasks}
             />
           </div>

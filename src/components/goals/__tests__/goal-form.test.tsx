@@ -1,12 +1,14 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { GoalForm } from '../goal-form'
 import { GOAL_ICONS } from '../goal-icons'
 
 import { useCurrencyStore } from '@/stores/currency-store'
+import type { GoalWithProgress } from '@/stores/goal-store'
 const mockFetchAccounts = vi.fn().mockResolvedValue(undefined)
 let mockAccountsFetchError: string | null = null
+let mockAccounts: Array<{ id: string; name: string }> = []
 const LEGACY_EMOJI_PATTERN = /🎯|🏠|✈️|🚗|🎓|💰|🏖️|💍|🏥|📱/
 
 vi.mock('react-i18next', () => ({
@@ -20,9 +22,36 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
+const storedGoal = {
+  id: 'goal-1',
+  name: 'Rocket fund',
+  target_amount: 100000,
+  current_amount: 0,
+  deadline: null,
+  account_id: null,
+  icon: '🎯',
+  color: '#7C5CFF',
+  notes: null,
+  currency: 'USD',
+  created_at: '2025-01-01',
+  updated_at: '2025-01-01',
+  accountName: null,
+  progress: 0,
+  daysRemaining: null,
+  monthlyNeeded: 0,
+  mainConversion: { status: 'main' },
+} as unknown as GoalWithProgress
+
+beforeAll(() => {
+  HTMLElement.prototype.hasPointerCapture ??= () => false
+  HTMLElement.prototype.setPointerCapture ??= () => {}
+  HTMLElement.prototype.releasePointerCapture ??= () => {}
+  HTMLElement.prototype.scrollIntoView ??= () => {}
+})
+
 vi.mock('@/stores/account-store', () => ({
   useAccountStore: () => ({
-    accounts: [],
+    accounts: mockAccounts,
     isLoading: false,
     fetchError: mockAccountsFetchError,
     fetch: mockFetchAccounts,
@@ -34,6 +63,7 @@ describe('GoalForm', () => {
     vi.clearAllMocks()
     useCurrencyStore.setState({ mainCurrency: 'USD', preferredCurrency: 'USD', manualRates: [] })
     mockAccountsFetchError = null
+    mockAccounts = []
   })
 
   it('guards a typed draft when main currency changes while the form is open', () => {
@@ -197,6 +227,53 @@ describe('GoalForm', () => {
       await waitFor(() => {
         expect(iconOptions[1]).toHaveFocus()
       })
+    })
+
+    it('keeps a stored colour outside the palette selectable and reachable by Tab and arrows', async () => {
+      const user = userEvent.setup()
+      render(<GoalForm goal={{ ...storedGoal, color: '#bf5af2', icon: '🛸' }} onSubmit={vi.fn()} />)
+
+      const colors = screen.getAllByRole('radio', { name: /form\.selectColor/ })
+      const stored = screen.getByRole('radio', { name: 'form.selectColor #bf5af2' })
+      expect(stored).toHaveAttribute('aria-checked', 'true')
+      expect(stored).toHaveAttribute('tabIndex', '0')
+      expect(colors.filter((option) => option.getAttribute('tabindex') === '0')).toHaveLength(1)
+      const icons = screen.getAllByRole('radio', { name: /form\.selectIcon/ })
+      expect(icons.filter((option) => option.getAttribute('tabindex') === '0')).toHaveLength(1)
+      expect(icons[0]).toHaveAttribute('aria-checked', 'true')
+      expect(icons[0]).toHaveAttribute('aria-label', 'form.selectIcon form.iconLabels.custom')
+
+      stored.focus()
+      await user.keyboard('{ArrowRight}')
+      expect(colors[1]).toHaveAttribute('aria-checked', 'true')
+      await user.keyboard('{ArrowLeft}')
+      expect(stored).toHaveAttribute('aria-checked', 'true')
+    })
+  })
+
+  describe('unsaved-change tracking', () => {
+    it('reports icon, colour and account selections as unsaved edits', async () => {
+      const user = userEvent.setup()
+      mockAccounts = [{ id: 'acct-1', name: 'Everyday' }]
+
+      const iconDirty = vi.fn()
+      const first = render(<GoalForm onSubmit={vi.fn()} onDirtyChange={iconDirty} />)
+      expect(iconDirty).toHaveBeenLastCalledWith(false)
+      await user.click(screen.getByRole('radio', { name: /form\.iconLabels\.travel/ }))
+      await waitFor(() => expect(iconDirty).toHaveBeenLastCalledWith(true))
+      first.unmount()
+
+      const colorDirty = vi.fn()
+      const second = render(<GoalForm onSubmit={vi.fn()} onDirtyChange={colorDirty} />)
+      await user.click(screen.getByRole('radio', { name: 'form.selectColor #22c55e' }))
+      await waitFor(() => expect(colorDirty).toHaveBeenLastCalledWith(true))
+      second.unmount()
+
+      const accountDirty = vi.fn()
+      render(<GoalForm onSubmit={vi.fn()} onDirtyChange={accountDirty} />)
+      await user.click(screen.getByLabelText('form.account'))
+      await user.click(await screen.findByRole('option', { name: 'Everyday' }))
+      await waitFor(() => expect(accountDirty).toHaveBeenLastCalledWith(true))
     })
   })
 })

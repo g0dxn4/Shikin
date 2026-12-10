@@ -39,7 +39,8 @@
       "vacation": "Vacaciones",
       "wedding": "Boda",
       "health": "Salud",
-      "phone": "Teléfono"
+      "phone": "Teléfono",
+      "custom": "Actual"
     },
     "targetAmountWithCurrency": "Importe objetivo ({{currency}})",
     "currentAmountWithCurrency": "Importe actual ({{currency}})"

@@ -6,6 +6,18 @@
     "title": "Movimientos recurrentes guardados",
     "description": "Tus movimientos recurrentes se guardaron, pero algunas vistas no se pudieron actualizar. Vuelve a cargar la aplicación para actualizarlas. {{error}}"
   },
+  "startup": {
+    "title": "Las tareas de inicio necesitan atención",
+    "retry": "Reintentar el inicio",
+    "retrying": "Reintentando...",
+    "errors": {
+      "recurring": "No se pudieron preparar los movimientos recurrentes",
+      "rates": "No se pudieron cargar los ajustes de moneda ni los tipos de cambio manuales",
+      "accounts": "No se pudieron cargar las cuentas",
+      "snapshots": "No se pudieron actualizar las instantáneas de saldo",
+      "netWorth": "No se pudieron actualizar los datos de patrimonio neto"
+    }
+  },
   "savedRefreshWarning": {
     "title": "Guardado; es necesario actualizar las vistas",
     "reload": "Volver a cargar la vista"

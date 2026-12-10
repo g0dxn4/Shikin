@@ -303,6 +303,47 @@ describe('ConsumptionClassificationDialog', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('errors.clearDependents')
   })
 
+  it('keeps the other allocation’s unsaved choice when one allocation is saved', async () => {
+    const unclassified = {
+      ...context,
+      allocations: context.allocations.map((allocation) => ({
+        ...allocation,
+        classification: null,
+        classificationDisplay: undefined,
+      })),
+    }
+    const firstSaved = {
+      ...unclassified,
+      allocations: [
+        {
+          ...unclassified.allocations[0],
+          classification: {
+            id: 'classification-one',
+            transaction_id: 'refund',
+            split_id: 'split-one',
+            role: 'earned_income' as const,
+            referenced_purchase_id: null,
+            type_revision_id: null,
+          },
+          classificationDisplay: { name: 'earned_income', version: null, revisionId: null },
+        },
+        unclassified.allocations[1],
+      ],
+    }
+    mockRead.mockResolvedValueOnce(unclassified).mockResolvedValue(firstSaved)
+    const user = userEvent.setup()
+    render(<ConsumptionClassificationDialog transactionId="refund" open onOpenChange={vi.fn()} />)
+    await screen.findAllByText('allocation.split')
+
+    await user.selectOptions(screen.getAllByLabelText('fields.role')[0], 'builtin:earned_income')
+    await user.selectOptions(screen.getAllByLabelText('fields.role')[1], 'builtin:earned_income')
+    await user.click(screen.getAllByRole('button', { name: 'actions.save' })[0])
+
+    expect(await screen.findByRole('button', { name: 'actions.clear' })).toBeInTheDocument()
+    expect(mockSet).toHaveBeenCalledTimes(1)
+    expect(screen.getAllByLabelText('fields.role')[1]).toHaveValue('builtin:earned_income')
+  })
+
   it('constrains long labels and amounts to wrapping grid tracks', async () => {
     mockRead.mockResolvedValue({
       ...context,

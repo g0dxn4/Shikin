@@ -34,6 +34,13 @@ const GOAL_COLORS = [
   '#8b5cf6',
 ] as const
 
+function withStoredOption(
+  palette: readonly string[],
+  stored: string | null | undefined
+): readonly string[] {
+  return stored && !palette.includes(stored) ? [stored, ...palette] : palette
+}
+
 const goalSchema = (amountMessages: AmountInputMessages) =>
   z.object({
     name: z.string().min(1),
@@ -64,6 +71,10 @@ export function GoalForm({ goal, onSubmit, isLoading, onDirtyChange }: GoalFormP
   const schema = useMemo(() => goalSchema(amountMessages), [amountMessages])
   const mainCurrency = useCurrencyStore((state) => state.mainCurrency)
   const [denomination] = useState(() => goal?.currency ?? useCurrencyStore.getState().mainCurrency)
+  // A stored icon or colour outside the palette (e.g. the automation default) stays selectable, so
+  // the picker always has a checked option to hold its tab stop.
+  const [iconOptions] = useState(() => withStoredOption(GOAL_ICONS, goal?.icon))
+  const [colorOptions] = useState(() => withStoredOption(GOAL_COLORS, goal?.color))
   const denominationMismatch = !goal && denomination !== mainCurrency
   const {
     accounts,
@@ -226,7 +237,9 @@ export function GoalForm({ goal, onSubmit, isLoading, onDirtyChange }: GoalFormP
         <Label htmlFor="goal-account">{t('form.account')}</Label>
         <Select
           value={accountValue || ''}
-          onValueChange={(val) => setValue('accountId', val === '__none__' ? '' : val)}
+          onValueChange={(val) =>
+            setValue('accountId', val === '__none__' ? '' : val, { shouldDirty: true })
+          }
           disabled={isAccountSelectDisabled}
         >
           <SelectTrigger id="goal-account">
@@ -251,24 +264,30 @@ export function GoalForm({ goal, onSubmit, isLoading, onDirtyChange }: GoalFormP
             role="radiogroup"
             aria-labelledby="goal-icon-label"
           >
-            {GOAL_ICONS.map((ic, index) => (
+            {iconOptions.map((ic, index) => (
               <button
                 key={ic}
                 id={`goal-icon-${index}`}
                 type="button"
-                onClick={() => setValue('icon', ic)}
+                onClick={() => setValue('icon', ic, { shouldDirty: true })}
                 onKeyDown={(event) =>
                   handleGoalOptionKeyDown(
                     event,
-                    GOAL_ICONS,
+                    iconOptions,
                     iconValue,
-                    (value) => setValue('icon', value),
+                    (value) => setValue('icon', value, { shouldDirty: true }),
                     'goal-icon'
                   )
                 }
                 role="radio"
                 aria-label={t('form.selectIcon', {
-                  icon: t(`form.iconLabels.${GOAL_ICON_LABEL_KEYS[ic]}`),
+                  icon: t(
+                    `form.iconLabels.${
+                      ic in GOAL_ICON_LABEL_KEYS
+                        ? GOAL_ICON_LABEL_KEYS[ic as keyof typeof GOAL_ICON_LABEL_KEYS]
+                        : 'custom'
+                    }`
+                  ),
                 })}
                 aria-checked={iconValue === ic}
                 tabIndex={iconValue === ic ? 0 : -1}
@@ -291,18 +310,18 @@ export function GoalForm({ goal, onSubmit, isLoading, onDirtyChange }: GoalFormP
             role="radiogroup"
             aria-labelledby="goal-color-label"
           >
-            {GOAL_COLORS.map((c) => (
+            {colorOptions.map((c, index) => (
               <button
                 key={c}
-                id={`goal-color-${GOAL_COLORS.indexOf(c)}`}
+                id={`goal-color-${index}`}
                 type="button"
-                onClick={() => setValue('color', c)}
+                onClick={() => setValue('color', c, { shouldDirty: true })}
                 onKeyDown={(event) =>
                   handleGoalOptionKeyDown(
                     event,
-                    GOAL_COLORS,
+                    colorOptions,
                     colorValue,
-                    (value) => setValue('color', value),
+                    (value) => setValue('color', value, { shouldDirty: true }),
                     'goal-color'
                   )
                 }

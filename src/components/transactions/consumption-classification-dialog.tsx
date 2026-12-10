@@ -89,29 +89,51 @@ export function ConsumptionClassificationDialog({
   const [mutationKey, setMutationKey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const requestSequence = useRef(0)
+  const persistedDrafts = useRef<Record<string, DraftClassification>>({})
 
-  const load = useCallback(async () => {
-    if (!transactionId) return
-    const sequence = ++requestSequence.current
-    setLoading(true)
-    setError(null)
-    try {
-      const next = await readConsumptionClassificationContext(transactionId)
-      const nextDrafts = draftsFromContext(next)
-      if (sequence !== requestSequence.current) return
-      setContext(next)
-      setDrafts(nextDrafts)
-    } catch (loadError) {
-      if (sequence === requestSequence.current) setError(getErrorMessage(loadError))
-    } finally {
-      if (sequence === requestSequence.current) setLoading(false)
-    }
-  }, [transactionId])
+  // After a save or clear only the settled row follows the stored state; choices still being made
+  // in the other allocations (or typed into the settled row meanwhile) are kept.
+  const load = useCallback(
+    async (settled?: { key: string; submitted: DraftClassification }) => {
+      if (!transactionId) return
+      const sequence = ++requestSequence.current
+      setLoading(true)
+      setError(null)
+      try {
+        const next = await readConsumptionClassificationContext(transactionId)
+        const nextDrafts = draftsFromContext(next)
+        if (sequence !== requestSequence.current) return
+        const previous = persistedDrafts.current
+        persistedDrafts.current = nextDrafts
+        setContext(next)
+        setDrafts((current) => {
+          const merged: Record<string, DraftClassification> = {}
+          for (const [key, stored] of Object.entries(nextDrafts)) {
+            const typed = current[key]
+            const reference = settled?.key === key ? settled.submitted : previous[key]
+            const unchanged =
+              !typed ||
+              !reference ||
+              (typed.selection === reference.selection &&
+                typed.referencedPurchaseId === reference.referencedPurchaseId)
+            merged[key] = unchanged ? stored : typed
+          }
+          return merged
+        })
+      } catch (loadError) {
+        if (sequence === requestSequence.current) setError(getErrorMessage(loadError))
+      } finally {
+        if (sequence === requestSequence.current) setLoading(false)
+      }
+    },
+    [transactionId]
+  )
 
   useEffect(() => {
     if (open && transactionId) void load()
     else {
       requestSequence.current += 1
+      persistedDrafts.current = {}
       setContext(null)
       setDrafts({})
       setError(null)
@@ -159,7 +181,7 @@ export function ConsumptionClassificationDialog({
       } else {
         await setConsumptionClassification({ ...owner, role: selected.role })
       }
-      await load()
+      await load({ key, submitted: draft })
       onChanged?.()
     } catch (mutationError) {
       setError(getErrorMessage(mutationError))
@@ -171,11 +193,12 @@ export function ConsumptionClassificationDialog({
   const clear = async (allocation: ConsumptionAllocationView) => {
     if (!allocation.classification) return
     const key = allocationKey(allocation)
+    const submitted = drafts[key]
     setMutationKey(key)
     setError(null)
     try {
       await clearConsumptionClassification(allocation.classification.id)
-      await load()
+      await load(submitted ? { key, submitted } : undefined)
       onChanged?.()
     } catch (mutationError) {
       setError(getErrorMessage(mutationError))

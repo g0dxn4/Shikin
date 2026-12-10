@@ -455,3 +455,35 @@ describe('classification extensions do not grant repayment capacity', () => {
     }
   )
 })
+
+describe('statement payment calendar', () => {
+  it.each([
+    ['0000-02-29', '0000-02-29', 'open'],
+    ['2000-02-29', '2000-03-01', 'overdue'],
+    ['2024-02-29', '2024-02-28', 'open'],
+  ])('derives write status for due %s as of %s', (dueDate, today, expected) => {
+    expect(
+      deriveStatementPaymentStatus({ dueDate, today, statementBalance: 100, paidAmount: 0 })
+    ).toBe(expected)
+  })
+
+  it.each([
+    [{ dueDate: '1900-02-29', today: 'invalid' }, 'Statement due date must be an ISO date.'],
+    [{ dueDate: ' 2000-02-29 ' }, 'Statement due date must be an ISO date.'],
+    [{ today: '2000-02-29T00:00:00Z' }, 'Current date must be an ISO date.'],
+    [
+      { paidAmount: -1, dueDate: 'invalid' },
+      'Statement paid amount must be a non-negative safe integer amount.',
+    ],
+  ])('preserves the first error for %o', (patch, message) => {
+    expect(() =>
+      deriveStatementPaymentStatus({
+        statementBalance: 100,
+        paidAmount: 0,
+        dueDate: '2000-02-29',
+        today: '2000-02-29',
+        ...patch,
+      })
+    ).toThrow(new Error(message))
+  })
+})

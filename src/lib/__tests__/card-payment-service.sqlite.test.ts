@@ -497,6 +497,178 @@ describe('browser/Tauri card payment service on real SQLite 021', () => {
     }
   })
 
+  it('keeps accepted calendar dates byte-for-byte in statement and payment records', async () => {
+    const draft = {
+      statementStartDate: '0000-02-29',
+      statementEndDate: '0000-02-29',
+      dueDate: '0000-02-29',
+      statementBalance: 1000,
+      minimumPayment: 100,
+      paidAmount: 0,
+    }
+    const emptyDatabase = allTableSnapshot()
+    const createPreview = await previewCreateCardStatement('card', draft)
+    expect(createPreview).toMatchObject({
+      operation: 'create-statement',
+      before: null,
+      after: {
+        statementStartDate: '0000-02-29',
+        statementEndDate: '0000-02-29',
+        dueDate: '0000-02-29',
+        status: 'overdue',
+      },
+    })
+    expect(allTableSnapshot()).toEqual(emptyDatabase)
+    const created = await createCardStatement('card', draft, createPreview.token)
+    expect(created).toMatchObject({
+      statementStartDate: '0000-02-29',
+      statementEndDate: '0000-02-29',
+      dueDate: '0000-02-29',
+      status: 'overdue',
+    })
+    const statementDates = db.prepare(
+      'SELECT statement_start_date, statement_end_date, due_date, status FROM credit_card_statements'
+    )
+    expect(statementDates.get()).toEqual({
+      statement_start_date: '0000-02-29',
+      statement_end_date: '0000-02-29',
+      due_date: '0000-02-29',
+      status: 'overdue',
+    })
+
+    const patch = {
+      statementStartDate: null,
+      statementEndDate: '2000-02-29',
+      dueDate: '2000-02-29',
+    }
+    const originalStatement = allTableSnapshot()
+    const updatePreview = await previewUpdateCardStatement(created.id, patch)
+    expect(updatePreview).toMatchObject({
+      operation: 'update-statement',
+      before: { dueDate: '0000-02-29' },
+      after: {
+        statementStartDate: null,
+        statementEndDate: '2000-02-29',
+        dueDate: '2000-02-29',
+        status: 'overdue',
+      },
+    })
+    expect(allTableSnapshot()).toEqual(originalStatement)
+    expect(await updateCardStatement(created.id, patch, updatePreview.token)).toMatchObject({
+      statementStartDate: null,
+      statementEndDate: '2000-02-29',
+      dueDate: '2000-02-29',
+      status: 'overdue',
+    })
+    expect(statementDates.get()).toEqual({
+      statement_start_date: null,
+      statement_end_date: '2000-02-29',
+      due_date: '2000-02-29',
+      status: 'overdue',
+    })
+
+    const payment = {
+      fromAccountId: 'bank',
+      cardAccountId: 'card',
+      date: '2024-02-29',
+      amount: 100,
+      source: 'operator',
+      note: 'leap day payment',
+    }
+    const beforePayment = allTableSnapshot()
+    const paymentPreview = await previewRecordCardPayment(payment)
+    expect(paymentPreview).toMatchObject({
+      operation: 'record-card-transfer',
+      before: { sourceBalance: 5000, cardBalance: -1500, statement: null },
+      after: {
+        amount: 100,
+        currency: 'USD',
+        sourceBalance: 4900,
+        cardBalance: -1400,
+        statementPaidAmount: null,
+        createsEvidenceLink: false,
+      },
+    })
+    expect(allTableSnapshot()).toEqual(beforePayment)
+    const receipt = await recordCardPayment(payment, paymentPreview.token)
+    expect(receipt).toEqual({ transactionId: expect.any(String), statement: null })
+    expect(db.prepare('SELECT id, date, amount, currency FROM transactions').all()).toEqual([
+      { id: receipt.transactionId, date: '2024-02-29', amount: 100, currency: 'USD' },
+    ])
+    expect(db.prepare('SELECT id, balance FROM accounts ORDER BY id').all()).toEqual([
+      { id: 'bank', balance: 4900 },
+      { id: 'card', balance: -1400 },
+      { id: 'eur', balance: 5000 },
+    ])
+    expect(db.prepare('SELECT action FROM audit_log ORDER BY rowid').pluck().all()).toEqual([
+      'create',
+      'update',
+      'create-card-payment',
+    ])
+  })
+
+  it('reports competing invalid statement dates in field order before any writes', async () => {
+    const statement = await createStatement()
+    const before = allTableSnapshot()
+    const invalidStart = { statementStartDate: ' 2000-02-29 ', dueDate: '2026-02-15' }
+    const invalidDue = { ...invalidStart, dueDate: '2000-02-29T00:00:00Z' }
+    const cases = [
+      [
+        { ...invalidDue, statementEndDate: '1900-02-29' },
+        'Statement end date must be an ISO date.',
+      ],
+      [invalidDue, 'Statement due date must be an ISO date.'],
+      [invalidStart, 'Statement start date must be an ISO date.'],
+      [
+        { dueDate: '2026-01-30', statementStartDate: '2026-02-01' },
+        'Statement start date must not follow its end date.',
+      ],
+      [{ dueDate: '2026-01-30' }, 'Statement due date must not precede its end date.'],
+    ] as const
+    for (const [patch, message] of cases) {
+      const draft = {
+        statementEndDate: '2026-01-31',
+        statementBalance: -1,
+        minimumPayment: 100,
+        paidAmount: 0,
+        ...patch,
+      }
+      const update = { statementBalance: -1, ...patch }
+      await expect(previewCreateCardStatement('card', draft)).rejects.toThrow(new Error(message))
+      await expect(createCardStatement('card', draft, 'unused')).rejects.toThrow(new Error(message))
+      await expect(previewUpdateCardStatement(statement.id, update)).rejects.toThrow(
+        new Error(message)
+      )
+      await expect(updateCardStatement(statement.id, update, 'unused')).rejects.toThrow(
+        new Error(message)
+      )
+      expect(allTableSnapshot()).toEqual(before)
+    }
+  })
+
+  it('validates payment amount before date, and date before requiring a source', async () => {
+    const before = allTableSnapshot()
+    const payment = {
+      cardAccountId: 'card',
+      amount: 100,
+      source: 'operator',
+      note: 'invalid calendar input',
+    }
+    const cases = [
+      [{ date: '1900-02-29', amount: 0 }, 'Payment amount must be a positive safe integer amount.'],
+      [{ date: '1900-02-29' }, 'Payment date must be an ISO date.'],
+      [{ date: ' 2000-02-29 ' }, 'Payment date must be an ISO date.'],
+      [{ date: '2000-02-29T00:00:00Z' }, 'Payment date must be an ISO date.'],
+      [{ date: '2000-02-29' }, 'A source account is required for a real card payment.'],
+    ] as const
+    for (const [patch, message] of cases) {
+      const input = { ...payment, ...patch }
+      await expect(previewRecordCardPayment(input)).rejects.toThrow(new Error(message))
+      await expect(recordCardPayment(input, 'unused')).rejects.toThrow(new Error(message))
+      expect(allTableSnapshot()).toEqual(before)
+    }
+  })
+
   it('uses the local calendar date for default payments while audit timestamps remain UTC', async () => {
     const previousTimezone = process.env.TZ
     process.env.TZ = 'America/Los_Angeles'

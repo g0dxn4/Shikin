@@ -1,15 +1,15 @@
-import { errorResult, isFailureResult, normalizeResult } from './cli-output.js'
+import { errorFromUnknown, errorResult, isFailureResult, normalizeResult } from './cli-output.js'
 import {
-  findTransactionDuplicate,
   transactionDuplicateReason,
   type TransactionDuplicateCheck,
+  type TransactionDuplicateMatch,
 } from './duplicate-detection.js'
-import { toCentavos } from './money.js'
 import type { ParsedRecordEntry } from './record-parser.js'
 import { parseToolInput } from './tool-input.js'
 import type { ToolDefinition } from './tools.js'
 
 const RECORD_STATUSES = new Set(['pending', 'posted', 'cleared'])
+const RECORD_FLAG_CONFLICT_MESSAGE = 'Use either --apply or --dry-run, not both.'
 
 type RecordParsePolicy = {
   strict: boolean
@@ -120,16 +120,71 @@ type RecordCommandPreparation =
   | { success: true; preparation: PreparedRecordCommand }
   | { success: false; result: Record<string, unknown> }
 
-type RecordPreview = {
-  normalizedPreview: Record<string, unknown>
-  duplicateCheck: TransactionDuplicateCheck | null
-}
-
 type RecordPreviewResult =
-  | { success: true; preview: RecordPreview }
+  | { success: true; preview: Record<string, unknown> }
   | { success: false; result: Record<string, unknown> }
 
 export async function executeRecordCommand(
+  parsed: ParsedRecordEntry,
+  options: Record<string, unknown>,
+  toolDefinitions: ToolDefinition[]
+) {
+  if (!options.redacted) return executeRecord(parsed, options, toolDefinitions)
+
+  try {
+    return redactRecordResult(await executeRecord(parsed, options, toolDefinitions), parsed)
+  } catch (error) {
+    return redactRecordResult(errorFromUnknown(error), parsed)
+  }
+}
+
+function redactRecordResult(result: Record<string, unknown>, parsed: ParsedRecordEntry) {
+  // Construct an allowlisted result. Tool errors, preview detail and parser
+  // candidates can echo the input under fields that do not look sensitive.
+  const normalized = normalizeResult(result) as Record<string, unknown>
+  return compactRecordArgs({
+    success: normalized.success,
+    code: normalized.code,
+    reason: normalized.reason,
+    message:
+      normalized.code === 'RECORD_FLAG_CONFLICT'
+        ? RECORD_FLAG_CONFLICT_MESSAGE
+        : isFailureResult(normalized)
+          ? 'Record failed. Details have been redacted.'
+          : undefined,
+    dryRun: normalized.dryRun,
+    requiresConfirmation: normalized.requiresConfirmation,
+    applied: normalized.applied,
+    resolvedCurrency: normalized.resolvedCurrency,
+    issues: Array.isArray(normalized.issues)
+      ? normalized.issues.map(({ path }) => ({ path }))
+      : undefined,
+    parsed: normalized.parsed
+      ? {
+          amount: parsed.amount,
+          currency: parsed.currency,
+          type: parsed.type,
+          date: parsed.date,
+          confidence: parsed.confidence,
+          confidenceLabel: parsed.confidenceLabel,
+          explicit: parsed.explicit,
+        }
+      : undefined,
+    parseConfidence: normalized.parseConfidence,
+    parseWarnings: normalized.parseWarnings,
+    ambiguityReasons: normalized.ambiguityReasons,
+    wouldCreate: summarizeRecordTransaction(normalized.wouldCreate),
+    transaction: summarizeRecordTransaction(normalized.transaction),
+  })
+}
+
+function summarizeRecordTransaction(value: unknown) {
+  if (typeof value !== 'object' || !value) return undefined
+  const { amount, amountCentavos, currency, date, type, status } = value as Record<string, unknown>
+  return { amount, amountCentavos, currency, date, type, status }
+}
+
+async function executeRecord(
   parsed: ParsedRecordEntry,
   options: Record<string, unknown>,
   toolDefinitions: ToolDefinition[]
@@ -189,7 +244,21 @@ function validateRecordCommand(
   flags: RecordCommandFlags
 ): Record<string, unknown> | null {
   if (flags.apply && flags.explicitDryRun) {
-    return errorResult('RECORD_FLAG_CONFLICT', 'Use either --apply or --dry-run, not both.')
+    return errorResult('RECORD_FLAG_CONFLICT', RECORD_FLAG_CONFLICT_MESSAGE)
+  }
+
+  const issues = parsed.parseWarnings.flatMap(({ type, message }) => {
+    if (type === 'amount_invalid') return [{ path: ['amount'], message }]
+    if (type === 'date_invalid') return [{ path: ['date'], message }]
+    if (type === 'currency_conflict') return [{ path: ['currency'], message }]
+    return []
+  })
+  if (issues.length > 0) {
+    return errorResult('VALIDATION_ERROR', 'Validation error', {
+      issues,
+      parsed,
+      ...recordParseMetadata(parsed),
+    })
   }
 
   const parseValidationError = validateRecordParsePolicy(parsed, options)
@@ -276,6 +345,7 @@ function buildRecordTransactionArgs(
     source: typeof options.source === 'string' ? options.source : undefined,
     note: typeof options.note === 'string' ? options.note : undefined,
     status,
+    inputCurrency: parsed.currency ?? undefined,
     allowDuplicate: allowDuplicate ? true : undefined,
     account: typeof options.account === 'string' ? options.account : (parsed.account ?? undefined),
     accountId: typeof options.accountId === 'string' ? options.accountId : undefined,
@@ -321,15 +391,7 @@ async function previewRecordCommand(
   const currencyError = getRecordPreviewCurrencyError(parsed, normalizedPreview)
   if (currencyError) return { success: false, result: currencyError }
 
-  return {
-    success: true,
-    preview: {
-      normalizedPreview,
-      duplicateCheck: isFailureResult(normalizedPreview)
-        ? null
-        : findRecordDuplicateCheck(normalizedPreview, preparation.transactionArgs),
-    },
-  }
+  return { success: true, preview: normalizedPreview }
 }
 
 function getRecordPreviewCurrencyError(
@@ -369,55 +431,46 @@ function getRecordPreviewCurrencyError(
 async function completeRecordCommand(
   parsed: ParsedRecordEntry,
   preparation: PreparedRecordCommand,
-  preview: RecordPreview
+  preview: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
-  if (!preparation.apply) return createRecordPreviewResponse(parsed, preparation, preview)
+  const failed = isFailureResult(preview)
+  if (preparation.apply && !failed) {
+    // An absent check means the canonical preview found no duplicate. The
+    // canonical write checks again in its transaction.
+    const duplicateCheck = preview.duplicateCheck as TransactionDuplicateCheck | undefined
+    if (duplicateCheck?.match && !preparation.allowDuplicate) {
+      return createRecordDuplicateResult(parsed, preparation, duplicateCheck, duplicateCheck.match)
+    }
 
-  if (isFailureResult(preview.normalizedPreview)) {
+    const addTransaction = requiredRecordTransactionTool(preparation, 'apply')
+    const result = await addTransaction.execute(
+      buildRecordToolInput(addTransaction, preparation, false)
+    )
+    const normalized = normalizeResult(result) as Record<string, unknown>
     return {
-      ...preview.normalizedPreview,
+      ...normalized,
+      applied: !isFailureResult(normalized),
       parsed,
       ...recordParseMetadata(parsed),
-      metadata: preparation.metadata,
-      suggestedCommand: preparation.suggestedCommand,
     }
   }
 
-  if (preview.duplicateCheck?.match && !preparation.allowDuplicate) {
-    return createRecordDuplicateResult(parsed, preparation, preview.duplicateCheck)
-  }
-
-  return applyRecordCommand(parsed, preparation, preview.duplicateCheck)
-}
-
-function createRecordPreviewResponse(
-  parsed: ParsedRecordEntry,
-  preparation: PreparedRecordCommand,
-  preview: RecordPreview
-): Record<string, unknown> {
   return {
-    ...preview.normalizedPreview,
-    ...(isFailureResult(preview.normalizedPreview)
-      ? {}
-      : { dryRun: true, requiresConfirmation: true }),
+    ...preview,
+    ...(!failed ? { dryRun: true, requiresConfirmation: true } : {}),
     parsed,
     ...recordParseMetadata(parsed),
     metadata: preparation.metadata,
     suggestedCommand: preparation.suggestedCommand,
-    ...(preview.duplicateCheck?.match ? { duplicateCheck: preview.duplicateCheck } : {}),
   }
 }
 
 function createRecordDuplicateResult(
   parsed: ParsedRecordEntry,
   preparation: PreparedRecordCommand,
-  duplicateCheck: TransactionDuplicateCheck
+  duplicateCheck: TransactionDuplicateCheck,
+  duplicate: TransactionDuplicateMatch
 ): Record<string, unknown> {
-  const duplicate = duplicateCheck.match
-  if (!duplicate) {
-    throw new Error('A duplicate check result requires a duplicate match.')
-  }
-
   return {
     success: false,
     reason: transactionDuplicateReason(duplicate.kind),
@@ -437,18 +490,6 @@ function createRecordDuplicateResult(
   }
 }
 
-async function applyRecordCommand(
-  parsed: ParsedRecordEntry,
-  preparation: PreparedRecordCommand,
-  duplicateCheck: TransactionDuplicateCheck | null
-): Promise<Record<string, unknown>> {
-  const addTransaction = requiredRecordTransactionTool(preparation, 'apply')
-  const result = await addTransaction.execute(
-    buildRecordToolInput(addTransaction, preparation, false)
-  )
-  return formatAppliedRecordResult(parsed, preparation, duplicateCheck, result)
-}
-
 function requiredRecordTransactionTool(
   preparation: PreparedRecordCommand,
   operation: 'apply' | 'preview'
@@ -465,103 +506,19 @@ function buildRecordToolInput(
   dryRun: boolean
 ): Record<string, unknown> {
   return compactRecordArgs({
-    ...parseToolInput(addTransaction.schema, { ...preparation.transactionArgs, dryRun }),
-    allowDuplicate: preparation.allowDuplicate ? true : undefined,
+    ...parseToolInput(addTransaction.schema, {
+      ...preparation.transactionArgs,
+      // Preview detects a denomination mismatch without requesting FX. Apply
+      // passes the stated currency so the write cannot reinterpret it if the
+      // account changes after preview.
+      inputCurrency: dryRun ? undefined : preparation.transactionArgs.inputCurrency,
+      dryRun,
+    }),
   })
-}
-
-function formatAppliedRecordResult(
-  parsed: ParsedRecordEntry,
-  preparation: PreparedRecordCommand,
-  duplicateCheck: TransactionDuplicateCheck | null,
-  result: unknown
-): Record<string, unknown> {
-  const normalized = normalizeResult(result) as Record<string, unknown>
-  const duplicateOverride = recordDuplicateOverride(
-    duplicateCheck,
-    preparation.allowDuplicate,
-    normalized
-  )
-
-  return {
-    ...normalized,
-    applied: !isFailureResult(normalized),
-    parsed,
-    ...recordParseMetadata(parsed),
-    ...(duplicateOverride ? { duplicateOverride } : {}),
-  }
-}
-
-function recordDuplicateOverride(
-  duplicateCheck: TransactionDuplicateCheck | null,
-  allowDuplicate: boolean,
-  result: Record<string, unknown>
-): Record<string, unknown> | null {
-  if (!duplicateCheck?.match || !allowDuplicate || isFailureResult(result)) return null
-
-  return {
-    allowed: true,
-    reason: 'allow_duplicate',
-    duplicate: duplicateCheck.match,
-    duplicateCheck,
-  }
 }
 
 function compactRecordArgs(args: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined))
-}
-
-function findRecordDuplicateCheck(
-  previewResult: Record<string, unknown>,
-  transactionArgs: Record<string, unknown>
-): TransactionDuplicateCheck | null {
-  const transactionPreview = getRecordPreviewTransaction(previewResult)
-  const accountId =
-    stringField(transactionPreview, 'accountId') ?? stringField(transactionArgs, 'accountId')
-  const date = stringField(transactionPreview, 'date') ?? stringField(transactionArgs, 'date')
-  const description =
-    stringField(transactionPreview, 'description') ?? stringField(transactionArgs, 'description')
-  const type = stringField(transactionPreview, 'type') ?? stringField(transactionArgs, 'type')
-  const amount = numberField(transactionPreview, 'amount') ?? numberField(transactionArgs, 'amount')
-  const status = stringField(transactionPreview, 'status') ?? stringField(transactionArgs, 'status')
-  const transferToAccountId =
-    stringField(transactionPreview, 'transferToAccountId') ??
-    stringField(transactionArgs, 'transferToAccountId')
-
-  if (!accountId || !date || !description || amount === null) return null
-  if (type !== 'expense' && type !== 'income' && type !== 'transfer') return null
-
-  return findTransactionDuplicate({
-    accountId,
-    date,
-    amountCentavos: toCentavos(amount),
-    type,
-    status: status === 'pending' || status === 'cleared' ? status : 'posted',
-    transferToAccountId,
-    description,
-  })
-}
-
-function getRecordPreviewTransaction(result: Record<string, unknown>): Record<string, unknown> {
-  if (result.wouldCreate && typeof result.wouldCreate === 'object') {
-    return result.wouldCreate as Record<string, unknown>
-  }
-  if (result.transaction && typeof result.transaction === 'object') {
-    return result.transaction as Record<string, unknown>
-  }
-  return {}
-}
-
-function stringField(record: Record<string, unknown>, key: string): string | null {
-  const value = record[key]
-  if (typeof value !== 'string') return null
-  const trimmed = value.trim()
-  return trimmed || null
-}
-
-function numberField(record: Record<string, unknown>, key: string): number | null {
-  const value = record[key]
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
 function getRecordPreviewCurrency(result: Record<string, unknown>): string | null {

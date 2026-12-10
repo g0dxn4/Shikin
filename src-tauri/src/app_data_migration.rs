@@ -171,9 +171,13 @@ fn migrate_app_config_db_to_app_data(app_config_dir: &Path, app_data_dir: &Path)
         acquire_restore_operation_lock, assert_hosted_web_stopped, assert_no_active_sqlite_handles,
     };
     let _lock = acquire_restore_operation_lock(app_data_dir).map_err(io::Error::other)?;
+    if !old_db_path.exists()
+        || (new_db_path.exists() && paths_refer_to_same_entry(&old_db_path, &new_db_path)?)
+    {
+        return Ok(());
+    }
     assert_hosted_web_stopped(app_data_dir).map_err(io::Error::other)?;
     assert_no_active_sqlite_handles(&old_db_path).map_err(io::Error::other)?;
-    assert_no_active_sqlite_handles(&new_db_path).map_err(io::Error::other)?;
 
     if new_db_path.exists() {
         let backup_name = format!("{DB_FILE_NAME}.app-config-backup-{}", backup_suffix());
@@ -187,6 +191,7 @@ fn migrate_app_config_db_to_app_data(app_config_dir: &Path, app_data_dir: &Path)
         return Ok(());
     }
 
+    assert_no_active_sqlite_handles(&new_db_path).map_err(io::Error::other)?;
     remove_orphaned_app_data_sidecars(app_data_dir);
     move_sqlite_family(app_config_dir, app_data_dir, DB_FILE_NAME).map(|_| ())
 }
@@ -572,6 +577,40 @@ mod tests {
                 .starts_with("shikin.db.app-config-backup-")
         }));
 
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn keeps_active_current_ledger_open_while_archiving_legacy_ledger() {
+        let root = temp_test_dir("active-current-ledger");
+        let config = root.join("config");
+        let data = root.join("data");
+        fs::create_dir(&config).unwrap();
+        fs::create_dir(&data).unwrap();
+        fs::write(config.join(DB_FILE_NAME), "legacy ledger").unwrap();
+        fs::write(data.join(DB_FILE_NAME), "current ledger").unwrap();
+        let current_reader = fs::File::open(data.join(DB_FILE_NAME)).unwrap();
+
+        migrate_app_config_db_to_app_data(&config, &data).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(data.join(DB_FILE_NAME)).unwrap(),
+            "current ledger"
+        );
+        assert!(!config.join(DB_FILE_NAME).exists());
+        let backup = fs::read_dir(&data)
+            .unwrap()
+            .map(Result::unwrap)
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("shikin.db.app-config-backup-")
+            })
+            .unwrap();
+        assert_eq!(fs::read_to_string(backup.path()).unwrap(), "legacy ledger");
+        drop(current_reader);
         fs::remove_dir_all(root).unwrap();
     }
 

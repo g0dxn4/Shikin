@@ -53,7 +53,7 @@ async function getTauriDb(): Promise<TauriDatabase> {
   if (!tauriInitPromise) {
     tauriInitPromise = (async () => {
       const { default: Database } = await import('@tauri-apps/plugin-sql')
-      await invokeTauri<void>('shikin_db_check_access')
+      await invokeTauri<void>('shikin_db_check_access', { prepare: true })
       const loaded = (await Database.load(await getTauriSqliteUrl())) as unknown as TauriDatabase
       try {
         await invokeTauri<void>('shikin_db_check_access')

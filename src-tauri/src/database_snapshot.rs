@@ -29,7 +29,27 @@ const BACKUP_BUSY_DELAY: Duration = Duration::from_millis(25);
 const HOSTED_PROCESS_FILE_NAME: &str = ".shikin-web.pid";
 const RESTORE_LOCK_FILE_NAME: &str = "shikin.db.restore.lock";
 const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
-const RESTORE_BUSY: &str = "A database restore is in progress or requires recovery.";
+const DESKTOP_RESTORE_OWNER: &str = "shikin-desktop-restore-v1";
+
+fn restore_refusal(code: &str, message: &str, path: Option<&Path>) -> String {
+    serde_json::json!({ "code": code, "message": message, "path": path }).to_string()
+}
+
+fn restore_in_progress(path: &Path) -> String {
+    restore_refusal(
+        "RESTORE_IN_PROGRESS",
+        "A database restore is in progress or requires recovery.",
+        Some(path),
+    )
+}
+
+fn restore_recovery_required(path: &Path) -> String {
+    restore_refusal(
+        "RESTORE_RECOVERY_REQUIRED",
+        "Close Shikin, hosted web access and CLI/MCP sessions. Keep the marker and database files; contact support before opening Shikin again.",
+        Some(path),
+    )
+}
 
 pub(crate) struct RestoreOperationLock {
     path: PathBuf,
@@ -37,40 +57,81 @@ pub(crate) struct RestoreOperationLock {
 }
 
 pub(crate) fn assert_restore_lock_absent(app_data_dir: &Path) -> Result<(), String> {
-    match fs::symlink_metadata(app_data_dir.join(RESTORE_LOCK_FILE_NAME)) {
-        Ok(_) => Err(RESTORE_BUSY.into()),
+    let path = app_data_dir.join(RESTORE_LOCK_FILE_NAME);
+    match fs::symlink_metadata(&path) {
+        Ok(_) => Err(restore_in_progress(&path)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!("Could not check database restore lock: {error}")),
     }
 }
 
-impl RestoreOperationLock {
-    fn record_recovery(&self, rollback: Option<&Path>, candidate: &Path) -> Result<(), String> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .truncate(true)
-            .open(&self.path)
-            .map_err(|error| error.to_string())?;
-        serde_json::to_writer(
-            &mut file,
-            &serde_json::json!({
-                "pid": std::process::id(),
-                "stage": "ready-to-restore",
-                "rollbackPath": rollback,
-                "candidatePath": candidate,
-            }),
-        )
-        .map_err(|error| error.to_string())?;
-        file.sync_all().map_err(|error| error.to_string())?;
-        sync_directory(self.path.parent().expect("restore lock has parent"))
-    }
-}
 impl Drop for RestoreOperationLock {
     fn drop(&mut self) {
         if !self.preserve {
             let _ = fs::remove_file(&self.path);
         }
     }
+}
+
+fn write_desktop_marker(
+    path: &Path,
+    record: &serde_json::Value,
+    exclusive: bool,
+) -> Result<(), String> {
+    let root = path.parent().expect("restore lock has parent");
+    let temporary = root.join(format!(
+        ".shikin-restore-marker-{}-{}",
+        std::process::id(),
+        backup_suffix()
+    ));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
+        .open(&temporary)
+        .map_err(|error| error.to_string())?;
+    let result = serde_json::to_writer(&mut file, record)
+        .map_err(io::Error::other)
+        .and_then(|()| file.sync_all());
+    drop(file);
+    let result = result.and_then(|()| {
+        if exclusive {
+            // Publish a complete journal without replacing any existing owner.
+            fs::hard_link(&temporary, path)
+        } else {
+            fs::rename(&temporary, path)
+        }
+    });
+    let _ = fs::remove_file(&temporary);
+    match result {
+        Err(error) if exclusive && error.kind() == io::ErrorKind::AlreadyExists => {
+            Err(restore_in_progress(path))
+        }
+        Err(error) => Err(error.to_string()),
+        Ok(()) => sync_directory(root).inspect_err(|_| {
+            if exclusive {
+                let _ = fs::remove_file(path);
+            }
+        }),
+    }
+}
+
+fn acquire_desktop_restore_lock(root: &Path) -> Result<RestoreOperationLock, String> {
+    let path = root.join(RESTORE_LOCK_FILE_NAME);
+    write_desktop_marker(
+        &path,
+        &serde_json::json!({
+            "owner": DESKTOP_RESTORE_OWNER,
+            "pid": std::process::id(),
+            "stage": "staging",
+        }),
+        true,
+    )?;
+    Ok(RestoreOperationLock {
+        path,
+        preserve: false,
+    })
 }
 
 pub(crate) fn acquire_restore_operation_lock(
@@ -84,10 +145,7 @@ pub(crate) fn acquire_restore_operation_lock(
 
     let mut file = options.open(&path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
-            format!(
-                "Another database restore appears to be in progress ({}).",
-                path.display()
-            )
+            restore_in_progress(&path)
         } else {
             format!("Could not acquire database restore lock: {error}")
         }
@@ -144,30 +202,29 @@ pub(crate) fn assert_hosted_web_stopped(app_data_dir: &Path) -> Result<(), Strin
     let marker_path = app_data_dir.join(HOSTED_PROCESS_FILE_NAME);
     match fs::symlink_metadata(&marker_path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => {
-            return Err(format!(
-                "Could not check hosted web process marker: {error}"
-            ))
-        }
-        Ok(_) => {}
+        _ => {}
     }
-    let contents = fs::read_to_string(marker_path)
-        .map_err(|error| format!("Could not read hosted web process marker: {error}"))?;
-    let marker: serde_json::Value = serde_json::from_str(&contents).map_err(|error| {
-        format!("Hosted web access may be starting; process marker is not valid: {error}")
-    })?;
+    let marker = fs::read_to_string(&marker_path)
+        .ok()
+        .and_then(|contents| serde_json::from_str::<serde_json::Value>(&contents).ok());
     let pid = marker
-        .get("pid")
+        .as_ref()
+        .and_then(|record| record.get("pid"))
         .and_then(serde_json::Value::as_u64)
-        .and_then(|pid| u32::try_from(pid).ok())
-        .filter(|pid| *pid > 0 && *pid <= i32::MAX as u32)
-        .ok_or_else(|| "Hosted web process marker has no valid process id.".to_string())?;
-
+        .filter(|pid| *pid > 0 && *pid <= i32::MAX as u64)
+        .ok_or_else(|| {
+            restore_refusal(
+                "RESTORE_HOSTED_STARTING",
+                "Hosted web access may be starting. Stop hosted web access and try again.",
+                None,
+            )
+        })? as u32;
     if process_is_running(pid) {
-        return Err(
-            "Stop hosted web access before restoring the database. This prevents concurrent financial writes from being lost."
-                .to_string(),
-        );
+        return Err(restore_refusal(
+            "RESTORE_HOSTED_ACTIVE",
+            "Stop hosted web access before restoring the database.",
+            None,
+        ));
     }
 
     Ok(())
@@ -379,27 +436,73 @@ pub(crate) async fn shikin_db_create_snapshot(app: tauri::AppHandle) -> Result<S
     let (app_data_dir, database_path) = app_data_database_path(&app)?;
     assert_restore_lock_absent(&app_data_dir)?;
     let snapshot_path = app_data_dir.join(format!(".shikin-export-{}.db", backup_suffix()));
-    let _ = fs::remove_file(&snapshot_path);
+    create_snapshot(&database_path, &snapshot_path).await?;
+    Ok(snapshot_path.to_string_lossy().into_owned())
+}
 
+async fn create_snapshot(database_path: &Path, snapshot_path: &Path) -> Result<(), String> {
     let result = async {
-        copy_sqlite_database(&database_path, &snapshot_path).await?;
-        validate_database(&snapshot_path).await?;
-        Ok(snapshot_path.to_string_lossy().into_owned())
+        copy_sqlite_database(database_path, snapshot_path).await?;
+        validate_database(snapshot_path).await
     }
     .await;
-
-    if result.is_err() {
-        let _ = fs::remove_file(&snapshot_path);
+    if let Err(error) = result {
+        for member in sqlite_family(snapshot_path) {
+            let _ = remove_optional_file(&member);
+        }
+        if live_database_is_corrupt(database_path).await {
+            return Err(restore_refusal(
+                "DATABASE_CORRUPT",
+                "The current database is damaged and cannot be backed up.",
+                None,
+            ));
+        }
+        return Err(error);
     }
-    result
+    Ok(())
+}
+
+async fn live_database_is_corrupt(path: &Path) -> bool {
+    let inspection = async {
+        let mut database = SqliteConnectOptions::new()
+            .filename(path)
+            .read_only(true)
+            .connect()
+            .await?;
+        let integrity = integrity_ok(&mut database).await;
+        let _ = database.close().await;
+        integrity
+    }
+    .await;
+    match inspection {
+        Ok(healthy) => !healthy,
+        Err(error) => sqlite_corruption(&error),
+    }
 }
 
 #[tauri::command]
-pub(crate) fn shikin_db_check_access(app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) async fn shikin_db_check_access(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, super::database_transactions::ShikinDbState>,
+    prepare: Option<bool>,
+) -> Result<(), String> {
     let app_data_dir = app
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())?;
+    if prepare == Some(true) {
+        let mut guard = state.inner.lock().await;
+        // A fresh renderer has no way to finish the previous renderer's
+        // staged migrations. The Rust mutex excludes an in-flight finalize.
+        if let Some(restore) = guard.staged_restore.take() {
+            restore.discard().await?;
+        }
+        recover_desktop_restore(&app_data_dir).await?;
+        if !guard.startup_prepared {
+            super::prepare_ledger_and_hosted_access(&app)?;
+            guard.startup_prepared = true;
+        }
+    }
     assert_restore_lock_absent(&app_data_dir)
 }
 
@@ -426,8 +529,19 @@ fn sqlite_family(path: &Path) -> impl Iterator<Item = PathBuf> + '_ {
 }
 
 fn active_handle_error() -> String {
-    "Close the Shikin app, browser data server, MCP and CLI sessions before restoring the database."
-        .into()
+    restore_refusal(
+        "RESTORE_CLOSE_CLIENTS",
+        "Close MCP clients, CLI sessions and the browser data server, then retry.",
+        None,
+    )
+}
+
+fn handle_check_unavailable() -> String {
+    restore_refusal(
+        "RESTORE_CHECK_UNAVAILABLE",
+        "Could not verify that other programs are not using the database.",
+        None,
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -445,7 +559,7 @@ pub(crate) fn assert_no_active_sqlite_handles(path: &Path) -> Result<(), String>
     if identities.is_empty() {
         return Ok(());
     }
-    let processes = fs::read_dir("/proc").map_err(|error| error.to_string())?;
+    let processes = fs::read_dir("/proc").map_err(|_| handle_check_unavailable())?;
     for process in processes.flatten() {
         if process
             .file_name()
@@ -485,7 +599,10 @@ pub(crate) fn assert_no_active_sqlite_handles(path: &Path) -> Result<(), String>
                     .read(true)
                     .share_mode(0)
                     .open(member)
-                    .map_err(|error| format!("{} ({error})", active_handle_error()))?,
+                    .map_err(|error| match error.raw_os_error() {
+                        Some(32 | 33) => active_handle_error(), // sharing or lock violation
+                        _ => handle_check_unavailable(),
+                    })?,
             );
         }
     }
@@ -504,20 +621,28 @@ pub(crate) fn assert_no_active_sqlite_handles(path: &Path) -> Result<(), String>
         return Ok(());
     }
     let output = Command::new("/usr/sbin/lsof")
-        .arg("-t")
-        .arg("--")
+        .args(["-w", "-t", "--"])
         .args(files)
         .output()
-        .map_err(|error| error.to_string())?;
-    if output.status.code() == Some(1) && output.stdout.is_empty() && output.stderr.is_empty() {
+        .map_err(|_| handle_check_unavailable())?;
+    if lsof_reports_no_handles(&output) {
         return Ok(());
     }
-    Err(active_handle_error())
+    if output.status.success() && !output.stdout.is_empty() {
+        Err(active_handle_error())
+    } else {
+        Err(handle_check_unavailable())
+    }
+}
+
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn lsof_reports_no_handles(output: &std::process::Output) -> bool {
+    output.status.code() == Some(1) && output.stdout.is_empty()
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) fn assert_no_active_sqlite_handles(_path: &Path) -> Result<(), String> {
-    Err("Cannot verify active database handles on this platform.".into())
+    Err(handle_check_unavailable())
 }
 
 fn sync_file(path: &Path) -> Result<(), String> {
@@ -655,6 +780,139 @@ async fn capture_rollback(app_data_dir: &Path, live: &Path) -> Result<Option<Pat
     Ok(Some(snapshot))
 }
 
+fn family_members_present(path: &Path) -> Result<Vec<&'static str>, String> {
+    let mut present = Vec::new();
+    for suffix in std::iter::once("").chain(SIDECARS) {
+        if file_metadata(&member_path(path, suffix))?.is_some() {
+            present.push(suffix);
+        }
+    }
+    Ok(present)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RestoreRecovery {
+    candidate_path: PathBuf,
+    rollback_path: serde_json::Value,
+    rollback_files: Vec<String>,
+}
+
+async fn recover_desktop_restore(root: &Path) -> Result<(), String> {
+    let marker = root.join(RESTORE_LOCK_FILE_NAME);
+    match fs::symlink_metadata(&marker) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Ok(metadata) if metadata.is_file() => {}
+        _ => return Err(restore_recovery_required(&marker)),
+    }
+    let manual = || restore_recovery_required(&marker);
+    let contents = fs::read_to_string(&marker).map_err(|_| manual())?;
+    let record: serde_json::Value = serde_json::from_str(&contents).map_err(|_| manual())?;
+    let pid = record["pid"]
+        .as_u64()
+        .filter(|pid| *pid > 0 && *pid <= i32::MAX as u64)
+        .ok_or_else(manual)? as u32;
+    if process_is_running(pid) {
+        return Err(restore_in_progress(&marker));
+    }
+    if record["owner"].as_str() != Some(DESKTOP_RESTORE_OWNER) {
+        return Err(manual());
+    }
+    match record["stage"].as_str() {
+        Some("staging") => {} // The live database was never replaced.
+        Some("ready-to-restore") => {
+            let recovery: RestoreRecovery = serde_json::from_value(record).map_err(|_| manual())?;
+            let live = root.join(super::DB_FILE_NAME);
+            assert_hosted_web_stopped(root)?;
+            assert_no_active_sqlite_handles(&live)?;
+            if let Err(error) = recover_ready_restore(root, &live, recovery).await {
+                eprintln!("warning: could not recover interrupted desktop restore: {error}");
+                return Err(manual());
+            }
+        }
+        Some("published") => {
+            let live = root.join(super::DB_FILE_NAME);
+            assert_hosted_web_stopped(root)?;
+            assert_no_active_sqlite_handles(&live)?;
+            // The marker deletion may have been lost after normal writes
+            // resumed. Validate the ledger including any newer SQLite WAL.
+            if file_metadata(&live).map_err(|_| manual())?.is_none() {
+                return Err(manual());
+            }
+            validate_database(&live).await.map_err(|_| manual())?;
+        }
+        _ => return Err(manual()),
+    }
+    fs::remove_file(&marker).map_err(|_| manual())?;
+    sync_directory(root)
+}
+
+async fn recover_ready_restore(
+    root: &Path,
+    live: &Path,
+    recovery: RestoreRecovery,
+) -> Result<(), String> {
+    let live_members = family_members_present(live)?;
+    if let Some(rollback) = recovery.rollback_path.as_str() {
+        let rollback = Path::new(rollback);
+        let backups = root.join("backups");
+        if !fs::symlink_metadata(&backups).is_ok_and(|metadata| metadata.is_dir())
+            || rollback
+                .parent()
+                .and_then(|parent| parent.canonicalize().ok())
+                != Some(backups.canonicalize().map_err(|error| error.to_string())?)
+            || !rollback.file_name().is_some_and(|name| {
+                let name = name.to_string_lossy();
+                (name.starts_with("rollback-shikin-") || name.starts_with("recovery-shikin-"))
+                    && name.ends_with(".db")
+            })
+        {
+            return Err("Invalid rollback path in desktop restore journal".into());
+        }
+        let saved = family_members_present(rollback)?;
+        if !saved.contains(&"") || saved != recovery.rollback_files {
+            return Err("The saved original database family is incomplete".into());
+        }
+        let staging = root.join(format!(
+            ".shikin-restore-rollback-{}-{}",
+            std::process::id(),
+            backup_suffix()
+        ));
+        return reinstall_family(live, Some(rollback), &staging);
+    }
+    if !recovery.rollback_path.is_null() || !recovery.rollback_files.is_empty() {
+        return Err("The desktop restore journal has no usable rollback copy".into());
+    }
+    // If there was no original ledger, finish the first import or verify that
+    // the atomic rename already installed it. Never overwrite unexpected data.
+    if recovery
+        .candidate_path
+        .parent()
+        .and_then(|parent| parent.canonicalize().ok())
+        != Some(root.canonicalize().map_err(|error| error.to_string())?)
+    {
+        return Err("Invalid candidate location in desktop restore journal".into());
+    }
+    if file_metadata(&recovery.candidate_path)?.is_none() {
+        if live_members != [""] {
+            return Err("Missing standalone database after the interrupted first import".into());
+        }
+        validate_database(live).await?;
+        return sync_directory(root);
+    }
+    let candidate = recovery
+        .candidate_path
+        .to_str()
+        .ok_or("Invalid restore path")?;
+    let candidate = require_app_data_file(root, candidate)?;
+    if !live_members.is_empty() || family_members_present(&candidate)? != [""] {
+        return Err("Unexpected files during recovery of the first import".into());
+    }
+    validate_database(&candidate).await?;
+    fs::rename(candidate, live).map_err(|error| error.to_string())?;
+    sync_directory(root)
+}
+
 fn reinstall_family(live: &Path, rollback: Option<&Path>, staging: &Path) -> Result<(), String> {
     if let Some(rollback) = rollback {
         copy_family(rollback, staging)?;
@@ -689,7 +947,19 @@ async fn publish_candidate(
     sync_file(candidate)?;
     assert_hosted_web_stopped(root)?;
     assert_no_active_sqlite_handles(live)?;
-    lock.record_recovery(rollback.as_deref(), candidate)?;
+    let rollback_files = match rollback.as_deref() {
+        Some(path) => family_members_present(path)?,
+        None => Vec::new(),
+    };
+    let mut recovery = serde_json::json!({
+        "owner": DESKTOP_RESTORE_OWNER,
+        "pid": std::process::id(),
+        "stage": "ready-to-restore",
+        "rollbackPath": rollback,
+        "rollbackFiles": rollback_files,
+        "candidatePath": candidate,
+    });
+    write_desktop_marker(&lock.path, &recovery, false)?;
     let replaced = async {
         for suffix in SIDECARS {
             remove_optional_file(&member_path(live, suffix))?;
@@ -706,12 +976,20 @@ async fn publish_candidate(
             &member_path(candidate, ".rollback"),
         ) {
             lock.preserve = true;
-            return Err(format!(
-                "Restore failed ({error}) and automatic rollback failed ({rollback_error}). Keep Shikin closed and inspect the recovery path in {}.",
-                lock.path.display()
-            ));
+            eprintln!(
+                "warning: restore failed ({error}) and automatic rollback failed ({rollback_error})"
+            );
+            return Err(restore_recovery_required(&lock.path));
         }
         return Err(format!("Restore failed: {error}"));
+    }
+    // A durable completion record prevents a power loss from resurrecting a
+    // ready marker and undoing a restore already reported to the user.
+    recovery["stage"] = serde_json::json!("published");
+    if let Err(error) = write_desktop_marker(&lock.path, &recovery, false) {
+        lock.preserve = true;
+        eprintln!("warning: could not record completion of desktop restore: {error}");
+        return Err(restore_recovery_required(&lock.path));
     }
     Ok(())
 }
@@ -730,6 +1008,24 @@ impl StagedRestore {
         }
         Ok(&mut self.connection)
     }
+
+    async fn discard(self) -> Result<(), String> {
+        let Self {
+            candidate,
+            connection,
+            mut lock,
+            ..
+        } = self;
+        if let Err(error) = connection.close().await {
+            lock.preserve = true;
+            eprintln!("warning: could not close interrupted staged restore: {error}");
+            return Err(restore_recovery_required(&lock.path));
+        }
+        for member in sqlite_family(&candidate) {
+            let _ = remove_optional_file(&member);
+        }
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -740,11 +1036,18 @@ pub(crate) async fn shikin_db_restore_begin(
     candidate_path: String,
 ) -> Result<(), String> {
     let mut guard = state.inner.lock().await;
-    if guard.active_transaction_id.is_some() || guard.staged_restore.is_some() {
-        return Err("Cannot restore while another database operation is active".into());
-    }
     let (root, _) = app_data_database_path(&app)?;
-    let lock = acquire_restore_operation_lock(&root)?;
+    if guard.active_transaction_id.is_some() {
+        return Err(restore_refusal(
+            "RESTORE_ACTIVE_TRANSACTION",
+            "Wait for the current database operation to finish, then retry the restore.",
+            None,
+        ));
+    }
+    if guard.staged_restore.is_some() {
+        return Err(restore_in_progress(&root.join(RESTORE_LOCK_FILE_NAME)));
+    }
+    let lock = acquire_desktop_restore_lock(&root)?;
     assert_hosted_web_stopped(&root)?;
     let candidate = require_app_data_file(&root, &candidate_path)?;
     let mut connection = SqliteConnectOptions::new()
@@ -874,6 +1177,148 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn lsof_warning_without_pids_does_not_block_restore() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{ExitStatus, Output};
+        let mut output = Output {
+            status: ExitStatus::from_raw(1 << 8),
+            stdout: Vec::new(),
+            stderr: b"lsof: WARNING: cannot stat() file system".to_vec(),
+        };
+        assert!(lsof_reports_no_handles(&output));
+        output.stdout = b"123\n".to_vec();
+        assert!(!lsof_reports_no_handles(&output));
+        output.stdout.clear();
+        output.status = ExitStatus::from_raw(2 << 8);
+        assert!(!lsof_reports_no_handles(&output));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn startup_recovers_a_dead_desktop_restore_but_preserves_an_unknown_marker() {
+        tauri::async_runtime::block_on(async {
+            let root = temp_snapshot_dir("interrupted-before-publish");
+            let live = root.join(super::super::DB_FILE_NAME);
+            fs::write(&live, "original ledger").unwrap();
+            let marker = root.join(RESTORE_LOCK_FILE_NAME);
+            let abandoned = serde_json::json!({
+                "owner": DESKTOP_RESTORE_OWNER,
+                "stage": "staging",
+                "pid": i32::MAX,
+            });
+            fs::write(&marker, abandoned.to_string()).unwrap();
+            recover_desktop_restore(&root).await.unwrap();
+            assert!(!marker.exists());
+            assert_eq!(fs::read_to_string(&live).unwrap(), "original ledger");
+
+            fs::write(&marker, r#"{"pid":2147483647}"#).unwrap();
+            let error = recover_desktop_restore(&root).await.unwrap_err();
+            assert!(error.contains("RESTORE_RECOVERY_REQUIRED"));
+            assert!(error.contains(RESTORE_LOCK_FILE_NAME));
+            assert_eq!(
+                fs::read_to_string(&marker).unwrap(),
+                r#"{"pid":2147483647}"#
+            );
+            assert_eq!(fs::read_to_string(&live).unwrap(), "original ledger");
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn startup_rolls_back_a_ready_marker_without_losing_the_saved_family() {
+        tauri::async_runtime::block_on(async {
+            let root = temp_snapshot_dir("interrupted-after-publish");
+            let live = root.join(super::super::DB_FILE_NAME);
+            let backup_dir = root.join("backups");
+            ensure_private_dir(&backup_dir).unwrap();
+            let rollback = backup_dir.join("recovery-shikin-test.db");
+            let candidate = root.join("shikin.db.import-check-test");
+            fs::write(&live, "interrupted replacement").unwrap();
+            fs::write(&rollback, "original ledger").unwrap();
+            let marker = root.join(RESTORE_LOCK_FILE_NAME);
+            let abandoned = serde_json::json!({
+                "owner": DESKTOP_RESTORE_OWNER,
+                "stage": "ready-to-restore",
+                "pid": i32::MAX,
+                "candidatePath": candidate,
+                "rollbackPath": rollback,
+                "rollbackFiles": ["", "-wal"],
+            });
+            fs::write(&marker, abandoned.to_string()).unwrap();
+            let incomplete = recover_desktop_restore(&root).await.unwrap_err();
+            assert!(incomplete.contains("RESTORE_RECOVERY_REQUIRED"));
+            assert_eq!(fs::read_to_string(&marker).unwrap(), abandoned.to_string());
+            assert_eq!(
+                fs::read_to_string(&live).unwrap(),
+                "interrupted replacement"
+            );
+
+            fs::write(member_path(&rollback, "-wal"), "original wal").unwrap();
+            recover_desktop_restore(&root).await.unwrap();
+            assert!(!marker.exists());
+            assert_eq!(fs::read_to_string(&live).unwrap(), "original ledger");
+            assert_eq!(
+                fs::read_to_string(member_path(&live, "-wal")).unwrap(),
+                "original wal"
+            );
+            assert_eq!(fs::read_to_string(&rollback).unwrap(), "original ledger");
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn startup_keeps_a_completed_restore_when_its_marker_remains() {
+        tauri::async_runtime::block_on(async {
+            let root = temp_snapshot_dir("interrupted-after-completion");
+            let live = root.join(super::super::DB_FILE_NAME);
+            let candidate = root.join("shikin.db.import-check-completed");
+            fs::write(&live, "original damaged ledger").unwrap();
+            create_restore_source(&candidate).await;
+            let mut lock = acquire_desktop_restore_lock(&root).unwrap();
+            publish_candidate(&mut lock, &root, &live, &candidate)
+                .await
+                .unwrap();
+
+            let mut marker: serde_json::Value =
+                serde_json::from_slice(&fs::read(&lock.path).unwrap()).unwrap();
+            marker["pid"] = serde_json::json!(i32::MAX);
+            fs::write(&lock.path, marker.to_string()).unwrap();
+            lock.preserve = true;
+            drop(lock);
+
+            recover_desktop_restore(&root).await.unwrap();
+            assert!(!root.join(RESTORE_LOCK_FILE_NAME).exists());
+            validate_database(&live).await.unwrap();
+            assert!(fs::read_dir(root.join("backups")).unwrap().any(|entry| {
+                fs::read(entry.unwrap().path()).unwrap() == b"original damaged ledger"
+            }));
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
+
+    #[test]
+    fn snapshot_diagnoses_only_corrupt_live_files() {
+        tauri::async_runtime::block_on(async {
+            let root = temp_snapshot_dir("snapshot-diagnosis");
+            let live = root.join(super::super::DB_FILE_NAME);
+            let destination = root.join("missing-directory");
+            assert!(!live_database_is_corrupt(&live).await);
+            fs::write(&live, "not a valid SQLite database").unwrap();
+            let corrupt = create_snapshot(&live, &destination).await.unwrap_err();
+            assert!(corrupt.contains("DATABASE_CORRUPT"));
+            fs::remove_file(&live).unwrap();
+            create_restore_source(&live).await;
+            fs::create_dir(&destination).unwrap();
+            let unrelated = create_snapshot(&live, &destination).await.unwrap_err();
+            assert!(!unrelated.contains("DATABASE_CORRUPT"));
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
+
     async fn create_restore_source(path: &Path) {
         let mut database = open_sqlite_connection_at_path(path).await.unwrap();
         database
@@ -955,7 +1400,9 @@ mod tests {
             let refused = publish_candidate(&mut lock, &root, &live, &candidate)
                 .await
                 .unwrap_err();
-            assert!(refused.contains("Close the Shikin app"));
+            let refusal: serde_json::Value = serde_json::from_str(&refused).unwrap();
+            assert_eq!(refusal["code"], "RESTORE_CLOSE_CLIENTS");
+            assert!(!refused.contains("Close the Shikin app"));
             assert!(candidate.exists());
             reader.close().await.unwrap();
             drop(lock);

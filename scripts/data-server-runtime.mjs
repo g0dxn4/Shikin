@@ -161,7 +161,13 @@ function initializeDataServer({
         // Serialize stale-marker cleanup so another startup's empty, newly
         // created marker cannot be mistaken for the dead publisher's marker.
         const cleanupPath = `${HOSTED_PROCESS_PATH}.reap`
-        const cleanupFd = openSync(cleanupPath, 'wx', PRIVATE_FILE_MODE)
+        let cleanupFd
+        try {
+          cleanupFd = openSync(cleanupPath, 'wx', PRIVATE_FILE_MODE)
+        } catch (cleanupError) {
+          if (cleanupError?.code !== 'EEXIST') throw cleanupError
+          throw new Error('Hosted web access is already running or starting.')
+        }
         try {
           const existingPid = readHostedProcessId()
           if (existingPid === null || processIsRunning(existingPid)) {
@@ -189,6 +195,7 @@ function initializeDataServer({
     }
     const error = new Error('A database restore is in progress or requires recovery.')
     error.statusCode = 409
+    error.restoreCode = 'RESTORE_IN_PROGRESS'
     throw error
   }
 
@@ -352,8 +359,8 @@ function initializeDataServer({
     res.end(HOSTED_MODE && res.req?.method === 'HEAD' ? undefined : JSON.stringify(data))
   }
 
-  function sendError(res, message, status = 500) {
-    sendJson(res, { error: message }, status)
+  function sendError(res, message, status = 500, code = undefined, path = undefined) {
+    sendJson(res, { error: message, code, path }, status)
   }
 
   function advanceShortRecurringDate(date, frequency) {
@@ -706,7 +713,8 @@ function initializeDataServer({
       return sendError(
         res,
         'Database import and restore are unavailable while hosted access is running. Stop hosted access and use the desktop app.',
-        409
+        409,
+        'RESTORE_HOSTED_USE_DESKTOP'
       )
     }
 
@@ -827,7 +835,7 @@ function initializeDataServer({
     } catch (err) {
       console.error('[data-server] Error:', err.message)
       if (!res.destroyed && !res.writableEnded) {
-        sendError(res, err.message, err.statusCode || 500)
+        sendError(res, err.message, err.statusCode || 500, err.restoreCode, err.restorePath)
       }
     }
   })

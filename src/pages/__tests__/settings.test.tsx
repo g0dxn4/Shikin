@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import { MemoryRouter } from 'react-router'
 import { SettingsPage } from '../settings'
 import type * as ButtonModule from '@/components/ui/button'
+import enSettings from '@/i18n/locales/en/settings.json'
+import esSettings from '@/i18n/locales/es/settings.json'
 import type { AvailableUpdate, installUpdate } from '@/lib/updater'
 import { installUpdateOnce, resetUpdateInstallState } from '@/stores/update-install-store'
 
@@ -998,6 +1001,66 @@ describe('SettingsPage', () => {
       expect(screen.queryByText('data.importConfirmTitle')).not.toBeInTheDocument()
       expect(mockImportDatabaseSnapshot).not.toHaveBeenCalled()
     })
+
+    it.each([true, false])(
+      'offers native corruption recovery only on desktop (%s)',
+      async (desktop) => {
+        runtimeState.isTauri = desktop
+        const user = userEvent.setup()
+        mockExportDatabaseSnapshot.mockRejectedValueOnce(
+          '{"code":"DATABASE_CORRUPT","message":"Current database is damaged"}'
+        )
+        if (desktop) {
+          mockImportDatabaseSnapshot.mockRejectedValueOnce(new Error('invalid candidate'))
+        }
+        renderSettings('/settings?section=data')
+
+        const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+        await user.upload(fileInput, new File(['test'], 'backup.db'))
+
+        if (desktop) {
+          expect(await screen.findByText('data.recoveryConfirmDescription')).toBeInTheDocument()
+          expect(mockImportDatabaseSnapshot).not.toHaveBeenCalled()
+          await user.click(screen.getByRole('button', { name: 'data.recoveryConfirmLabel' }))
+          await waitFor(() => expect(mockToastError).toHaveBeenCalledWith('invalid candidate'))
+          expect(mockImportDatabaseSnapshot).toHaveBeenCalledOnce()
+        } else {
+          await waitFor(() => expect(mockToastError).toHaveBeenCalled())
+          expect(screen.queryByText('data.recoveryConfirmDescription')).not.toBeInTheDocument()
+          expect(mockImportDatabaseSnapshot).not.toHaveBeenCalled()
+        }
+      }
+    )
+
+    it.each([
+      ['en', 'Close MCP clients'],
+      ['es', 'Cierra los clientes MCP'],
+    ])(
+      'gives desktop users a translated next step when restore is refused (%s)',
+      async (lng, nextStep) => {
+        await i18next.init({
+          lng,
+          resources: { en: { settings: enSettings }, es: { settings: esSettings } },
+        })
+        const user = userEvent.setup()
+        mockExportDatabaseSnapshot.mockResolvedValue(new Uint8Array([1, 2, 3]))
+        mockImportDatabaseSnapshot.mockRejectedValueOnce(
+          '{"code":"RESTORE_CLOSE_CLIENTS","message":"Close the Shikin app"}'
+        )
+        renderSettings('/settings?section=data')
+
+        const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+        await user.upload(fileInput, new File(['test'], 'backup.db'))
+        await user.click(await screen.findByRole('button', { name: 'data.importConfirmLabel' }))
+
+        await waitFor(() =>
+          expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining(nextStep))
+        )
+        expect(mockToastError).not.toHaveBeenCalledWith(
+          expect.stringContaining('Close the Shikin app')
+        )
+      }
+    )
 
     it('shows confirmation dialog when import file is selected', async () => {
       const user = userEvent.setup()

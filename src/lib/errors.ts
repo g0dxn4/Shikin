@@ -1,51 +1,64 @@
-function getDataServerErrorDetail(rawMessage: string): string | null {
-  const match = rawMessage.match(/DB request failed(?:\s*\(\d+\))?:\s*([\s\S]*)$/i)
-  const body = match?.[1]?.trim()
+import i18next from 'i18next'
 
-  if (!body) {
-    return null
-  }
-
+function parseErrorPayload(body: string): unknown {
   try {
-    const parsed: unknown = JSON.parse(body)
-
-    if (typeof parsed === 'string' && parsed.trim().length > 0) {
-      return parsed
-    }
-
-    if (parsed && typeof parsed === 'object') {
-      const details = parsed as Record<string, unknown>
-      const message = details.error ?? details.message
-
-      if (typeof message === 'string' && message.trim().length > 0) {
-        return message
-      }
-    }
+    return JSON.parse(body)
   } catch {
-    // Non-JSON response bodies can still carry useful server details.
+    return body
   }
+}
 
-  return body
+function hasErrorDetails(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object'
+}
+
+function rawMessageFor(error: unknown): string | undefined {
+  const message = error instanceof Error ? error.message : error
+  return typeof message === 'string' && message.trim() ? message : undefined
+}
+
+export function isCorruptDatabaseError(error: unknown): boolean {
+  const message = rawMessageFor(error)
+  const payload = message ? parseErrorPayload(message) : error
+  return hasErrorDetails(payload) && payload.code === 'DATABASE_CORRUPT'
+}
+
+function getErrorDetail(payload: unknown): string | undefined {
+  if (typeof payload === 'string') return payload.trim() ? payload : undefined
+
+  if (!hasErrorDetails(payload)) return undefined
+  const message = payload.error ?? payload.message
+  if (typeof message !== 'string' || !message.trim()) return undefined
+
+  const { code, path } = payload
+  if (typeof code === 'string' && /^(DATABASE_CORRUPT|RESTORE_[A-Z_]+)$/.test(code)) {
+    return (
+      i18next.t(`data.restoreErrors.${code}`, {
+        ns: 'settings',
+        path: typeof path === 'string' ? path : 'shikin.db.restore.lock',
+        defaultValue: message,
+      }) ?? message
+    )
+  }
+  return message
 }
 
 export function getErrorMessage(error: unknown, fallback = 'Unknown error'): string {
-  const rawMessage =
-    error instanceof Error && error.message
-      ? error.message
-      : typeof error === 'string' && error.trim().length > 0
-        ? error
-        : null
-
-  if (!rawMessage) {
-    return fallback
-  }
+  const rawMessage = rawMessageFor(error)
+  if (!rawMessage) return getErrorDetail(error) ?? fallback
 
   if (/Cannot reach data server/i.test(rawMessage)) {
     return 'Unable to connect to the local data service.'
   }
 
-  if (/DB request failed/i.test(rawMessage)) {
-    return getDataServerErrorDetail(rawMessage) ?? 'A database request failed.'
+  const response = rawMessage.match(
+    /(?:DB request|Import|Export) failed(?:\s*\(\d+\))?:\s*([\s\S]*)$/i
+  )
+  if (response) {
+    const body = response[1]?.trim()
+    return (
+      (body && (getErrorDetail(parseErrorPayload(body)) ?? body)) || 'A database request failed.'
+    )
   }
 
   if (/Storage request failed/i.test(rawMessage)) {
@@ -56,13 +69,7 @@ export function getErrorMessage(error: unknown, fallback = 'Unknown error'): str
     return 'A file operation failed.'
   }
 
-  if (error instanceof Error && error.message) {
-    return error.message
-  }
-
-  if (typeof error === 'string' && error.trim().length > 0) {
-    return error
-  }
-
-  return fallback
+  return rawMessage.trimStart().startsWith('{')
+    ? (getErrorDetail(parseErrorPayload(rawMessage)) ?? rawMessage)
+    : rawMessage
 }

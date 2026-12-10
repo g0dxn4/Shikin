@@ -18,7 +18,7 @@ import { Label } from '@/components/ui/label'
 import { SUPPORTED_LANGUAGES } from '@/lib/constants'
 import { useCategorizationStore } from '@/stores/categorization-store'
 import { useCurrencyStore } from '@/stores/currency-store'
-import { getErrorMessage } from '@/lib/errors'
+import { getErrorMessage, isCorruptDatabaseError } from '@/lib/errors'
 import { load } from '@/lib/storage'
 import { exportDatabaseSnapshot, importDatabaseSnapshot } from '@/lib/database'
 import { ThemeSettings } from '@/components/ThemeSettings'
@@ -94,6 +94,7 @@ export function SettingsPage() {
   const [importConfirmOpen, setImportConfirmOpen] = useState(false)
   const [pendingImportFile, setPendingImportFile] = useState<File | null>(null)
   const [preImportBackupBytes, setPreImportBackupBytes] = useState<Uint8Array | null>(null)
+  const isCorruptionRecovery = pendingImportFile !== null && preImportBackupBytes === null
   const [currentVersion, setCurrentVersion] = useState<string | null>(null)
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null)
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false)
@@ -373,9 +374,11 @@ export function SettingsPage() {
       setPreImportBackupBytes(backupBytes)
     } catch (error) {
       setPreImportBackupBytes(null)
-      if (importDbInputRef.current) importDbInputRef.current.value = ''
-      toast.error(getErrorMessage(error, t('data.preImportBackupError')))
-      return
+      if (!isTauri || !isCorruptDatabaseError(error)) {
+        if (importDbInputRef.current) importDbInputRef.current.value = ''
+        toast.error(getErrorMessage(error, t('data.preImportBackupError')))
+        return
+      }
     }
 
     setPendingImportFile(file)
@@ -997,9 +1000,13 @@ export function SettingsPage() {
           }
           setImportConfirmOpen(open)
         }}
-        title={t('data.importConfirmTitle')}
-        description={t('data.importConfirmDescription')}
-        confirmLabel={t('data.importConfirmLabel')}
+        title={t(isCorruptionRecovery ? 'data.recoveryConfirmTitle' : 'data.importConfirmTitle')}
+        description={t(
+          isCorruptionRecovery ? 'data.recoveryConfirmDescription' : 'data.importConfirmDescription'
+        )}
+        confirmLabel={t(
+          isCorruptionRecovery ? 'data.recoveryConfirmLabel' : 'data.importConfirmLabel'
+        )}
         cancelLabel={t('data.importCancelLabel')}
         variant="destructive"
         isLoading={isImportingData}

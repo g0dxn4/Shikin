@@ -308,7 +308,23 @@
     "importConfirmTitle": "Confirmación de importación destructiva",
     "importConfirmDescription": "Importar una base de datos reemplazará por completo todos los datos actuales, incluidas cuentas, transacciones y ajustes. Esta acción no se puede deshacer. Se ha preparado un respaldo de tus datos actuales que se descargará si cancelas.",
     "importConfirmLabel": "Sí, reemplazar todos los datos",
-    "importCancelLabel": "Cancelar y conservar los datos actuales"
+    "importCancelLabel": "Cancelar y conservar los datos actuales",
+    "recoveryConfirmTitle": "¿Reemplazar la base de datos dañada?",
+    "recoveryConfirmDescription": "La base de datos actual está dañada y Shikin no pudo generar un respaldo normal. Antes de reemplazarla con el respaldo seleccionado, Shikin guardará una copia exacta de los archivos dañados.",
+    "recoveryConfirmLabel": "Reemplazar con el respaldo seleccionado",
+    "restoreErrors": {
+      "DATABASE_CORRUPT": "La base de datos actual está dañada y no se pudo respaldar. Para recuperarla, elige un respaldo que sepas que está en buen estado.",
+      "RESTORE_IN_PROGRESS": "Hay otra restauración en curso. Espera a que termine y vuelve a intentarlo. Si se interrumpió, vuelve a abrir Shikin para que revise la restauración.",
+      "RESTORE_ACTIVE_TRANSACTION": "Espera a que termine la operación actual de la base de datos y vuelve a intentar la restauración.",
+      "RESTORE_RECOVERY_REQUIRED": "Shikin no pudo revisar de forma segura una restauración interrumpida. Cierra Shikin, detén el acceso web alojado y cierra las sesiones de CLI o MCP. Conserva {{path}} y los archivos de la base de datos sin cambios. Pide a soporte que los revise antes de volver a abrir Shikin.",
+      "RESTORE_CLOSE_CLIENTS": "Cierra los clientes MCP, las sesiones de CLI y el servidor de datos del navegador. Luego vuelve a intentarlo.",
+      "RESTORE_CLOSE_DESKTOP_AND_CLIENTS": "Cierra la app de escritorio de Shikin, los clientes MCP y las sesiones de CLI. Luego vuelve a intentarlo.",
+      "RESTORE_HOSTED_ACTIVE": "Detén el acceso web alojado en Ajustes y vuelve a intentarlo.",
+      "RESTORE_HOSTED_STARTING": "Puede que el acceso web alojado esté iniciando. Detén el acceso web alojado y vuelve a intentarlo.",
+      "RESTORE_HOSTED_USE_DESKTOP": "Para restaurar un respaldo, detén el acceso web alojado y abre la app de escritorio de Shikin.",
+      "RESTORE_USE_DESKTOP": "Desde el navegador no se puede verificar si otros programas cerraron la base de datos. Restaura tu respaldo en la app de escritorio de Shikin.",
+      "RESTORE_CHECK_UNAVAILABLE": "Shikin no pudo verificar si otros programas cerraron la base de datos. No se reemplazaron tus datos."
+    }
   },
   "diagnostics": {
     "title": "Identidad de los datos",

@@ -1379,7 +1379,11 @@ function getDb(): Database.Database {
   // No initialization from the read-only MCP entry point.
   validateNativeSqliteBinding()
   if (!readOnlyLedger) {
-    if (LEGACY_DB_PATHS.some((path) => existsSync(path))) {
+    const live = fileIdentity(DB_PATH)
+    const hasDistinctLegacyDatabase = LEGACY_DB_PATHS.some(
+      (path) => existsSync(path) && (live === null || fileIdentity(path) !== live)
+    )
+    if (hasDistinctLegacyDatabase) {
       ensurePrivateDirectory(dirname(DB_PATH))
       const release = acquireRestoreLock()
       try {
@@ -1387,6 +1391,10 @@ function getDb(): Database.Database {
       } finally {
         release()
       }
+    } else if (live !== null) {
+      // With a current ledger and no distinct legacy database there is no
+      // family to move. Do not run migration outside the restore fence.
+      ensurePrivateDirectory(dirname(DB_PATH))
     } else {
       prepareStorageForWrite()
     }

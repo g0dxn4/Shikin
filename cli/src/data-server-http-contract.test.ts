@@ -1422,14 +1422,19 @@ describe('database session ownership boundaries', () => {
       expect(displacedResponse.status).toBe(409)
       expect(await displacedResponse.json()).toEqual({
         error: 'Database restore started before this queued database request ran.',
+        code: 'RESTORE_IN_PROGRESS',
       })
       const blocked = await server.request('blocked', 'db/query', { sql: 'SELECT 1' })
       expect(blocked.status).toBe(409)
-      expect(await blocked.json()).toEqual({ error: 'Database restore is in progress.' })
+      expect(await blocked.json()).toEqual({
+        error: 'Database restore is in progress.',
+        code: 'RESTORE_IN_PROGRESS',
+      })
       const secondRestore = await server.request('second-restore', 'db/import', snapshot)
       expect(secondRestore.status).toBe(409)
       expect(await secondRestore.json()).toEqual({
         error: 'Cannot import a database snapshot while another database restore is in progress.',
+        code: 'RESTORE_IN_PROGRESS',
       })
       controller.abort()
       expect(await restore).toBe('cancelled')
@@ -1463,7 +1468,10 @@ describe('database session ownership boundaries', () => {
         await server.observed('paused:rollback')
         const blocked = await server.request('blocked', 'db/query', { sql: 'SELECT 1' })
         expect(blocked.status).toBe(409)
-        expect(await blocked.json()).toEqual({ error: 'Database restore is in progress.' })
+        expect(await blocked.json()).toEqual({
+          error: 'Database restore is in progress.',
+          code: 'RESTORE_IN_PROGRESS',
+        })
         await server.command('release')
         expect((await restore).status).toBe(500)
         const query = await server.request('after-rollback', 'db/query', {

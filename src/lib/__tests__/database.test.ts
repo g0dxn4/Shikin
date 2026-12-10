@@ -269,7 +269,7 @@ function mockTauriDatabaseModules() {
   }
   const loadDatabase = vi.fn(async () => tauriDatabase)
   const invoke = vi.fn()
-  const checkAccess = vi.fn<() => Promise<void>>(async () => {})
+  const checkAccess = vi.fn<(_args?: unknown) => Promise<void>>(async () => {})
 
   vi.doMock('@/lib/runtime', () => ({
     DATA_SERVER_URL: 'http://127.0.0.1:1480',
@@ -278,7 +278,7 @@ function mockTauriDatabaseModules() {
   }))
   vi.doMock('@tauri-apps/api/core', () => ({
     invoke: (command: string, args?: unknown) =>
-      command === 'shikin_db_check_access' ? checkAccess() : invoke(command, args),
+      command === 'shikin_db_check_access' ? checkAccess(args) : invoke(command, args),
   }))
   vi.doMock('@tauri-apps/api/path', () => ({
     appDataDir: vi.fn(async () => '/tmp/shikin-test'),
@@ -922,6 +922,18 @@ describe('database Tauri initialization and restore', () => {
       expect(loadDatabase).toHaveBeenCalledTimes(2)
     }
   )
+
+  it('prepares interrupted restores before loading the plugin and retries a startup refusal', async () => {
+    const { checkAccess, loadDatabase } = mockTauriDatabaseModules()
+    const api = await import('@/lib/database')
+    checkAccess.mockRejectedValueOnce(new Error('Restore recovery requires attention'))
+    await expect(api.getDb()).rejects.toThrow('Restore recovery requires attention')
+    expect(loadDatabase).not.toHaveBeenCalled()
+
+    await api.getDb()
+    expect(loadDatabase).toHaveBeenCalledOnce()
+    expect(checkAccess.mock.calls).toEqual([[{ prepare: true }], [{ prepare: true }], [undefined]])
+  })
 
   it('refuses a standalone plugin write during a restore', async () => {
     const { checkAccess, tauriDatabase } = mockTauriDatabaseModules()

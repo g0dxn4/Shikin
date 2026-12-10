@@ -3,8 +3,10 @@ import Database from 'better-sqlite3'
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -19,7 +21,7 @@ import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 
 vi.mock(import('node:fs'), async (importOriginal) => {
   const fs = await importOriginal()
-  return { ...fs, renameSync: vi.fn(fs.renameSync) }
+  return { ...fs, openSync: vi.fn(fs.openSync), renameSync: vi.fn(fs.renameSync) }
 })
 
 let home: string
@@ -54,8 +56,25 @@ afterEach(() => {
   ledger.close()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
+  vi.mocked(openSync).mockClear()
   vi.mocked(renameSync).mockClear()
   rmSync(home, { recursive: true, force: true })
+})
+
+it('opens a writable ledger without marking a hard-linked legacy entry as a restore', () => {
+  const live = ledger.getDatabasePath()
+  const legacy = join(home, '.config', 'com.asf.shikin', 'shikin.db')
+  seed(live, 24, 'before edit')
+  mkdirSync(dirname(legacy), { recursive: true })
+  linkSync(live, legacy)
+
+  ledger.execute("UPDATE accounts SET name = 'after edit' WHERE id = 'bank'")
+
+  expect(ledger.query("SELECT name FROM accounts WHERE id = 'bank'")).toEqual([
+    { name: 'after edit' },
+  ])
+  expect(existsSync(legacy)).toBe(true)
+  expect(openSync).not.toHaveBeenCalledWith(`${live}.restore.lock`, 'wx', expect.anything())
 })
 
 it('refuses a competing CLI write after the rollback snapshot and before promotion', async () => {

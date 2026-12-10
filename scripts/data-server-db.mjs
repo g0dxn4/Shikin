@@ -179,6 +179,7 @@ function assertNoActiveDatabaseHandles(dbPath) {
           'Close the Shikin app, MCP and CLI sessions before restoring the database.'
         )
         error.statusCode = 409
+        error.restoreCode = 'RESTORE_CLOSE_DESKTOP_AND_CLIENTS'
         throw error
       }
     }
@@ -228,9 +229,11 @@ export async function importDatabaseBuffer({
   reopen,
 }) {
   if (process.platform !== 'linux') {
-    throw new Error(
+    const error = new Error(
       'Cannot verify other database handles on this platform. Restore in the Shikin desktop app.'
     )
+    error.restoreCode = 'RESTORE_USE_DESKTOP'
+    throw error
   }
   const lockPath = `${dbPath}.restore.lock`
   let lock
@@ -240,6 +243,7 @@ export async function importDatabaseBuffer({
     if (error?.code !== 'EEXIST') throw error
     const conflict = new Error('A database restore is in progress or requires recovery.')
     conflict.statusCode = 409
+    conflict.restoreCode = 'RESTORE_IN_PROGRESS'
     throw conflict
   }
 
@@ -292,10 +296,13 @@ export async function importDatabaseBuffer({
         await publishDatabase(backupPath, dbPath)
       } catch (rollbackError) {
         keepLock = true
-        throw new Error(
+        const refusal = new Error(
           `Database restore and automatic rollback failed. Keep Shikin closed. Recovery snapshot: ${backupPath}. Restore error: ${error.message}. Rollback error: ${rollbackError.message}`,
           { cause: rollbackError }
         )
+        refusal.restoreCode = 'RESTORE_RECOVERY_REQUIRED'
+        refusal.restorePath = lockPath
+        throw refusal
       }
       throw error
     }

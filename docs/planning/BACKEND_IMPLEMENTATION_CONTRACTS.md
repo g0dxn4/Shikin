@@ -77,8 +77,20 @@ connection for standalone statements or legacy startup SQL; those paths use acce
 Close every other desktop instance before restoring through CLI or the browser bridge. They refuse
 visible active SQLite handles, but cannot detect a desktop process that has not opened its pool.
 
+On desktop startup, only a recognized desktop restore journal from a verified-dead process can be
+recovered automatically. The desktop publishes complete journal records atomically. It removes an
+abandoned staging marker without replacing live files; after publication has started it reinstalls
+the retained original family, or finishes a validated first import if there was no original ledger.
+A durable completion record prevents startup from rolling back an already completed restore.
+This does not permit clearing an unknown stale marker: an unrecognized marker or unverifiable
+recovery stays in place with instructions in the app.
+The CLI and hosted server do not take over an interrupted restore.
+
 The hosted server does not accept restore over remote web access. Local browser-bridge import
-requires Linux handle checks; it validates and upgrades the candidate before the SQLite backup
-API publishes into the existing database. Use the desktop app to recover corrupt ledger files.
+requires Linux handle checks and validates and upgrades the candidate before publishing into the
+existing database with SQLite's backup API. Use the desktop app to recover a damaged ledger.
+Settings still cancels import when the pre-import snapshot fails for any other reason. When SQLite
+confirms corruption, desktop Settings asks for explicit confirmation before replacing the ledger
+and retains the damaged files.
 
 Optional bucket hierarchy is a separate enhancement, not required to close financial correctness findings. Completeness UX and diagnostics needed to avoid false claims are in scope. No install/tag/push/release until separately authorized; final supported-platform evidence and limitations must be explicit.

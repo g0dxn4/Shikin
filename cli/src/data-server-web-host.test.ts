@@ -178,6 +178,33 @@ describe('hosted data-server', () => {
     expect(existsSync(join(root, 'shikin.db'))).toBe(false)
   })
 
+  it('reports a competing stale-marker cleanup without removing its lock', () => {
+    const startupHome = mkdtempSync(join(tempHomeDir, 'startup-reap-'))
+    const dataHome = join(startupHome, 'data')
+    const root = join(dataHome, 'com.asf.shikin')
+    const marker = join(root, '.shikin-web.pid')
+    const reap = `${marker}.reap`
+    mkdirSync(root, { recursive: true })
+    writeFileSync(marker, JSON.stringify({ pid: 2147483647 }))
+    writeFileSync(reap, '')
+
+    const probe = spawnSync(process.execPath, [resolve(process.cwd(), 'scripts/data-server.mjs')], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        HOME: startupHome,
+        XDG_DATA_HOME: dataHome,
+        SHIKIN_WEB_HOSTED: '1',
+        SHIKIN_WEB_STATIC_ROOT: tempWebRoot,
+      },
+    })
+
+    expect(probe.status).toBe(1)
+    expect(probe.stderr).toContain('Hosted web access is already running or starting')
+    expect(probe.stderr).not.toContain('EEXIST')
+    expect(existsSync(reap)).toBe(true)
+  })
+
   it('prints Tailscale Serve and reset guidance without invoking Tailscale', () => {
     expect(serverOutput).toContain(`Allowed hosts besides loopback: ${ALLOWED_TAILNET_HOST}`)
     expect(serverOutput).toContain(`tailscale serve --bg ${serverUrl}`)
@@ -361,9 +388,9 @@ describe('hosted data-server', () => {
         .toString('ascii')
     ).toBe('SQLite format 3\0')
     expect(importResponse.status).toBe(409)
-    expect((await importResponse.json()).error).toContain(
-      'Stop hosted access and use the desktop app'
-    )
+    const refusal = await importResponse.json()
+    expect(refusal.error).toContain('Stop hosted access and use the desktop app')
+    expect(refusal.code).toBe('RESTORE_HOSTED_USE_DESKTOP')
   })
 
   it('refuses DNS-rebinding requests on SQL, store and static endpoints', async () => {

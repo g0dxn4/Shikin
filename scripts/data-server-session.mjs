@@ -187,7 +187,7 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations, assertNo
       throw createHttpError('Database server is shutting down.', 503)
     }
     if (databaseGate.maintenance) {
-      throw createHttpError('Database restore is in progress.', 409)
+      throw createHttpError('Database restore is in progress.', 409, 'RESTORE_IN_PROGRESS')
     }
     assertNotRestoring()
     return enqueueDatabaseGateOwnership(req, res, kind)
@@ -206,11 +206,16 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations, assertNo
     if (databaseGate.maintenance) {
       throw createHttpError(
         `Cannot ${operation} while another database restore is in progress.`,
-        409
+        409,
+        'RESTORE_IN_PROGRESS'
       )
     }
     if (activeTransactions.size > 0 || databaseGate.owner?.kind === 'transaction') {
-      throw createHttpError(`Cannot ${operation} while server-side transactions are active.`, 409)
+      throw createHttpError(
+        `Cannot ${operation} while server-side transactions are active.`,
+        409,
+        'RESTORE_ACTIVE_TRANSACTION'
+      )
     }
 
     databaseGate.maintenance = 'pending'
@@ -218,7 +223,11 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations, assertNo
     for (const waiter of displacedWaiters) {
       rejectDatabaseGateWaiter(
         waiter,
-        createHttpError('Database restore started before this queued database request ran.', 409)
+        createHttpError(
+          'Database restore started before this queued database request ran.',
+          409,
+          'RESTORE_IN_PROGRESS'
+        )
       )
     }
     return enqueueDatabaseGateOwnership(req, res, 'restore', { maintenance: true })
@@ -233,9 +242,10 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations, assertNo
     notifyDatabaseGateIdle()
   }
 
-  function createHttpError(message, statusCode) {
+  function createHttpError(message, statusCode, restoreCode) {
     const error = new Error(message)
     error.statusCode = statusCode
+    if (restoreCode) error.restoreCode = restoreCode
     return error
   }
 
@@ -391,9 +401,13 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations, assertNo
     return { ok: true, status }
   }
 
-  function ensureNoActiveTransactions(operation) {
+  function ensureNoActiveTransactions(operation, restoreCode) {
     if (activeTransactions.size > 0) {
-      throw createHttpError(`Cannot ${operation} while server-side transactions are active.`, 409)
+      throw createHttpError(
+        `Cannot ${operation} while server-side transactions are active.`,
+        409,
+        restoreCode
+      )
     }
   }
 
@@ -587,7 +601,7 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations, assertNo
     beginTransaction: beginServerTransaction,
     closeTransaction: closeServerTransaction,
     assertCanImport() {
-      ensureNoActiveTransactions('import a database snapshot')
+      ensureNoActiveTransactions('import a database snapshot', 'RESTORE_ACTIVE_TRANSACTION')
     },
     exportSnapshot,
     importSnapshot,

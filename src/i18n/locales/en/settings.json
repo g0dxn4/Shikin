@@ -308,7 +308,23 @@
     "importConfirmTitle": "Destructive import confirmation",
     "importConfirmDescription": "Importing a database will completely replace all current data including accounts, transactions, and settings. This action cannot be undone. A backup of your current data has been prepared and will be downloaded if you cancel.",
     "importConfirmLabel": "Yes, replace all data",
-    "importCancelLabel": "Cancel and keep current data"
+    "importCancelLabel": "Cancel and keep current data",
+    "recoveryConfirmTitle": "Replace the damaged database?",
+    "recoveryConfirmDescription": "The current database is damaged, so Shikin could not make a normal backup. Before replacing it with the selected backup, Shikin will keep an exact copy of the damaged database files.",
+    "recoveryConfirmLabel": "Replace with selected backup",
+    "restoreErrors": {
+      "DATABASE_CORRUPT": "The current database is damaged and could not be backed up. To recover it, choose a known good backup to import.",
+      "RESTORE_IN_PROGRESS": "Another database restore is in progress. Wait for it to finish, then retry. If it was interrupted, reopen Shikin so it can check the restore.",
+      "RESTORE_ACTIVE_TRANSACTION": "Wait for the current database operation to finish, then retry the restore.",
+      "RESTORE_RECOVERY_REQUIRED": "Shikin could not safely finish checking an interrupted database restore. Close Shikin, stop hosted web access and close any CLI or MCP sessions. Keep {{path}} and the database files unchanged. Ask support to check them before reopening Shikin.",
+      "RESTORE_CLOSE_CLIENTS": "Close MCP clients, CLI sessions and the browser data server, then retry.",
+      "RESTORE_CLOSE_DESKTOP_AND_CLIENTS": "Close the Shikin desktop app, MCP clients and CLI sessions, then retry.",
+      "RESTORE_HOSTED_ACTIVE": "Stop hosted web access in Settings, then retry.",
+      "RESTORE_HOSTED_STARTING": "Hosted web access may be starting. Stop hosted web access, then retry.",
+      "RESTORE_HOSTED_USE_DESKTOP": "To restore a backup, stop hosted web access and open the Shikin desktop app.",
+      "RESTORE_USE_DESKTOP": "This browser cannot verify that other programs have closed the database. Restore your backup in the Shikin desktop app.",
+      "RESTORE_CHECK_UNAVAILABLE": "Shikin could not verify that other programs have closed the database. Your data was not replaced."
+    }
   },
   "diagnostics": {
     "title": "Data identity",

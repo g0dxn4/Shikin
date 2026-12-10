@@ -166,14 +166,25 @@ fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+fn prepare_ledger_and_hosted_access(app: &tauri::AppHandle) -> Result<(), String> {
+    prepare_app_data_db(&app.config().identifier).map_err(|error| error.to_string())?;
+    let settings = web_server_settings(APP_IDENTIFIER);
+    if settings.enabled {
+        let status = apply_web_server_settings_to_state(
+            app.state::<WebServerState>().inner(),
+            settings.enabled,
+            settings.port.into(),
+        );
+        if let Some(error) = status.error {
+            eprintln!("warning: could not start hosted web server: {error}");
+        }
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
-    if let Err(error) = prepare_app_data_db(&context.config().identifier) {
-        eprintln!("error: could not prepare the Shikin app data database: {error}");
-        std::process::exit(1);
-    }
-
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
@@ -210,18 +221,6 @@ pub fn run() {
             }
             if let Err(error) = setup_tray(app) {
                 eprintln!("warning: could not start Shikin tray support: {error}");
-            }
-
-            let settings = web_server_settings(APP_IDENTIFIER);
-            if settings.enabled {
-                let status = apply_web_server_settings_to_state(
-                    app.state::<WebServerState>().inner(),
-                    settings.enabled,
-                    settings.port.into(),
-                );
-                if let Some(error) = status.error {
-                    eprintln!("warning: could not start hosted web server: {error}");
-                }
             }
             Ok(())
         })

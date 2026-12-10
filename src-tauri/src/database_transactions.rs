@@ -24,6 +24,7 @@ pub(crate) struct ShikinDbInner {
     connection: Option<SqliteConnection>,
     pub(crate) active_transaction_id: Option<String>,
     pub(crate) staged_restore: Option<StagedRestore>,
+    pub(crate) startup_prepared: bool,
     transaction_generation: u64,
 }
 

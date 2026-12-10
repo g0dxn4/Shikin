@@ -52,12 +52,17 @@ function RuleRow({
   const openRecurringDialog = useUIStore((state) => state.openRecurringDialog)
   const paused = rule.active !== 1
   const ended = Boolean(rule.end_date && (rule.next_date > rule.end_date || rule.end_date < today))
+  const isTransfer = rule.type === 'transfer'
   const accountState =
     rule.account_is_archived === 1
       ? t('rules.accountArchived')
       : rule.account_is_archived === null || rule.account_is_archived === undefined
         ? t('rules.accountMissing')
-        : null
+        : rule.account_mode === 'snapshot_only'
+          ? t('rules.accountSnapshotOnly')
+          : null
+  // Resuming re-checks the account in the store; saying so up front beats a failed click.
+  const resumeBlocked = paused && (isTransfer || accountState !== null)
   const kind = rule.type === 'income' ? 'income' : 'expense'
   const amount =
     Number.isSafeInteger(rule.amount) && rule.amount >= 0 ? Math.abs(rule.amount) : null
@@ -118,7 +123,7 @@ function RuleRow({
               </span>
             </>
           ) : null}
-          {accountState || rule.type === 'transfer' ? (
+          {accountState || isTransfer ? (
             <>
               <span aria-hidden="true">·</span>
               <span className="text-warning">{accountState ?? t('rules.transfer')}</span>
@@ -138,24 +143,33 @@ function RuleRow({
           />
         </span>
         <span className="col-start-2 row-start-1 flex justify-end gap-1 sm:col-start-3 sm:row-span-2">
+          {isTransfer ? null : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-11 sm:size-8"
+              aria-label={t('rules.edit', { name })}
+              onClick={() => openRecurringDialog(rule.id)}
+            >
+              <Pencil aria-hidden="true" />
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="size-11 sm:size-8"
-            aria-label={t('rules.edit', { name })}
-            onClick={() => openRecurringDialog(rule.id)}
-          >
-            <Pencil aria-hidden="true" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-11 sm:size-8"
-            aria-label={t(paused ? 'rules.resume' : 'rules.pause', { name })}
+            className="size-11 aria-disabled:opacity-50 sm:size-8"
+            aria-label={
+              resumeBlocked
+                ? t(isTransfer ? 'rules.resumeBlockedTransfer' : 'rules.resumeBlockedAccount', {
+                    name,
+                  })
+                : t(paused ? 'rules.resume' : 'rules.pause', { name })
+            }
+            aria-disabled={resumeBlocked || undefined}
             disabled={busy}
-            onClick={onToggle}
+            onClick={resumeBlocked ? undefined : onToggle}
           >
             {paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
           </Button>
@@ -268,6 +282,9 @@ export function UpcomingRules({
   const activeCount = rules.filter((rule) => rule.active === 1).length
   const shown = rules.slice(0, visible)
   const remaining = rules.length - shown.length
+  // With cached rules a failed refresh is a warning over them; with none it replaces the list.
+  const blocked = Boolean(error) && rules.length === 0
+  const staleError = Boolean(error) && rules.length > 0 && !loading
 
   const toggle = (id: string) => {
     setBusyId(id)
@@ -288,7 +305,7 @@ export function UpcomingRules({
           <h2 id={headingId} tabIndex={-1} className="text-base font-semibold focus:outline-none">
             {t('rules.title')}
           </h2>
-          {!loading && !error ? (
+          {!loading && !blocked ? (
             <p className="text-muted-foreground text-xs tabular-nums">
               {t('rules.summary', {
                 active: numberFormat(locale).format(activeCount),
@@ -313,6 +330,23 @@ export function UpcomingRules({
           {t('rules.actionError', { message: actionError })}
         </p>
       ) : null}
+      {staleError ? (
+        <div
+          role="status"
+          className="border-warning/40 bg-warning/10 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs"
+        >
+          <p className="min-w-0 wrap-anywhere">{t('rules.staleError')}</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-11 sm:min-h-9"
+            onClick={onRetry}
+          >
+            {t('rules.retry')}
+          </Button>
+        </div>
+      ) : null}
       {loading ? (
         <div role="status" className="space-y-3 pt-4">
           <span className="sr-only">{t('rules.loading')}</span>
@@ -323,7 +357,7 @@ export function UpcomingRules({
             </div>
           ))}
         </div>
-      ) : error ? (
+      ) : blocked ? (
         <div role="alert" className="flex flex-col items-start gap-2 pt-4 text-sm">
           <p className="text-foreground font-medium">{t('rules.error')}</p>
           <p className="text-muted-foreground text-xs wrap-anywhere">{error}</p>
@@ -386,7 +420,7 @@ export function UpcomingRules({
           ) : null}
         </>
       )}
-      {!loading && !error ? <MonthlyEstimate rules={rules} locale={locale} /> : null}
+      {!loading && !blocked ? <MonthlyEstimate rules={rules} locale={locale} /> : null}
     </NativePanel>
   )
 }

@@ -235,12 +235,19 @@ export function projectGrossRows(
 }
 
 /** One SQL statement provides a consistent parent+split source snapshot. Optional query is an existing transaction client; never starts a nested transaction.
- *  All accounts leave payments linked to a card statement out (own-account transfers); a single-account read keeps them. */
+ *  All accounts leave payments linked to a card statement out (own-account transfers); a single-account read keeps them.
+ *  `keepRepaymentIds` names linked payments to read anyway: the ones the canonical report calls ambiguous. */
 export async function readGrossLedgerRows(
   start: string,
   end: string,
-  options: { accountId?: string; activeAccountsOnly?: boolean; query?: typeof query } = {}
+  options: {
+    accountId?: string
+    activeAccountsOnly?: boolean
+    keepRepaymentIds?: ReadonlySet<string>
+    query?: typeof query
+  } = {}
 ): Promise<GrossLedgerRow[]> {
+  const keepIds = options.accountId ? [] : [...(options.keepRepaymentIds ?? [])]
   return (options.query ?? query)<GrossLedgerRow>(
     `SELECT t.*, c.name AS category_name, c.color AS category_color,
       (SELECT json_group_array(json_object('id', s.id, 'amount', s.amount, 'category_id', s.category_id, 'category_name', sc.name, 'category_color', sc.color))
@@ -249,9 +256,14 @@ export async function readGrossLedgerRows(
      WHERE t.date >= ? AND t.date <= ?
        ${options.accountId ? 'AND t.account_id = ?' : ''}
        ${options.activeAccountsOnly ? 'AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = t.account_id AND a.is_archived = 0)' : ''}
-       ${options.accountId ? '' : `AND NOT ${LINKED_REPAYMENT_SQL}`}
+       ${options.accountId ? '' : keepIds.length > 0 ? `AND (NOT ${LINKED_REPAYMENT_SQL} OR t.id IN (SELECT value FROM json_each(?)))` : `AND NOT ${LINKED_REPAYMENT_SQL}`}
      ORDER BY t.date, t.id`,
-    [start, end, ...(options.accountId ? [options.accountId] : [])]
+    [
+      start,
+      end,
+      ...(options.accountId ? [options.accountId] : []),
+      ...(keepIds.length > 0 ? [JSON.stringify(keepIds)] : []),
+    ]
   )
 }
 export async function readGrossProjection(

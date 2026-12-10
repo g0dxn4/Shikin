@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as DatedReportingRead from '@/lib/dated-reporting-read'
 import {
   aggregateHeatmapSpending,
   fetchHeatmapLedgerRows,
@@ -8,6 +9,12 @@ import {
 
 vi.mock('@/lib/database', () => ({
   query: vi.fn(),
+}))
+
+const repayments = vi.hoisted(() => ({ read: vi.fn() }))
+vi.mock('@/lib/dated-reporting-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof DatedReportingRead>()),
+  readReportingRepayments: repayments.read,
 }))
 
 import { query } from '@/lib/database'
@@ -131,12 +138,14 @@ describe('aggregateHeatmapSpending', () => {
       {
         categoryId: 'cat-transport',
         name: 'Transport',
+        kind: 'named',
         color: '#38bdf8',
         total: 20000,
       },
       {
         categoryId: 'cat-food',
         name: 'Food',
+        kind: 'named',
         color: '#f97316',
         total: 15000,
       },
@@ -244,7 +253,7 @@ describe('aggregateHeatmapSpending', () => {
     expect(result.totalSpent).toBe(20000)
     expect(result.eligibleTransactions).toHaveLength(1)
     expect(result.categoryTotals).toEqual([
-      { categoryId: 'cat-food', name: 'Food', color: '#f97316', total: 20000 },
+      { categoryId: 'cat-food', name: 'Food', kind: 'named', color: '#f97316', total: 20000 },
     ])
   })
 
@@ -262,16 +271,54 @@ describe('aggregateHeatmapSpending', () => {
     )
 
     expect(result.categoryTotals).toEqual([
-      { categoryId: null, name: 'Uncategorized', color: '#6b7280', total: 4200 },
+      { categoryId: null, name: null, kind: 'uncategorized', color: '#6b7280', total: 4200 },
     ])
+  })
+
+  it('keeps a deleted category apart from spending that never had one', () => {
+    const result = aggregateHeatmapSpending(
+      [
+        row({ id: 'gone', category_id: 'cat-gone', category_name: null, category_color: null }),
+        row({ id: 'none', category_id: null, category_name: null, category_color: null }),
+      ],
+      usdContext
+    )
+
+    expect(result.categoryTotals).toEqual([
+      { categoryId: 'cat-gone', name: null, kind: 'deleted', color: '#6b7280', total: 10000 },
+      { categoryId: null, name: null, kind: 'uncategorized', color: '#6b7280', total: 10000 },
+    ])
+  })
+
+  it('withholds every total when a card payment is only partly linked, keeping the known part', () => {
+    const result = aggregateHeatmapSpending(
+      [row({ id: 'groceries', amount: 4000 }), row({ id: 'payment', amount: 30000 })],
+      usdContext,
+      { ambiguousIds: new Set(['payment']) }
+    )
+
+    expect(result).toMatchObject({
+      complete: false,
+      reason: 'ambiguous_repayment',
+      totalSpent: null,
+      eligibleTransactions: [],
+    })
+    expect(result.evidence.knownTotalCentavos).toBe(4000)
+    expect(result.dailyTotals.size).toBe(0)
   })
 })
 
 describe('fetchHeatmapLedgerRows', () => {
+  beforeEach(() => {
+    mockQuery.mockReset()
+    repayments.read.mockReset()
+    repayments.read.mockResolvedValue({ linkedIds: new Set(), ambiguousIds: new Set() })
+  })
+
   it('reads unaggregated ledger rows for the requested period', async () => {
     mockQuery.mockResolvedValueOnce([row()])
 
-    const rows = await fetchHeatmapLedgerRows('2024-06-01', '2024-06-30')
+    const { rows, ambiguousIds } = await fetchHeatmapLedgerRows('2024-06-01', '2024-06-30')
 
     expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining('FROM transactions t'), [
       '2024-06-01',
@@ -279,5 +326,21 @@ describe('fetchHeatmapLedgerRows', () => {
     ])
     expect(mockQuery.mock.calls[0]?.[0]).not.toMatch(/SUM\(/i)
     expect(rows).toEqual([row()])
+    expect(ambiguousIds.size).toBe(0)
+  })
+
+  it('reads a partly linked card payment instead of leaving it out with the fully linked ones', async () => {
+    repayments.read.mockResolvedValue({
+      linkedIds: new Set(['whole']),
+      ambiguousIds: new Set(['partial']),
+    })
+    mockQuery.mockResolvedValueOnce([row({ id: 'partial' })])
+
+    const { ambiguousIds } = await fetchHeatmapLedgerRows('2024-06-01', '2024-06-30')
+
+    expect(repayments.read).toHaveBeenCalledWith('2024-06-01', '2024-06-30')
+    expect(mockQuery.mock.calls[0]?.[0]).toMatch(/json_each\(\?\)/)
+    expect(mockQuery.mock.calls[0]?.[1]).toEqual(['2024-06-01', '2024-06-30', '["partial"]'])
+    expect([...ambiguousIds]).toEqual(['partial'])
   })
 })

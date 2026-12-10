@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
@@ -25,6 +25,16 @@ const mockUpdateRule = vi.fn()
 const mockGetRecurringById = vi.fn()
 const mockCloseRecurringDialog = vi.fn()
 let mockEditingRecurringId: string | null = null
+let mockAccounts: Record<string, unknown>[] = []
+
+/** A promise the test settles itself. */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((settle) => {
+    resolve = settle
+  })
+  return { promise, resolve }
+}
 
 const mockRules = [
   {
@@ -85,7 +95,7 @@ vi.mock('@/stores/transaction-store', () => ({
 
 vi.mock('@/stores/account-store', () => ({
   useAccountStore: () => ({
-    accounts: [{ id: 'acc-1', name: 'Checking', currency: 'USD' }],
+    accounts: mockAccounts,
     isLoading: false,
     fetchError: null,
     fetch: vi.fn().mockResolvedValue(undefined),
@@ -104,10 +114,18 @@ vi.mock('@/stores/category-store', () => ({
   }),
 }))
 
+beforeAll(() => {
+  HTMLElement.prototype.hasPointerCapture ??= () => false
+  HTMLElement.prototype.setPointerCapture ??= () => {}
+  HTMLElement.prototype.releasePointerCapture ??= () => {}
+  HTMLElement.prototype.scrollIntoView ??= () => {}
+})
+
 describe('RecurringRuleDialog accessibility', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockEditingRecurringId = null
+    mockAccounts = [{ id: 'acc-1', name: 'Checking', currency: 'USD' }]
     mockCreateRule.mockReset()
     mockUpdateRule.mockReset()
     mockGetRecurringById.mockReset()
@@ -313,5 +331,151 @@ describe('RecurringRuleDialog accessibility', () => {
         existing
       )
     ).toMatchObject({ categoryId: 'cat-1', subcategoryId: 'sub-1' })
+  })
+
+  describe('closing, late saves and eligible accounts', () => {
+    const openFor = (rule: Record<string, unknown> = mockRules[0]) => {
+      mockEditingRecurringId = String(rule.id)
+      mockGetRecurringById.mockReturnValue(rule)
+    }
+    const editedDescription = async (user: ReturnType<typeof userEvent.setup>) => {
+      const description = screen.getByLabelText('recurring.form.description')
+      await waitFor(() => expect(description).toHaveValue('Monthly Rent'))
+      await user.type(description, ' v2')
+    }
+
+    it('asks before discarding typed changes on Escape, and closes at once when nothing changed', async () => {
+      const user = userEvent.setup()
+      openFor()
+      render(<RecurringRuleDialog />)
+      await waitFor(() =>
+        expect(screen.getByLabelText('recurring.form.description')).toHaveValue('Monthly Rent')
+      )
+
+      await user.keyboard('{Escape}')
+      expect(mockCloseRecurringDialog).toHaveBeenCalledTimes(1)
+      mockCloseRecurringDialog.mockClear()
+
+      await editedDescription(user)
+      await user.keyboard('{Escape}')
+      expect(mockCloseRecurringDialog).not.toHaveBeenCalled()
+      expect(await screen.findByText('dialog.discardTitle')).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'dialog.keepEditing' }))
+      expect(mockCloseRecurringDialog).not.toHaveBeenCalled()
+      expect(screen.getByLabelText('recurring.form.description')).toHaveValue('Monthly Rent v2')
+
+      await user.keyboard('{Escape}')
+      await user.click(await screen.findByRole('button', { name: 'dialog.discardConfirm' }))
+      expect(mockCloseRecurringDialog).toHaveBeenCalledTimes(1)
+    })
+
+    it('cannot be closed while the save is running, and closes once it succeeds', async () => {
+      const user = userEvent.setup()
+      openFor()
+      const save = deferred<void>()
+      mockUpdateRule.mockReturnValueOnce(save.promise)
+      render(<RecurringRuleDialog />)
+      await editedDescription(user)
+
+      await user.click(screen.getByRole('button', { name: 'actions.save' }))
+      await waitFor(() => expect(mockUpdateRule).toHaveBeenCalledTimes(1))
+      await user.keyboard('{Escape}')
+      expect(mockCloseRecurringDialog).not.toHaveBeenCalled()
+      expect(screen.queryByText('dialog.discardTitle')).not.toBeInTheDocument()
+
+      save.resolve()
+      await waitFor(() => expect(mockCloseRecurringDialog).toHaveBeenCalledTimes(1))
+    })
+
+    it('does not close a different rule’s dialog when an earlier save finishes late', async () => {
+      const user = userEvent.setup()
+      openFor()
+      const save = deferred<void>()
+      mockUpdateRule.mockReturnValueOnce(save.promise)
+      const { rerender } = render(<RecurringRuleDialog />)
+      await editedDescription(user)
+      await user.click(screen.getByRole('button', { name: 'actions.save' }))
+      await waitFor(() => expect(mockUpdateRule).toHaveBeenCalledTimes(1))
+
+      openFor({ ...mockRules[0], id: 'rule-2', description: 'Gym' })
+      rerender(<RecurringRuleDialog />)
+      await waitFor(() =>
+        expect(screen.getByLabelText('recurring.form.description')).toHaveValue('Gym')
+      )
+      save.resolve()
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'actions.save' })).toBeEnabled()
+      )
+
+      expect(mockCloseRecurringDialog).not.toHaveBeenCalled()
+    })
+
+    it('lists only active accounts that take transactions', async () => {
+      const user = userEvent.setup()
+      mockAccounts = [
+        {
+          id: 'acc-1',
+          name: 'Checking',
+          currency: 'USD',
+          is_archived: 0,
+          account_mode: 'transactional',
+        },
+        {
+          id: 'acc-s',
+          name: 'Broker',
+          currency: 'USD',
+          is_archived: 0,
+          account_mode: 'snapshot_only',
+        },
+        {
+          id: 'acc-a',
+          name: 'Old bank',
+          currency: 'USD',
+          is_archived: 1,
+          account_mode: 'transactional',
+        },
+      ]
+      render(<RecurringRuleDialog />)
+
+      await user.click(screen.getByLabelText('form.account'))
+      const options = await screen.findAllByRole('option')
+      expect(options.map((option) => option.textContent)).toEqual(['Checking'])
+    })
+
+    it('does not save a rule whose account can no longer post, and says why', async () => {
+      const user = userEvent.setup()
+      mockAccounts = [
+        {
+          id: 'acc-1',
+          name: 'Checking',
+          currency: 'USD',
+          is_archived: 0,
+          account_mode: 'transactional',
+        },
+        {
+          id: 'acc-s',
+          name: 'Broker',
+          currency: 'USD',
+          is_archived: 0,
+          account_mode: 'snapshot_only',
+        },
+      ]
+      openFor({ ...mockRules[0], account_id: 'acc-s' })
+      render(<RecurringRuleDialog />)
+
+      expect(await screen.findByText('dialog.accountUnavailable')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'actions.save' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('dialog.accountUnavailable')
+      expect(mockUpdateRule).not.toHaveBeenCalled()
+    })
+
+    it('keeps a transfer rule read-only', () => {
+      openFor({ ...mockRules[0], type: 'transfer' })
+      render(<RecurringRuleDialog />)
+
+      expect(screen.getByRole('alert')).toHaveTextContent('dialog.transferReadOnly')
+      expect(screen.getByRole('button', { name: 'actions.save' })).toBeDisabled()
+    })
   })
 })

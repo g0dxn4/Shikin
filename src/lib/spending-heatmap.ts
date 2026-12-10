@@ -2,13 +2,14 @@ import { isCashFlowEligible, type LedgerTreatment } from '@shikin/finance-core'
 import {
   projectGrossRows,
   readGrossLedgerRows,
+  readReportingRepayments,
   sumReportingAmounts,
   type ReportingContext,
   type GrossProjection,
 } from '@/lib/dated-reporting-read'
 import type { ReportingTreatment, TransactionKind, TransactionStatus } from '@/types/database'
 
-const HEATMAP_UNCATEGORIZED_ID = 'uncategorized'
+const HEATMAP_UNCATEGORIZED_KEY = 'uncategorized'
 
 export interface HeatmapLedgerRow {
   id: string
@@ -29,9 +30,22 @@ export interface HeatmapLedgerRow {
   splits_json?: string
 }
 
+/** A category that exists, none at all, or an ID whose category was deleted since. */
+export type HeatmapCategoryKind = 'named' | 'uncategorized' | 'deleted'
+
+export function heatmapCategoryKind(
+  categoryId: string | null | undefined,
+  categoryName: string | null | undefined
+): HeatmapCategoryKind {
+  if (categoryName) return 'named'
+  return categoryId ? 'deleted' : 'uncategorized'
+}
+
 export interface HeatmapCategoryTotal {
   categoryId: string | null
-  name: string
+  /** Only a category that exists has a name; the others are labelled where they are shown. */
+  name: string | null
+  kind: HeatmapCategoryKind
   color: string
   total: number
 }
@@ -66,9 +80,10 @@ export function isHeatmapEligibleExpense(row: HeatmapLedgerRow): boolean {
 
 export function aggregateHeatmapSpending(
   rows: readonly HeatmapLedgerRow[],
-  context: ReportingContext
+  context: ReportingContext,
+  options: { ambiguousIds?: ReadonlySet<string> } = {}
 ): HeatmapAggregation {
-  const evidence = projectGrossRows(rows.filter(isHeatmapEligibleExpense), context)
+  const evidence = projectGrossRows(rows.filter(isHeatmapEligibleExpense), context, options)
   const dailyTotals = new Map<string, number>()
   const categoryMap = new Map<string, HeatmapCategoryTotal>()
   if (evidence.complete) {
@@ -79,11 +94,13 @@ export function aggregateHeatmapSpending(
       )
       for (const allocation of tx.allocations) {
         const categoryId = allocation.category_id ?? null
-        const key = categoryId ?? HEATMAP_UNCATEGORIZED_ID
+        const key = categoryId === null ? HEATMAP_UNCATEGORIZED_KEY : `id:${categoryId}`
         const existing = categoryMap.get(key)
+        const name = allocation.category_name || existing?.name || null
         categoryMap.set(key, {
           categoryId,
-          name: allocation.category_name || existing?.name || 'Uncategorized',
+          name,
+          kind: heatmapCategoryKind(categoryId, name),
           color: allocation.category_color || existing?.color || '#6b7280',
           total: sumReportingAmounts([existing?.total ?? 0, allocation.convertedAmount!]),
         })
@@ -105,9 +122,18 @@ export function aggregateHeatmapSpending(
   }
 }
 
+export interface HeatmapLedgerRead {
+  /** Expense candidates for the range, fully linked card payments already left out. */
+  rows: HeatmapLedgerRow[]
+  /** Card payments only partly linked to a statement: kept in `rows` so no total claims them. */
+  ambiguousIds: ReadonlySet<string>
+}
+
 export async function fetchHeatmapLedgerRows(
   startDate: string,
   endDate: string
-): Promise<HeatmapLedgerRow[]> {
-  return readGrossLedgerRows(startDate, endDate)
+): Promise<HeatmapLedgerRead> {
+  const { ambiguousIds } = await readReportingRepayments(startDate, endDate)
+  const rows = await readGrossLedgerRows(startDate, endDate, { keepRepaymentIds: ambiguousIds })
+  return { rows, ambiguousIds }
 }

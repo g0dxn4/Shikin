@@ -59,7 +59,19 @@
     "emptyTitle": "No repeating rules yet",
     "emptyHint": "Add rent, salary or a subscription once and it will appear in the schedule.",
     "showMore": "Show {{count}} more",
-    "shown": "{{shown}} of {{total}}"
+    "shown": "{{shown}} of {{total}}",
+    "accountSnapshotOnly": "Account tracks balance only",
+    "staleError": "Couldn’t refresh repeating rules. What’s shown may be out of date.",
+    "resumeBlockedAccount": "Can’t resume {{name}}: its account is archived, missing or tracks balance only. Edit the rule to choose another account.",
+    "resumeBlockedTransfer": "Can’t resume {{name}}: transfers aren’t scheduled."
+  },
+  "dialog": {
+    "accountUnavailable": "This account can’t post repeating transactions (archived, missing or balance-only). Choose another account.",
+    "transferReadOnly": "Transfers aren’t scheduled, so this rule can’t be edited. You can pause it.",
+    "discardTitle": "Discard changes?",
+    "discardDescription": "Your edits to this rule haven’t been saved.",
+    "discardConfirm": "Discard",
+    "keepEditing": "Keep editing"
   },
   "frequency": {
     "daily": "Daily",

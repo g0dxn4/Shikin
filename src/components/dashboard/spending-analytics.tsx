@@ -254,6 +254,7 @@ function getLocalizedConversionNotice(
   if (conversion.reason === 'invalid_category_allocations') {
     return t('analytics.invalidCategoryAllocations')
   }
+  if (conversion.reason === 'ambiguous_repayment') return t('currency.ambiguousRepayments')
   if (conversion.missingCurrencies.length > 0) {
     return t('currency.missingDatedRates', {
       currencies: conversion.missingCurrencies.join(', '),

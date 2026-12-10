@@ -55,7 +55,7 @@ export function openUpcomingDatabase() {
   current.exec(`
     CREATE TABLE accounts (id TEXT PRIMARY KEY, name TEXT, type TEXT, currency TEXT,
       balance INTEGER DEFAULT 0, account_mode TEXT DEFAULT 'transactional', is_archived INTEGER DEFAULT 0);
-    CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT, color TEXT);
+    CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT, color TEXT, type TEXT);
     CREATE TABLE recurring_rules (id TEXT PRIMARY KEY, description TEXT, amount INTEGER, currency TEXT,
       type TEXT, frequency TEXT, next_date TEXT, end_date TEXT, account_id TEXT, to_account_id TEXT,
       category_id TEXT, subcategory_id TEXT, tags TEXT DEFAULT '', notes TEXT, active INTEGER DEFAULT 1,

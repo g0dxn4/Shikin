@@ -89,4 +89,34 @@ describe('overview account comparison history loading', () => {
     expect(result.current.firstHistory).toEqual([])
     expect(result.current.secondHistory).toEqual([])
   })
+
+  it('reads up to the new day once the page is back after midnight', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 3, 18, 23, 30))
+      mockQuery.mockResolvedValue([])
+      const { result } = renderHook(() => useOverviewAccountComparison('a', 'b', 'month'))
+      await waitFor(() => expect(result.current.isLoading).toBe(false))
+      expect(mockQuery).toHaveBeenLastCalledWith(expect.any(String), [
+        'b',
+        '2026-04-01',
+        '2026-04-18',
+      ])
+
+      await act(async () => {
+        vi.setSystemTime(new Date(2026, 3, 19, 0, 10))
+        window.dispatchEvent(new Event('focus'))
+      })
+
+      await waitFor(() =>
+        expect(mockQuery).toHaveBeenLastCalledWith(expect.any(String), [
+          'b',
+          '2026-04-01',
+          '2026-04-19',
+        ])
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

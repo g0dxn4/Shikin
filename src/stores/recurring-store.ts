@@ -31,6 +31,8 @@ export interface RecurringRuleWithDetails extends RecurringRule {
   account_name?: string | null
   /** 0 active, 1 archived, null when the rule's account no longer exists. */
   account_is_archived?: number | null
+  /** The rule's account mode; null when the account no longer exists. Only transactional accounts can post. */
+  account_mode?: string | null
   category_name?: string
   category_color?: string
 }
@@ -54,6 +56,7 @@ export interface RecurringRuleFormData {
 /** Every rule with its account and category labels; the store and the schedule read share it. */
 export const RECURRING_RULES_SQL = `SELECT r.*, a.name as account_name,
         CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.is_archived, 0) END as account_is_archived,
+        a.account_mode as account_mode,
         c.name as category_name, c.color as category_color
   FROM recurring_rules r
   LEFT JOIN accounts a ON r.account_id = a.id

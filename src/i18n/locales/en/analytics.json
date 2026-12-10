@@ -70,7 +70,8 @@
     "less": "Less",
     "more": "More",
     "dayOfWeek": "Day of Week",
-    "lastNDays": "Last {{n}} days",
+    "lastNDays_one": "Last {{count}} day",
+    "lastNDays_other": "Last {{count}} days",
     "timeRange": "Time range",
     "ranges": {
       "month": "This Month",
@@ -80,6 +81,7 @@
     },
     "incompleteTotals": "Spending totals are unavailable until exchange rates are available for: {{currencies}}.",
     "invalidData": "Spending totals are unavailable because of invalid currency data for {{details}}.",
+    "ambiguousRepayments": "A card payment is only partly linked to a statement, so spending totals are unavailable. Link the rest of it or unlink it to see the total.",
     "selectDay": "Select a day to inspect eligible expenses.",
     "dayDetail": "Day detail",
     "openDay": "View day in transactions",
@@ -93,7 +95,9 @@
     "dayListToggle": "List days in range",
     "legend": "Intensity",
     "categoryShare": "{{name}} share of top category",
-    "uncategorized": "Uncategorized"
+    "uncategorized": "Uncategorized",
+    "deletedCategory": "Deleted category",
+    "gridHint": "Use the arrow keys to move between days."
   },
   "reportHero": {
     "activeMeasure": "Active measure",

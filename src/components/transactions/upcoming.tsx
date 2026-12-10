@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useLocation } from 'react-router'
 import dayjs from 'dayjs'
+import { useCivilDay } from '@/hooks/use-civil-day'
 import { useUpcomingSchedule } from '@/hooks/use-upcoming-schedule'
 import { useRecurringStore } from '@/stores/recurring-store'
 import { UpcomingDue } from './upcoming-due'
@@ -10,7 +11,8 @@ import { UpcomingRules } from './upcoming-rules'
 const WINDOW_DAYS = 30
 
 export function Upcoming() {
-  const [today] = useState(() => dayjs().format('YYYY-MM-DD'))
+  // Follows the calendar: left open past midnight, "today" and the window move with it.
+  const today = useCivilDay()
   const end = dayjs(today)
     .add(WINDOW_DAYS - 1, 'day')
     .format('YYYY-MM-DD')
@@ -52,7 +54,7 @@ export function Upcoming() {
       <UpcomingRules
         rules={rules}
         loading={rules.length === 0 && !rulesError && (rulesLoading || schedule.loading)}
-        error={rules.length === 0 ? rulesError : null}
+        error={rulesError}
         onRetry={() => {
           setRulesAttempt((value) => value + 1)
           schedule.retry()

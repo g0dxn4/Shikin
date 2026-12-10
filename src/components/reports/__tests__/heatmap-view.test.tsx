@@ -2,11 +2,28 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import dayjs from 'dayjs'
 import { HeatmapView } from '../heatmap-view'
+import type * as DatedReportingRead from '@/lib/dated-reporting-read'
 import type { HeatmapLedgerRow } from '@/lib/spending-heatmap'
 import { useCurrencyStore } from '@/stores/currency-store'
+import userEvent from '@testing-library/user-event'
 
 const mockFetchRows = vi.fn()
 const mockLoadRates = vi.fn().mockResolvedValue(undefined)
+const mockRepayments = vi.hoisted(() => vi.fn())
+
+/** A promise the test settles itself. */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((settle) => {
+    resolve = settle
+  })
+  return { promise, resolve }
+}
+
+vi.mock('@/lib/dated-reporting-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof DatedReportingRead>()),
+  readReportingRepayments: mockRepayments,
+}))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -65,6 +82,7 @@ describe('Heatmap tab', () => {
       loadRates: mockLoadRates,
     })
     mockFetchRows.mockResolvedValue([row()])
+    mockRepayments.mockResolvedValue({ linkedIds: new Set(), ambiguousIds: new Set() })
   })
 
   it('converts eligible spending and drills a day into the ledger query contract', async () => {
@@ -361,4 +379,144 @@ it('requires main authority even for an empty first heatmap read', async () => {
     expect(screen.getByRole('alert')).toHaveTextContent('reportingFx.unconfigured')
   )
   expect(screen.queryByText('$0.00')).not.toBeInTheDocument()
+})
+
+describe('Heatmap keyboard, labels and clock', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useCurrencyStore.setState({
+      preferredCurrency: 'USD',
+      mainCurrency: 'USD',
+      manualRates: [],
+      loadRates: mockLoadRates,
+    })
+    mockFetchRows.mockResolvedValue([row()])
+    mockRepayments.mockResolvedValue({ linkedIds: new Set(), ambiguousIds: new Set() })
+  })
+
+  it('is one tab stop: arrows move between days, Enter selects, Tab leaves the calendar', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 0, 15, 12, 0, 0))
+    try {
+      const user = userEvent.setup()
+      render(<SpendingHeatmap />)
+      const grid = await screen.findByRole('grid', { name: 'spendingHeatmap.dailyActivity' })
+      const cells = () => within(grid).getAllByRole('gridcell')
+      const stops = () => cells().filter((cell) => cell.tabIndex === 0)
+
+      // Hundreds of days, one tab stop: the day the pane shows.
+      expect(cells().length).toBeGreaterThan(90)
+      expect(stops()).toHaveLength(1)
+      expect(stops()[0]).toHaveAccessibleName(/2026-01-15:/)
+
+      expect(grid.contains(document.activeElement)).toBe(false)
+      stops()[0].focus()
+      await user.keyboard('{ArrowLeft}')
+      expect(document.activeElement).toHaveAccessibleName(/2026-01-08:/)
+      expect(stops()).toHaveLength(1)
+      expect(stops()[0]).toBe(document.activeElement)
+
+      await user.keyboard('{ArrowDown}')
+      expect(document.activeElement).toHaveAccessibleName(/2026-01-09:/)
+      await user.keyboard('{End}')
+      expect(document.activeElement).toHaveAccessibleName(/2026-01-15:/)
+      // The latest day is the last cell: moving past it stays on it.
+      await user.keyboard('{ArrowRight}')
+      expect(document.activeElement).toHaveAccessibleName(/2026-01-15:/)
+
+      await user.keyboard('{ArrowUp}{ArrowUp}{Enter}')
+      expect(document.activeElement).toHaveAttribute('aria-pressed', 'true')
+      expect(document.activeElement).toHaveAccessibleName(/2026-01-13:/)
+
+      await user.tab()
+      expect(grid.contains(document.activeElement)).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows no-category spending and a deleted category as two non-links beside real ones', async () => {
+    mockFetchRows.mockResolvedValue([
+      row({ id: 'none', amount: 1000, category_id: null, category_name: null }),
+      row({ id: 'gone', amount: 2000, category_id: 'cat-gone', category_name: null }),
+      row({ id: 'food', amount: 3000 }),
+    ])
+    render(<SpendingHeatmap />)
+    const heading = await screen.findByText('spendingHeatmap.topCategories')
+    const panel = heading.parentElement as HTMLElement
+
+    expect(within(panel).getByText('spendingHeatmap.uncategorized')).toBeInTheDocument()
+    expect(within(panel).getByText('spendingHeatmap.deletedCategory')).toBeInTheDocument()
+    // Only the category that exists can narrow the transaction list.
+    const links = within(panel).getAllByRole('link')
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAttribute('href', expect.stringContaining('category=cat-food'))
+  })
+
+  it('counts both boundary days in the average caption', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 0, 1, 12, 0, 0))
+    try {
+      mockFetchRows.mockResolvedValue([row({ date: '2026-01-01' })])
+      render(<SpendingHeatmap />)
+      await screen.findByText('spendingHeatmap.dailyActivity')
+
+      fireEvent.click(screen.getByRole('button', { name: 'spendingHeatmap.ranges.month' }))
+      expect(await screen.findByText('spendingHeatmap.lastNDays: 1')).toBeInTheDocument()
+      const average = screen.getByText('spendingHeatmap.avgDaily').parentElement as HTMLElement
+      expect(within(average).getByText('$25.00')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('withholds the range when a card payment is only partly linked to a statement', async () => {
+    mockRepayments.mockResolvedValue({ linkedIds: new Set(), ambiguousIds: new Set(['payment']) })
+    mockFetchRows.mockResolvedValue([
+      row({ id: 'payment', amount: 30000 }),
+      row({ id: 'groceries', amount: 4000 }),
+    ])
+    render(<SpendingHeatmap />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'spendingHeatmap.ambiguousRepayments'
+    )
+    expect(screen.queryByRole('gridcell')).not.toBeInTheDocument()
+    expect(screen.queryByText('$340.00')).not.toBeInTheDocument()
+    expect(mockRepayments).toHaveBeenCalledTimes(1)
+  })
+
+  it('moves to the new day at midnight without a loading flash or a day past the read', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(new Date(2026, 0, 15, 23, 59, 30))
+    try {
+      render(<SpendingHeatmap />)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(screen.getByRole('gridcell', { name: /2026-01-15:/ })).toBeInTheDocument()
+      expect(screen.queryByRole('gridcell', { name: /2026-01-16:/ })).not.toBeInTheDocument()
+      const reads = () => mockFetchRows.mock.calls.map(([, params]) => params as string[])
+      expect(reads().every(([, end]) => end === '2026-01-15')).toBe(true)
+
+      const pending = deferred<HeatmapLedgerRow[]>()
+      mockFetchRows.mockReturnValue(pending.promise)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000)
+      })
+
+      // The new day is being read: the shown calendar keeps matching its own data meanwhile.
+      expect(reads()[reads().length - 1]?.[1]).toBe('2026-01-16')
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(screen.queryByRole('gridcell', { name: /2026-01-16:/ })).not.toBeInTheDocument()
+
+      await act(async () => {
+        pending.resolve([row({ date: '2026-01-16' })])
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(screen.getByRole('gridcell', { name: /2026-01-16:/ })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

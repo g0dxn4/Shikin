@@ -180,14 +180,14 @@ it('does not let excluded staged malformed rows poison eligible category reads',
   state.db!.exec("UPDATE transactions SET amount = 'bad' WHERE id = 'staged'")
   await expect(assertReportingReadComplete('2026-06-01', '2026-06-30')).resolves.toBeUndefined()
   const heatmap = aggregateHeatmapSpending(
-    await fetchHeatmapLedgerRows('2026-06-01', '2026-06-30'),
+    (await fetchHeatmapLedgerRows('2026-06-01', '2026-06-30')).rows,
     { mainCurrency: 'USD', manualRates: [], today: '2026-06-18' }
   )
   expect(heatmap).toMatchObject({ complete: true, totalSpent: 1200 })
 })
 
 it('reads heatmap split categories with SQLite while preserving parent counts and daily totals', async () => {
-  const rows = await fetchHeatmapLedgerRows('2026-06-01', '2026-06-30')
+  const { rows } = await fetchHeatmapLedgerRows('2026-06-01', '2026-06-30')
   const result = aggregateHeatmapSpending(rows, {
     mainCurrency: 'USD',
     manualRates: [],
@@ -258,7 +258,7 @@ it('converts every dated parent before category/day/month grouping across a midm
   })
   expect(read.parents.map((p) => p.conversion?.rateId)).toEqual(['r17', 'r18'])
   const heatmap = aggregateHeatmapSpending(
-    await fetchHeatmapLedgerRows('2026-06-01', '2026-06-30'),
+    (await fetchHeatmapLedgerRows('2026-06-01', '2026-06-30')).rows,
     context
   )
   expect([...heatmap.dailyTotals.values()]).toEqual([170000, 180000])
@@ -291,7 +291,7 @@ it('apportions the once-rounded parent by stable split ID before category filter
   })
   expect(budget.totalCentavos).toBe(1)
   const heatmap = aggregateHeatmapSpending(
-    await fetchHeatmapLedgerRows('2026-06-01', '2026-06-30'),
+    (await fetchHeatmapLedgerRows('2026-06-01', '2026-06-30')).rows,
     context
   )
   expect(heatmap.totalSpent).toBe(2)
@@ -369,7 +369,7 @@ it('leaves an actively linked card payment out of every all-accounts read but ke
       ('link', 'statement', 'card-payment', 30000, NULL),
       ('voided', 'statement', 'voided-payment', 500, '2026-06-17T00:00:00.000Z');
   `)
-  const ids = async (options: { accountId?: string } = {}) =>
+  const ids = async (options: Parameters<typeof readGrossLedgerRows>[2] = {}) =>
     (await readGrossLedgerRows('2026-06-01', '2026-06-30', options)).map((row) => row.id)
   expect(await ids()).toEqual(['split', 'staged', 'unsplit', 'voided-payment'])
   expect(await ids({ accountId: 'bank' })).toEqual([
@@ -379,7 +379,15 @@ it('leaves an actively linked card payment out of every all-accounts read but ke
     'card-payment',
     'voided-payment',
   ])
-  expect((await fetchHeatmapLedgerRows('2026-06-01', '2026-06-30')).map((row) => row.id)).toEqual([
+  // Only the payments named as kept come back; the rest of the linked ones stay out.
+  expect(await ids({ keepRepaymentIds: new Set(['card-payment']) })).toEqual([
+    'split',
+    'staged',
+    'unsplit',
+    'card-payment',
+    'voided-payment',
+  ])
+  expect(await ids({ keepRepaymentIds: new Set(['unlinked-id']) })).toEqual([
     'split',
     'staged',
     'unsplit',

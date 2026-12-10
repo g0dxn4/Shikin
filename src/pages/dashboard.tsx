@@ -11,6 +11,7 @@ import { ErrorBanner } from '@/components/ui/error-banner'
 import { ErrorState } from '@/components/ui/error-state'
 import { NativePanel } from '@/components/ui/native-layout'
 import { useFirstLoad } from '@/hooks/use-first-load'
+import { useCivilDay } from '@/hooks/use-civil-day'
 import { useHeldValue } from '@/hooks/use-held-value'
 import { useUIStore } from '@/stores/ui-store'
 import { useAccountStore } from '@/stores/account-store'
@@ -127,7 +128,9 @@ export function Dashboard() {
     investments: typeof investments | null
     error: string | null
   }>({ authorityKey: null, accounts: null, investments: null, error: null })
-  const now = useMemo(() => dayjs(), [])
+  // The page's "now" is its calendar day: it moves at midnight instead of staying on the day of mount.
+  const civilDay = useCivilDay()
+  const now = useMemo(() => dayjs(civilDay), [civilDay])
   const locale = formatLocale(i18n)
   const valuationDate = now.toDate().toLocaleDateString(locale, {
     month: 'short',

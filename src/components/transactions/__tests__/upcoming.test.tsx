@@ -296,4 +296,75 @@ describe('Upcoming', () => {
       expect(screen.getByRole('heading', { level: 2, name: 'Repeating' })).toHaveFocus()
     )
   })
+
+  it('keeps the cached rules and says so when a refresh fails, then clears it on retry', async () => {
+    addRule({ id: 'rent', description: 'Rent', next_date: '2028-02-03' })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderUpcoming()
+    const rules = await rulesList()
+    expect(within(rules).getByText('Rent')).toBeInTheDocument()
+
+    act(() => useRecurringStore.setState({ fetchError: 'Database is busy' }))
+
+    const notice = await screen.findByText(/Couldn’t refresh repeating rules/)
+    expect(within(rules).getByText('Rent')).toBeInTheDocument()
+    expect(screen.queryByText('Couldn’t load repeating rules.')).not.toBeInTheDocument()
+    await user.click(within(notice.parentElement!).getByRole('button', { name: 'Try again' }))
+    await waitFor(() =>
+      expect(screen.queryByText(/Couldn’t refresh repeating rules/)).not.toBeInTheDocument()
+    )
+    expect(within(await rulesList()).getByText('Rent')).toBeInTheDocument()
+  })
+
+  it('gives a transfer rule pause only, and never offers resume for a rule that cannot post', async () => {
+    addAccount({ id: 'old', name: 'Old bank', is_archived: 1 })
+    addAccount({ id: 'snap', name: 'Broker', account_mode: 'snapshot_only' })
+    addRule({
+      id: 'move',
+      description: 'Move money',
+      type: 'transfer',
+      to_account_id: 'checking',
+    })
+    addRule({ id: 'archived', description: 'Old bill', account_id: 'old', active: 0 })
+    addRule({ id: 'broker', description: 'Broker fee', account_id: 'snap', active: 0 })
+    addRule({ id: 'paused-move', description: 'Paused move', type: 'transfer', active: 0 })
+    addRule({ id: 'ok', description: 'Gym', active: 0 })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderUpcoming()
+    await rulesList()
+
+    expect(screen.queryByRole('button', { name: 'Edit Move money' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Pause Move money' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Edit Gym' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Resume Gym' })).not.toHaveAttribute('aria-disabled')
+
+    for (const name of ['Old bill', 'Broker fee', 'Paused move']) {
+      const resume = screen.getByRole('button', { name: new RegExp(`Can’t resume ${name}`) })
+      expect(resume).toHaveAttribute('aria-disabled', 'true')
+      await user.click(resume)
+    }
+    expect(screen.getByText('Account tracks balance only')).toBeInTheDocument()
+    const paused = useRecurringStore.getState().rules.filter((rule) => rule.active === 0)
+    expect(paused.map((rule) => rule.id).sort()).toEqual([
+      'archived',
+      'broker',
+      'ok',
+      'paused-move',
+    ])
+  })
+
+  it('moves its window to the new day when the page is back after midnight', async () => {
+    addRule({ id: 'rent', description: 'Rent', next_date: '2028-02-03' })
+    renderUpcoming()
+    await dueList()
+    expect(screen.queryByRole('heading', { level: 3, name: 'Overdue' })).not.toBeInTheDocument()
+
+    await act(async () => {
+      vi.setSystemTime(new Date(2028, 1, 4, 9))
+      window.dispatchEvent(new Event('focus'))
+    })
+
+    // Rent was due on the 3rd: opened on the 4th, it is overdue instead of "coming up".
+    expect(await screen.findByRole('heading', { level: 3, name: 'Overdue' })).toBeInTheDocument()
+  })
 })

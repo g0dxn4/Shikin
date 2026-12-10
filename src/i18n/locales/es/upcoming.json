@@ -59,7 +59,19 @@
     "emptyTitle": "Aún no hay reglas recurrentes",
     "emptyHint": "Agrega la renta, el salario o una suscripción una vez y aparecerá en el calendario.",
     "showMore": "Mostrar {{count}} más",
-    "shown": "{{shown}} de {{total}}"
+    "shown": "{{shown}} de {{total}}",
+    "accountSnapshotOnly": "La cuenta solo lleva saldo",
+    "staleError": "No se pudieron actualizar las reglas recurrentes. Lo que ves puede estar desactualizado.",
+    "resumeBlockedAccount": "No se puede reanudar {{name}}: su cuenta está archivada, no existe o solo lleva saldo. Edita la regla para elegir otra cuenta.",
+    "resumeBlockedTransfer": "No se puede reanudar {{name}}: las transferencias no se programan."
+  },
+  "dialog": {
+    "accountUnavailable": "Esta cuenta no puede registrar movimientos recurrentes (archivada, inexistente o solo de saldo). Elige otra cuenta.",
+    "transferReadOnly": "Las transferencias no se programan, así que esta regla no se puede editar. Puedes pausarla.",
+    "discardTitle": "¿Descartar los cambios?",
+    "discardDescription": "Tus cambios a esta regla no se han guardado.",
+    "discardConfirm": "Descartar",
+    "keepEditing": "Seguir editando"
   },
   "frequency": {
     "daily": "Diaria",

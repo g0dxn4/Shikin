@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import dayjs from 'dayjs'
+import { useCivilDay } from '@/hooks/use-civil-day'
 import { query } from '@/lib/database'
 import { getErrorMessage } from '@/lib/errors'
 import {
@@ -47,7 +48,8 @@ export function useOverviewAccountComparison(
   secondAccountId: string,
   period: NetWorthPeriod
 ) {
-  const endDate = useMemo(() => getOverviewComparisonDateRange(period).endDate, [period])
+  // The range ends today, and "today" moves at midnight rather than staying on the mount day.
+  const endDate = useCivilDay()
   const requestKey = `${firstAccountId}:${secondAccountId}:${period}:${endDate}`
   const requestId = useRef(0)
   const [state, setState] = useState<ComparisonHistoryState>(EMPTY_STATE)

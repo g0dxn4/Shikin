@@ -70,7 +70,8 @@
     "less": "Menos",
     "more": "Más",
     "dayOfWeek": "Día de la semana",
-    "lastNDays": "Últimos {{n}} días",
+    "lastNDays_one": "Último {{count}} día",
+    "lastNDays_other": "Últimos {{count}} días",
     "timeRange": "Rango de tiempo",
     "ranges": {
       "month": "Este mes",
@@ -80,6 +81,7 @@
     },
     "incompleteTotals": "Los totales de gastos no están disponibles hasta que haya tipos de cambio para: {{currencies}}.",
     "invalidData": "Los totales de gastos no están disponibles por datos de moneda no válidos para {{details}}.",
+    "ambiguousRepayments": "Un pago de tarjeta está vinculado solo en parte a un estado de cuenta, por lo que los totales de gastos no están disponibles. Vincula el resto o desvincúlalo para ver el total.",
     "selectDay": "Selecciona un día para revisar los gastos elegibles.",
     "dayDetail": "Detalle del día",
     "openDay": "Ver el día en transacciones",
@@ -93,7 +95,9 @@
     "dayListToggle": "Ver los días en lista",
     "legend": "Intensidad",
     "categoryShare": "{{name}}: parte de la categoría principal",
-    "uncategorized": "Sin categoría"
+    "uncategorized": "Sin categoría",
+    "deletedCategory": "Categoría eliminada",
+    "gridHint": "Usa las flechas del teclado para moverte entre días."
   },
   "reportHero": {
     "activeMeasure": "Medida activa",

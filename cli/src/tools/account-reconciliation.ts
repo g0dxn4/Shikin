@@ -7,12 +7,15 @@ import {
   datedLedgerQuery,
   planDatedReconciliation,
   planReconciliationBridgeSupersession,
+  planSnapshotBalanceObservation,
   planStatementFinalization,
   projectDatedLedger,
   safeMoney,
   selectReconciliationCoverage,
   selectStagedReconciliationRows,
+  snapshotBalanceEvidenceQuery,
   type DatedLedgerRow,
+  type SnapshotBalanceEvidence,
 } from '@shikin/finance-core/reconciliation'
 import {
   z,
@@ -124,13 +127,19 @@ function observations(id: string) {
     [id]
   )
 }
-function hasNewerObservation(accountId: string, date: string): boolean {
-  return (
-    query(
-      'SELECT 1 FROM account_reconciliations WHERE account_id = $1 AND reconciliation_date > $2 LIMIT 1',
-      [accountId, date]
-    ).length > 0
-  )
+export function previewSnapshotAccountBalance(
+  accountId: string,
+  storedBalance: number,
+  observedBalance: number,
+  date = today()
+) {
+  const [evidence] = query<SnapshotBalanceEvidence>(snapshotBalanceEvidenceQuery, [
+    accountId,
+    accountId,
+    accountId,
+    date,
+  ])
+  return planSnapshotBalanceObservation(date, storedBalance, observedBalance, evidence)
 }
 function one(result: { rowsAffected: number }) {
   if (result.rowsAffected !== 1)
@@ -359,16 +368,18 @@ const reconcile: ToolDefinition = {
       )
         throw new Error('Invalid statement period.')
       const snapshotOnly = account.account_mode === 'snapshot_only'
-      const historicalSnapshot = snapshotOnly && hasNewerObservation(account.id, date)
-      const snapshotBalanceAfter = historicalSnapshot ? account.balance : observed
-      const plan = snapshotOnly
+      const snapshotPlan = snapshotOnly
+        ? previewSnapshotAccountBalance(account.id, account.balance, observed, date)
+        : null
+      const historicalSnapshot = snapshotPlan?.historical ?? false
+      const plan = snapshotPlan
         ? {
             asOfLedger: 0,
             currentLedger: 0,
             adjustment: 0,
-            currentBalanceAfter: snapshotBalanceAfter,
+            currentBalanceAfter: snapshotPlan.currentBalanceAfter,
             storedVsLedgerDiscrepancy: null,
-            storedBalanceEffect: safeMoney(snapshotBalanceAfter - account.balance),
+            storedBalanceEffect: safeMoney(snapshotPlan.currentBalanceAfter - account.balance),
             laterActivityRetained: null,
           }
         : context(account, date, observed)

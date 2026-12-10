@@ -162,6 +162,50 @@ function assertLedgerDate(date: string): void {
   }
 }
 
+export type SnapshotBalanceEvidence = {
+  latestReconciliationDate: string | null
+  latestHistoryDate: string | null
+  balanceOnDate: number | null
+}
+
+export type SnapshotBalanceObservationPlan = {
+  date: string
+  observedBalance: number
+  historical: boolean
+  currentBalanceAfter: number
+  historyChanged: boolean
+}
+
+export const snapshotBalanceEvidenceQuery = `SELECT
+  (SELECT MAX(reconciliation_date) FROM account_reconciliations WHERE account_id = $1) AS latestReconciliationDate,
+  (SELECT MAX(date) FROM account_balance_history WHERE account_id = $2) AS latestHistoryDate,
+  (SELECT balance FROM account_balance_history WHERE account_id = $3 AND date = $4) AS balanceOnDate`
+
+export const upsertSnapshotBalanceQuery = `INSERT INTO account_balance_history (id, account_id, date, balance)
+  VALUES ($1, $2, $3, $4)
+  ON CONFLICT(account_id, date) DO UPDATE SET
+    balance = excluded.balance,
+    created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+
+/** Older observations belong in history, not in the current balance. Same-day observations can revise it. */
+export function planSnapshotBalanceObservation(
+  date: string,
+  storedBalance: number,
+  observedBalance: number,
+  evidence: SnapshotBalanceEvidence
+): SnapshotBalanceObservationPlan {
+  const historical =
+    (evidence.latestReconciliationDate !== null && evidence.latestReconciliationDate > date) ||
+    (evidence.latestHistoryDate !== null && evidence.latestHistoryDate > date)
+  return {
+    date,
+    observedBalance,
+    historical,
+    currentBalanceAfter: historical ? storedBalance : observedBalance,
+    historyChanged: evidence.balanceOnDate !== observedBalance,
+  }
+}
+
 export interface DatedLedgerRow {
   id: string
   date: string

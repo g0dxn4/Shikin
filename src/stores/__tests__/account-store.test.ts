@@ -289,7 +289,6 @@ describe('account-store', () => {
         valuationMode: 'portfolio_snapshot',
       })
 
-      expect(mockExecute).toHaveBeenCalledTimes(2)
       expect(mockExecute).toHaveBeenCalledWith(
         expect.stringContaining('INSERT INTO accounts'),
         expect.arrayContaining([
@@ -301,6 +300,10 @@ describe('account-store', () => {
           'snapshot_only',
           'portfolio_snapshot',
         ])
+      )
+      expect(mockExecute).toHaveBeenCalledWith(
+        expect.stringContaining('INSERT INTO account_balance_history'),
+        expect.arrayContaining([dayjs().format('YYYY-MM-DD'), 123456])
       )
       expect(mockExecute).not.toHaveBeenCalledWith(
         expect.stringContaining('INSERT INTO transactions'),
@@ -662,7 +665,7 @@ describe('account-store', () => {
       )
     })
 
-    it('updates snapshot-only balances directly without ledger history', async () => {
+    it('records a newer snapshot balance without creating ledger transactions', async () => {
       mockQuery.mockImplementation((sql: string) => {
         if (sql.includes('SELECT * FROM accounts WHERE id')) {
           return Promise.resolve([
@@ -673,6 +676,11 @@ describe('account-store', () => {
               account_mode: 'snapshot_only',
               valuation_mode: 'portfolio_snapshot',
             }),
+          ])
+        }
+        if (sql.includes('AS latestReconciliationDate')) {
+          return Promise.resolve([
+            { latestReconciliationDate: null, latestHistoryDate: null, balanceOnDate: null },
           ])
         }
         return Promise.resolve([])
@@ -691,6 +699,10 @@ describe('account-store', () => {
       expect(mockExecute).toHaveBeenCalledWith(
         expect.stringContaining('balance = ? WHERE id = ?'),
         expect.arrayContaining([2500, '01ACC001'])
+      )
+      expect(mockExecute).toHaveBeenCalledWith(
+        expect.stringContaining('INSERT INTO account_balance_history'),
+        expect.arrayContaining(['01ACC001', dayjs().format('YYYY-MM-DD'), 2500])
       )
       expect(mockExecute).not.toHaveBeenCalledWith(
         expect.stringContaining('INSERT INTO transactions'),

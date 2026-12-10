@@ -6,8 +6,13 @@ import {
   assertReconciliationLedgerAccount,
   datedLedgerQuery,
   planDatedReconciliation,
+  planSnapshotBalanceObservation,
   projectDatedLedger,
+  snapshotBalanceEvidenceQuery,
+  upsertSnapshotBalanceQuery,
   type DatedLedgerRow,
+  type SnapshotBalanceEvidence,
+  type SnapshotBalanceObservationPlan,
 } from '@shikin/finance-core/reconciliation'
 import { query, execute, withTransaction } from '@/lib/database'
 import type { TransactionClient } from '@/lib/database'
@@ -485,6 +490,16 @@ export const useAccountStore = create<AccountState>((set, get) => ({
             reconciliationDate,
             updatedAt: now,
           })
+        } else if (
+          accountMode === 'snapshot_only' &&
+          (data.balance !== undefined || data.observedDate !== undefined)
+        ) {
+          await tx.execute(upsertSnapshotBalanceQuery, [
+            generateId(),
+            id,
+            reconciliationDate,
+            observedBalance,
+          ])
         }
         await auditAccount(
           tx,
@@ -578,6 +593,25 @@ export const useAccountStore = create<AccountState>((set, get) => ({
             ? toCentavos(data.balance)
             : undefined
         const requestedBalance = observedBalance ?? existing[0].balance
+        let snapshotPlan: SnapshotBalanceObservationPlan | null = null
+        if (
+          nextMode === 'snapshot_only' &&
+          observedDate !== undefined &&
+          observedBalance !== undefined
+        ) {
+          const [evidence] = await tx.query<SnapshotBalanceEvidence>(snapshotBalanceEvidenceQuery, [
+            id,
+            id,
+            id,
+            observedDate,
+          ])
+          snapshotPlan = planSnapshotBalanceObservation(
+            observedDate,
+            existing[0].balance,
+            observedBalance,
+            evidence
+          )
+        }
         const metadata = accountMetadata(data, existing[0])
         const valuationMode = accountValuationDeclaration({
           type: existing[0].type,
@@ -611,10 +645,10 @@ export const useAccountStore = create<AccountState>((set, get) => ({
         }
 
         let metadataUpdate: { rowsAffected: number }
-        if (nextMode === 'snapshot_only' && requestedBalance !== existing[0].balance) {
+        if (snapshotPlan && snapshotPlan.currentBalanceAfter !== existing[0].balance) {
           metadataUpdate = await tx.execute(
             `UPDATE accounts SET name = ?, type = ?, currency = ?, credit_limit = ?, statement_closing_day = ?, payment_due_day = ?, account_mode = ?, valuation_mode = ?, icon = ?, color = ?, updated_at = ?, balance = ? WHERE id = ? AND is_archived = 0`,
-            [...metadataParams, requestedBalance, id]
+            [...metadataParams, snapshotPlan.currentBalanceAfter, id]
           )
         } else if (currentMode === 'snapshot_only' && nextMode === 'transactional') {
           metadataUpdate = await tx.execute(
@@ -641,12 +675,31 @@ export const useAccountStore = create<AccountState>((set, get) => ({
             updatedAt: now,
           })
         }
+        if (snapshotPlan?.historyChanged) {
+          await tx.execute(upsertSnapshotBalanceQuery, [
+            generateId(),
+            id,
+            snapshotPlan.date,
+            snapshotPlan.observedBalance,
+          ])
+        }
+        const [updatedAccount] = await tx.query<Account>('SELECT * FROM accounts WHERE id = ?', [
+          id,
+        ])
         await auditAccount(
           tx,
           id,
           'update',
           existing[0],
-          (await tx.query<Account>('SELECT * FROM accounts WHERE id = ?', [id]))[0]
+          snapshotPlan?.historyChanged
+            ? {
+                ...updatedAccount,
+                balanceObservation: {
+                  date: snapshotPlan.date,
+                  balance: snapshotPlan.observedBalance,
+                },
+              }
+            : updatedAccount
         )
       })
       set({ lastReconciliation: reconciliation })

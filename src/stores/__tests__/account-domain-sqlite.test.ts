@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runHostedTestMigrations } from '../../../cli/src/backend-foundation-test-schema'
 const holder = vi.hoisted(() => ({ db: null as unknown as Database.Database, fail: '' }))
 vi.mock('@/lib/database', () => {
-  const query = async (sql: string, params: unknown[] = []) => holder.db.prepare(sql).all(...params)
+  const query = async (sql: string, params: unknown[] = []) =>
+    holder.db.prepare(sql.replace(/\$\d+/g, '?')).all(...params)
   const execute = async (sql: string, params: unknown[] = []) => {
     if (holder.fail && sql.includes(holder.fail)) throw new Error('Injected native failure')
     return { rowsAffected: holder.db.prepare(sql.replace(/\$\d+/g, '?')).run(...params).changes }
@@ -190,6 +191,27 @@ describe('native account domain real SQLite parity', () => {
       expect(rows('account_balance_history')).toEqual(before.account_balance_history)
     }
   )
+
+  it('keeps the newer snapshot balance while saving an older dated observation', async () => {
+    await store().add({
+      ...data,
+      accountMode: 'snapshot_only',
+      balance: 200,
+      observedDate: '2025-02-15',
+    })
+    const id = store().accounts[0]!.id
+    await store().update(id, { ...data, balance: 100, observedDate: '2025-01-15' })
+
+    expect(store().getById(id)?.balance).toBe(20_000)
+    expect(rows('account_balance_history')).toMatchObject([
+      { account_id: id, date: '2025-02-15', balance: 20_000 },
+      { account_id: id, date: '2025-01-15', balance: 10_000 },
+    ])
+    expect(rows('transactions')).toEqual([])
+
+    await store().update(id, { ...data, balance: 300, observedDate: '2025-03-15' })
+    expect(store().getById(id)?.balance).toBe(30_000)
+  })
 
   it.each(['archive', 'remove'] as const)(
     'does not restore primary status after %s archives a linked account',

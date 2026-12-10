@@ -304,6 +304,87 @@ describe('dated reconciliation', () => {
     })
     expect(rows('transactions')).toHaveLength(0)
   })
+
+  it.each(['update-account', 'upsert-account'])(
+    'keeps a newer undated balance entered through %s when recording an old statement',
+    async (tool) => {
+      holder.db.exec("UPDATE accounts SET account_mode = 'snapshot_only' WHERE id = 'a'")
+      const result = await call(tool, { accountId: 'a', balance: 200 })
+      expect(result.account.balanceCentavos).toBe(20_000)
+      expect(await observe(100, '2025-01-15')).toMatchObject({
+        currentBalanceAfterCentavos: 20_000,
+        storedBalanceEffectCentavos: 0,
+      })
+      expect(rows('accounts')[0]?.balance).toBe(20_000)
+    }
+  )
+
+  it('uses a newer history-only snapshot as evidence when recording an older statement', async () => {
+    holder.db.exec(
+      "UPDATE accounts SET account_mode = 'snapshot_only', balance = 20000 WHERE id = 'a'"
+    )
+    await call('balance-snapshot', { accountId: 'a', balance: 200, date: '2025-02-15' })
+    expect(await observe(100, '2025-01-15')).toMatchObject({
+      currentBalanceAfterCentavos: 20_000,
+      storedBalanceEffectCentavos: 0,
+    })
+    expect(rows('account_balance_history')).toMatchObject([
+      { date: '2025-02-15', balance: 20_000 },
+      { date: '2025-01-15', balance: 10_000 },
+    ])
+    expect(rows('accounts')[0]?.balance).toBe(20_000)
+  })
+
+  it.each(['update-account', 'upsert-account'])(
+    'records an older dated %s balance in history without changing the current balance',
+    async (tool) => {
+      holder.db.exec("UPDATE accounts SET account_mode = 'snapshot_only' WHERE id = 'a'")
+      await observe(200, '2025-02-15')
+      const input = { accountId: 'a', balance: 100, observedDate: '2025-01-15' }
+      const before = snapshot()
+      expect(await call(tool, { ...input, dryRun: true })).toMatchObject({
+        wouldUpdate: { after: { balanceCentavos: 20_000 } },
+      })
+      expect(snapshot()).toEqual(before)
+      expect(await call(tool, input)).toMatchObject({ account: { balanceCentavos: 20_000 } })
+      expect(rows('account_balance_history')).toMatchObject([
+        { date: '2025-02-15', balance: 20_000 },
+        { date: '2025-01-15', balance: 10_000 },
+      ])
+      expect(rows('accounts')[0]?.balance).toBe(20_000)
+      const after = snapshot()
+      expect(await call('upsert-account', input)).toMatchObject({ changed: false })
+      expect(snapshot()).toEqual(after)
+      expect(
+        await call(tool, { ...input, balance: 300, observedDate: '2025-03-15' })
+      ).toMatchObject({ account: { balanceCentavos: 30_000 } })
+    }
+  )
+
+  it.each(['create-account', 'upsert-account'])(
+    'preserves a dated snapshot opening created by %s when an older statement is recorded',
+    async (tool) => {
+      const created = await call(tool, {
+        name: 'Observed account',
+        accountMode: 'snapshot_only',
+        currency: 'USD',
+        balance: 200,
+        observedDate: '2025-02-15',
+      })
+      const accountId = created.account.id
+      expect(
+        await call('reconcile', {
+          accountId,
+          actualBalance: 100,
+          date: '2025-01-15',
+          basis: 'effective_ledger',
+          apply: true,
+        })
+      ).toMatchObject({ currentBalanceAfterCentavos: 20_000 })
+      expect(rows('accounts').find((account) => account.id === accountId)?.balance).toBe(20_000)
+    }
+  )
+
   it('retains later activity, discloses discrepancy, keeps history and rejects crossing anchors atomically', async () => {
     tx('early', 1000)
     tx('late', 200, '2025-02-03', { type: 'expense' })

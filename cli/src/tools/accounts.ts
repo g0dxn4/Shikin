@@ -1,11 +1,13 @@
 import {
   accountValuationDeclaration,
   assertObservationDate,
+  upsertSnapshotBalanceQuery,
   type ValuationDeclaration,
 } from '@shikin/finance-core/reconciliation'
 import {
   accountReconciliationTools,
   reconcileTransactionalAccountBalance,
+  previewSnapshotAccountBalance,
   previewTransactionalAccountBalance,
   planReceipt,
 } from './account-reconciliation.js'
@@ -117,15 +119,12 @@ function accountUpdateAuditPayload(account: AccountRow, balanceChanged: boolean)
 }
 
 function upsertBalanceSnapshot(accountId: string, date: string, balanceCentavos: number) {
-  const [{ id }] = query<{ id: string }>(
-    `INSERT INTO account_balance_history (id, account_id, date, balance)
-     VALUES ($1, $2, $3, $4)
-     ON CONFLICT(account_id, date) DO UPDATE SET
-       balance = excluded.balance,
-       created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-     RETURNING id`,
-    [generateId(), accountId, date, balanceCentavos]
-  )
+  const [{ id }] = query<{ id: string }>(`${upsertSnapshotBalanceQuery} RETURNING id`, [
+    generateId(),
+    accountId,
+    date,
+    balanceCentavos,
+  ])
 
   return {
     id,
@@ -455,12 +454,21 @@ function prepareAccountUpdate(
   const nextMode = input.accountMode ?? currentMode
   const requestedBalanceCentavos =
     input.balance !== undefined ? toCentavos(input.balance) : account.balance
+  const snapshotPlan =
+    nextMode === 'snapshot_only' && input.balance !== undefined
+      ? previewSnapshotAccountBalance(
+          account.id,
+          account.balance,
+          requestedBalanceCentavos,
+          input.observedDate
+        )
+      : null
   const updatedAccount: AccountRow = {
     ...account,
     name: input.name ?? account.name,
     type: input.type ?? account.type,
     currency: input.currency ?? account.currency,
-    balance: requestedBalanceCentavos,
+    balance: snapshotPlan?.currentBalanceAfter ?? requestedBalanceCentavos,
     credit_limit:
       input.creditLimit !== undefined
         ? input.creditLimit === null
@@ -511,11 +519,8 @@ function prepareAccountUpdate(
   ) {
     addSet('currency', input.currency)
   }
-  if (
-    nextMode === 'snapshot_only' &&
-    shouldSet(input.balance !== undefined, requestedBalanceCentavos !== account.balance)
-  ) {
-    addSet('balance', requestedBalanceCentavos)
+  if (snapshotPlan && snapshotPlan.currentBalanceAfter !== account.balance) {
+    addSet('balance', snapshotPlan.currentBalanceAfter)
   } else if (
     currentMode === 'snapshot_only' &&
     nextMode === 'transactional' &&
@@ -558,6 +563,7 @@ function prepareAccountUpdate(
     nextParamIdx: paramIdx,
     requestedBalanceCentavos,
     needsBalanceReconciliation,
+    snapshotPlan,
   }
 }
 
@@ -796,6 +802,8 @@ const createAccount: ToolDefinition = {
           observedBalance: balanceCentavos,
           storedBalanceBefore: 0,
         })
+      } else if (accountMode === 'snapshot_only' && (balance !== 0 || observedDate !== undefined)) {
+        upsertBalanceSnapshot(id, observedDate ?? dayjs().format('YYYY-MM-DD'), balanceCentavos)
       }
       writeAuditLog({
         entity: 'account',
@@ -1041,7 +1049,10 @@ const upsertAccount: ToolDefinition = {
       const prepared = prepareAccountUpdate(existing, updateInput, true)
       const aliasWouldChange = Boolean(normalizedAlias && existingAliasTarget !== existing.id)
       const changed =
-        prepared.setClauses.length > 0 || prepared.needsBalanceReconciliation || aliasWouldChange
+        prepared.setClauses.length > 0 ||
+        prepared.needsBalanceReconciliation ||
+        prepared.snapshotPlan?.historyChanged === true ||
+        aliasWouldChange
       return {
         success: true,
         action: 'updated' as const,
@@ -1057,7 +1068,9 @@ const upsertAccount: ToolDefinition = {
         wouldSetAlias: normalizedAlias
           ? { alias: normalizedAlias, accountId: existing.id, changed: aliasWouldChange }
           : null,
-        message: `Dry run: account "${prepared.updatedAccount.name}" would be updated.`,
+        message: prepared.snapshotPlan?.historical
+          ? `Dry run: the snapshot on ${prepared.snapshotPlan.date} would not change the current balance.`
+          : `Dry run: account "${prepared.updatedAccount.name}" would be updated.`,
       }
     }
 
@@ -1132,6 +1145,11 @@ const upsertAccount: ToolDefinition = {
             observedBalance: balanceCentavos,
             storedBalanceBefore: 0,
           })
+        } else if (
+          createdAccount.account_mode === 'snapshot_only' &&
+          (balance !== undefined || observedDate !== undefined)
+        ) {
+          upsertBalanceSnapshot(id, observedDate ?? dayjs().format('YYYY-MM-DD'), balanceCentavos)
         }
         if (normalizedAlias) setAccountAlias(id, normalizedAlias)
 
@@ -1195,7 +1213,10 @@ const upsertAccount: ToolDefinition = {
       const prepared = prepareAccountUpdate(currentAccount, updateInput, true)
       const aliasWouldChange = Boolean(normalizedAlias && currentAliasTarget !== currentAccount.id)
       const changed =
-        prepared.setClauses.length > 0 || prepared.needsBalanceReconciliation || aliasWouldChange
+        prepared.setClauses.length > 0 ||
+        prepared.needsBalanceReconciliation ||
+        prepared.snapshotPlan?.historyChanged === true ||
+        aliasWouldChange
 
       if (prepared.setClauses.length > 0) {
         const updateClauses = [
@@ -1220,6 +1241,13 @@ const upsertAccount: ToolDefinition = {
           storedBalanceBefore: currentAccount.balance,
         })
       }
+      const balanceObservation = prepared.snapshotPlan?.historyChanged
+        ? upsertBalanceSnapshot(
+            currentAccount.id,
+            prepared.snapshotPlan.date,
+            prepared.snapshotPlan.observedBalance
+          )
+        : null
 
       if (normalizedAlias) {
         const aliasResult = setAccountAlias(currentAccount.id, normalizedAlias)
@@ -1243,6 +1271,7 @@ const upsertAccount: ToolDefinition = {
           },
           after: {
             ...accountUpdateAuditPayload(finalAccount, balanceChanged),
+            ...(balanceObservation ? { balanceObservation } : {}),
             ...(normalizedAlias
               ? {
                   alias: {
@@ -1264,7 +1293,9 @@ const upsertAccount: ToolDefinition = {
         account: accountAuditSnapshot(finalAccount),
         reconciliation: prepared.reconciliationReceipt,
         alias: normalizedAlias,
-        message: `Updated account "${finalAccount.name}".`,
+        message: prepared.snapshotPlan?.historical
+          ? `Updated the snapshot on ${prepared.snapshotPlan.date} without changing the current balance.`
+          : `Updated account "${finalAccount.name}".`,
       }
     })
   },
@@ -1421,7 +1452,9 @@ const updateAccount: ToolDefinition = {
           after: accountAuditSnapshot(prepared.updatedAccount),
           reconciliation: prepared.reconciliationReceipt,
         },
-        message: `Dry run: account "${prepared.updatedAccount.name}" would be updated.`,
+        message: prepared.snapshotPlan?.historical
+          ? `Dry run: the snapshot on ${prepared.snapshotPlan.date} would not change the current balance.`
+          : `Dry run: account "${prepared.updatedAccount.name}" would be updated.`,
       }
     }
 
@@ -1461,6 +1494,13 @@ const updateAccount: ToolDefinition = {
           storedBalanceBefore: currentAccount.balance,
         })
       }
+      const balanceObservation = prepared.snapshotPlan?.historyChanged
+        ? upsertBalanceSnapshot(
+            accountId,
+            prepared.snapshotPlan.date,
+            prepared.snapshotPlan.observedBalance
+          )
+        : null
 
       const finalAccount = getAccountById(accountId)
       if (!finalAccount || !isAccountWriteEligible(finalAccount)) {
@@ -1472,12 +1512,17 @@ const updateAccount: ToolDefinition = {
         entityId: accountId,
         action: 'update',
         before: accountUpdateAuditPayload(currentAccount, balanceChanged),
-        after: accountUpdateAuditPayload(finalAccount, balanceChanged),
+        after: {
+          ...accountUpdateAuditPayload(finalAccount, balanceChanged),
+          ...(balanceObservation ? { balanceObservation } : {}),
+        },
       })
 
       return {
         success: true,
-        message: `Updated account "${finalAccount.name}".`,
+        message: prepared.snapshotPlan?.historical
+          ? `Updated the snapshot on ${prepared.snapshotPlan.date} without changing the current balance.`
+          : `Updated account "${finalAccount.name}".`,
         account: accountAuditSnapshot(finalAccount),
         reconciliation: prepared.reconciliationReceipt,
       }

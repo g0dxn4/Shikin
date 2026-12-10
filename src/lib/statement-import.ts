@@ -1,6 +1,5 @@
 import { withTransaction, type TransactionClient } from '@/lib/database'
 import { generateId } from '@/lib/ulid'
-import { toCentavos } from '@/lib/money'
 import { parseStatement, type ParsedTransaction } from '@/lib/statement-parser'
 import { calculateSignedLedgerDeltas } from '@shikin/finance-core'
 import {
@@ -99,8 +98,7 @@ type ExistingRow = {
 }
 
 type PlannedStatementRow = {
-  transaction: ParsedTransaction & { type: 'income' | 'expense' }
-  amountCentavos: number
+  transaction: ParsedTransaction
   importFingerprint: string
   contentFingerprint: string
   identityKey: string
@@ -137,9 +135,7 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Unknown error'
 }
 
-function assertSupportedType(
-  transaction: ParsedTransaction
-): asserts transaction is ParsedTransaction & { type: 'income' | 'expense' } {
+function assertSupportedType(transaction: ParsedTransaction): void {
   if (transaction.type !== 'income' && transaction.type !== 'expense') {
     throw new Error(
       `Unsupported imported transaction type "${String(transaction.type)}" for "${transaction.description}" (${transaction.date})`
@@ -291,19 +287,14 @@ async function createPlan(
     accountId,
     sourceNamespace,
   })
-  const prepared = parsed.map((transaction) => ({
-    transaction: transaction as ParsedTransaction & {
-      type: 'income' | 'expense'
-    },
-    amountCentavos: toCentavos(transaction.amount),
-  }))
-  for (const row of prepared) {
-    if (!Number.isSafeInteger(row.amountCentavos) || row.amountCentavos <= 0) {
-      throw new Error(`Invalid imported amount for "${row.transaction.description}"`)
+  for (const transaction of parsed) {
+    const { amountCentavos } = transaction
+    if (!Number.isSafeInteger(amountCentavos) || amountCentavos <= 0) {
+      throw new Error(`Invalid imported amount for "${transaction.description}"`)
     }
     const ledger = calculateSignedLedgerDeltas({
-      type: row.transaction.type,
-      amountCentavos: row.amountCentavos,
+      type: transaction.type,
+      amountCentavos,
       currency: accountCurrency,
       account: {
         accountId,
@@ -322,23 +313,23 @@ async function createPlan(
     }
   }
   const identities = prepareImportIdentities(
-    prepared.map(({ transaction, amountCentavos }) => ({
+    parsed.map((transaction) => ({
       accountId,
       sourceNamespace,
       date: transaction.date,
       type: transaction.type,
-      amountCentavos,
+      amountCentavos: transaction.amountCentavos,
       currency: accountCurrency,
       description: transaction.description,
       externalId: transaction.externalId,
     })),
-    prepared.map(({ transaction, amountCentavos }) => ({
+    parsed.map((transaction) => ({
       accountId,
       sourceNamespace,
       externalId: transaction.externalId,
       date: transaction.date,
       type: transaction.type,
-      amountCentavos,
+      amountCentavos: transaction.amountCentavos,
       currency: accountCurrency,
       transferToAccountId: null,
     }))
@@ -351,7 +342,7 @@ async function createPlan(
   const rows: PlannedStatementRow[] = []
   const earlier = new Map<string, PlannedStatementRow>()
 
-  for (const [index, preparedRow] of prepared.entries()) {
+  for (const [index, transaction] of parsed.entries()) {
     const identity = identities[index]
     const previous = earlier.get(identity.identityKey)
     if (previous) {
@@ -362,12 +353,12 @@ async function createPlan(
       }
       rows.push({
         ...previous,
-        transaction: preparedRow.transaction,
+        transaction,
         action: 'skip',
       })
       continue
     }
-    const externalId = preparedRow.transaction.externalId ?? null
+    const externalId = transaction.externalId ?? null
     const exact =
       externalId !== null
         ? await tx.query<ExistingRow>(
@@ -390,10 +381,10 @@ async function createPlan(
     if (match) {
       const legacyMatches =
         match.account_id === accountId &&
-        match.type === preparedRow.transaction.type &&
-        match.amount === preparedRow.amountCentavos &&
+        match.type === transaction.type &&
+        match.amount === transaction.amountCentavos &&
         match.currency.toUpperCase() === accountCurrency.toUpperCase() &&
-        match.date === preparedRow.transaction.date &&
+        match.date === transaction.date &&
         match.transfer_to_account_id === null
       if (
         (match.import_content_fingerprint &&
@@ -408,7 +399,7 @@ async function createPlan(
         )
       }
       const planned: PlannedStatementRow = {
-        ...preparedRow,
+        transaction,
         importFingerprint: identity.identity.canonicalMaterial!,
         contentFingerprint: identity.contentFingerprint,
         identityKey: identity.identityKey,
@@ -434,11 +425,11 @@ async function createPlan(
        ORDER BY date DESC, created_at DESC, id DESC`,
       [
         accountId,
-        preparedRow.transaction.type,
-        preparedRow.amountCentavos,
+        transaction.type,
+        transaction.amountCentavos,
         accountCurrency.toUpperCase(),
-        preparedRow.transaction.date,
-        preparedRow.transaction.date,
+        transaction.date,
+        transaction.date,
       ]
     )
     for (const candidate of candidates) {
@@ -459,10 +450,10 @@ async function createPlan(
         existingTransactionId: candidate.id,
         incoming: {
           rowIndex: index,
-          date: preparedRow.transaction.date.slice(0, 10),
-          description: preparedRow.transaction.description.slice(0, 200),
-          type: preparedRow.transaction.type,
-          amountCentavos: preparedRow.amountCentavos,
+          date: transaction.date.slice(0, 10),
+          description: transaction.description.slice(0, 200),
+          type: transaction.type,
+          amountCentavos: transaction.amountCentavos,
           currency: accountCurrency.slice(0, 10),
         },
         existing: {
@@ -516,7 +507,7 @@ async function createPlan(
       else if (action !== 'keep_existing') action = 'distinct'
     }
     const planned: PlannedStatementRow = {
-      ...preparedRow,
+      transaction,
       importFingerprint: identity.identity.canonicalMaterial!,
       contentFingerprint: identity.contentFingerprint,
       identityKey: identity.identityKey,
@@ -581,7 +572,8 @@ function plannedBalanceDelta(plan: StatementPlan): number {
   const hasBalanceImpact = plan.importTreatment.ledgerTreatment === 'normal'
   for (const row of plan.rows) {
     if (row.action !== 'create' && row.action !== 'distinct') continue
-    const effect = BigInt(row.amountCentavos) * (row.transaction.type === 'income' ? 1n : -1n)
+    const effect =
+      BigInt(row.transaction.amountCentavos) * (row.transaction.type === 'income' ? 1n : -1n)
     aggregate += effect
     assertSafeCentavos(aggregate, 'Statement import balance delta')
     if (hasBalanceImpact) {
@@ -730,7 +722,9 @@ export function commitStatementFile(
       } else {
         const transactionId = generateId()
         const rowDelta =
-          row.transaction.type === 'income' ? row.amountCentavos : -row.amountCentavos
+          row.transaction.type === 'income'
+            ? row.transaction.amountCentavos
+            : -row.transaction.amountCentavos
         const rowBalanceDelta = plan.importTreatment.ledgerTreatment === 'normal' ? rowDelta : 0
         const previousBalance = runningBalance
         runningBalance += rowBalanceDelta
@@ -745,7 +739,7 @@ export function commitStatementFile(
             transactionId,
             accountId,
             row.transaction.type,
-            row.amountCentavos,
+            row.transaction.amountCentavos,
             plan.accountCurrency,
             row.transaction.description,
             row.transaction.date,
@@ -771,7 +765,7 @@ export function commitStatementFile(
               accountId,
               categoryId: null,
               type: row.transaction.type,
-              amountCentavos: row.amountCentavos,
+              amountCentavos: row.transaction.amountCentavos,
               currency: plan.accountCurrency,
               description: row.transaction.description,
               notes: null,

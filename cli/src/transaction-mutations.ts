@@ -794,10 +794,12 @@ export const addTransactionInputSchema = z.object({
 
 export type AddTransactionInput = z.infer<typeof addTransactionInputSchema>
 
-function startAddTransaction(input: AddTransactionInput) {
-  const { amount, date, type, ledgerTreatment, stagingBatchId } = input
+function startAddTransaction(
+  input: AddTransactionInput,
+  inputAmountCentavos = toCentavos(input.amount)
+) {
+  const { date, type, ledgerTreatment, stagingBatchId } = input
   const id = generateId()
-  const inputAmountCentavos = toCentavos(amount)
   const txDate = date || dayjs().format('YYYY-MM-DD')
   const transactionLedgerTreatment = ledgerTreatment ?? 'normal'
   const transactionStagingBatchId = stagingBatchId ?? null
@@ -1133,9 +1135,12 @@ function formatAddTransactionPreview(input: AddTransactionInput, prepared: Prepa
   }
 }
 
-/** Validate and preview add input without exposing the public tool envelope to CSV planning. */
-export function prepareAddTransaction(input: AddTransactionInput & { dryRun: true }) {
-  const started = startAddTransaction(input)
+/** Preview validated CSV fields while preserving the amount parsed from the source text. */
+export function prepareAddTransaction(
+  input: AddTransactionInput & { dryRun: true },
+  amountCentavos: number
+) {
+  const started = startAddTransaction(input, amountCentavos)
   if (!started.success) return started
   return transaction(() => {
     const prepared = prepareAddTransactionInTransaction(input, started)

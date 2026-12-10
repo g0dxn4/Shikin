@@ -50,6 +50,96 @@ beforeEach(() => {
 
 afterEach(() => holder.db.close())
 
+const manage = (input: Record<string, unknown>) => call('manage-recurring-transaction', input)
+const createInput = {
+  action: 'create',
+  description: 'Daily bill',
+  amount: 10,
+  type: 'expense',
+  frequency: 'daily',
+  nextDate: '2026-11-08',
+  accountId: 'a',
+}
+
+describe('recurring rule write eligibility', () => {
+  it('rejects impossible billing dates on creation and update', async () => {
+    const before = ruleRow()
+    expect(await manage({ ...createInput, nextDate: '2026-02-31' })).toMatchObject({
+      success: false,
+      message: expect.stringMatching(/calendar date/),
+    })
+    expect(
+      await manage({ action: 'update', ruleId: 'rule-1', nextDate: '2026-02-31' })
+    ).toMatchObject({ success: false })
+    expect(holder.db.prepare('SELECT id FROM recurring_rules').all()).toEqual([{ id: 'rule-1' }])
+    expect(ruleRow()).toEqual(before)
+  })
+
+  it('rejects creating, moving and resuming rules on snapshot-only accounts, including dry runs', async () => {
+    holder.db.exec(`INSERT INTO accounts (id, name, type, currency, account_mode)
+      VALUES ('snapshot', 'Portfolio', 'investment', 'USD', 'snapshot_only');
+      DELETE FROM transactions`)
+    const before = ruleRow()
+    for (const input of [
+      { ...createInput, accountId: 'snapshot' },
+      { action: 'update', ruleId: 'rule-1', accountId: 'snapshot', dryRun: true },
+      { action: 'update', ruleId: 'rule-1', accountId: 'snapshot' },
+    ]) {
+      expect(await manage(input)).toMatchObject({
+        success: false,
+        message: expect.stringMatching(/snapshot-only/),
+      })
+    }
+    expect(ruleRow()).toEqual(before)
+    holder.db.exec("UPDATE recurring_rules SET active = 0, account_id = 'snapshot'")
+    expect(await manage({ action: 'toggle', ruleId: 'rule-1' })).toMatchObject({
+      success: false,
+      message: expect.stringMatching(/snapshot-only/),
+    })
+    expect(ruleRow().active).toBe(0)
+  })
+
+  it('checks the final category direction on create and on a type-only update', async () => {
+    holder.db.exec('DELETE FROM transactions')
+    expect(await manage({ ...createInput, category: 'Salary' })).toMatchObject({
+      success: false,
+      message: expect.stringMatching(/Category direction/),
+    })
+    expect(await manage({ action: 'update', ruleId: 'rule-1', type: 'income' })).toMatchObject({
+      success: false,
+      message: expect.stringMatching(/Category direction/),
+    })
+    expect(ruleRow()).toMatchObject({ type: 'expense', category_id: '01HOUSING00000000000000000' })
+  })
+
+  it('preserves the 31st when the February cursor and monthly frequency are re-saved unchanged', async () => {
+    holder.db.exec("UPDATE recurring_rules SET next_date = '2026-02-28', anchor_day = 31")
+    expect(
+      await manage({
+        action: 'update',
+        ruleId: 'rule-1',
+        frequency: 'monthly',
+        nextDate: '2026-02-28',
+        anchorKind: 'fixed_day',
+      })
+    ).toMatchObject({ success: true })
+    expect(ruleRow()).toMatchObject({ anchor_kind: 'fixed_day', anchor_day: 31 })
+  })
+
+  it('does not match today’s explicitly linked payment to tomorrow’s daily bill', async () => {
+    holder.db.exec(`UPDATE recurring_rules SET frequency = 'daily', next_date = '2026-11-09';
+      UPDATE transactions SET date = '2026-11-08', status = 'posted'`)
+    const result = await call('get-recurring-expected-vs-paid', {
+      startDate: '2026-11-09',
+      endDate: '2026-11-09',
+      asOfDate: '2026-11-08',
+    })
+    expect(result).toMatchObject({
+      expected: [{ dueDate: '2026-11-09', status: 'unpaid', paid: false }],
+    })
+  })
+})
+
 describe('manage-recurring-transaction nullable maintenance', () => {
   it('omits endDate, notes, and category without changing schedule, subcategory, or generated transactions', async () => {
     const beforeTx = holder.db.prepare('SELECT * FROM transactions WHERE id = ?').get('tx-old')

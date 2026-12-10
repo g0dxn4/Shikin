@@ -8,7 +8,6 @@ import {
   sha256Fingerprint,
   type ImportReviewDecision,
 } from '@shikin/finance-core/imports'
-import { execute, generateId, query, transaction, writeAuditLog } from './tools/shared.js'
 import {
   execute,
   generateId,
@@ -193,6 +192,16 @@ function rowAccount(row: ExistingImportRow): string {
 }
 
 function planImport(request: AtomicImportRequest): ImportPlan {
+  // The file is read outside SQLite. Validate its bound denomination under the same
+  // transaction that constructs the evidence and, on apply, writes the rows.
+  const { accountId, accountCurrency } = request.options
+  const account = resolveAccountId(accountId)
+  if (!account.success) throw new Error(account.message)
+  if (account.currency !== accountCurrency) {
+    throw new Error(
+      `Account currency changed from ${accountCurrency} to ${account.currency}. Preview the file again before importing.`
+    )
+  }
   const state = currentState()
   const decisions = canonicalReviewDecisions(request.decisions ?? [])
   const identityInputs = request.rows.map((row) => ({

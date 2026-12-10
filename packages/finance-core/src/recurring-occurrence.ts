@@ -253,6 +253,28 @@ export function planRecurringOccurrence(
     date,
     nextDate,
     active: rule.end_date && nextDate > rule.end_date ? 0 : 1,
+  }
+  let pending = false
+  let ambiguous = false
+  for (const { status } of recordedOccurrences) {
+    const normalized = normalizePostingStatus(status)
+    if (normalized === 'posted' || normalized === 'cleared') {
+      return { kind: 'advance', ...schedule }
+    }
+    if (normalized === 'pending') pending = true
+    else ambiguous = true
+  }
+  if (ambiguous) {
+    throw new Error(
+      `Recurring rule "${rule.description}" has a linked entry with an unknown status on ${date}. Correct the linked entry or pause the rule before materializing it.`
+    )
+  }
+  if (pending)
+    return pendingRecurringOccurrenceAdvancesSchedule ? { kind: 'advance', ...schedule } : null
+
+  return {
+    kind: 'occurrence',
+    ...schedule,
     transaction: {
       account_id: rule.account_id,
       category_id: rule.category_id,

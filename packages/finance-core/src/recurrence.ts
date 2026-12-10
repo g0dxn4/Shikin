@@ -3,6 +3,41 @@ export type RecurrenceAnchorIntent = 'fixed_day' | 'end_of_month'
 
 export type RecurrenceAnchor = { kind: 'day_of_month'; day: number } | { kind: 'end_of_month' }
 
+export interface StoredRecurrenceAnchor {
+  anchor_kind: RecurrenceAnchorIntent | null
+  anchor_day: number | null
+}
+
+/** Preserve saved intent when an editor resubmits a schedule unchanged. */
+export function resolveRecurringRuleAnchor(
+  {
+    nextDate,
+    frequency,
+    anchorKind,
+  }: {
+    nextDate: string
+    frequency: string
+    anchorKind?: RecurrenceAnchorIntent
+  },
+  previous?: StoredRecurrenceAnchor & { next_date: string; frequency: string }
+): StoredRecurrenceAnchor {
+  if (frequency !== 'monthly' && frequency !== 'quarterly' && frequency !== 'yearly') {
+    return { anchor_kind: null, anchor_day: null }
+  }
+  if (
+    previous &&
+    previous.next_date === nextDate &&
+    previous.frequency === frequency &&
+    (anchorKind === undefined || anchorKind === previous.anchor_kind)
+  ) {
+    return { anchor_kind: previous.anchor_kind, anchor_day: previous.anchor_day }
+  }
+  if ((anchorKind ?? previous?.anchor_kind) === 'end_of_month') {
+    return { anchor_kind: 'end_of_month', anchor_day: null }
+  }
+  return { anchor_kind: 'fixed_day', anchor_day: Number(nextDate.slice(8)) }
+}
+
 export interface AnchoredRecurrenceResult {
   status: 'resolved'
   date: string

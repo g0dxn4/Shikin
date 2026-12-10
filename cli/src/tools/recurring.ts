@@ -248,14 +248,11 @@ function findRecurringMatch(input: {
     tx.amount === occurrence.amount &&
     normalizeCurrencyCode(tx.currency) === occurrence.currency
 
-  const byLink = transactions
-    .filter((tx) => tx.recurring_rule_id === occurrence.rule.id && sameShape(tx))
-    .sort(
-      (a, b) =>
-        Math.abs(dayjs(a.date).diff(dayjs(occurrence.dueDate), 'day')) -
-        Math.abs(dayjs(b.date).diff(dayjs(occurrence.dueDate), 'day'))
-    )
-  if (byLink[0]) return { transaction: byLink[0], method: 'recurring_rule_id' }
+  const byLink = transactions.find(
+    (tx) =>
+      tx.recurring_rule_id === occurrence.rule.id && tx.date === occurrence.dueDate && sameShape(tx)
+  )
+  if (byLink) return { transaction: byLink, method: 'recurring_rule_id' }
 
   const fallback = transactions
     .filter(
@@ -370,10 +367,8 @@ function requireRecurringRuleId(
   return { success: true, ruleId }
 }
 
-async function findRecurringRule(ruleId: string): Promise<RecurringRuleRow | null> {
-  const existing = await query<RecurringRuleRow>('SELECT * FROM recurring_rules WHERE id = $1', [
-    ruleId,
-  ])
+function findRecurringRule(ruleId: string): RecurringRuleRow | null {
+  const existing = query<RecurringRuleRow>('SELECT * FROM recurring_rules WHERE id = $1', [ruleId])
   return existing.length === 0 ? null : existing[0]
 }
 
@@ -730,6 +725,8 @@ function updateRecurringRule(input: RecurringRuleActionInput) {
   if (!rule) {
     return { success: false, message: `Recurring rule ${ruleId} not found.` }
   }
+  if (rule.type === 'transfer' || input.type === 'transfer')
+    return unsupportedRecurringTransferFailure()
   if (normalizeCurrencyCode(rule.currency) === '') {
     return unknownRecurringRuleCurrencyFailure(rule)
   }
@@ -761,6 +758,32 @@ function updateRecurringRule(input: RecurringRuleActionInput) {
         message: `Recurring rule ${rule.id} has ${linkedTransactionCount} linked transaction${linkedTransactionCount === 1 ? '' : 's'}. Clear or migrate those links before changing the rule account or type.`,
       }
     }
+  }
+
+  const account = plan.resolvedAccount ?? resolveAccountId(updatedRule.accountId)
+  if (!account.success) return account
+  const failure = validateRecurringWrite({ ...updatedRule, previousType: rule.type }, account)
+  if (failure) return failure
+  if (sourceCurrency !== normalizeCurrencyCode(account.currency)) {
+    return {
+      success: false,
+      message: recurringOccurrenceFailureMessage({
+        reason: 'rule_account_currency_mismatch',
+        rule: { ...rule, account_currency: account.currency },
+      }),
+    }
+  }
+  if (
+    input.nextDate !== undefined ||
+    input.frequency !== undefined ||
+    input.anchorKind !== undefined
+  ) {
+    const anchor = resolveRecurringRuleAnchor(
+      { ...updatedRule, anchorKind: input.anchorKind },
+      rule
+    )
+    addRecurringRuleUpdateClause(plan, 'anchor_kind', anchor.anchor_kind)
+    addRecurringRuleUpdateClause(plan, 'anchor_day', anchor.anchor_day)
   }
 
   if (input.dryRun) {
@@ -864,6 +887,31 @@ function toggleRecurringRule(input: RecurringRuleActionInput) {
   }
 
   const newActive = rule.active ? 0 : 1
+  if (newActive) {
+    const account = resolveAccountId(rule.account_id)
+    if (!account.success) return account
+    const failure = validateRecurringWrite(
+      {
+        type: rule.type,
+        nextDate: rule.next_date,
+        endDate: rule.end_date,
+        categoryId: rule.category_id,
+      },
+      account
+    )
+    if (failure) return failure
+    const currency = normalizeCurrencyCode(rule.currency)
+    if (!currency) return unknownRecurringRuleCurrencyFailure(rule)
+    if (currency !== normalizeCurrencyCode(account.currency)) {
+      return {
+        success: false,
+        message: recurringOccurrenceFailureMessage({
+          reason: 'rule_account_currency_mismatch',
+          rule: { ...rule, account_currency: account.currency },
+        }),
+      }
+    }
+  }
   if (dryRun) {
     return {
       success: true,
@@ -947,13 +995,19 @@ const manageRecurringTransaction: ToolDefinition = {
       case 'list':
         return listRecurringRules()
       case 'create':
-        return createRecurringRule(input)
+        return input.dryRun
+          ? createRecurringRule(input)
+          : transaction(() => createRecurringRule(input))
       case 'update':
-        return updateRecurringRule(input)
+        return input.dryRun
+          ? updateRecurringRule(input)
+          : transaction(() => updateRecurringRule(input))
       case 'delete':
         return deleteRecurringRule(input)
       case 'toggle':
-        return toggleRecurringRule(input)
+        return input.dryRun
+          ? toggleRecurringRule(input)
+          : transaction(() => toggleRecurringRule(input))
       default:
         return { success: false, message: `Unknown action: ${input.action}` }
     }

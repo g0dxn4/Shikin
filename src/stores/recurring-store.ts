@@ -231,7 +231,25 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
             throw new Error(crossCurrencyRecurringRuleMoveMessage(currency, targetCurrency))
           }
         }
-      }
+        if (isChangingIdentity) {
+          const linkedTransactionCount = await countLinkedRecurringTransactions(tx, id)
+          if (linkedTransactionCount > 0) {
+            throw new Error(
+              `Recurring rule ${id} has ${linkedTransactionCount} linked transaction${linkedTransactionCount === 1 ? '' : 's'}. Clear or migrate those links before changing the rule account or type.`
+            )
+          }
+        }
+        if (!isMovingAccounts) {
+          const accountCurrency = await resolveWritableRuleCurrency(tx, data)
+          if (accountCurrency !== currency) {
+            throw new Error(
+              recurringOccurrenceFailureMessage({
+                reason: 'rule_account_currency_mismatch',
+                rule: { ...rule, account_currency: accountCurrency },
+              })
+            )
+          }
+        }
 
         const now = new Date().toISOString()
         const amountCentavos = toCentavos(data.amount)
@@ -299,15 +317,40 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
   toggleActive: async (id) => {
     set({ error: null })
     try {
-      const rule = get().getById(id)
-      if (!rule) return
-      const now = new Date().toISOString()
-      const newActive = rule.active ? 0 : 1
-      await execute('UPDATE recurring_rules SET active = ?, updated_at = ? WHERE id = ?', [
-        newActive,
-        now,
-        id,
-      ])
+      const changed = await withTransaction(async (tx) => {
+        const [rule] = await tx.query<RecurringRule>(
+          'SELECT * FROM recurring_rules WHERE id = ? LIMIT 1',
+          [id]
+        )
+        if (!rule) return false
+        const newActive = rule.active ? 0 : 1
+        if (newActive) {
+          const accountCurrency = await resolveWritableRuleCurrency(tx, {
+            type: rule.type,
+            accountId: rule.account_id,
+            categoryId: rule.category_id,
+            nextDate: rule.next_date,
+            endDate: rule.end_date,
+          })
+          const currency = normalizeRecurringCurrency(rule.currency)
+          if (currency === '') throw new Error(unknownRecurringRuleCurrencyMessage(rule))
+          if (currency !== accountCurrency) {
+            throw new Error(
+              recurringOccurrenceFailureMessage({
+                reason: 'rule_account_currency_mismatch',
+                rule: { ...rule, account_currency: accountCurrency },
+              })
+            )
+          }
+        }
+        await tx.execute('UPDATE recurring_rules SET active = ?, updated_at = ? WHERE id = ?', [
+          newActive,
+          new Date().toISOString(),
+          id,
+        ])
+        return true
+      })
+      if (!changed) return
     } catch (error) {
       set({ error: getErrorMessage(error) })
       throw error

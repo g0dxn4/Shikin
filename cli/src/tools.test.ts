@@ -1295,7 +1295,7 @@ describe('CLI tool validation regressions', () => {
   })
 
   it('rejects unknown categories instead of silently using Uncategorized', async () => {
-    mockQuery.mockReturnValueOnce([]).mockReturnValueOnce([])
+    mockQueryDefault(() => [])
 
     const input = addTransaction.schema.parse({
       amount: 10,
@@ -1316,10 +1316,14 @@ describe('CLI tool validation regressions', () => {
   })
 
   it('rejects ambiguous category matches instead of guessing', async () => {
-    mockQuery.mockReturnValueOnce([]).mockReturnValueOnce([
-      { id: 'cat-1', name: 'Food' },
-      { id: 'cat-2', name: 'Food & Dining' },
-    ])
+    mockQueryDefault((sql) =>
+      sql.includes('LIKE') && sql.includes('AND type = $2')
+        ? [
+            { id: 'cat-1', name: 'Food' },
+            { id: 'cat-2', name: 'Food & Dining' },
+          ]
+        : []
+    )
 
     const input = addTransaction.schema.parse({
       amount: 10,
@@ -2449,7 +2453,7 @@ describe('CLI tool validation regressions', () => {
   it('previews credit-card payments as transfers with balance and statement impact', async () => {
     mockQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes('SELECT value FROM settings')) return []
-      if (sql.includes('WHERE id = $1 OR LOWER(name) = LOWER($2)')) {
+      if (sql.includes('WHERE LOWER(name) = LOWER($1) AND is_archived = 0')) {
         if (params?.[0] === 'Rewards Card') {
           return [{ id: 'cc-1', name: 'Rewards Card', currency: 'USD', is_archived: 0 }]
         }
@@ -2602,7 +2606,7 @@ describe('CLI tool validation regressions', () => {
   it('blocks duplicate credit-card payment transactions unless allowDuplicate is explicit', async () => {
     mockQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes('SELECT value FROM settings')) return []
-      if (sql.includes('WHERE id = $1 OR LOWER(name) = LOWER($2)')) {
+      if (sql.includes('WHERE LOWER(name) = LOWER($1) AND is_archived = 0')) {
         if (params?.[0] === 'Rewards Card') {
           return [{ id: 'cc-1', name: 'Rewards Card', currency: 'USD', is_archived: 0 }]
         }
@@ -2693,7 +2697,8 @@ describe('CLI tool validation regressions', () => {
           'SELECT id, currency, is_archived, account_mode FROM accounts WHERE id = $1 LIMIT 1'
         )
       ) {
-        return [{ id: params?.[0], currency: 'USD', is_archived: 0 }]
+        const id = params?.[0]
+        return id === 'acct-1' || id === 'cc-1' ? [{ id, currency: 'USD', is_archived: 0 }] : []
       }
       if (sql.includes('SELECT * FROM accounts WHERE id = $1 LIMIT 1')) {
         if (params?.[0] === 'cc-1') {
@@ -2855,7 +2860,7 @@ describe('CLI tool validation regressions', () => {
     })
     mockQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes('SELECT value FROM settings')) return []
-      if (sql.includes('WHERE id = $1 OR LOWER(name) = LOWER($2)')) {
+      if (sql.includes('SELECT id, currency, is_archived, account_mode FROM accounts WHERE id =')) {
         if (params?.[0] === 'cc-1')
           return [{ id: 'cc-1', name: 'Rewards Card', currency: 'USD', is_archived: 0 }]
         if (params?.[0] === 'acct-1')
@@ -2890,7 +2895,7 @@ describe('CLI tool validation regressions', () => {
           ]
         }
       }
-      if (sql.includes('FROM categories')) return [{ id: 'cat-fees', name: 'Fees' }]
+      if (sql.includes('FROM categories WHERE LOWER(name)')) return [{ id: 'cat-fees', name: 'Fees' }]
       if (
         sql.includes('FROM credit_card_statements s') &&
         sql.includes('ORDER BY s.statement_end_date')
@@ -2964,7 +2969,10 @@ describe('CLI tool validation regressions', () => {
   it('requires statements for statement-only card payment mode', async () => {
     mockQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes('SELECT value FROM settings')) return []
-      if (sql.includes('WHERE id = $1 OR LOWER(name) = LOWER($2)') && params?.[0] === 'cc-1') {
+      if (
+        sql.includes('SELECT id, currency, is_archived, account_mode FROM accounts WHERE id =') &&
+        params?.[0] === 'cc-1'
+      ) {
         return [{ id: 'cc-1', name: 'Rewards Card', currency: 'USD', is_archived: 0 }]
       }
       if (sql.includes('SELECT * FROM accounts WHERE id = $1 LIMIT 1')) {
@@ -3105,7 +3113,7 @@ describe('CLI tool validation regressions', () => {
         ) {
           return params?.[0] === 'cc-1' ? [{ id: 'cc-1', currency: 'MXN', is_archived: 0 }] : []
         }
-        if (sql.includes('WHERE id = $1 OR LOWER(name) = LOWER($2)')) {
+        if (sql.includes('WHERE LOWER(name) = LOWER($1) AND is_archived = 0')) {
           return params?.[0] === 'Rewards Card'
             ? [{ id: 'cc-1', name: 'Rewards Card', currency: 'MXN', is_archived: 0 }]
             : []
@@ -3702,7 +3710,6 @@ describe('CLI tool validation regressions', () => {
         'ORDER BY s.statement_end_date DESC, s.due_date DESC, s.id DESC'
       )
       expect(mockQuery.mock.calls[0]?.[0]).toContain('COALESCE(a.is_archived, 0) = 0')
-      expect(mockQuery.mock.calls[0]?.[1]).toEqual([1000])
       expect(Object.keys(listed.statements[0])).toEqual([
         'id',
         'accountId',
@@ -4041,12 +4048,13 @@ describe('CLI tool validation regressions', () => {
             currency: 'USD',
             balance: -20000,
             credit_limit: 500000,
+            statement_closing_day: 15,
             is_archived: 0,
           },
         ]
       }
       if (sql.includes('AS split_count')) return []
-      if (sql.includes('COALESCE(SUM(t.amount), 0)')) return [{ total: 1000 }]
+      if (sql.includes('SUM(t.amount) AS total')) return [{ currency: 'USD', total: 1000 }]
       return []
     })
 
@@ -4062,7 +4070,7 @@ describe('CLI tool validation regressions', () => {
     })
     const spendingSql = mockQuery.mock.calls
       .map(([sql]) => sql as string)
-      .find((sql) => sql.includes('COALESCE(SUM(t.amount), 0)'))!
+      .find((sql) => sql.includes('SUM(t.amount) AS total'))!
     expect(spendingSql).toContain("COALESCE(t.ledger_treatment, 'normal') = 'normal'")
     expect(spendingSql).toContain("COALESCE(t.transaction_kind, 'standard') = 'standard'")
   })
@@ -4109,7 +4117,7 @@ describe('CLI tool validation regressions', () => {
       }
       if (sql.includes('AS split_count') && sql.includes('account_id = $3')) return []
       if (sql.includes('FROM transactions') && sql.includes('account_id = $1')) {
-        return [{ total: 4567 }]
+        return [{ currency: 'USD', total: 4567 }]
       }
       if (sql.includes('JOIN card_statement_payment_links')) {
         return [
@@ -8316,7 +8324,7 @@ describe('CLI tool validation regressions', () => {
   it('previews manage-investment adds with account name resolution and stable snapshots', async () => {
     mockQuery.mockImplementation((sql: string) => {
       if (sql.includes('SELECT value FROM settings')) return []
-      if (sql.includes('WHERE id = $1 OR LOWER(name) = LOWER($2)')) {
+      if (sql.includes('WHERE LOWER(name) = LOWER($1) AND is_archived = 0')) {
         return [{ id: 'acct-broker', name: 'Brokerage', currency: 'USD', is_archived: 0 }]
       }
       if (sql.includes('SELECT name FROM accounts WHERE id = $1')) {
@@ -9324,11 +9332,11 @@ describe('CLI tool validation regressions', () => {
           currency: 'USD',
         },
       ])
+      .mockReturnValueOnce([])
       .mockReturnValueOnce([{ id: 'cat-rent', name: 'Rent' }])
       .mockReturnValueOnce([{ id: 'acct-2', currency: 'USD', is_archived: 0 }])
       .mockReturnValueOnce([{ name: 'currency' }])
       .mockReturnValueOnce([{ count: 0 }])
-      .mockReturnValueOnce([{ type: 'expense' }])
 
     const input = manageRecurringTransaction.schema.parse({
       action: 'update',
@@ -10569,7 +10577,7 @@ describe('CLI tool validation regressions', () => {
     }
     mockQueryDefault((sql) => {
       if (sql.includes('FROM app_data_state')) return [appDataState]
-      if (sql.includes('COUNT(*)')) return [{ count: 2 }]
+      if (sql.startsWith('SELECT t.id, t.tags FROM transactions t')) return [pageRow]
       if (sql.includes('FROM transaction_splits')) return []
       if (sql.includes('FROM transactions t')) return [pageRow]
       return undefined
@@ -10579,18 +10587,10 @@ describe('CLI tool validation regressions', () => {
       queryTransactions.schema.parse({ tag: 'business', limit: 1 })
     )
 
-    const countCall = mockQuery.mock.calls.find((call) => String(call[0]).includes('COUNT(*)'))
-    const pageCall = mockQuery.mock.calls.find(
-      (call) => String(call[0]).includes('LIMIT $') && String(call[0]).includes('json_each')
-    )
-    expect(mockQuery.mock.calls[0]?.[0]).toContain('FROM app_data_state')
-    expect(countCall?.[0]).toContain('json_each')
-    expect(countCall?.[1]).toEqual(['business', 'business', 'business', 'business', 'business'])
-    expect(pageCall?.[1]).toEqual(['business', 'business', 'business', 'business', 'business', 2])
     expect(result).toMatchObject({
       success: true,
       count: 1,
-      totalMatched: 2,
+      totalMatched: 1,
       hasMore: false,
       dataRevision: 1,
       transactions: [

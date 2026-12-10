@@ -4,6 +4,10 @@ All notable changes to Shikin are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Accounts: the Cash, Investments and Credit card totals now include what your holdings are worth, valued the same way as Net worth, including holdings that are not linked to an account. The chart below a total still shows recorded account balances only and says so.
+
 ## [1.3.0] - 2026-12-09
 
 Prepared release notes.

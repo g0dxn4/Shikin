@@ -193,6 +193,37 @@ describe('pure scoped actual reports', () => {
       }).transactionIds
     ).toEqual(['future', 'past'])
   })
+  it('distinguishes invalid posting status from a pending hold in budget usage', () => {
+    const pending = tx('pending', { status: 'pending' })
+    expect(report(dataset([pending])).budgetUsage).toMatchObject({
+      complete: true,
+      amountCentavos: 0,
+      issues: [],
+    })
+    expect(
+      report(dataset([pending, tx('broken', { status: 'broken' })])).budgetUsage
+    ).toMatchObject({
+      complete: false,
+      amountCentavos: null,
+      issues: [{ code: 'invalid_transaction', id: 'broken', message: 'invalid_posting_status' }],
+    })
+  })
+  it('ignores bad dates only when valid tag evidence rules out the transaction', () => {
+    const excluded = tx('personal', { date: '2026-02-30', tags: '["personal", "business"]' })
+    const outside = tx('outside', { date: '2025-12-30', tags: '{' })
+    const selected = tx('selected', { tags: '["business"]' })
+    const scope = { tags: ['business'], excludeTags: ['personal'] }
+    expect(report(dataset([excluded, outside, selected]), scope)).toMatchObject({
+      complete: true,
+      issues: [],
+      budgetUsage: { amountCentavos: 25000 },
+    })
+    const ambiguous = tx('ambiguous', { date: '2026-02-30', tags: '{' })
+    expect(report(dataset([ambiguous]), scope)).toMatchObject({
+      complete: false,
+      issues: [{ code: 'invalid_transaction', id: 'ambiguous' }],
+    })
+  })
   it('exposes invalid splits and unresolved scope instead of fabricated zero', () => {
     const data = dataset([tx('bad')], {
       splits: [{ id: 'bad-split', transaction_id: 'bad', amount: 1, category_id: 'food' }],
@@ -389,6 +420,39 @@ describe('pure scoped actual reports', () => {
         'net_consumption'
       ).complete
     ).toBe(false)
+  })
+  it('requires verified coverage for each import namespace evidenced inside the report window', () => {
+    const first = tx('first', { import_source: 'Bank feed' })
+    const second = tx('second', { import_source: 'bank feed', category_id: 'rent' })
+    const old = tx('old', { import_source: 'retired feed', date: '2025-12-31' })
+    const manual = tx('manual')
+    const coverage = {
+      account_id: 'bank',
+      source_namespace: 'Bank feed',
+      period_start: '2026-01-01',
+      period_end: '2026-01-31',
+      status: 'verified',
+    }
+    const data = dataset([first, second, old, manual], {
+      classifications: [classification('first'), classification('manual')],
+      coverage: [coverage],
+    })
+    const scope = { accountIds: ['bank'], categoryIds: ['food'] }
+    expect(report(data, scope, 'net_consumption')).toMatchObject({
+      complete: false,
+      classificationComplete: true,
+      coverage: { uncoveredAccountIds: ['bank'] },
+      totals: { consumptionCentavos: null },
+      known: { consumptionCentavos: 50000 },
+    })
+    expect(report(data, scope).complete).toBe(true)
+    expect(
+      report(
+        { ...data, coverage: [coverage, { ...coverage, source_namespace: 'bank feed' }] },
+        scope,
+        'net_consumption'
+      )
+    ).toMatchObject({ complete: true, totals: { consumptionCentavos: 50000 } })
   })
   it('preserves pinned custom type revisions and all five NET fields', () => {
     const roles = [

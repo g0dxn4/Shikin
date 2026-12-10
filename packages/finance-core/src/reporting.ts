@@ -42,6 +42,7 @@ export type CashFlowEligibility =
       postingStatus: PostingStatus | 'invalid'
       reason:
         | 'not_posted_or_cleared'
+        | 'invalid_posting_status'
         | 'excluded_reporting_treatment'
         | 'archived_provenance'
         | 'not_income_or_expense'
@@ -76,7 +77,7 @@ export function getCashFlowEligibility(candidate: CashFlowCandidate): CashFlowEl
   if (!isArchiveFlag(candidate.isArchived)) {
     return { eligible: false, postingStatus, reason: 'invalid_archive_flag' }
   }
-  if (postingStatus !== 'posted' && postingStatus !== 'cleared') {
+  if (postingStatus === 'pending') {
     return { eligible: false, postingStatus, reason: 'not_posted_or_cleared' }
   }
   if (candidate.ledgerTreatment === 'staged_no_balance_impact') {
@@ -97,6 +98,9 @@ export function getCashFlowEligibility(candidate: CashFlowCandidate): CashFlowEl
   }
   if (candidate.type === 'transfer') {
     return { eligible: false, postingStatus, reason: 'not_income_or_expense' }
+  }
+  if (postingStatus === 'invalid') {
+    return { eligible: false, postingStatus, reason: 'invalid_posting_status' }
   }
   return { eligible: true, postingStatus }
 }

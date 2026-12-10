@@ -1,7 +1,8 @@
 import { normalizePostingStatus } from './ledger.js'
 import { advanceAnchoredRecurrence, advanceLegacyRecurrence } from './recurrence.js'
-import { isCashFlowEligible, type CashFlowCandidate } from './reporting.js'
+import { isCashFlowEligible, SQL_WHITESPACE, type CashFlowCandidate } from './reporting.js'
 import { recurringEquivalentCentavos, type RecurringEstimateFrequency } from './scoped-estimates.js'
+import { isRealCalendarDate } from './transaction-write-policy.js'
 
 export interface UpcomingItem {
   id: string
@@ -71,12 +72,18 @@ export interface UpcomingStatementRow {
   invalid_link_count: number
 }
 
-/** Recorded occurrences of repeating rules in `[$1, $2]`; `$1` is `UpcomingRuleProjection.lower`. */
+/** `$1`–`$2`, plus older pending occurrences and their peers (a settled peer wins). */
 export const UPCOMING_LINKED_TRANSACTIONS_SQL = `SELECT t.id, t.recurring_rule_id, t.account_id, t.date, t.description, t.amount,
                     t.currency, t.type, t.status, t.ledger_treatment, t.reporting_treatment,
                     t.transaction_kind, t.is_archived
                FROM transactions t
-              WHERE t.recurring_rule_id IS NOT NULL AND t.date >= $1 AND t.date <= $2
+               JOIN recurring_rules r ON r.id = t.recurring_rule_id AND r.active = 1
+               LEFT JOIN (
+                 SELECT DISTINCT recurring_rule_id, date FROM transactions
+                  WHERE recurring_rule_id IS NOT NULL
+                    AND LOWER(TRIM(status, ${SQL_WHITESPACE})) = 'pending'
+               ) pending ON pending.recurring_rule_id = t.recurring_rule_id AND pending.date = t.date
+              WHERE (t.date >= $1 OR pending.recurring_rule_id IS NOT NULL) AND t.date <= $2
               ORDER BY t.date ASC, t.id ASC`
 
 /** Unpaid statements of active credit cards due through the window end; bind `[to, to]`. */
@@ -138,11 +145,7 @@ function isSchedulableRule(rule: UpcomingRule): boolean {
 
 /** Calendar-day arithmetic on `YYYY-MM-DD`; no local time zone is involved. */
 function addDays(date: string, days: number): string {
-  const match = ISO_DATE.exec(date)
-  if (!match) throw new TypeError('date must use YYYY-MM-DD format')
-  const shifted = new Date(
-    Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) + days * DAY_MS
-  )
+  const shifted = new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS)
   return `${String(shifted.getUTCFullYear()).padStart(4, '0')}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`
 }
 
@@ -167,12 +170,17 @@ function projectRuleDates(
   to: string
 ): { dates: string[]; unresolved: boolean } {
   const dates: string[] = []
-  if (!ISO_DATE.test(rule.next_date ?? '')) return { dates, unresolved: true }
+  if (
+    !isRealCalendarDate(rule.next_date) ||
+    (rule.end_date !== null && !isRealCalendarDate(rule.end_date))
+  )
+    return { dates, unresolved: true }
+  const through = rule.end_date && rule.end_date < to ? rule.end_date : to
   let date = rule.next_date
   try {
-    for (let count = 0; date <= to && count < MAX_OCCURRENCES_PER_RULE; count++) {
-      if (rule.end_date && date > rule.end_date) break
+    for (let count = 0; date <= through && count < MAX_OCCURRENCES_PER_RULE; count++) {
       dates.push(date)
+      if (date === through) return { dates, unresolved: false }
       const result = advance(rule, date)
       if (result.status !== 'resolved') {
         // Ambiguous legacy day 28–31: the next date is either the clamped day or month end.
@@ -181,16 +189,15 @@ function projectRuleDates(
           kind: 'day_of_month',
           day: Number(date.slice(8)),
         })
-        const unresolved = earliest.date <= to && !(rule.end_date && earliest.date > rule.end_date)
-        return { dates, unresolved }
+        return { dates, unresolved: earliest.date <= through }
       }
-      if (result.date <= date) break
+      if (result.date <= date) return { dates, unresolved: true }
       date = result.date
     }
   } catch {
     return { dates, unresolved: true }
   }
-  return { dates, unresolved: false }
+  return { dates, unresolved: date <= through }
 }
 
 function linkedOccurrence(row: UpcomingLinkedTransactionRow): 'settled' | 'pending' | null {
@@ -224,7 +231,7 @@ function statementRemaining(row: UpcomingStatementRow): number | null {
 
 /** Projected rule occurrences, before they are reconciled with recorded transactions. */
 export interface UpcomingRuleProjection {
-  /** Earliest projected date or `from`; the lower bound of the recorded-occurrence read. */
+  /** Earliest projected date or `from`; older recorded dates matter only if still pending. */
   lower: string
   /** Ids of the rules that were projected; recorded rows of other rules are ignored. */
   ruleKinds: ReadonlyMap<string, RuleKind>

@@ -15,6 +15,13 @@ import { query } from './database.js'
 import { listExchangeRates } from './fx-service.js'
 import { readConsumptionEvidence } from './transaction-corrections.js'
 
+export function loadActiveReportPaymentLinks(): ScopedReportDataset['activePaymentLinks'] {
+  return query<ScopedReportDataset['activePaymentLinks'][number]>(
+    `SELECT l.*, COALESCE(s.account_id, '') AS cardAccountId FROM card_statement_payment_links l
+     LEFT JOIN credit_card_statements s ON s.id = l.statement_id WHERE l.voided_at IS NULL`
+  )
+}
+
 /** Call within the caller's synchronous snapshot transaction. Do not narrow evidence before validation. */
 export function loadScopedDataset(): ScopedReportDataset {
   const evidence = readConsumptionEvidence()
@@ -25,10 +32,7 @@ export function loadScopedDataset(): ScopedReportDataset {
     transactions: evidence.transactions as ScopedReportDataset['transactions'],
     coverage: query<ScopedReportDataset['coverage'][number]>('SELECT * FROM source_coverage'),
     rates: listExchangeRates(),
-    activePaymentLinks: query<ScopedReportDataset['activePaymentLinks'][number]>(
-      `SELECT l.*, COALESCE(s.account_id, '') AS cardAccountId FROM card_statement_payment_links l
-       LEFT JOIN credit_card_statements s ON s.id = l.statement_id WHERE l.voided_at IS NULL`
-    ),
+    activePaymentLinks: loadActiveReportPaymentLinks(),
   }
 }
 

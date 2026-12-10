@@ -1,62 +1,62 @@
-import { projectDatedNetConsumption } from '@shikin/finance-core'
+import {
+  projectDatedNetConsumption,
+  selectReportRepayments,
+  type ScopedReportDataset,
+} from '@shikin/finance-core'
 import { readDatedAmounts } from './dated-read.js'
 import {
   consumptionCoverage,
   netConsumption,
   validateConsumptionClassification,
   owningAllocation,
+  type ConsumptionAllocationSelection,
 } from '@shikin/finance-core/corrections'
 import { readConsumptionEvidence } from './transaction-corrections.js'
 import { query } from './database.js'
+import { loadActiveReportPaymentLinks } from './scoped-report-read.js'
 
 /** Explicit coverage only; transaction dates cannot prove statement coverage. */
 export function readNetConsumption(start: string, end: string) {
   const evidence = readConsumptionEvidence()
-  const result = netConsumption(evidence, start, end)
-  const accounts = query<{ id: string }>(
-    "SELECT id FROM accounts WHERE COALESCE(account_mode, 'transactional') = 'transactional'"
+  const accounts = query<ScopedReportDataset['accounts'][number]>('SELECT * FROM accounts')
+  const { repaymentIds, repayments } = selectReportRepayments(
+    { ...evidence, accounts, activePaymentLinks: loadActiveReportPaymentLinks() },
+    (row) => row.date !== undefined && row.date >= start && row.date <= end
   )
-  const coverage = query<{
-    account_id: string
-    source_namespace: string
-    period_start: string
-    period_end: string
-    status: string
-  }>('SELECT * FROM source_coverage')
+  const ambiguousRepaymentIds = repayments.flatMap(({ transactionId, status }) =>
+    status === 'ambiguous' ? [transactionId] : []
+  )
+  const selectAllocation: ConsumptionAllocationSelection = ({ transaction }) =>
+    !transaction || !repaymentIds.has(transaction.id)
+  const result = netConsumption(evidence, start, end, selectAllocation)
+  const coverage = query<ScopedReportDataset['coverage'][number]>('SELECT * FROM source_coverage')
   const { coverageComplete, uncoveredAccountIds } = consumptionCoverage(
-    accounts.map((account) => account.id),
+    accounts
+      .filter((account) => (account.account_mode ?? 'transactional') === 'transactional')
+      .map((account) => account.id),
     coverage,
     start,
-    end
+    end,
+    evidence.transactions
   )
   // Reuse the core's explicit classification/reference validation, never infer roles.
-  const recognized = evidence.classifications.flatMap((item) => {
+  const parentIds = new Set<string>()
+  for (const item of evidence.classifications) {
+    if (repaymentIds.has(item.transaction_id)) continue
     try {
       validateConsumptionClassification(item, evidence)
       const owner = owningAllocation(item, evidence)
       if (
-        !owner.row.date ||
-        owner.row.date < start ||
-        owner.row.date > end ||
-        result.unresolvedIds.includes(item.split_id ?? item.transaction_id)
+        owner.row.date &&
+        owner.row.date >= start &&
+        owner.row.date <= end &&
+        !result.unresolvedIds.includes(item.split_id ?? item.transaction_id)
       )
-        return []
-      const purchase =
-        item.role === 'refund'
-          ? evidence.classifications.find((entry) => entry.id === item.referenced_purchase_id)!
-          : null
-      return [
-        {
-          item,
-          owner,
-          categoryId: purchase ? owningAllocation(purchase, evidence).categoryId : owner.categoryId,
-        },
-      ]
+        parentIds.add(item.transaction_id)
     } catch {
-      return []
+      // Invalid evidence is already included in native classification completeness.
     }
-  })
-  const parentIds = new Set(recognized.map(({ owner }) => owner.row.id))
+  }
   const parents = evidence.transactions.filter((row) => parentIds.has(row.id))
   const conversion = readDatedAmounts(
     parents.map((row) => ({
@@ -66,12 +66,16 @@ export function readNetConsumption(start: string, end: string) {
       date: row.date!,
     }))
   )
+  const hasAmbiguousRepayments = ambiguousRepaymentIds.length > 0
   const projection = projectDatedNetConsumption({
     evidence,
     start,
     end,
-    conversion,
+    conversion: hasAmbiguousRepayments
+      ? { ...conversion, complete: false, reason: conversion.reason ?? 'ambiguous_repayment' }
+      : conversion,
     coverageComplete,
+    selectAllocation,
   })
   const { native: nativeProjection, ...datedProjection } = projection
   void nativeProjection
@@ -80,18 +84,30 @@ export function readNetConsumption(start: string, end: string) {
     conversion,
     uncoveredAccountIds,
   }
+  const classifiedAndCovered = result.classificationComplete && coverageComplete
+  const complete = classifiedAndCovered && !hasAmbiguousRepayments
+  const message = complete
+    ? 'Explicit net consumption, native currencies; no FX conversion.'
+    : [
+        'Known net consumption subtotals only.',
+        classifiedAndCovered
+          ? ''
+          : 'Classification or independently verified source coverage is incomplete.',
+        hasAmbiguousRepayments
+          ? `Ambiguous card repayments: ${ambiguousRepaymentIds.sort().join(', ')}.`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' ')
   return {
     success: true,
     mainConversion,
     ...result,
-    complete: result.classificationComplete && coverageComplete,
+    complete,
     coverageComplete,
     uncoveredAccountIds,
     period: { start, end },
     currencyScope: 'all' as const,
-    message:
-      coverageComplete && result.classificationComplete
-        ? 'Explicit net consumption, native currencies; no FX conversion.'
-        : 'Known net consumption subtotals only. Classification or independently verified source coverage is incomplete.',
+    message,
   }
 }

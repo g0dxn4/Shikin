@@ -7,6 +7,7 @@ import {
   type ConsumptionRole,
 } from './classification-policy.js'
 import { normalizePostingStatus } from './ledger.js'
+import { isRealCalendarDate } from './transaction-write-policy.js'
 
 export { consumptionRoles, type ConsumptionRole } from './classification-policy.js'
 
@@ -22,6 +23,7 @@ export interface CorrectionTransaction {
   notes?: string | null
   date?: string
   account_id?: string
+  import_source?: string | null
   transfer_to_account_id?: string | null
   status?: string | null
   ledger_treatment?: string | null
@@ -245,41 +247,59 @@ export interface ConsumptionCoverageRow {
   status: string
 }
 
-/** Independent account/source coverage. Transaction dates are never treated as coverage proof. */
+/** Transactions identify required sources, but never prove coverage for any date. */
 export function consumptionCoverage(
   accountIds: readonly string[],
   rows: readonly ConsumptionCoverageRow[],
   start: string,
-  end: string
+  end: string,
+  transactions: readonly Pick<CorrectionTransaction, 'account_id' | 'date' | 'import_source'>[] = []
 ) {
+  const byAccount = new Map(
+    accountIds.map((id) => [id, new Map<string, ConsumptionCoverageRow[]>()])
+  )
+  for (const row of rows) {
+    const sources = byAccount.get(row.account_id)
+    if (!sources) continue
+    let periods = sources.get(row.source_namespace)
+    if (!periods) sources.set(row.source_namespace, (periods = []))
+    if (row.period_end >= start && row.period_start <= end) periods.push(row)
+  }
+  for (const { account_id, date, import_source } of transactions) {
+    if (
+      !account_id ||
+      !import_source ||
+      !date ||
+      date < start ||
+      date > end ||
+      !isRealCalendarDate(date)
+    )
+      continue
+    const sources = byAccount.get(account_id)
+    if (sources && !sources.has(import_source)) sources.set(import_source, [])
+  }
   const uncoveredAccountIds = accountIds.filter((accountId) => {
-    const overlapping = rows.filter(
-      (row) => row.account_id === accountId && row.period_end >= start && row.period_start <= end
-    )
-    if (overlapping.some((row) => row.status !== 'verified')) return true
-    const sources = [
-      ...new Set(
-        rows.filter((row) => row.account_id === accountId).map((row) => row.source_namespace)
-      ),
-    ]
-    return (
-      sources.length === 0 ||
-      !sources.every((source) => {
-        let cursor = start
-        for (const row of overlapping
-          .filter((item) => item.source_namespace === source && item.status === 'verified')
-          .sort((a, b) => a.period_start.localeCompare(b.period_start))) {
-          if (row.period_start > cursor) return false
-          if (row.period_end >= end) return true
-          if (row.period_end >= cursor) {
-            const next = new Date(`${row.period_end}T00:00:00Z`)
-            next.setUTCDate(next.getUTCDate() + 1)
-            cursor = next.toISOString().slice(0, 10)
-          }
+    const sources = byAccount.get(accountId)!
+    if (sources.size === 0) return true
+    for (const periods of sources.values()) {
+      if (periods.some((row) => row.status !== 'verified')) return true
+      let cursor = start
+      let verifiedToEnd = false
+      for (const row of periods.sort((a, b) => a.period_start.localeCompare(b.period_start))) {
+        if (row.period_start > cursor) break
+        if (row.period_end >= end) {
+          verifiedToEnd = true
+          break
         }
-        return false
-      })
-    )
+        if (row.period_end >= cursor) {
+          const next = new Date(`${row.period_end}T00:00:00Z`)
+          next.setUTCDate(next.getUTCDate() + 1)
+          cursor = next.toISOString().slice(0, 10)
+        }
+      }
+      if (!verifiedToEnd) return true
+    }
+    return false
   })
   return {
     coverageComplete: accountIds.length > 0 && uncoveredAccountIds.length === 0,

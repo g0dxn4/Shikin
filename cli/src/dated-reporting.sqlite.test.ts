@@ -302,6 +302,55 @@ describe('dated CLI readers on schema 22 SQLite', () => {
     })
   })
 
+  it('excludes confirmed repayments from NET recaps and warns about partial links', async () => {
+    setMainCurrency('MXN')
+    rate('2026-09-01', '2')
+    tx('purchase', 2500)
+    tx('payment', 10000)
+    state.db.exec(`
+      INSERT INTO accounts (id, name, type, currency) VALUES ('card', 'Card', 'credit_card', 'USD');
+      INSERT INTO credit_card_statements (id, account_id, statement_end_date, due_date, statement_balance, currency)
+        VALUES ('statement', 'card', '2026-08-31', '2026-09-15', 10000, 'USD');
+      INSERT INTO card_statement_payment_links
+        (id, statement_id, transaction_id, original_statement_id, original_transaction_id, amount, mode)
+        VALUES ('link', 'statement', 'payment', 'statement', 'payment', 10000, 'apply_to_unpaid');
+      INSERT INTO transaction_consumption_classifications (id, transaction_id, role)
+        VALUES ('purchase', 'purchase', 'purchase');
+      INSERT INTO source_coverage (id, account_id, source_namespace, period_start, period_end, status)
+        VALUES ('cash-feed', 'cash', 'statement', '2026-09-01', '2026-09-30', 'verified'),
+               ('card-feed', 'card', 'statement', '2026-09-01', '2026-09-30', 'verified');
+    `)
+    const recap = () =>
+      run('get-spending-recap', {
+        type: 'monthly',
+        period: '2026-09-20',
+        basis: 'net_consumption',
+      })
+    const full = await recap()
+    expect(full).toMatchObject({
+      complete: true,
+      unresolvedIds: [],
+      totalsByCurrency: [{ currency: 'USD', consumptionCentavos: 2500 }],
+      mainConversion: { complete: true, consumptionCentavos: 5000 },
+    })
+    expect(full.recap.summary).not.toContain('Unresolved allocations')
+
+    state.db.exec("UPDATE card_statement_payment_links SET amount = 8000 WHERE id = 'link'")
+    const partial = await recap()
+    expect(partial).toMatchObject({
+      complete: false,
+      unresolvedIds: [],
+      totalsByCurrency: [{ currency: 'USD', consumptionCentavos: 2500 }],
+      mainConversion: {
+        complete: false,
+        consumptionCentavos: null,
+        knownConsumptionCentavos: 5000,
+      },
+    })
+    expect(partial.recap.summary).toContain('Ambiguous card repayments: payment.')
+    expect(rows('recaps')).toEqual([])
+  })
+
   it('requires setup for creation, atomically persists new denomination, retains it on budget/goal edits', async () => {
     expect(await run('create-budget', { amount: 10 })).toMatchObject({
       success: false,

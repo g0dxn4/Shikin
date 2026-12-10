@@ -143,6 +143,37 @@ describe('readUpcomingSchedule against real SQLite', () => {
     expect(outside.unresolved).toBe(false)
   })
 
+  it('warns about an impossible stored end date instead of projecting through it', async () => {
+    addRule({
+      id: 'legacy',
+      description: 'Legacy',
+      frequency: 'daily',
+      end_date: '2028-02-30',
+    })
+    expect(await schedule('2028-02-01', '2028-02-02')).toEqual({
+      items: [],
+      unresolved: true,
+    })
+  })
+
+  it('marks the daily occurrence limit incomplete only when an eligible date remains', async () => {
+    addRule({
+      id: 'old-daily',
+      description: 'Old daily bill',
+      frequency: 'daily',
+      next_date: '1900-01-01',
+      end_date: '2009-07-08',
+      anchor_kind: null,
+      anchor_day: null,
+    })
+    const exact = await schedule('2009-07-07', '2009-07-07')
+    expect(exact.unresolved).toBe(false)
+    expect(exact.items[exact.items.length - 1]?.date).toBe('2009-07-07')
+    const capped = await schedule('2009-07-07', '2009-07-10')
+    expect(capped.unresolved).toBe(true)
+    expect(capped.items[capped.items.length - 1]?.date).toBe('2009-07-07')
+  })
+
   it('reconciles recorded occurrences by rule and date', async () => {
     addRule({ id: 'posted', description: 'Posted', next_date: '2028-02-03' })
     addRule({ id: 'blank', description: 'Blank status', next_date: '2028-02-04' })
@@ -205,6 +236,46 @@ describe('readUpcomingSchedule against real SQLite', () => {
       expect.objectContaining({ date: '2028-01-18', settled: false, source: 'projection' }),
       expect.objectContaining({ date: '2028-02-01', settled: false }),
       expect.objectContaining({ date: '2028-02-08', settled: false }),
+    ])
+  })
+
+  it('keeps an older pending bill after the rule advances unless a settled peer exists', async () => {
+    addRule({ id: 'advanced', description: 'Advanced', next_date: '2028-03-01' })
+    addRule({ id: 'inactive', description: 'Inactive', active: 0 })
+    addTransaction({
+      id: 'still-due',
+      recurring_rule_id: 'advanced',
+      date: '2028-02-01',
+      status: '\u00a0Pending\t',
+    })
+    addTransaction({
+      id: 'no-longer-due',
+      recurring_rule_id: 'advanced',
+      date: '2028-01-01',
+      status: 'pending',
+    })
+    addTransaction({
+      id: 'settled-peer',
+      recurring_rule_id: 'advanced',
+      date: '2028-01-01',
+      status: 'cleared',
+    })
+    addTransaction({
+      id: 'staged-peer',
+      recurring_rule_id: 'advanced',
+      date: '2028-02-01',
+      ledger_treatment: 'staged_no_balance_impact',
+    })
+    addTransaction({
+      id: 'inactive-pending',
+      recurring_rule_id: 'inactive',
+      date: '2028-02-01',
+      status: 'pending',
+    })
+    const result = await schedule('2028-02-02', '2028-03-01')
+    expect(result.items).toMatchObject([
+      { id: 'still-due', date: '2028-02-01', source: 'transaction', settled: false },
+      { id: 'advanced:2028-03-01', date: '2028-03-01', source: 'projection', settled: false },
     ])
   })
 

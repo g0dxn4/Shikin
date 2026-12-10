@@ -155,6 +155,54 @@ function eligibility(row: CorrectionTransaction) {
   } as CashFlowCandidate)
 }
 
+/** Exclude ordinary parents with active links from spending; ambiguous links remain issues. */
+export function selectReportRepayments(
+  dataset: Pick<ScopedReportDataset, 'accounts' | 'activePaymentLinks'> & ConsumptionEvidence,
+  includes: (row: CorrectionTransaction) => boolean
+) {
+  const repaymentIds = new Set<string>()
+  const repayments: {
+    transactionId: string
+    linkIds: string[]
+    status: 'excluded_full_parent' | 'ambiguous'
+  }[] = []
+  const issues: ScopedReportIssue[] = []
+  const { transactions, activePaymentLinks: activeLinks } = dataset
+  if (!activeLinks.length) return { repaymentIds, repayments, issues }
+  const paymentEvidence = { ...dataset, activeLinks }
+  const linksByTransaction = new Map<string, ScopedPaymentLink[]>()
+  for (const link of activeLinks) {
+    if (link.transaction_id === null) continue
+    const links = linksByTransaction.get(link.transaction_id)
+    if (links) links.push(link)
+    else linksByTransaction.set(link.transaction_id, [link])
+  }
+  for (const row of transactions) {
+    const links = linksByTransaction.get(row.id)
+    if (!links || !includes(row) || !eligibility(row).eligible) continue
+    repaymentIds.add(row.id)
+    const linkIds = links.map((link) => link.id).sort()
+    try {
+      for (const link of links) {
+        const resolved = resolvePaymentEvidence({
+          transactionId: row.id,
+          cardAccountId: link.cardAccountId,
+          explicitRepaymentConfirmation: true,
+          evidence: paymentEvidence,
+        })
+        const capacity = assertPaymentLinkCapacity({ resolved, activeLinks })
+        if (resolved.capacity !== row.amount || capacity.activeAmount !== row.amount)
+          throw new Error('Partial or mixed repayment allocations cannot be attributed safely.')
+      }
+      repayments.push({ transactionId: row.id, linkIds, status: 'excluded_full_parent' })
+    } catch (error) {
+      repayments.push({ transactionId: row.id, linkIds, status: 'ambiguous' })
+      issues.push({ code: 'ambiguous_repayment', id: row.id, message: String(error) })
+    }
+  }
+  return { repaymentIds, repayments, issues }
+}
+
 export interface ScopedReportInput {
   dataset: ScopedReportDataset
   /** Normalized scope is preferred; malformed stored values return explicit issues. */
@@ -193,9 +241,26 @@ export function projectScopedReport(input: ScopedReportInput) {
     if (!scope || !matchesReportAccount(scope, row.account_id ?? null)) continue
     const eligible = eligibility(row)
     if (!eligible.eligible && !eligible.reason.startsWith('invalid_')) continue
+    let validDate = true
     try {
       assertFxDate(row.date ?? '')
     } catch {
+      validDate = false
+    }
+    if (validDate && (row.date! < window.start || row.date! > window.end)) continue
+    if (scope.tags.length || scope.excludeTags.length) {
+      try {
+        if (!matchesReportTags(scope, reportTagKeys(row.tags))) continue
+      } catch (error) {
+        // If the date is unusable, malformed tags cannot prove the row is out of scope.
+        if (validDate) {
+          if (potentiallySelected(row))
+            issues.push({ code: 'invalid_tags', id: row.id, message: String(error) })
+          continue
+        }
+      }
+    }
+    if (!validDate) {
       if (potentiallySelected(row))
         issues.push({
           code: 'invalid_transaction',
@@ -204,16 +269,6 @@ export function projectScopedReport(input: ScopedReportInput) {
         })
       continue
     }
-    if (row.date! < window.start || row.date! > window.end) continue
-    if (scope.tags.length || scope.excludeTags.length) {
-      try {
-        if (!matchesReportTags(scope, reportTagKeys(row.tags))) continue
-      } catch (error) {
-        if (potentiallySelected(row))
-          issues.push({ code: 'invalid_tags', id: row.id, message: String(error) })
-        continue
-      }
-    }
     if (!eligible.eligible) {
       if (potentiallySelected(row))
         issues.push({ code: 'invalid_transaction', id: row.id, message: eligible.reason })
@@ -221,48 +276,12 @@ export function projectScopedReport(input: ScopedReportInput) {
     }
     sourceIds.add(row.id)
   }
-  // Validate persisted active-link evidence, not descriptions or inferred transfers.
-  const repaymentIds = new Set<string>()
-  const repayments: {
-    transactionId: string
-    linkIds: string[]
-    status: 'excluded_full_parent' | 'ambiguous'
-  }[] = []
-  const paymentEvidence = { ...dataset, activeLinks: dataset.activePaymentLinks }
-  for (const row of dataset.transactions) {
-    if (!sourceIds.has(row.id) || !potentiallySelected(row)) continue
-    const links = dataset.activePaymentLinks.filter((link) => link.transaction_id === row.id)
-    if (!links.length) continue
-    repaymentIds.add(row.id)
-    try {
-      for (const link of links) {
-        const resolved = resolvePaymentEvidence({
-          transactionId: row.id,
-          cardAccountId: link.cardAccountId,
-          explicitRepaymentConfirmation: true,
-          evidence: paymentEvidence,
-        })
-        const capacity = assertPaymentLinkCapacity({
-          resolved,
-          activeLinks: dataset.activePaymentLinks,
-        })
-        if (resolved.capacity !== row.amount || capacity.activeAmount !== row.amount)
-          throw new Error('Partial or mixed repayment allocations cannot be attributed safely.')
-      }
-      repayments.push({
-        transactionId: row.id,
-        linkIds: links.map((link) => link.id).sort(),
-        status: 'excluded_full_parent',
-      })
-    } catch (error) {
-      repayments.push({
-        transactionId: row.id,
-        linkIds: links.map((link) => link.id).sort(),
-        status: 'ambiguous',
-      })
-      issues.push({ code: 'ambiguous_repayment', id: row.id, message: String(error) })
-    }
-  }
+  const {
+    repaymentIds,
+    repayments,
+    issues: repaymentIssues,
+  } = selectReportRepayments(dataset, (row) => sourceIds.has(row.id) && potentiallySelected(row))
+  for (const issue of repaymentIssues) issues.push(issue)
   const selectAllocation: ConsumptionAllocationSelection = (context) => {
     const row = context.transaction
     if (!scope) return false
@@ -287,7 +306,8 @@ export function projectScopedReport(input: ScopedReportInput) {
     selectedAccountIds,
     dataset.coverage,
     window.start,
-    window.end
+    window.end,
+    basis === 'net_consumption' ? dataset.transactions : undefined
   )
   // An explicitly empty account universe is vacuously covered; missing scope IDs remain scope issues.
   const coverageComplete = selectedAccountIds.length === 0 || coverage.coverageComplete

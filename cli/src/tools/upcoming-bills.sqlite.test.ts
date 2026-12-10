@@ -229,6 +229,26 @@ describe('get-upcoming-bills reads the saved schedule', () => {
     })
   })
 
+  it('warns about an impossible stored billing date without projecting or writing it', async () => {
+    addRule('broken', 'Broken date', 10000, '2026-02-30')
+    holder.db.exec(
+      "UPDATE recurring_rules SET frequency = 'daily', end_date = '2026-03-01' WHERE id = 'broken'"
+    )
+
+    const result = await call()
+
+    expect(result.bills).toEqual([])
+    expect(result.summary).toMatchObject({ complete: false })
+    expect(result.summary.incompleteReasons).toContain(
+      'some recurring dates could not be projected; bills may be missing'
+    )
+    expect(result.mainConversion).toMatchObject({
+      totalCentavos: null,
+      reason: 'recurring_dates_unresolved',
+    })
+    expect(holder.db.prepare('SELECT id FROM transactions').all()).toEqual([])
+  })
+
   it('gives an unknown statement amount a reason and no partial converted total', async () => {
     addRule('gnp', 'Seguro de auto GNP', 432000, '2026-12-20')
     addStatement('stmt-odd', 'card', '2026-12-28', 250000, 50000)

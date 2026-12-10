@@ -1,6 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { CategoriesSection } from '../categories-section'
 import enCategories from '@/i18n/locales/en/categories.json'
 import esCategories from '@/i18n/locales/es/categories.json'
@@ -58,12 +58,21 @@ const translationMap: Record<string, string> = {
   'actions.selectColor': 'Select {{color}} color',
   'actions.edit': 'Edit {{name}}',
   'actions.delete': 'Delete {{name}}',
+  'actions.selectIcon': 'Select {{icon}} icon',
+  'iconPicker.searchPlaceholder': 'Search icons...',
+  'iconPicker.noResults': 'No icons match that search.',
 }
+
+// The language the mocked `t` names icons in; icon names come from the real locale files.
+let activeIconNames: Record<string, string> = enCategories.icons
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, params?: Record<string, unknown>) => {
-      const template = translationMap[key] ?? key
+      const template =
+        translationMap[key] ??
+        (key.startsWith('icons.') ? activeIconNames[key.slice('icons.'.length)] : undefined) ??
+        key
       return Object.entries(params ?? {}).reduce(
         (value, [param, replacement]) => value.replace(`{{${param}}}`, String(replacement)),
         template
@@ -271,5 +280,69 @@ describe('CategoriesSection', () => {
       color: '#112233',
       icon: 'utensils',
     })
+  })
+})
+
+describe('CategoriesSection icon names', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockCategories = [category('01CAT001', 'Food', 'expense')]
+    mockFetchError = null
+    mockIsLoading = false
+  })
+
+  afterEach(() => {
+    activeIconNames = enCategories.icons
+  })
+
+  const openIconPicker = async (user: UserEvent) => {
+    renderSection()
+    await user.click(screen.getByRole('button', { name: 'Food' }))
+    await user.click(screen.getByText('form.chooseIcon'))
+    return screen.getByPlaceholderText('Search icons...')
+  }
+
+  it('names every picker icon in both languages with matching sets', async () => {
+    expect(Object.keys(esCategories.icons).sort()).toEqual(Object.keys(enCategories.icons).sort())
+
+    for (const names of [enCategories.icons, esCategories.icons]) {
+      activeIconNames = names
+      const user = userEvent.setup()
+      const view = renderSection()
+      await user.click(screen.getByRole('button', { name: 'Food' }))
+      await user.click(screen.getByText('form.chooseIcon'))
+
+      const pickerButtons = screen.getAllByRole('button', { name: /^Select .* icon$/ })
+      expect(pickerButtons.length).toBeGreaterThan(30)
+      for (const button of pickerButtons) {
+        expect(button.getAttribute('aria-label')).not.toContain('icons.')
+      }
+      view.unmount()
+    }
+  })
+
+  it('shows Spanish names and searches them, ignoring case and accents, besides the identifier', async () => {
+    activeIconNames = esCategories.icons
+    const user = userEvent.setup()
+    const search = await openIconPicker(user)
+
+    expect(screen.getByRole('button', { name: 'Select Comida icon' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Select Food icon' })).not.toBeInTheDocument()
+
+    await user.type(search, 'viaje')
+    expect(screen.getAllByRole('button', { name: /^Select .* icon$/ })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Select Viajes icon' })).toBeInTheDocument()
+
+    await user.clear(search)
+    await user.type(search, 'EDUCACION')
+    expect(screen.getByRole('button', { name: 'Select Educación icon' })).toBeInTheDocument()
+
+    await user.clear(search)
+    await user.type(search, 'utensils')
+    expect(screen.getByRole('button', { name: 'Select Comida icon' })).toBeInTheDocument()
+
+    await user.clear(search)
+    await user.type(search, 'zzz')
+    expect(screen.getByText('No icons match that search.')).toBeInTheDocument()
   })
 })

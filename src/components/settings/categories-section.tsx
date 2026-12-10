@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Plus,
@@ -66,6 +66,8 @@ import {
 } from '@/components/ui/dialog'
 import { useCategoryStore } from '@/stores/category-store'
 import type { TransactionType } from '@/types/common'
+import type enCategories from '@/i18n/locales/en/categories.json'
+import { matchesIconQuery } from '@/components/settings/category-icon-search'
 
 const ICON_MAP: Record<string, React.ComponentType<{ size?: number }>> = {
   tag: Tag,
@@ -195,38 +197,10 @@ function isSameColor(left: string, right: string): boolean {
   return left.trim().toLowerCase() === right.trim().toLowerCase()
 }
 
-const ICON_LABELS: Record<string, string> = {
-  tag: 'Tag',
-  utensils: 'Food',
-  car: 'Transport',
-  home: 'Home',
-  tv: 'Entertainment',
-  'heart-pulse': 'Health',
-  'shopping-bag': 'Shopping',
-  'graduation-cap': 'Education',
-  zap: 'Utilities',
-  repeat: 'Recurring',
-  banknote: 'Money',
-  briefcase: 'Work',
-  'trending-up': 'Investing',
-  'credit-card': 'Card',
-  wallet: 'Wallet',
-  receipt: 'Receipt',
-  coffee: 'Coffee',
-  plane: 'Travel',
-  gift: 'Gifts',
-  shield: 'Insurance',
-  wrench: 'Repairs',
-  fuel: 'Fuel',
-  bus: 'Transit',
-  'gamepad-2': 'Games',
-  shirt: 'Clothing',
-  baby: 'Children',
-  'paw-print': 'Pets',
-  'book-open': 'Books',
-  smartphone: 'Phone',
-  wifi: 'Internet',
-  landmark: 'Bank',
+type NamedIcon = keyof typeof enCategories.icons
+
+function isNamedIcon(iconName: string): iconName is NamedIcon {
+  return iconName in ICON_MAP
 }
 
 /**
@@ -368,16 +342,19 @@ export function CategoriesSection({
   const showForm = isAdding || !!selectedId
   // Refreshes after a save keep the current list on screen instead of collapsing it to skeletons.
   const isFirstLoad = isLoading && categories.length === 0
+  // Icons are named in the current language; a stored identifier we have no name for shows as is.
+  const iconLabel = useCallback(
+    (iconName: string) => (isNamedIcon(iconName) ? t(`icons.${iconName}`) : iconName),
+    [t]
+  )
   const showNameError = saveAttempted && !formName.trim()
-  const filteredIcons = useMemo(() => {
-    const query = iconSearch.trim().toLowerCase()
-    if (!query) return DEFAULT_ICONS
-
-    return DEFAULT_ICONS.filter((iconName) => {
-      const label = ICON_LABELS[iconName] ?? iconName
-      return iconName.includes(query) || label.toLowerCase().includes(query)
-    })
-  }, [iconSearch])
+  const filteredIcons = useMemo(
+    () =>
+      DEFAULT_ICONS.filter((iconName) =>
+        matchesIconQuery(iconSearch, iconName, iconLabel(iconName))
+      ),
+    [iconSearch, iconLabel]
+  )
 
   return (
     <>
@@ -640,7 +617,7 @@ export function CategoriesSection({
                   </span>
                   <span className="min-w-0">
                     <span id="category-icon-current" className="block text-sm font-semibold">
-                      {ICON_LABELS[formIcon] ?? formIcon}
+                      {iconLabel(formIcon)}
                     </span>
                     <span className="text-muted-foreground block truncate text-xs">{formIcon}</span>
                   </span>
@@ -695,9 +672,7 @@ export function CategoriesSection({
                   <button
                     key={iconName}
                     type="button"
-                    aria-label={t('actions.selectIcon', {
-                      icon: ICON_LABELS[iconName] ?? iconName,
-                    })}
+                    aria-label={t('actions.selectIcon', { icon: iconLabel(iconName) })}
                     aria-pressed={isSelected}
                     onClick={() => {
                       setFormIcon(iconName)
@@ -715,7 +690,7 @@ export function CategoriesSection({
                     </span>
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-semibold">
-                        {ICON_LABELS[iconName] ?? iconName}
+                        {iconLabel(iconName)}
                       </span>
                       <span className="text-muted-foreground block truncate text-xs">
                         {iconName}

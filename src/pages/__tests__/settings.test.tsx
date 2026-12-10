@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { SettingsPage } from '../settings'
 import type * as ButtonModule from '@/components/ui/button'
-import type { installUpdate } from '@/lib/updater'
+import type { AvailableUpdate, installUpdate } from '@/lib/updater'
+import { installUpdateOnce, resetUpdateInstallState } from '@/stores/update-install-store'
 
 const mockChangeLanguage = vi.fn()
 
@@ -179,6 +180,7 @@ describe('SettingsPage', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    resetUpdateInstallState()
     runtimeState.isTauri = true
     storageMocks.get.mockResolvedValue('')
     storageMocks.set.mockResolvedValue(undefined)
@@ -559,6 +561,43 @@ describe('SettingsPage', () => {
     expect(await screen.findByRole('button', { name: 'updates.restart' })).toBeInTheDocument()
   })
 
+  it('does not start a second install of a version the startup prompt is already installing', async () => {
+    const user = userEvent.setup()
+    const update = { available: true, version: '0.2.0', downloadAndInstall: vi.fn() }
+    let finishInstall: () => void = () => {}
+    mockInstallUpdate.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishInstall = resolve
+        })
+    )
+    mockGetAvailableUpdate.mockResolvedValueOnce(update)
+
+    renderSettings('/settings?section=data')
+    await user.click(screen.getByRole('button', { name: 'updates.check' }))
+    await screen.findByRole('button', { name: 'updates.install' })
+
+    // The startup prompt starts the same install first.
+    let promptInstall: Promise<void> = Promise.resolve()
+    act(() => {
+      promptInstall = installUpdateOnce(update as unknown as AvailableUpdate)
+    })
+
+    const installing = await screen.findByRole('button', { name: 'updates.installing' })
+    expect(installing).toBeDisabled()
+    await user.click(installing)
+
+    await act(async () => {
+      finishInstall()
+      await promptInstall
+    })
+
+    // Settings now shows the installed state and offers only the restart.
+    expect(await screen.findByRole('button', { name: 'updates.restart' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'updates.install' })).not.toBeInTheDocument()
+    expect(mockInstallUpdate).toHaveBeenCalledTimes(1)
+  })
+
   it('shows prominent ready state banner after successful install', async () => {
     const user = userEvent.setup()
     mockGetAvailableUpdate.mockResolvedValueOnce({
@@ -897,7 +936,7 @@ describe('SettingsPage', () => {
     expect(mockToastError).toHaveBeenCalledWith('updates.installErrorToast')
   })
 
-  it('finishes a Settings install after unmount without restarting or retaining local ready state', async () => {
+  it('finishes a Settings install after unmount without restarting, and keeps the installed state for the next visit', async () => {
     const user = userEvent.setup()
     mockGetAvailableUpdate.mockResolvedValueOnce({
       available: true,
@@ -925,7 +964,7 @@ describe('SettingsPage', () => {
     expect(mockRelaunchToApplyUpdate).not.toHaveBeenCalled()
     renderSettings('/settings?section=data')
     expect(await screen.findByText('0.1.0')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'updates.restart' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'updates.restart' })).toBeInTheDocument()
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
   })
 
@@ -974,6 +1013,44 @@ describe('SettingsPage', () => {
 
       expect(await screen.findByText('data.importConfirmTitle')).toBeInTheDocument()
       expect(screen.getByText('data.importConfirmDescription')).toBeInTheDocument()
+    })
+
+    it('does not run the cancel path when Escape is pressed while the import is running', async () => {
+      const user = userEvent.setup()
+      const reloadMock = vi.fn()
+      vi.stubGlobal('location', { ...window.location, reload: reloadMock })
+      const createObjectURL = vi.fn(() => 'blob:backup')
+      const originalCreateObjectURL = URL.createObjectURL
+      Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() })
+      let finishImport: () => void = () => {}
+      mockExportDatabaseSnapshot.mockResolvedValue(new Uint8Array([1, 2, 3]))
+      mockImportDatabaseSnapshot.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishImport = resolve
+          })
+      )
+
+      renderSettings('/settings?section=data')
+
+      const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+      const file = new File(['test'], 'backup.db', { type: 'application/octet-stream' })
+      await user.upload(fileInput, file)
+      await user.click(await screen.findByRole('button', { name: 'data.importConfirmLabel' }))
+      await waitFor(() => expect(mockImportDatabaseSnapshot).toHaveBeenCalledOnce())
+
+      await user.keyboard('{Escape}')
+      await user.click(screen.getByRole('button', { name: 'Close' }))
+
+      expect(createObjectURL).not.toHaveBeenCalled()
+      expect(mockToastSuccess).not.toHaveBeenCalledWith('data.preImportBackupDownloaded')
+      expect(screen.getByText('data.importConfirmTitle')).toBeInTheDocument()
+
+      await act(async () => finishImport())
+      await waitFor(() => expect(reloadMock).toHaveBeenCalledOnce())
+      expect(mockToastSuccess).toHaveBeenCalledWith('data.importSuccess')
+      vi.unstubAllGlobals()
+      Object.assign(URL, { createObjectURL: originalCreateObjectURL })
     })
 
     it('creates pre-import backup before showing confirmation', async () => {

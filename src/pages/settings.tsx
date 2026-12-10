@@ -34,14 +34,9 @@ import {
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { ErrorBanner } from '@/components/ui/error-banner'
-import { useUpdateDownloadProgress } from '@/hooks/use-update-download-progress'
 import { useFirstLoad } from '@/hooks/use-first-load'
-import {
-  getAvailableUpdate,
-  getCurrentAppVersion,
-  installUpdate,
-  relaunchToApplyUpdate,
-} from '@/lib/updater'
+import { getAvailableUpdate, getCurrentAppVersion, relaunchToApplyUpdate } from '@/lib/updater'
+import { installUpdateOnce, useUpdateInstallStore } from '@/stores/update-install-store'
 import { isTauri } from '@/lib/runtime'
 import { cn } from '@/lib/utils'
 import { applyWebServerSettings, getWebServerStatus } from '@/lib/web-server'
@@ -101,18 +96,17 @@ export function SettingsPage() {
   const [preImportBackupBytes, setPreImportBackupBytes] = useState<Uint8Array | null>(null)
   const [currentVersion, setCurrentVersion] = useState<string | null>(null)
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null)
-  const [readyUpdateVersion, setReadyUpdateVersion] = useState<string | null>(null)
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false)
-  const [isInstallingUpdate, setIsInstallingUpdate] = useState(false)
   const [isRestartingForUpdate, setIsRestartingForUpdate] = useState(false)
   const updateCheckInFlightRef = useRef(false)
-  const updateInstallInFlightRef = useRef(false)
   const updateRestartInFlightRef = useRef(false)
-  const readyUpdateVersionRef = useRef<string | null>(null)
   const [updateCheckedAt, setUpdateCheckedAt] = useState<string | null>(null)
   const [updateError, setUpdateError] = useState<string | null>(null)
-  const { downloadedBytes, downloadTotalBytes, resetDownloadProgress, onDownloadProgress } =
-    useUpdateDownloadProgress()
+  // The install itself is app-wide: the startup prompt can run it too.
+  const readyUpdateVersion = useUpdateInstallStore((s) => s.readyVersion)
+  const isInstallingUpdate = useUpdateInstallStore((s) => s.installingVersion !== null)
+  const downloadedBytes = useUpdateInstallStore((s) => s.downloadedBytes)
+  const downloadTotalBytes = useUpdateInstallStore((s) => s.downloadTotalBytes)
   const [closeToTrayEnabled, setCloseToTrayEnabled] = useState(DEFAULT_CLOSE_TO_TRAY_ENABLED)
   const [isSavingDesktopSettings, setIsSavingDesktopSettings] = useState(false)
   const [webServerEnabled, setWebServerEnabled] = useState(DEFAULT_WEB_SERVER_ENABLED)
@@ -283,12 +277,12 @@ export function SettingsPage() {
     updateCheckInFlightRef.current = true
     setIsCheckingUpdates(true)
     setUpdateError(null)
-    resetDownloadProgress()
     setLastUpdateAction('check')
 
     try {
       const update = await getAvailableUpdate()
-      const alreadyInstalled = update && update.version === readyUpdateVersionRef.current
+      const alreadyInstalled =
+        update && update.version === useUpdateInstallStore.getState().readyVersion
       setAvailableUpdate(alreadyInstalled ? null : update)
       setUpdateCheckedAt(new Date().toISOString())
       setLastCheckResult(update ? 'available' : 'none')
@@ -313,32 +307,24 @@ export function SettingsPage() {
 
   const handleInstallUpdate = async () => {
     if (
-      updateInstallInFlightRef.current ||
       !availableUpdate ||
-      availableUpdate.version === readyUpdateVersionRef.current
+      useUpdateInstallStore.getState().installingVersion ||
+      availableUpdate.version === useUpdateInstallStore.getState().readyVersion
     )
       return
-    updateInstallInFlightRef.current = true
 
-    setIsInstallingUpdate(true)
     setUpdateError(null)
-    resetDownloadProgress()
     setLastUpdateAction('install')
 
     try {
       const version = availableUpdate.version
-      await installUpdate(availableUpdate, onDownloadProgress)
-      readyUpdateVersionRef.current = version
+      await installUpdateOnce(availableUpdate)
       setAvailableUpdate(null)
-      setReadyUpdateVersion(version)
       toast.success(t('updates.installedToast', { version }))
     } catch (error) {
       const message = getErrorMessage(error, t('updates.installErrorToast'))
       setUpdateError(message)
       toast.error(message)
-    } finally {
-      updateInstallInFlightRef.current = false
-      setIsInstallingUpdate(false)
     }
   }
 
@@ -685,7 +671,7 @@ export function SettingsPage() {
                       {isCheckingUpdates ? t('updates.checking') : t('updates.check')}
                     </Button>
 
-                    {availableUpdate && (
+                    {availableUpdate && availableUpdate.version !== readyUpdateVersion && (
                       <Button
                         onClick={() => {
                           void handleInstallUpdate()

@@ -64,4 +64,25 @@ describe('ConfirmDialog', () => {
 
     expect(screen.getByRole('button', { name: 'Confirm...' })).toBeInTheDocument()
   })
+
+  it('ignores Escape and the close button while the confirmed action is running', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    render(<ConfirmDialog {...defaultProps} onOpenChange={onOpenChange} isLoading />)
+
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
+  it('still reports Escape as a dismissal before the action starts', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    render(<ConfirmDialog {...defaultProps} onOpenChange={onOpenChange} />)
+
+    await user.keyboard('{Escape}')
+
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
 })

@@ -509,6 +509,19 @@ export async function saveAppearance(appearance: Appearance): Promise<void> {
   await store.set(APPEARANCE_KEY, appearance)
 }
 
+/**
+ * Persists an explicit choice of Custom. Without a readable saved theme (a fresh install, or an
+ * unusable payload) the default tokens are stored with it, so the choice survives a restart; a
+ * readable saved theme is never rewritten.
+ */
+export async function saveCustomAppearance(): Promise<void> {
+  const store = await load()
+  if (!parseStoredTheme(await store.get(THEME_KEY))) {
+    await store.set(THEME_KEY, JSON.stringify(defaultTheme))
+  }
+  await store.set(APPEARANCE_KEY, 'custom')
+}
+
 const CUSTOM_PROPERTIES = [
   '--color-background',
   '--color-surface',

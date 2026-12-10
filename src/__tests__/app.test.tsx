@@ -3,7 +3,8 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import type * as UpdateCardModule from '@/components/update/one-click-update-card'
-import type { installUpdate } from '@/lib/updater'
+import type { AvailableUpdate, installUpdate } from '@/lib/updater'
+import { installUpdateOnce, resetUpdateInstallState } from '@/stores/update-install-store'
 
 const {
   mockMaterializeTransactions,
@@ -132,6 +133,7 @@ describe('App startup orchestration', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    resetUpdateInstallState()
     consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
     mockMaterializeTransactions.mockResolvedValue(undefined)
@@ -343,6 +345,41 @@ describe('App startup orchestration', () => {
       expect(mockInstallUpdate).toHaveBeenCalledTimes(1)
       expect(mockRelaunchToApplyUpdate).toHaveBeenCalledTimes(1)
     })
+  })
+
+  it('does not offer a second install while Settings is already installing that version', async () => {
+    const user = userEvent.setup()
+    const update = { available: true, version: '0.2.7', downloadAndInstall: vi.fn() }
+    let finishInstall: () => void = () => {}
+    mockInstallUpdate.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishInstall = resolve
+        })
+    )
+    mockGetAvailableUpdate.mockResolvedValueOnce(update)
+
+    render(<App />)
+    await screen.findByText('Shikin v0.2.7 is ready')
+
+    // Settings starts the same install through the shared coordinator.
+    let settingsInstall: Promise<void> = Promise.resolve()
+    act(() => {
+      settingsInstall = installUpdateOnce(update as unknown as AvailableUpdate)
+    })
+
+    const installing = await screen.findByRole('button', { name: 'Updating...' })
+    expect(installing).toBeDisabled()
+    await user.click(installing)
+    expect(mockInstallUpdate).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      finishInstall()
+      await settingsInstall
+    })
+
+    expect(await screen.findByRole('button', { name: 'Restart now' })).toBeEnabled()
+    expect(mockInstallUpdate).toHaveBeenCalledTimes(1)
   })
 
   it('hides the startup update card when dismissed before installing', async () => {
@@ -624,7 +661,7 @@ describe('App startup orchestration', () => {
     expect(mockGetAvailableUpdate).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the pending install lifecycle after unmount and starts fresh on remount', async () => {
+  it('keeps the pending install lifecycle after unmount and does not offer the installed version again on remount', async () => {
     const user = userEvent.setup()
     const update = { available: true, version: '0.2.7', downloadAndInstall: vi.fn() }
     mockGetAvailableUpdate.mockResolvedValue(update)
@@ -647,12 +684,12 @@ describe('App startup orchestration', () => {
     })
     expect(mockRelaunchToApplyUpdate).toHaveBeenCalledTimes(1)
     render(<App />)
-    await screen.findByRole('button', { name: 'Update & restart' })
-    const props = observeUpdateCard.mock.lastCall![0] as UpdateCardProps
-    expect([props.downloadedBytes, props.totalBytes, props.readyToRestart]).toEqual([
-      0,
-      null,
-      false,
-    ])
+    await waitFor(() => expect(screen.getByTestId('app-shell')).toBeInTheDocument())
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.queryByRole('button', { name: 'Update & restart' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Restart now' })).not.toBeInTheDocument()
+    expect(mockGetAvailableUpdate).toHaveBeenCalledTimes(1)
   })
 })

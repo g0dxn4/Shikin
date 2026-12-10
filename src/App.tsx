@@ -13,20 +13,15 @@ import {
   OneClickUpdateCard,
   type OneClickUpdatePhase,
 } from '@/components/update/one-click-update-card'
-import { useUpdateDownloadProgress } from '@/hooks/use-update-download-progress'
 import { getErrorMessage } from '@/lib/errors'
 import { ROUTE_PAGES } from '@/lib/route-pages'
 import { useRecurringStore } from '@/stores/recurring-store'
 import { useCurrencyStore } from '@/stores/currency-store'
+import { installUpdateOnce, useUpdateInstallStore } from '@/stores/update-install-store'
 import { useAccountStore } from '@/stores/account-store'
 import { useNetWorthStore } from '@/stores/net-worth-store'
 import { initPriceScheduler, stopPriceScheduler } from '@/lib/price-scheduler'
-import {
-  getAvailableUpdate,
-  installUpdate,
-  relaunchToApplyUpdate,
-  type AvailableUpdate,
-} from '@/lib/updater'
+import { getAvailableUpdate, relaunchToApplyUpdate, type AvailableUpdate } from '@/lib/updater'
 import '@/i18n'
 import '@/styles/globals.css'
 
@@ -84,13 +79,13 @@ function AppFrame() {
   const [updatePromptDismissed, setUpdatePromptDismissed] = useState(false)
   const [updatePhase, setUpdatePhase] = useState<OneClickUpdatePhase>('available')
   const [updateError, setUpdateError] = useState<string | null>(null)
-  const { downloadedBytes, downloadTotalBytes, resetDownloadProgress, onDownloadProgress } =
-    useUpdateDownloadProgress()
-  const [readyUpdateVersion, setReadyUpdateVersion] = useState<string | null>(null)
+  const readyUpdateVersion = useUpdateInstallStore((s) => s.readyVersion)
+  const installingUpdateVersion = useUpdateInstallStore((s) => s.installingVersion)
+  const downloadedBytes = useUpdateInstallStore((s) => s.downloadedBytes)
+  const downloadTotalBytes = useUpdateInstallStore((s) => s.downloadTotalBytes)
   const startupInFlightRef = useRef(false)
   const updateCheckInFlightRef = useRef(false)
   const updateInFlightRef = useRef(false)
-  const readyUpdateVersionRef = useRef<string | null>(null)
   const materializeTransactions = useRecurringStore((s) => s.materializeTransactions)
   const recurringRefreshWarning = useRecurringStore((s) => s.refreshWarning)
   const loadRates = useCurrencyStore((s) => s.loadRates)
@@ -121,28 +116,25 @@ function AppFrame() {
     if (
       updateCheckInFlightRef.current ||
       updateInFlightRef.current ||
-      readyUpdateVersionRef.current
+      useUpdateInstallStore.getState().readyVersion
     )
       return
     updateCheckInFlightRef.current = true
 
     try {
       const update = await getAvailableUpdate()
-      if (!update || update.version === readyUpdateVersionRef.current) return
+      if (!update || update.version === useUpdateInstallStore.getState().readyVersion) return
 
       setStartupUpdate(update)
-      readyUpdateVersionRef.current = null
-      setReadyUpdateVersion(null)
       setUpdatePhase('available')
       setUpdateError(null)
-      resetDownloadProgress()
       setUpdatePromptDismissed(false)
     } catch (error) {
       console.error('Update check failed:', getErrorMessage(error))
     } finally {
       updateCheckInFlightRef.current = false
     }
-  }, [resetDownloadProgress])
+  }, [])
 
   const restartForStartupUpdate = useCallback(async () => {
     setUpdatePhase('restarting')
@@ -159,7 +151,7 @@ function AppFrame() {
   const installAndRestartStartupUpdate = useCallback(async () => {
     if (updateInFlightRef.current) return
 
-    if (readyUpdateVersionRef.current) {
+    if (useUpdateInstallStore.getState().readyVersion) {
       updateInFlightRef.current = true
       try {
         await restartForStartupUpdate()
@@ -174,13 +166,9 @@ function AppFrame() {
     updateInFlightRef.current = true
     setUpdatePhase('downloading')
     setUpdateError(null)
-    resetDownloadProgress()
 
     try {
-      const version = startupUpdate.version
-      await installUpdate(startupUpdate, onDownloadProgress)
-      readyUpdateVersionRef.current = version
-      setReadyUpdateVersion(version)
+      await installUpdateOnce(startupUpdate)
       setUpdatePhase('ready')
       await restartForStartupUpdate()
     } catch (error) {
@@ -189,7 +177,7 @@ function AppFrame() {
     } finally {
       updateInFlightRef.current = false
     }
-  }, [onDownloadProgress, resetDownloadProgress, restartForStartupUpdate, startupUpdate])
+  }, [restartForStartupUpdate, startupUpdate])
 
   const runStartupTasks = useCallback(() => {
     if (startupInFlightRef.current) return
@@ -262,6 +250,15 @@ function AppFrame() {
       stopPriceScheduler()
     }
   }, [runStartupTasks])
+
+  // Settings can install the same release while the prompt is open; the prompt then shows it as
+  // downloading (button locked) or ready to restart instead of offering a second install.
+  const displayedUpdatePhase: OneClickUpdatePhase =
+    startupUpdate &&
+    installingUpdateVersion === startupUpdate.version &&
+    updatePhase !== 'restarting'
+      ? 'downloading'
+      : updatePhase
 
   const startupMessages = Object.values(startupErrors)
   const startupState = startupInProgress
@@ -336,7 +333,7 @@ function AppFrame() {
           updatePhase === 'restarting') && (
           <OneClickUpdateCard
             version={readyUpdateVersion ?? startupUpdate.version}
-            phase={updatePhase}
+            phase={displayedUpdatePhase}
             error={updateError}
             downloadedBytes={downloadedBytes}
             totalBytes={downloadTotalBytes}

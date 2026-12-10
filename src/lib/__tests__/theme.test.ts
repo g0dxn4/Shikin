@@ -29,6 +29,7 @@ import {
   loadSavedTheme,
   presetThemes,
   saveAppearance,
+  saveCustomAppearance,
   saveTheme,
   themeTone,
 } from '../theme'
@@ -82,6 +83,23 @@ describe('Theme Engine', () => {
     stored.set(APPEARANCE_KEY, 'system')
     stored.set(THEME_KEY, '{invalid')
     expect((await loadAppearancePreference()).appearance).toBe('native-light')
+  })
+
+  it('keeps an explicit first Custom choice across a restart and never rewrites a readable theme', async () => {
+    await saveCustomAppearance()
+    expect(await loadAppearancePreference()).toEqual({
+      appearance: 'custom',
+      customTheme: defaultTheme,
+    })
+
+    const seededPayload = JSON.stringify(presetThemes.rose)
+    stored.set(THEME_KEY, seededPayload)
+    await saveCustomAppearance()
+    expect(stored.get(THEME_KEY)).toBe(seededPayload)
+
+    stored.set(THEME_KEY, '{invalid')
+    await saveCustomAppearance()
+    expect((await loadAppearancePreference()).appearance).toBe('custom')
   })
 
   it('preserves a seeded custom payload byte-for-byte through native switching and reload', async () => {

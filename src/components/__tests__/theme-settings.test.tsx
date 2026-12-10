@@ -28,7 +28,13 @@ vi.mock('react-i18next', () => ({
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import { ThemeSettings } from '../ThemeSettings'
-import { APPEARANCE_KEY, THEME_KEY, presetThemes } from '@/lib/theme'
+import {
+  APPEARANCE_KEY,
+  THEME_KEY,
+  defaultTheme,
+  loadAppearancePreference,
+  presetThemes,
+} from '@/lib/theme'
 
 describe('ThemeSettings', () => {
   beforeEach(() => {
@@ -88,6 +94,27 @@ describe('ThemeSettings', () => {
     await user.click(screen.getByRole('radio', { name: /theme.custom/ }))
     await waitFor(() => expect(stored.get(APPEARANCE_KEY)).toBe('custom'))
     expect(stored.get(THEME_KEY)).toBe(seededTheme)
+  })
+
+  it('keeps a first-time Custom choice after a restart without any advanced edit', async () => {
+    const user = userEvent.setup()
+    const firstRender = render(<ThemeSettings />)
+    await waitFor(() =>
+      expect(screen.getByRole('radio', { name: /theme.nativeLight/ })).toHaveAttribute(
+        'aria-checked',
+        'true'
+      )
+    )
+
+    await user.click(screen.getByRole('radio', { name: /theme.custom/ }))
+    await waitFor(() => expect(stored.get(APPEARANCE_KEY)).toBe('custom'))
+    expect(JSON.parse(stored.get(THEME_KEY) as string)).toEqual(defaultTheme)
+
+    firstRender.unmount()
+    expect(await loadAppearancePreference()).toEqual({
+      appearance: 'custom',
+      customTheme: defaultTheme,
+    })
   })
 
   it('previews saved custom colors without applying or saving the unsaved draft', async () => {

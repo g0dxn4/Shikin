@@ -15,6 +15,7 @@ import {
   presetThemes,
   sameThemeTokens,
   saveAppearance,
+  saveCustomAppearance,
   saveTheme,
   subscribeAppearance,
   themeTone,
@@ -80,7 +81,8 @@ export function ThemeSettings() {
   )
 
   const selectAppearance = async (nextAppearance: Appearance) => {
-    await saveAppearance(nextAppearance)
+    if (nextAppearance === 'custom') await saveCustomAppearance()
+    else await saveAppearance(nextAppearance)
     setAppearanceState(nextAppearance)
     applyAppearance({ appearance: nextAppearance, customTheme: savedTheme })
   }

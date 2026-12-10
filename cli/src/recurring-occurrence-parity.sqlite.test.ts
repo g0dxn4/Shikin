@@ -14,7 +14,7 @@ const holder = vi.hoisted(() => ({
 
 vi.mock('./database.js', () => ({
   query: (sql: string, params: unknown[] = []) => {
-    holder.trace.push('select')
+    holder.trace.push(sql.startsWith('SELECT status FROM transactions') ? 'evidence' : 'select')
     return holder.db.prepare(sql.replace(/\$\d+/g, '?')).all(...params)
   },
   execute: (sql: string, params: unknown[] = []) => ({
@@ -48,8 +48,8 @@ vi.mock('@/stores/transaction-store', () => ({
 }))
 vi.mock('@/lib/database', () => {
   const query = async (sql: string, params: unknown[] = []) => {
-    holder.trace.push('select')
-    return holder.db.prepare(sql).all(...params)
+    holder.trace.push(sql.startsWith('SELECT status FROM transactions') ? 'evidence' : 'select')
+    return holder.db.prepare(sql.replace(/\$\d+/g, '?')).all(...params)
   }
   const execute = async (sql: string, params: unknown[] = []) => ({
     rowsAffected:
@@ -78,6 +78,7 @@ vi.mock('@/lib/database', () => {
 })
 
 import { recurringTools } from './tools/recurring.js'
+import { addTransactionInputSchema, executeAddTransaction } from './transaction-mutations.js'
 // @ts-expect-error CLI tsconfig has no '@' alias; Vitest root config resolves this import.
 import { useRecurringStore } from '@/stores/recurring-store'
 
@@ -122,55 +123,86 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-// Literal 56a840e calendar results; timestamps retain their original bytes in occurrences.
+const appRule = {
+  description: 'Rent',
+  amount: 100,
+  type: 'expense',
+  frequency: 'daily',
+  nextDate: '2026-11-08',
+  endDate: null,
+  accountId: 'a',
+  toAccountId: null,
+  categoryId: null,
+  subcategoryId: null,
+  tags: '',
+  notes: 'New note',
+} as const
+
+describe('native recurring rule maintenance', () => {
+  it('refuses snapshot-only creation and reassignment', async () => {
+    holder.db.exec("UPDATE accounts SET account_mode = 'snapshot_only' WHERE id = 'b'")
+    const store = useRecurringStore.getState()
+    const before = state()
+    await expect(store.create({ ...appRule, accountId: 'b' })).rejects.toThrow(/snapshot-only/)
+    await expect(store.update('r1', { ...appRule, accountId: 'b' })).rejects.toThrow(
+      /snapshot-only/
+    )
+    expect(state()).toEqual(before)
+    expect(
+      holder.db.prepare("SELECT account_id FROM recurring_rules WHERE id = 'r1'").get()
+    ).toEqual({ account_id: 'a' })
+  })
+
+  it('refuses to resume a rule on an archived account', async () => {
+    holder.db.exec(
+      "UPDATE recurring_rules SET active = 0; UPDATE accounts SET is_archived = 1 WHERE id = 'a'"
+    )
+    await useRecurringStore.getState().fetch()
+    await expect(useRecurringStore.getState().toggleActive('r1')).rejects.toThrow(/archived/)
+    expect(state().rules).toEqual([{ id: 'r1', next_date: '2026-11-08', active: 0 }])
+  })
+
+  it('refuses the editor payload that would silently convert a legacy transfer on a notes edit', async () => {
+    holder.db.exec(`DELETE FROM transactions; UPDATE recurring_rules SET type = 'transfer'`)
+    await expect(useRecurringStore.getState().update('r1', appRule)).rejects.toThrow(
+      /transfers are not supported/
+    )
+    expect(
+      holder.db
+        .prepare("SELECT type, to_account_id, notes FROM recurring_rules WHERE id = 'r1'")
+        .get()
+    ).toEqual({ type: 'transfer', to_account_id: 'b', notes: 'note' })
+  })
+
+  it('rejects impossible dates and opposite-direction categories on save', async () => {
+    const store = useRecurringStore.getState()
+    await expect(store.create({ ...appRule, nextDate: '2026-02-30' })).rejects.toThrow(
+      /calendar date/
+    )
+    await expect(store.update('r1', { ...appRule, endDate: '2026-11-31' })).rejects.toThrow(
+      /calendar date/
+    )
+    const salary = holder.db
+      .prepare<[], { id: string }>("SELECT id FROM categories WHERE name = 'Salary'")
+      .get()!
+    await expect(store.create({ ...appRule, categoryId: salary.id })).rejects.toThrow(
+      /Category direction/
+    )
+    expect(state().rules).toEqual([{ id: 'r1', next_date: '2026-11-08', active: 1 }])
+  })
+})
+
+// Civil dates around daylight-saving transitions must post on the stored day.
 const dateFormatCases = [
   {
     zone: 'America/Mexico_City',
     date: '2026-11-01',
     next: ['2026-11-02', '2026-11-08', '2026-11-15', '2026-12-01'],
-    dailyDates: ['2026-11-01'],
-  },
-  {
-    zone: 'America/Mexico_City',
-    date: '2026-11-01T00:00:00',
-    next: ['2026-11-02', '2026-11-08', '2026-11-15', null],
-    dailyDates: ['2026-11-01T00:00:00'],
-  },
-  {
-    zone: 'America/Mexico_City',
-    date: '2026-11-01T00:00:00Z',
-    next: ['2026-11-02', '2026-11-07', '2026-11-14', null],
-    dailyDates: ['2026-11-01T00:00:00Z', '2026-11-01'],
-  },
-  {
-    zone: 'America/Mexico_City',
-    date: '2026-11-01T00:00:00+05:30',
-    next: ['2026-11-02', '2026-11-07', '2026-11-14', null],
-    dailyDates: ['2026-11-01T00:00:00+05:30', '2026-11-01'],
-  },
-  {
-    zone: 'America/Mexico_City',
-    date: '2026-11-01T00:00:00-07:00',
-    next: ['2026-11-02', '2026-11-08', '2026-11-15', null],
-    dailyDates: ['2026-11-01T00:00:00-07:00'],
-  },
-  {
-    zone: 'America/Mexico_City',
-    date: '2026-11-01 00:00:00',
-    next: ['2026-11-02', '2026-11-08', '2026-11-15', null],
-    dailyDates: ['2026-11-01 00:00:00'],
   },
   {
     zone: 'America/New_York',
-    date: '2026-10-31T12:00:00',
-    next: ['2026-11-01', '2026-11-07', '2026-11-14', null],
-    dailyDates: ['2026-10-31T12:00:00'],
-  },
-  {
-    zone: 'America/New_York',
-    date: '2026-03-07T23:30:00',
-    next: ['2026-03-08', '2026-03-14', '2026-03-21', null],
-    dailyDates: ['2026-03-07T23:30:00'],
+    date: '2026-03-07',
+    next: ['2026-03-08', '2026-03-14', '2026-03-21', '2026-04-01'],
   },
 ].flatMap((entry) =>
   ['daily', 'weekly', 'biweekly', 'monthly'].map((frequency, index) => ({
@@ -181,6 +213,60 @@ const dateFormatCases = [
 )
 
 describe.each(['cli', 'native'] as const)('%s recurring occurrence contract', (client) => {
+  it.each(['posted', 'cleared', 'pending'])(
+    'advances an already recorded %s occurrence without a second charge',
+    async (status) => {
+      const recorded = executeAddTransaction(
+        addTransactionInputSchema.parse({
+          type: 'expense',
+          amount: 1.25,
+          description: 'Manually paid rent',
+          status,
+          accountId: 'a',
+          date: '2026-11-08',
+          recurringRuleId: 'r1',
+        })
+      )
+      expect(recorded).toMatchObject({ success: true })
+      const balance = status === 'pending' ? 1000 : 875
+      const beforeTransactions = holder.db.prepare('SELECT * FROM transactions ORDER BY id').all()
+      const result = await materialize(client)
+      expect(result).toEqual(
+        client === 'native' ? 0 : expect.objectContaining({ success: true, created: 0 })
+      )
+      expect(state()).toEqual({
+        count: 0,
+        balance,
+        rules: [{ id: 'r1', next_date: '2026-12-08', active: 1 }],
+      })
+      expect(holder.db.prepare('SELECT * FROM transactions ORDER BY id').all()).toEqual(
+        beforeTransactions
+      )
+      if (client === 'native')
+        expect(useRecurringStore.getState().getById('r1')?.next_date).toBe('2026-12-08')
+    }
+  )
+
+  it('leaves the entire due batch unchanged when a legacy daily cursor is not a real date', async () => {
+    holder.db
+      .exec(`INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, end_date, account_id)
+      VALUES ('r2', 'Impossible date', 100, 'USD', 'expense', 'daily', '2026-02-30', '2026-03-01', 'a')`)
+    const before = state()
+    const revision = holder.db.prepare('SELECT * FROM app_data_state').all()
+    if (client === 'native') {
+      await expect(materialize(client)).rejects.toThrow(
+        /Impossible date.*2026-02-30.*calendar date/
+      )
+    } else {
+      expect(await materialize(client)).toMatchObject({
+        success: false,
+        message: expect.stringMatching(/Impossible date.*2026-02-30.*calendar date/),
+      })
+    }
+    expect(state()).toEqual(before)
+    expect(holder.db.prepare('SELECT * FROM app_data_state').all()).toEqual(revision)
+  })
+
   it.each([
     [
       'UPDATE recurring_rules SET amount = -1',
@@ -227,8 +313,8 @@ describe.each(['cli', 'native'] as const)('%s recurring occurrence contract', (c
     }).toEqual(before)
   })
   it.each(dateFormatCases)(
-    'preserves parent $frequency dates for $date in $zone',
-    async ({ zone, frequency, date, nextDate, dailyDates }) => {
+    'posts a $frequency occurrence on its civil date $date in $zone',
+    async ({ zone, frequency, date, nextDate }) => {
       vi.stubEnv('TZ', zone)
       try {
         holder.db
@@ -236,32 +322,18 @@ describe.each(['cli', 'native'] as const)('%s recurring occurrence contract', (c
             'UPDATE recurring_rules SET frequency = ?, next_date = ?, end_date = ?, anchor_day = 1'
           )
           .run(frequency, date, date)
-        const beforeRules = holder.db.prepare('SELECT * FROM recurring_rules').all()
-        const beforeRevision = holder.db.prepare('SELECT * FROM app_data_state').all()
-        if (nextDate === null) {
-          await expect(materialize(client)).rejects.toThrow('date must use YYYY-MM-DD format')
-          expect(holder.db.prepare('SELECT * FROM recurring_rules').all()).toEqual(beforeRules)
-          expect(holder.db.prepare('SELECT * FROM app_data_state').all()).toEqual(beforeRevision)
-          expect(state()).toEqual({
-            count: 0,
-            balance: 1000,
-            rules: [{ id: 'r1', next_date: date, active: 1 }],
-          })
-          return
-        }
-        const dates = frequency === 'daily' ? dailyDates : [date]
         expect(await materialize(client)).toEqual(
           client === 'native'
-            ? dates.length
+            ? 1
             : {
                 success: true,
-                created: dates.length,
-                message: `Created ${dates.length} transaction(s) from recurring rules.`,
+                created: 1,
+                message: 'Created 1 transaction(s) from recurring rules.',
               }
         )
         expect(state()).toEqual({
-          count: dates.length,
-          balance: dates.length === 2 ? 800 : 900,
+          count: 1,
+          balance: 900,
           rules: [{ id: 'r1', next_date: nextDate, active: 0 }],
         })
         expect(
@@ -270,14 +342,7 @@ describe.each(['cli', 'native'] as const)('%s recurring occurrence contract', (c
               'SELECT date, amount, currency, notes FROM transactions WHERE is_recurring = 1 ORDER BY id'
             )
             .all()
-        ).toEqual(
-          dates.map((storedDate) => ({
-            date: storedDate,
-            amount: 100,
-            currency: 'USD',
-            notes: 'note',
-          }))
-        )
+        ).toEqual([{ date, amount: 100, currency: 'USD', notes: 'note' }])
         expect(
           holder.db.prepare("SELECT end_date FROM recurring_rules WHERE id = 'r1'").get()
         ).toEqual({ end_date: date })
@@ -286,6 +351,42 @@ describe.each(['cli', 'native'] as const)('%s recurring occurrence contract', (c
       }
     }
   )
+
+  it.each(['daily', 'weekly', 'biweekly', 'monthly'])(
+    'rejects a legacy timestamp rather than materializing it as a %s ledger date',
+    async (frequency) => {
+      holder.db
+        .prepare('UPDATE recurring_rules SET frequency = ?, next_date = ?')
+        .run(frequency, '2026-11-01T00:00:00Z')
+      const before = state()
+      const revision = holder.db.prepare('SELECT * FROM app_data_state').all()
+      if (client === 'cli') {
+        expect(await materialize(client)).toMatchObject({
+          success: false,
+          message: expect.stringContaining('must be a real calendar date in YYYY-MM-DD format'),
+        })
+      } else {
+        await expect(materialize(client)).rejects.toThrow(
+          'must be a real calendar date in YYYY-MM-DD format'
+        )
+      }
+      expect(state()).toEqual(before)
+      expect(holder.db.prepare('SELECT * FROM app_data_state').all()).toEqual(revision)
+    }
+  )
+
+  it('posts a due bill if only staged or unlinked entries exist on that date', async () => {
+    holder.db.exec(`INSERT INTO transactions
+        (id, account_id, type, amount, currency, description, date, status, recurring_rule_id, ledger_treatment)
+      VALUES ('staged', 'a', 'expense', 100, 'USD', 'R', '2026-11-08', 'posted', 'r1', 'staged_no_balance_impact'),
+             ('unlinked', 'a', 'expense', 100, 'USD', 'R', '2026-11-08', 'pending', NULL, 'normal')`)
+    await materialize(client)
+    expect(state()).toEqual({
+      count: 1,
+      balance: 900,
+      rules: [{ id: 'r1', next_date: '2026-12-08', active: 1 }],
+    })
+  })
 
   it('pins committed metadata, read/transaction order, and immutable old occurrences', async () => {
     const old = holder.db.prepare("SELECT * FROM transactions WHERE id = 'historical'").get()
@@ -300,7 +401,9 @@ describe.each(['cli', 'native'] as const)('%s recurring occurrence contract', (c
           }
     )
     expect(holder.trace).toEqual(
-      client === 'native' ? ['begin', 'select', 'commit', 'select'] : ['begin', 'select', 'commit']
+      client === 'native'
+        ? ['begin', 'select', 'evidence', 'commit', 'select']
+        : ['begin', 'select', 'evidence', 'commit']
     )
     expect(
       holder.db
@@ -351,7 +454,7 @@ describe.each(['cli', 'native'] as const)('%s recurring occurrence contract', (c
         { id: 'r2', next_date: '2026-11-08', active: 1 },
       ],
     })
-    expect(holder.trace).toEqual(['begin', 'select', 'rollback'])
+    expect(holder.trace).toEqual(['begin', 'select', 'evidence', 'evidence', 'rollback'])
     expect(holder.db.prepare('SELECT * FROM app_data_state').all()).toEqual(beforeRevision)
     expect(holder.db.prepare('SELECT * FROM recurring_rules ORDER BY id').all()).toEqual(
       beforeRules
@@ -382,17 +485,17 @@ describe.each(['cli', 'native'] as const)('%s recurring occurrence contract', (c
     })
   })
 
-  it('catches up through the end date and deactivates without changing historical details', async () => {
+  it('catches up through the end date without reposting the historical occurrence', async () => {
     holder.db.exec("UPDATE recurring_rules SET next_date = '2026-09-08', end_date = '2026-10-08'")
     await materialize(client)
     expect(state()).toEqual({
-      count: 2,
-      balance: 800,
+      count: 1,
+      balance: 900,
       rules: [{ id: 'r1', next_date: '2026-11-08', active: 0 }],
     })
     expect(
       holder.db.prepare('SELECT date FROM transactions WHERE is_recurring = 1 ORDER BY date').all()
-    ).toEqual([{ date: '2026-09-08' }, { date: '2026-10-08' }])
+    ).toEqual([{ date: '2026-09-08' }])
   })
 
   it('rolls back a later occurrence of the same rule', async () => {

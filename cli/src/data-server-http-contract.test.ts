@@ -422,6 +422,36 @@ describe('data-server authenticated contract', () => {
     })
   })
 
+  it('advances a recorded recurring bill over HTTP without inserting or debiting again', async () => {
+    await withObservedServer(async ({ request }) => {
+      for (const [id, sql] of [
+        [
+          'account',
+          "INSERT INTO accounts (id,name,type,currency,balance) VALUES ('a','A','checking','USD',900)",
+        ],
+        [
+          'rule',
+          "INSERT INTO recurring_rules (id,description,amount,currency,type,frequency,next_date,end_date,account_id,anchor_kind,anchor_day) VALUES ('r','Rent',100,'USD','expense','monthly','2026-11-08','2026-11-08','a','fixed_day',8)",
+        ],
+        [
+          'manual',
+          "INSERT INTO transactions (id,account_id,type,amount,currency,description,date,status,recurring_rule_id) VALUES ('manual','a','expense',100,'USD','Rent','2026-11-08','cleared','r')",
+        ],
+      ]) {
+        expect((await request(id, 'db/execute', { sql })).status).toBe(200)
+      }
+      const response = await request('materialize', 'recurring/materialize', {})
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ success: true, created: 0 })
+      const state = await request('state', 'db/query', {
+        sql: 'SELECT a.balance, r.next_date, r.active, t.id, t.status FROM recurring_rules r JOIN accounts a ON a.id = r.account_id JOIN transactions t ON t.recurring_rule_id = r.id',
+      })
+      expect(await state.json()).toEqual([
+        { balance: 900, next_date: '2026-12-08', active: 0, id: 'manual', status: 'cleared' },
+      ])
+    })
+  })
+
   it('rolls back both due rules and their revisions when the second occurrence fails over HTTP', async () => {
     await withObservedServer(async ({ request, databasePath }) => {
       for (const [id, sql] of [
@@ -880,7 +910,10 @@ describe('data-server authenticated contract', () => {
           AbortSignal.timeout(4_000)
         )
         await expect(
-          queued.then(async (response) => ({ status: response.status, rows: await response.json() })),
+          queued.then(async (response) => ({
+            status: response.status,
+            rows: await response.json(),
+          })),
           'the native lease timer did not release the waiting query'
         ).resolves.toEqual({ status: 200, rows: [{ available: 1 }] })
       },
@@ -921,30 +954,33 @@ describe('data-server authenticated contract', () => {
   })
 
   it('releases ownership and reports a truthful status when COMMIT fails', async () => {
-    await withObservedServer(async (server) => {
-      const beginResponse = await server.request('begin', 'db/transaction', { action: 'begin' })
-      const transaction = await beginResponse.json()
+    await withObservedServer(
+      async (server) => {
+        const beginResponse = await server.request('begin', 'db/transaction', { action: 'begin' })
+        const transaction = await beginResponse.json()
 
-      await server.command('fail-next-close')
+        await server.command('fail-next-close')
 
-      const failedCommitResponse = await server.request('commit', 'db/transaction', {
-        action: 'commit',
-        transactionId: transaction.transactionId,
-      })
-      expect(failedCommitResponse.status).toBe(500)
+        const failedCommitResponse = await server.request('commit', 'db/transaction', {
+          action: 'commit',
+          transactionId: transaction.transactionId,
+        })
+        expect(failedCommitResponse.status).toBe(500)
 
-      const repeatedCommitResponse = await server.request('repeat', 'db/transaction', {
-        action: 'commit',
-        transactionId: transaction.transactionId,
-      })
-      expect(await repeatedCommitResponse.json()).toEqual({ ok: true, status: 'commit_failed' })
+        const repeatedCommitResponse = await server.request('repeat', 'db/transaction', {
+          action: 'commit',
+          transactionId: transaction.transactionId,
+        })
+        expect(await repeatedCommitResponse.json()).toEqual({ ok: true, status: 'commit_failed' })
 
-      const queryResponse = await server.request('query', 'db/query', {
-        sql: 'SELECT 1 AS ok',
-        params: [],
-      })
-      expect(await queryResponse.json()).toEqual([{ ok: 1 }])
-    }, { preload: FAIL_NEXT_TRANSACTION_CLOSE_PRELOAD })
+        const queryResponse = await server.request('query', 'db/query', {
+          sql: 'SELECT 1 AS ok',
+          params: [],
+        })
+        expect(await queryResponse.json()).toEqual([{ ok: 1 }])
+      },
+      { preload: FAIL_NEXT_TRANSACTION_CLOSE_PRELOAD }
+    )
   })
 
   it('treats recurring rule and account currencies with casing or whitespace drift as equivalent', async () => {
@@ -1427,27 +1463,30 @@ describe('database session ownership boundaries', () => {
   it.each(['committed', 'rolled_back', 'rollback_failed'] as const)(
     'retains %s across repeated terminal requests',
     async (status) => {
-      await withObservedServer(async (server) => {
-        let requestCount = 0
-        const transaction = async (body: unknown) =>
-          server.request(`transaction:${(requestCount += 1)}`, 'db/transaction', body)
-        const begin = await transaction({ action: 'begin' })
-        expect(begin.status).toBe(200)
-        const { transactionId } = await begin.json()
-        if (status === 'rollback_failed') {
-          await server.command('fail-next-close')
-        }
-        const close = await transaction({
-          action: status === 'committed' ? 'commit' : 'rollback',
-          transactionId,
-        })
-        expect(close.status).toBe(status === 'rollback_failed' ? 500 : 200)
-        for (const action of ['commit', 'rollback']) {
-          const repeated = await transaction({ action, transactionId })
-          expect(repeated.status).toBe(200)
-          expect(await repeated.json()).toEqual({ ok: true, status })
-        }
-      }, { preload: FAIL_NEXT_TRANSACTION_CLOSE_PRELOAD })
+      await withObservedServer(
+        async (server) => {
+          let requestCount = 0
+          const transaction = async (body: unknown) =>
+            server.request(`transaction:${(requestCount += 1)}`, 'db/transaction', body)
+          const begin = await transaction({ action: 'begin' })
+          expect(begin.status).toBe(200)
+          const { transactionId } = await begin.json()
+          if (status === 'rollback_failed') {
+            await server.command('fail-next-close')
+          }
+          const close = await transaction({
+            action: status === 'committed' ? 'commit' : 'rollback',
+            transactionId,
+          })
+          expect(close.status).toBe(status === 'rollback_failed' ? 500 : 200)
+          for (const action of ['commit', 'rollback']) {
+            const repeated = await transaction({ action, transactionId })
+            expect(repeated.status).toBe(200)
+            expect(await repeated.json()).toEqual({ ok: true, status })
+          }
+        },
+        { preload: FAIL_NEXT_TRANSACTION_CLOSE_PRELOAD }
+      )
     }
   )
 })

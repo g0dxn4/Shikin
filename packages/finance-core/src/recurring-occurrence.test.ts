@@ -156,23 +156,32 @@ describe('recurring occurrence policy', () => {
   })
 
   it.each(['daily', 'weekly', 'biweekly'])(
-    'uses the adapter-advanced date verbatim for %s',
+    'uses a valid adapter-advanced civil date for %s',
     (frequency) => {
       expect(
-        planRecurringOccurrence(
-          { ...rule, frequency },
-          '2026-11-01T00:00:00Z',
-          '2026-11-08',
-          '2026-11-02'
-        )
+        planRecurringOccurrence({ ...rule, frequency }, '2026-11-01', '2026-11-08', '2026-11-02')
       ).toMatchObject({
-        date: '2026-11-01T00:00:00Z',
+        date: '2026-11-01',
         nextDate: '2026-11-02',
-        transaction: { date: '2026-11-01T00:00:00Z' },
+        transaction: { date: '2026-11-01' },
       })
       expect(() =>
         planRecurringOccurrence({ ...rule, frequency }, rule.next_date, rule.next_date)
       ).toThrow('Short recurring frequencies require an adapter-advanced date.')
+    }
+  )
+
+  it.each(['2026-11-08', '2026-11-07', '2026-11-31'])(
+    'refuses a short-frequency progression to a non-later or impossible day: %s',
+    (advancedDate) => {
+      expect(() =>
+        planRecurringOccurrence(
+          { ...rule, frequency: 'daily' },
+          rule.next_date,
+          rule.next_date,
+          advancedDate
+        )
+      ).toThrow(/valid later calendar date/)
     }
   )
 

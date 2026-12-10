@@ -183,14 +183,14 @@ function createStatementFile(name: string, content = 'statement') {
 function parsedTx(
   overrides: Partial<{
     date: string
-    amount: number
+    amountCentavos: number
     description: string
     type: 'income' | 'expense'
   }> = {}
 ) {
   return {
     date: '2026-07-14',
-    amount: 12.5,
+    amountCentavos: 1250,
     description: 'Retry me',
     type: 'expense' as const,
     ...overrides,
@@ -1437,10 +1437,12 @@ describe('StatementImportDialog', () => {
   })
 
   it('formats raw preview amounts in the selected account currency', async () => {
-    mockParseStatement.mockReturnValue([parsedTx({ amount: 12.5, description: 'Euro grocery' })])
+    const parsed = parsedTx({ description: 'Euro grocery' })
+    mockParseStatement.mockReturnValue([parsed])
     mockPreviewStatementFile.mockResolvedValue(
       previewResult({
-        parsedTransactions: [parsedTx({ amount: 12.5, description: 'Euro grocery' })],
+        parsedTransactions: [parsed],
+        accountCurrency: 'EUR',
       })
     )
     const file = createStatementFile('euro.ofx')

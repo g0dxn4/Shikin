@@ -265,7 +265,7 @@ function mockTauriDatabaseModules() {
       rowsAffected: 1,
       lastInsertId: 0,
     })),
-    close: vi.fn(async () => {}),
+    close: vi.fn(async () => true),
   }
   const loadDatabase = vi.fn(async () => tauriDatabase)
   const invoke = vi.fn()
@@ -852,6 +852,7 @@ describe('database Tauri initialization and restore', () => {
       }))
       tauriDatabase.close.mockImplementation(async () => {
         events.push('close-live')
+        return true
       })
       tauriDatabase.execute.mockImplementation(async (sql) => {
         if (sql.startsWith('UPDATE')) events.push('write-live')

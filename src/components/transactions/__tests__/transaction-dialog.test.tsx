@@ -153,6 +153,15 @@ const mockTransaction: TransactionPageRow = {
   has_splits: 0,
 }
 
+function findEnabledSave() {
+  // U-62: edit mode is visible while the original FX input is still being read.
+  return waitFor(() => {
+    const save = screen.getByRole('button', { name: 'actions.save' })
+    expect(save).toBeEnabled()
+    return save
+  })
+}
+
 describe('TransactionDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -192,7 +201,7 @@ describe('TransactionDialog', () => {
       mockRefreshError = 'read unavailable'
     })
     render(<TransactionDialog />)
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'actions.save' }))
+    await userEvent.setup().click(await findEnabledSave())
     await waitFor(() => expect(mockCloseTransactionDialog).toHaveBeenCalledOnce())
     expect(mockCorrectMetadata).toHaveBeenCalledOnce()
     expect(toast.success).toHaveBeenCalledWith('toast.updated')
@@ -218,7 +227,7 @@ describe('TransactionDialog', () => {
       const user = userEvent.setup()
       const view = render(<TransactionDialog />)
       if (operation === 'metadata') {
-        await user.click(await screen.findByRole('button', { name: 'actions.save' }))
+        await user.click(await findEnabledSave())
       } else {
         await user.click(await screen.findByText('detail.details'))
         await user.click(screen.getByRole('button', { name: 'deleteTransaction' }))
@@ -458,7 +467,7 @@ describe('TransactionDialog', () => {
       const user = userEvent.setup()
       render(<TransactionDialog />)
 
-      expect(await screen.findByRole('button', { name: 'actions.save' })).toBeEnabled()
+      await findEnabledSave()
       expect(screen.getByRole('heading', { name: 'editTransaction' })).toBeVisible()
       expect(screen.getByLabelText('form.amount')).toHaveProperty('readOnly', metadataOnly)
       // Owner decision (sprint 11): an unfinalized split keeps its date editable.
@@ -501,7 +510,7 @@ describe('TransactionDialog', () => {
     mockEditingTransactionId = 'tx-edit'
     mockGetTransactionById.mockResolvedValueOnce({ ...mockTransaction, ...patch })
     render(<TransactionDialog />)
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'actions.save' }))
+    await userEvent.setup().click(await findEnabledSave())
 
     await waitFor(() =>
       expect(mockCorrectMetadata).toHaveBeenCalledExactlyOnceWith(
@@ -553,8 +562,7 @@ describe('TransactionDialog', () => {
       is_finalized_statement: 1,
     })
     render(<TransactionDialog />)
-    const save = await screen.findByRole('button', { name: 'actions.save' })
-    await userEvent.setup().click(save)
+    await userEvent.setup().click(await findEnabledSave())
     await waitFor(() => expect(mockCorrectMetadata).toHaveBeenCalled())
     expect(mockUpdate).not.toHaveBeenCalled()
   })
@@ -846,9 +854,8 @@ describe('TransactionDialog', () => {
     mockEditingTransactionId = 'tx-edit'
     render(<TransactionDialog />)
 
-    // Submit only after the bounded by-ID lookup has loaded the current row.
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'actions.save' }))
+    await user.click(await findEnabledSave())
 
     // Verify the button shows loading state (dialog should stay open)
     await waitFor(() => {
@@ -907,7 +914,7 @@ describe('TransactionDialog', () => {
 
     render(<TransactionDialog />)
 
-    await user.click(await screen.findByRole('button', { name: 'actions.save' }))
+    await user.click(await findEnabledSave())
 
     await waitFor(() => {
       expect(mockUpdate).toHaveBeenCalledWith('tx-edit', expect.any(Object))
@@ -974,7 +981,7 @@ describe('TransactionDialog', () => {
 
     render(<TransactionDialog />)
 
-    await user.click(await screen.findByRole('button', { name: 'actions.save' }))
+    await user.click(await findEnabledSave())
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith('DB error')

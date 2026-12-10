@@ -56,11 +56,11 @@ import {
   readLatestStatementForAccount,
   UNKNOWN_DUE_NOTE,
   unknownDueReason,
+  type CreditCardStatementRow,
   type UnknownDueReason,
   type StatementStatus,
 } from '../statement-read.js'
 import {
-  type CreditCardStatementRow,
   statementSnapshot,
   statementAuditSnapshot,
   paymentLinkStatementAuditSnapshot,

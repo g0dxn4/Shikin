@@ -41,7 +41,7 @@
       { "name": "frontend", "patterns": ["src/**"] },
       { "name": "cli-fixture", "patterns": ["cli/src/backend-foundation-test-schema.ts"] },
       { "name": "cli-web", "patterns": ["cli/src/web-host.ts"] },
-      { "name": "cli-bridge-tests", "patterns": ["cli/src/data-server-db.test.ts", "cli/src/data-server-security.test.ts"] },
+      { "name": "cli-bridge-tests", "patterns": ["cli/src/data-server-db.test.ts", "cli/src/data-server-security.test.ts", "cli/src/data-server-web-host.test.ts"] },
       { "name": "cli-parity-tests", "patterns": [
         "cli/src/app-entry-undo.sqlite.test.ts",
         "cli/src/budget-definition-parity.sqlite.test.ts",
@@ -73,7 +73,7 @@
       { "from": "frontend", "allow": ["core", "ui", "ui-adapter-users", "adapter"] },
       { "from": "cli-fixture", "allow": ["core", "cli", "bridge-db"] },
       { "from": "cli-web", "allow": ["core", "cli", "bridge-host"] },
-      { "from": "cli-bridge-tests", "allow": ["core", "cli", "bridge-host", "bridge-db"] },
+      { "from": "cli-bridge-tests", "allow": ["core", "cli", "cli-fixture", "bridge-host", "bridge-db"] },
       { "from": "cli-parity-tests", "allow": ["core", "cli", "cli-fixture", "frontend", "adapter"] },
       { "from": "cli-runtime-tests", "allow": ["core", "cli", "bridge-runtime"] },
       { "from": "cli", "allow": ["core", "cli-web", "cli-fixture"] }

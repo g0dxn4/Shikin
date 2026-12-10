@@ -228,7 +228,9 @@ describe('account declarations and nullable maintenance', () => {
     holder.db.close()
     holder.db = new Database(path)
     const competing = new Database(path, { timeout: 0 })
-    onTestFinished(() => competing.close())
+    onTestFinished(() => {
+      competing.close()
+    })
     const addOtherAlias = competing.prepare(
       `INSERT INTO settings (key, value) VALUES ('account_aliases', '{"other":"b"}')
        ON CONFLICT(key) DO UPDATE SET value = json_set(value, '$.other', 'b')`

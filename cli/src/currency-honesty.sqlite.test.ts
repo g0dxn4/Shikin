@@ -642,12 +642,17 @@ describe('review follow-ups: currency edge cases', () => {
   })
 
   it('groups statement amounts by statement currency even when it differs from the card', async () => {
+    const asOf = dayjs()
     const { tempHome } = createLedger((db) => {
       seedCards(db, [['cc-usd', 'USD Card', 'USD', -10_000, 50_000]])
       db.prepare(
         `INSERT INTO credit_card_statements (id, account_id, statement_start_date, statement_end_date, due_date, statement_balance, minimum_payment, currency)
-         VALUES ('st-mxn', 'cc-usd', '2030-01-01', '2030-01-31', '2030-02-20', 30000, 5000, 'MXN')`
-      ).run()
+         VALUES ('st-mxn', 'cc-usd', ?, ?, ?, 30000, 5000, 'MXN')`
+      ).run(
+        asOf.subtract(1, 'month').format('YYYY-MM-DD'),
+        asOf.subtract(1, 'day').format('YYYY-MM-DD'),
+        asOf.add(10, 'day').format('YYYY-MM-DD')
+      )
     })
     const run = await loadTools(tempHome)
 

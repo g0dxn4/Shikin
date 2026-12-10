@@ -5253,6 +5253,7 @@ describe('CLI tool validation regressions', () => {
 
   it('stores finance profile preferences as stable JSON and reports setup presence', async () => {
     mockQuery.mockImplementation((sql: string, params?: unknown[]) => {
+      if (sql.includes("FROM settings WHERE key = 'main_currency'")) return []
       if (sql.includes('FROM settings') && params?.[0] === 'finance_profile') {
         return [{ value: JSON.stringify({ currency: 'USD' }) }]
       }
@@ -5281,6 +5282,7 @@ describe('CLI tool validation regressions', () => {
     expect(statusResult.checks).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ key: 'finance_profile', ok: true, count: 1 }),
+        expect.objectContaining({ key: 'main_currency', ok: false, required: true }),
       ])
     )
   })
@@ -5400,6 +5402,7 @@ describe('CLI tool validation regressions', () => {
 
     try {
       mockQuery.mockImplementation((sql: string, params?: unknown[]) => {
+        if (sql.includes("FROM settings WHERE key = 'main_currency'")) return [{ value: 'USD' }]
         if (
           sql.includes('sqlite_master') &&
           ['account_balance_history', 'goals', 'investments', 'stock_prices'].includes(
@@ -6662,6 +6665,9 @@ describe('CLI tool validation regressions', () => {
           'id',
           'account_id',
           'symbol',
+          'quantity_decimal',
+          'avg_cost_basis_decimal',
+          'cost_basis_known',
           'name',
           'type',
           'shares',
@@ -6887,6 +6893,9 @@ describe('CLI tool validation regressions', () => {
             account_id: 'acct-invest',
             symbol: 'VTI',
             name: 'Total Market ETF',
+            quantity_decimal: '2',
+            avg_cost_basis_decimal: '100.005',
+            cost_basis_known: 1,
             type: 'etf',
             shares: 2,
             avg_cost_basis: 10000,
@@ -6950,6 +6959,7 @@ describe('CLI tool validation regressions', () => {
             'manage-investment',
             'generate-portfolio-review',
           ]),
+          summary: { costBasisByCurrency: [{ currency: 'USD', amountCentavos: 20_001 }] },
         },
       },
       supportSummary: {
@@ -7121,6 +7131,7 @@ describe('CLI tool validation regressions', () => {
 
     beforeEach(() => {
       db = scopedSummaryFixture()
+      db.prepare("UPDATE categories SET type = 'income' WHERE id = 'food'").run()
       dir = mkdtempSync(join(tmpdir(), 'shikin-preparation-'))
       file = join(dir, 'transactions.csv')
       db.prepare("UPDATE accounts SET balance = ? WHERE id = 'bank'").run(
@@ -10636,9 +10647,13 @@ describe('CLI tool validation regressions', () => {
       transfer_to_account_id: 'acct-card',
       transfer_to_account_name: 'Visa',
     }
-    mockQueryDefault((sql) => {
+    let countQuery: { sql: string; params?: unknown[] } | undefined
+    mockQueryDefault((sql, params) => {
       if (sql.includes('FROM app_data_state')) return [appDataState]
-      if (sql.includes('COUNT(*)')) return [{ count: 1 }]
+      if (sql.includes('COUNT(*)')) {
+        countQuery = { sql, params: params?.slice() }
+        return [{ count: 1 }]
+      }
       if (sql.includes('FROM transaction_splits')) return []
       if (sql.includes('FROM transactions t')) return [pageRow]
       return undefined
@@ -10647,10 +10662,9 @@ describe('CLI tool validation regressions', () => {
     const input = queryTransactions.schema.parse({ accountId: 'acct-card', limit: 5 })
     const result = await queryTransactions.execute(input)
 
-    const countCall = mockQuery.mock.calls.find((call) => String(call[0]).includes('COUNT(*)'))
     const pageCall = mockQuery.mock.calls.find((call) => String(call[0]).includes('LIMIT $'))
-    expect(countCall?.[0]).toContain('(t.account_id = $1 OR t.transfer_to_account_id = $2)')
-    expect(countCall?.[1]).toEqual(['acct-card', 'acct-card'])
+    expect(countQuery?.sql).toContain('(t.account_id = $1 OR t.transfer_to_account_id = $2)')
+    expect(countQuery?.params).toEqual(['acct-card', 'acct-card'])
     expect(pageCall?.[0]).toContain('(t.account_id = $1 OR t.transfer_to_account_id = $2)')
     expect(pageCall?.[1]).toEqual(['acct-card', 'acct-card', 6])
     expect(result).toMatchObject({

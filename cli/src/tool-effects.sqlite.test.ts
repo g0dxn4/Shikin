@@ -175,6 +175,7 @@ it('executes every declared read-only tool without changing SQLite or any file i
   const readOnlyTools = registry.filter(({ effects }) => effects?.readOnly === true)
   expect(readOnlyTools.length).toBeGreaterThan(0)
   // Open the database before observing effects: storage preparation and WAL setup are connection work.
+  database!.query('SELECT data_revision FROM app_data_state WHERE id = 1')
   const changesBefore = database!.query('SELECT total_changes() AS changes')
   const filesBefore = snapshotHome(home!)
 

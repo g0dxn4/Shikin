@@ -38,7 +38,13 @@ describe('@shikin/finance-core package consumption', () => {
       [...declarations.matchAll(/export (?:interface|type|declare function) (\w+)/g)]
         .map((match) => match[1])
         .sort()
-    ).toEqual(['CurrencyAmount', 'CurrencyTotal', 'aggregateCentavosByCurrency'])
+    ).toEqual([
+      'CurrencyAmount',
+      'CurrencyTotal',
+      'aggregateCentavosByCurrency',
+      'isIsoCurrencyCode',
+      'moneyFractionDigits',
+    ])
     const manifest = JSON.parse(
       readFileSync(resolve(process.cwd(), 'packages/finance-core/package.json'), 'utf8')
     )

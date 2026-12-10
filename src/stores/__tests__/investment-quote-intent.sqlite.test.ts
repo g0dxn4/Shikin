@@ -1,6 +1,7 @@
 // @vitest-environment node
 import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { instrumentIdentityKey } from '@shikin/finance-core/valuation'
 import { runHostedTestMigrations } from '../../../cli/src/backend-foundation-test-schema'
 import type { TransactionClient } from '@/lib/database'
 
@@ -31,6 +32,7 @@ vi.mock('@/lib/database', () => {
 })
 vi.mock('@/lib/storage', () => ({ load: vi.fn() }))
 
+import { savePricesToDB } from '@/lib/price-service'
 import { useCurrencyStore } from '../currency-store'
 import { useInvestmentStore } from '../investment-store'
 
@@ -122,5 +124,83 @@ describe('holding edit quote intent', () => {
 
     expect(useInvestmentStore.getState().investments[0]).toMatchObject({ notes: null })
     expect(binding()).not.toBeNull()
+  })
+})
+
+describe('holding quote consistency', () => {
+  it('does not reprice another holding when a holding add fails', async () => {
+    const app = useInvestmentStore.getState()
+
+    await expect(
+      app.add({ ...holding, accountId: 'missing', manualPriceDecimal: '50' })
+    ).rejects.toThrow('FOREIGN KEY')
+    await app.fetch()
+
+    expect(useInvestmentStore.getState().investments).toMatchObject([{ currentPriceDecimal: '10' }])
+  })
+
+  it('does not reprice another holding when the edited holding no longer exists', async () => {
+    const app = useInvestmentStore.getState()
+    await app.add({ ...holding, name: 'Removed' })
+    const removed = useInvestmentStore
+      .getState()
+      .investments.find((entry) => entry.name === 'Removed')!
+    state.db.prepare('DELETE FROM investments WHERE id = ?').run(removed.id)
+
+    await expect(
+      app.update(removed.id, { ...holding, manualPriceDecimal: '50' }, 'replace')
+    ).rejects.toThrow()
+    await app.fetch()
+
+    expect(useInvestmentStore.getState().investments).toMatchObject([{ currentPriceDecimal: '10' }])
+  })
+
+  it('keeps a manual holding binding when an earlier provider refresh completes', async () => {
+    const provider = {
+      assetType: 'stock' as const,
+      provider: 'finnhub' as const,
+      instrumentId: 'ABC',
+      exchange: 'US',
+      quoteCurrency: 'EUR',
+    }
+    const providerKey = instrumentIdentityKey(provider)
+    state.db
+      .prepare(
+        `INSERT INTO instrument_prices
+         (id, instrument_key, asset_type, provider, instrument_id, exchange, quote_currency, unit_price_decimal, quote_date)
+         VALUES ('provider-quote', ?, 'stock', 'finnhub', 'ABC', 'US', 'EUR', '8', '2026-10-06')`
+      )
+      .run(providerKey)
+    state.db
+      .prepare(
+        `INSERT INTO investments (id, symbol, name, type, shares, currency, instrument_key)
+         VALUES ('holding', 'ABC', 'Provider holding', 'stock', 1, 'USD', ?)`
+      )
+      .run(providerKey)
+    const app = useInvestmentStore.getState()
+    await app.fetch()
+    const pendingQuote = {
+      ...provider,
+      instrumentKey: providerKey,
+      unitPriceDecimal: '9',
+      quoteDate: '2026-10-07',
+    }
+    await app.update('holding', holding, 'replace')
+
+    await savePricesToDB(new Map([['holding', pendingQuote]]))
+    await app.fetch()
+
+    expect(app.getById('holding')).toMatchObject({
+      priceProvider: 'manual',
+      currentPriceDecimal: '10',
+      currentPriceCurrency: 'USD',
+    })
+    expect(
+      state.db
+        .prepare(
+          'SELECT quote_date FROM instrument_prices WHERE instrument_key = ? ORDER BY quote_date'
+        )
+        .all(providerKey)
+    ).toEqual([{ quote_date: '2026-10-06' }, { quote_date: '2026-10-07' }])
   })
 })

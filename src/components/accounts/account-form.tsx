@@ -119,7 +119,6 @@ export function AccountForm({ account, onSubmit, isLoading, onDirtyChange }: Acc
     },
   })
 
-  // eslint-disable-next-line react-hooks/incompatible-library -- react-hook-form watch is inherently mutable
   const typeValue = watch('type')
   const currencyValue = watch('currency')
   const valuationMode = watch('valuationMode')

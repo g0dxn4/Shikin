@@ -373,11 +373,11 @@ function readInsightBudgetComparison(
         result.currency
       )
       if (
-        legacy.success
+        'report' in legacy &&
+        (legacy.success
           ? legacy.total === result.budgetUsage.amountCentavos
-          : result.budgetUsage.issues.every((item) => item.code === 'fx') &&
-            result.budgetUsage.issues.length > 0 &&
-            'report' in legacy
+          : result.budgetUsage.issues.length > 0 &&
+            result.budgetUsage.issues.every((item) => item.code === 'fx'))
       )
         return legacy.report
     }

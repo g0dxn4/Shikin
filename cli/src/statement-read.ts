@@ -2,10 +2,31 @@ import { deriveStatementDisplayStatus } from '@shikin/finance-core/payments'
 import dayjs from 'dayjs'
 import { fromCentavos } from './money.js'
 import { query } from './database.js'
-import type { CreditCardStatementRow } from './statement-audit.js'
 import { normalizeCurrencyCode } from './tools/shared.js'
 
 export type StatementStatus = 'open' | 'partial' | 'paid' | 'overdue'
+
+export type CreditCardStatementRow = {
+  id: string
+  account_id: string
+  statement_start_date: string | null
+  statement_end_date: string
+  due_date: string
+  statement_balance: number
+  minimum_payment: number
+  paid_amount: number
+  unattributed_paid_amount: number
+  currency: string
+  status: StatementStatus
+  source: string | null
+  note: string | null
+  created_at?: string | null
+  updated_at?: string | null
+  account_name?: string | null
+  account_currency?: string | null
+  account_type?: string | null
+  account_is_archived?: number | null
+}
 
 type StatementDisplayAmounts = {
   statement_balance: number

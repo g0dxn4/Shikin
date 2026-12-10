@@ -39,14 +39,30 @@ const context = createContext({
   process: { env, pid: 123, once: (signal, callback) => { trace.push(['signal', signal]); signals.set(signal, callback) }, kill() {} },
 })
 const fs = {
-  existsSync(path) { return String(path).endsWith('index.html') ? fault !== 'assets' : fault === 'restore' && String(path).endsWith('restore.lock') },
-  readFileSync(path) { if (String(path).endsWith('package.json')) { trace.push(['version']); return '{"version":"1.2.1"}' }; return JSON.stringify(marker) },
+  existsSync(path) { return String(path).endsWith('index.html') && fault !== 'assets' },
+  readFileSync(path) {
+    if (String(path).endsWith('package.json')) { trace.push(['version']); return '{"version":"1.2.1"}' }
+    if (path === '/data/.shikin-web.pid' && marker !== null) return JSON.stringify(marker)
+    throw Object.assign(new Error('missing file: ' + path), { code: 'ENOENT' })
+  },
   statSync() { trace.push(['static']); return { isDirectory: () => fault !== 'static' } },
   openSync(path, flags, mode) { trace.push(['marker:open', flags, mode]); return 7 },
   writeFileSync(fd, value) { marker = JSON.parse(value); trace.push(['marker:write', marker]) },
   closeSync() { trace.push(['marker:close']) },
   rmSync() { marker = null; trace.push(['marker:release']) },
-  lstatSync() {}, realpathSync() {}, createReadStream() {},
+  mkdirSync(path, options) { trace.push(['dir:mkdir', path, options]) },
+  lstatSync(path) {
+    if (path === '/data') {
+      trace.push(['dir:check', path])
+      return { isDirectory: () => true }
+    }
+    if (path === '/data/shikin.db.restore.lock') {
+      trace.push(['restore:check', path])
+      if (fault === 'restore') return {}
+    }
+    throw Object.assign(new Error('missing file: ' + path), { code: 'ENOENT' })
+  },
+  fsyncSync() {}, renameSync() {}, realpathSync() {}, createReadStream() {},
 }
 const modules = new Map()
 const evaluations = new Map()
@@ -86,9 +102,8 @@ async function link(specifier, parent) {
   } })
   if (specifier.endsWith('/app-data-dir.mjs')) return synthetic(specifier, {
     PRIVATE_FILE_MODE: 384,
-    createStorageContext() { trace.push(['context']); return { databasePath: '/data/shikin.db', restoreLockPath: '/data/restore.lock' } },
+    createStorageContext() { trace.push(['context']); return { appDataDir: '/data', databasePath: '/data/shikin.db', restoreLockPath: '/data/shikin.db.restore.lock' } },
     prepareStorageContext() { trace.push(['prepare']); return '/data' },
-    hardenPathMode() { trace.push(['harden']) },
   })
   if (specifier.endsWith('/data-server-session.mjs')) return synthetic(specifier, { createDatabaseSession() {
     trace.push(['session'])
@@ -187,11 +202,13 @@ const bootstrap = [
   ['context'],
   ['probe', ':memory:'],
   ['probe:close'],
-  ['prepare'],
+  ['dir:mkdir', '/data', { recursive: true, mode: 448 }],
+  ['dir:check', '/data'],
   ['marker:open', 'wx', 384],
   ['marker:write', { pid: 123, port: 8480, startedAt: '2026-01-02T03:04:05.000Z' }],
   ['marker:close'],
-  ['harden'],
+  ['restore:check', '/data/shikin.db.restore.lock'],
+  ['prepare'],
   ['session'],
   ['migrations'],
   ['identity', '/data', 'fixed-id'],
@@ -237,13 +254,23 @@ describe('hosted startup boundary characterization', () => {
     ])
   })
 
-  it.each([
-    ['static', 'Hosted web static root is not a directory: <root>/cli/web', 2],
-    ['restore', 'Cannot start hosted web access while a database restore is in progress.', 6],
-  ] as const)('preserves %s failure precedence and cached failure', (fault, message, boundary) => {
-    const result = probe('cli', 'default', fault)
+  it('preserves static failure precedence and caches the error', () => {
+    const result = probe('cli', 'default', 'static')
+    const message = 'Hosted web static root is not a directory: <root>/cli/web'
     expect(result.outcomes).toEqual([message, message, 'same error'])
-    expect(result.trace).toEqual([...bootstrap.slice(0, boundary), ['completed', false]])
+    expect(result.trace).toEqual([...bootstrap.slice(0, 2), ['completed', false]])
+    expect(result.marker).toBeNull()
+  })
+
+  it('publishes and releases the hosted marker if the restore fence is held', () => {
+    const result = probe('cli', 'default', 'restore')
+    const message = 'A database restore is in progress or requires recovery.'
+    expect(result.outcomes).toEqual([message, message, 'same error'])
+    expect(result.trace).toEqual([
+      ...bootstrap.slice(0, 11),
+      ['marker:release'],
+      ['completed', false],
+    ])
     expect(result.marker).toBeNull()
   })
 
@@ -387,7 +414,7 @@ describe('hosted startup boundary characterization', () => {
     const result = probe('cli', 'default', 'migration')
     expect(result.outcomes).toEqual(['migration failure', 'migration failure', 'same error'])
     expect(result.trace).toEqual([
-      ...bootstrap.slice(0, 12),
+      ...bootstrap.slice(0, 14),
       ['marker:release'],
       ['completed', false],
     ])

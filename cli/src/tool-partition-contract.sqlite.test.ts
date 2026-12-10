@@ -10,7 +10,8 @@ const state = vi.hoisted(() => ({
 }))
 vi.mock('./database.js', () => ({
   query: (sql: string, params: unknown[] = []) => {
-    state.trace.push(['query', sql, params])
+    // Record bindings at execution, not after the caller appends page parameters.
+    state.trace.push(['query', sql, [...params]])
     return state.db.prepare(sql.replace(/\$\d+/g, '?')).all(...params)
   },
   execute: (sql: string, params: unknown[] = []) => {
@@ -1366,7 +1367,9 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "available": true,
             "cards": [],
             "dues": [],
+            "duesOmitted": 0,
             "statements": [],
+            "statementsOmitted": 0,
             "summary": {
               "cardCount": 0,
               "cardsWithUnknownDue": [],
@@ -2493,6 +2496,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "currency",
                 "date",
                 "created_at",
+                "quote_currency",
               ],
               "name": "stock_prices",
               "rowCount": 0,
@@ -2568,6 +2572,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "currency",
                 "created_at",
                 "updated_at",
+                "anchor_kind",
+                "anchor_day",
               ],
               "name": "recurring_rules",
               "rowCount": 0,
@@ -2633,6 +2639,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "total_investments",
                 "breakdown_json",
                 "created_at",
+                "currency",
               ],
               "name": "net_worth_snapshots",
               "rowCount": 0,
@@ -3499,6 +3506,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "currency",
                 "date",
                 "created_at",
+                "quote_currency",
               ],
               "name": "stock_prices",
               "rowCount": 0,
@@ -3574,6 +3582,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "currency",
                 "created_at",
                 "updated_at",
+                "anchor_kind",
+                "anchor_day",
               ],
               "name": "recurring_rules",
               "rowCount": 0,
@@ -3639,6 +3649,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "total_investments",
                 "breakdown_json",
                 "created_at",
+                "currency",
               ],
               "name": "net_worth_snapshots",
               "rowCount": 0,
@@ -3997,15 +4008,15 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "instrument_prices": "id,instrument_key,asset_type,provider,instrument_id,exchange,quote_currency,unit_price_decimal,quote_date,created_at",
             "investments": "id,account_id,symbol,name,type,shares,avg_cost_basis,quantity_decimal,avg_cost_basis_decimal,cost_basis_known,instrument_key,currency,notes,created_at,updated_at",
             "manual_exchange_rates": "id,from_currency,to_currency,rate_decimal,effective_from,supersedes_rate_id,source_note,created_at",
-            "net_worth_snapshots": "id,date,total_assets,total_liabilities,net_worth,total_investments,breakdown_json,created_at",
+            "net_worth_snapshots": "id,date,total_assets,total_liabilities,net_worth,total_investments,breakdown_json,created_at,currency",
             "recaps": "id,type,period_start,period_end,title,summary,highlights_json,basis,currency_scope,generated_at",
             "receivables": "id,payer,amount,received_amount,currency,due_date,project_reference,invoice_reference,status,account_id,matched_transaction_id,notes,source,note,created_at,updated_at",
             "reconciliation_corrections": "id,original_reconciliation_id,original_bridge_id,successor_reconciliation_id,successor_bridge_id,replacement_transaction_ids_json,source,note,created_at",
-            "recurring_rules": "id,description,amount,type,frequency,next_date,end_date,account_id,to_account_id,category_id,subcategory_id,tags,notes,active,currency,created_at,updated_at",
+            "recurring_rules": "id,description,amount,type,frequency,next_date,end_date,account_id,to_account_id,category_id,subcategory_id,tags,notes,active,currency,created_at,updated_at,anchor_kind,anchor_day",
             "settings": "key,value,updated_at
     main_currency,USD,2026-05-15T12:00:00.000Z",
             "source_coverage": "id,account_id,source_namespace,period_start,period_end,status,zero_rows,document_ref,source,note,created_at,updated_at",
-            "stock_prices": "id,symbol,price,currency,date,created_at",
+            "stock_prices": "id,symbol,price,currency,date,created_at,quote_currency",
             "subcategories": "id,category_id,name,icon,sort_order,created_at",
             "subscriptions": "id,account_id,category_id,name,amount,currency,billing_cycle,next_billing_date,icon,color,url,notes,is_active,created_at,updated_at",
             "transaction_consumption_classifications": "id,transaction_id,split_id,role,referenced_purchase_id,type_revision_id,created_at,updated_at",
@@ -4257,6 +4268,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "currency",
                 "date",
                 "created_at",
+                "quote_currency",
               ],
               "name": "stock_prices",
               "rowCount": 0,
@@ -4332,6 +4344,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "currency",
                 "created_at",
                 "updated_at",
+                "anchor_kind",
+                "anchor_day",
               ],
               "name": "recurring_rules",
               "rowCount": 0,
@@ -4397,6 +4411,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "total_investments",
                 "breakdown_json",
                 "created_at",
+                "currency",
               ],
               "name": "net_worth_snapshots",
               "rowCount": 0,
@@ -4755,15 +4770,15 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "instrument_prices": "id,instrument_key,asset_type,provider,instrument_id,exchange,quote_currency,unit_price_decimal,quote_date,created_at",
             "investments": "id,account_id,symbol,name,type,shares,avg_cost_basis,quantity_decimal,avg_cost_basis_decimal,cost_basis_known,instrument_key,currency,notes,created_at,updated_at",
             "manual_exchange_rates": "id,from_currency,to_currency,rate_decimal,effective_from,supersedes_rate_id,source_note,created_at",
-            "net_worth_snapshots": "id,date,total_assets,total_liabilities,net_worth,total_investments,breakdown_json,created_at",
+            "net_worth_snapshots": "id,date,total_assets,total_liabilities,net_worth,total_investments,breakdown_json,created_at,currency",
             "recaps": "id,type,period_start,period_end,title,summary,highlights_json,basis,currency_scope,generated_at",
             "receivables": "id,payer,amount,received_amount,currency,due_date,project_reference,invoice_reference,status,account_id,matched_transaction_id,notes,source,note,created_at,updated_at",
             "reconciliation_corrections": "id,original_reconciliation_id,original_bridge_id,successor_reconciliation_id,successor_bridge_id,replacement_transaction_ids_json,source,note,created_at",
-            "recurring_rules": "id,description,amount,type,frequency,next_date,end_date,account_id,to_account_id,category_id,subcategory_id,tags,notes,active,currency,created_at,updated_at",
+            "recurring_rules": "id,description,amount,type,frequency,next_date,end_date,account_id,to_account_id,category_id,subcategory_id,tags,notes,active,currency,created_at,updated_at,anchor_kind,anchor_day",
             "settings": "key,value,updated_at
     main_currency,[REDACTED],2026-05-15T12:00:00.000Z",
             "source_coverage": "id,account_id,source_namespace,period_start,period_end,status,zero_rows,document_ref,source,note,created_at,updated_at",
-            "stock_prices": "id,symbol,price,currency,date,created_at",
+            "stock_prices": "id,symbol,price,currency,date,created_at,quote_currency",
             "subcategories": "id,category_id,name,icon,sort_order,created_at",
             "subscriptions": "id,account_id,category_id,name,amount,currency,billing_cycle,next_billing_date,icon,color,url,notes,is_active,created_at,updated_at",
             "transaction_consumption_classifications": "id,transaction_id,split_id,role,referenced_purchase_id,type_revision_id,created_at,updated_at",
@@ -5014,6 +5029,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "currency",
                 "date",
                 "created_at",
+                "quote_currency",
               ],
               "name": "stock_prices",
               "rowCount": 0,
@@ -5089,6 +5105,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "currency",
                 "created_at",
                 "updated_at",
+                "anchor_kind",
+                "anchor_day",
               ],
               "name": "recurring_rules",
               "rowCount": 0,
@@ -5154,6 +5172,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "total_investments",
                 "breakdown_json",
                 "created_at",
+                "currency",
               ],
               "name": "net_worth_snapshots",
               "rowCount": 0,
@@ -5549,8 +5568,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
 
     ## stock_prices
 
-    | id | symbol | price | currency | date | created_at |
-    | --- | --- | --- | --- | --- | --- |
+    | id | symbol | price | currency | date | created_at | quote_currency |
+    | --- | --- | --- | --- | --- | --- | --- |
 
     ## exchange_rates
 
@@ -5575,8 +5594,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
 
     ## recurring_rules
 
-    | id | description | amount | type | frequency | next_date | end_date | account_id | to_account_id | category_id | subcategory_id | tags | notes | active | currency | created_at | updated_at |
-    | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+    | id | description | amount | type | frequency | next_date | end_date | account_id | to_account_id | category_id | subcategory_id | tags | notes | active | currency | created_at | updated_at | anchor_kind | anchor_day |
+    | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
     ## goals
 
@@ -5595,8 +5614,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
 
     ## net_worth_snapshots
 
-    | id | date | total_assets | total_liabilities | net_worth | total_investments | breakdown_json | created_at |
-    | --- | --- | --- | --- | --- | --- | --- | --- |
+    | id | date | total_assets | total_liabilities | net_worth | total_investments | breakdown_json | created_at | currency |
+    | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
     ## account_balance_history
 
@@ -5928,6 +5947,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "currency",
                 "date",
                 "created_at",
+                "quote_currency",
               ],
               "name": "stock_prices",
               "rowCount": 0,
@@ -6003,6 +6023,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "currency",
                 "created_at",
                 "updated_at",
+                "anchor_kind",
+                "anchor_day",
               ],
               "name": "recurring_rules",
               "rowCount": 0,
@@ -6068,6 +6090,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "total_investments",
                 "breakdown_json",
                 "created_at",
+                "currency",
               ],
               "name": "net_worth_snapshots",
               "rowCount": 0,
@@ -6463,8 +6486,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
 
     ## stock_prices
 
-    | id | symbol | price | currency | date | created_at |
-    | --- | --- | --- | --- | --- | --- |
+    | id | symbol | price | currency | date | created_at | quote_currency |
+    | --- | --- | --- | --- | --- | --- | --- |
 
     ## exchange_rates
 
@@ -6489,8 +6512,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
 
     ## recurring_rules
 
-    | id | description | amount | type | frequency | next_date | end_date | account_id | to_account_id | category_id | subcategory_id | tags | notes | active | currency | created_at | updated_at |
-    | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+    | id | description | amount | type | frequency | next_date | end_date | account_id | to_account_id | category_id | subcategory_id | tags | notes | active | currency | created_at | updated_at | anchor_kind | anchor_day |
+    | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
     ## goals
 
@@ -6509,8 +6532,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
 
     ## net_worth_snapshots
 
-    | id | date | total_assets | total_liabilities | net_worth | total_investments | breakdown_json | created_at |
-    | --- | --- | --- | --- | --- | --- | --- | --- |
+    | id | date | total_assets | total_liabilities | net_worth | total_investments | breakdown_json | created_at | currency |
+    | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
     ## account_balance_history
 
@@ -6842,6 +6865,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "currency",
                 "date",
                 "created_at",
+                "quote_currency",
               ],
               "name": "stock_prices",
               "rowCount": 0,
@@ -6917,6 +6941,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "currency",
                 "created_at",
                 "updated_at",
+                "anchor_kind",
+                "anchor_day",
               ],
               "name": "recurring_rules",
               "rowCount": 0,
@@ -6982,6 +7008,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "total_investments",
                 "breakdown_json",
                 "created_at",
+                "currency",
               ],
               "name": "net_worth_snapshots",
               "rowCount": 0,
@@ -7852,6 +7879,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "currency",
                 "date",
                 "created_at",
+                "quote_currency",
               ],
               "name": "stock_prices",
               "rowCount": 0,
@@ -7927,6 +7955,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "currency",
                 "created_at",
                 "updated_at",
+                "anchor_kind",
+                "anchor_day",
               ],
               "name": "recurring_rules",
               "rowCount": 0,
@@ -7992,6 +8022,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "total_investments",
                 "breakdown_json",
                 "created_at",
+                "currency",
               ],
               "name": "net_worth_snapshots",
               "rowCount": 0,
@@ -8302,9 +8333,11 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
       },
     ]
   `)
-  // Full ordered SQL/transaction traces and every SQLite row, captured on the pre-cut parent.
+  // The pre-cut SQL witness is advanced only for U-89 (setup), U-28/U-50 (card dues),
+  // U-32 (holding cost), U-68 (exports), and U-49 (the shared repayment SQL's indentation).
+  // The SQLite rows still match the pre-cut parent.
   expect(createHash('sha256').update(JSON.stringify(actual.trace)).digest('hex')).toBe(
-    '16f300e13b6cb9a8dcb5fa7300bb515c4d4a398031da8af20a4a48d2ed8db6a7'
+    '075400a1d408e24b47c005671ccfd4e99490ef228a048abbe7d182821367a3da'
   )
   expect(createHash('sha256').update(JSON.stringify(actual.dump)).digest('hex')).toBe(
     'f336b6842f29095eee7606b48e639e1fdf38818f852f635e6fa077e7362fb19d'

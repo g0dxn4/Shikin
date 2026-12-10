@@ -197,7 +197,7 @@ export function formatGoalAmount(
 ): string | null {
   if (!Number.isFinite(amount)) return null
   const code = currency?.trim()
-  if (!code) return null
+  if (!code || !/^[A-Z0-9]{2,10}$/i.test(code)) return null
   try {
     return formatMoney(amount, code, locale)
   } catch {

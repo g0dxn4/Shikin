@@ -2,7 +2,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { instrumentIdentityKey } from '@shikin/finance-core/valuation'
-import type { TransactionClient } from '@/lib/database'
 import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 
 const state = vi.hoisted(() => {
@@ -26,43 +25,9 @@ vi.mock('./database.js', () => ({
   execute: state.execute,
   transaction: (fn: () => unknown) => db.transaction(fn).immediate(),
 }))
-vi.mock('@/lib/database', () => {
-  const tx = {
-    query: async (sql: string, params?: unknown[]) => state.query(sql, params),
-    execute: async (sql: string, params?: unknown[]) => state.execute(sql, params),
-  } as TransactionClient
-  return {
-    ...tx,
-    withTransaction: async (fn: (client: TransactionClient) => Promise<unknown>) => {
-      db.exec('BEGIN IMMEDIATE')
-      try {
-        const result = await fn(tx)
-        db.exec('COMMIT')
-        return result
-      } catch (error) {
-        db.exec('ROLLBACK')
-        throw error
-      }
-    },
-  }
-})
-vi.mock('@/lib/storage', () => ({ load: vi.fn() }))
 
 import { listInvestments, manageInvestment } from './tools/investments.js'
-import { savePricesToDB } from '@/lib/price-service'
-import { useCurrencyStore } from '@/stores/currency-store'
-import { useInvestmentStore } from '@/stores/investment-store'
 
-const app = useInvestmentStore.getState()
-const manual = {
-  symbol: 'ABC',
-  name: 'Synthetic holding',
-  type: 'stock' as const,
-  quantityDecimal: '1',
-  currency: 'USD' as const,
-  priceProvider: 'manual' as const,
-  manualPriceDecimal: '10',
-}
 const provider = {
   assetType: 'stock' as const,
   provider: 'finnhub' as const,
@@ -84,8 +49,6 @@ beforeEach(() => {
   db.pragma('foreign_keys = ON')
   runHostedTestMigrations(db)
   db.exec("INSERT INTO settings (key, value) VALUES ('main_currency', 'USD')")
-  useInvestmentStore.setState({ investments: [], valuationInputs: null })
-  useCurrencyStore.setState({ mainCurrency: 'USD', manualRates: [], loadRates: async () => {} })
 })
 afterEach(() => {
   db.close()
@@ -103,63 +66,6 @@ function seedProviderHolding(id: string) {
     VALUES (?, 'ABC', 'Provider holding', 'stock', 1, 'USD', ?)`
   ).run(id, providerKey)
 }
-
-describe('app investment quote consistency', () => {
-  it('does not reprice another holding when a holding add fails', async () => {
-    await app.add(manual)
-
-    await expect(
-      app.add({ ...manual, accountId: 'missing', manualPriceDecimal: '50' })
-    ).rejects.toThrow('FOREIGN KEY')
-    await app.fetch()
-
-    expect(useInvestmentStore.getState().investments).toMatchObject([{ currentPriceDecimal: '10' }])
-  })
-
-  it('does not reprice another holding when the edited holding no longer exists', async () => {
-    await app.add(manual)
-    await app.add({ ...manual, name: 'Removed' })
-    const removed = useInvestmentStore
-      .getState()
-      .investments.find((holding) => holding.name === 'Removed')!
-    db.prepare('DELETE FROM investments WHERE id = ?').run(removed.id)
-
-    await expect(
-      app.update(removed.id, { ...manual, manualPriceDecimal: '50' }, 'replace')
-    ).rejects.toThrow()
-    await app.fetch()
-
-    expect(useInvestmentStore.getState().investments).toMatchObject([{ currentPriceDecimal: '10' }])
-  })
-
-  it('keeps a manual holding binding when an earlier provider refresh completes', async () => {
-    seedProviderHolding('holding')
-    await app.fetch()
-    const pendingQuote = {
-      ...provider,
-      instrumentKey: providerKey,
-      unitPriceDecimal: '9',
-      quoteDate: '2026-10-07',
-    }
-    await app.update('holding', manual, 'replace')
-
-    await savePricesToDB(new Map([['holding', pendingQuote]]))
-    await app.fetch()
-
-    expect(app.getById('holding')).toMatchObject({
-      priceProvider: 'manual',
-      currentPriceDecimal: '10',
-      currentPriceCurrency: 'USD',
-    })
-    expect(
-      db
-        .prepare(
-          'SELECT quote_date FROM instrument_prices WHERE instrument_key = ? ORDER BY quote_date'
-        )
-        .all(providerKey)
-    ).toEqual([{ quote_date: '2026-10-06' }, { quote_date: '2026-10-07' }])
-  })
-})
 
 describe('investment CLI quote identity', () => {
   it('keeps the verified listing and currency on price-only updates', async () => {

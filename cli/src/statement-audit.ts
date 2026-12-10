@@ -5,7 +5,11 @@ import {
   isAccountWriteEligible,
   normalizeCurrencyCode,
 } from './tools/shared.js'
-import { paymentAmounts, effectiveStatementStatus, type StatementStatus } from './statement-read.js'
+import {
+  paymentAmounts,
+  effectiveStatementStatus,
+  type CreditCardStatementRow,
+} from './statement-read.js'
 import {
   type AuditLogRow,
   asString,
@@ -14,28 +18,6 @@ import {
   parseAuditJson,
   failure,
 } from './audit-read.js'
-
-export type CreditCardStatementRow = {
-  id: string
-  account_id: string
-  statement_start_date: string | null
-  statement_end_date: string
-  due_date: string
-  statement_balance: number
-  minimum_payment: number
-  paid_amount: number
-  unattributed_paid_amount: number
-  currency: string
-  status: StatementStatus
-  source: string | null
-  note: string | null
-  created_at?: string | null
-  updated_at?: string | null
-  account_name?: string | null
-  account_currency?: string | null
-  account_type?: string | null
-  account_is_archived?: number | null
-}
 
 export function statementSnapshot(statement: CreditCardStatementRow) {
   const payment = paymentAmounts(statement)

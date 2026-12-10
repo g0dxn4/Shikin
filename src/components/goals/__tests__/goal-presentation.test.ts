@@ -179,5 +179,6 @@ describe('goal presentation', () => {
     expect(formatGoalAmount(Number.NaN, 'USD', 'en-US')).toBeNull()
     expect(displayGoalAmount(5_000, undefined, 'en-US')).toBe('—')
     expect(formatGoalAmount(5_000, 'MXN', 'en-US')).toBe('MX$50.00')
+    expect(formatGoalAmount(5_000, 'USDT', 'en-US')).toBe('50.00 USDT')
   })
 })

@@ -27,17 +27,23 @@ import {
   copyFileSync,
   existsSync,
   fstatSync,
+  fsyncSync,
+  ftruncateSync,
+  lstatSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   readSync,
   readdirSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { PRIVATE_FILE_MODE, ensurePrivateDirectory, hardenPathMode } from './app-data-dir.js'
 import {
   prepareStorageForWrite,
@@ -48,6 +54,12 @@ import {
 const DB_PATH = storageContext.databasePath
 const BACKUP_DIR = storageContext.backupDir
 const RESTORE_LOCK_PATH = storageContext.restoreLockPath
+const HOSTED_PROCESS_PATH = join(storageContext.appDataDir, '.shikin-web.pid')
+const LEGACY_DB_PATHS = storageContext.allowLegacyMigration
+  ? [...new Set([storageContext.appConfigDir, storageContext.legacyAppDataDir])]
+      .filter((dir) => dir !== storageContext.appDataDir)
+      .map((dir) => join(dir, 'shikin.db'))
+  : []
 const SQLITE_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal'] as const
 const SQLITE_FAMILY_SUFFIXES = ['', ...SQLITE_SIDECAR_SUFFIXES] as const
 const MAX_BACKUP_METADATA_ENTRIES = 20
@@ -309,6 +321,7 @@ function convertParams(sql: string): string {
 }
 
 let _db: Database.Database | null = null
+let _dbIdentity: string | null = null
 let readOnlyLedger = false
 
 function formatTimestampForFileName(date: Date): string {
@@ -344,6 +357,27 @@ function sqliteFamilyFileIdentities(dbPath = DB_PATH): Set<string> {
 function removeSqliteSidecarFiles(dbPath = DB_PATH): void {
   for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
     rmSync(`${dbPath}${suffix}`, { force: true })
+  }
+}
+
+function copySqliteFamily(sourcePath: string, destinationPath: string): void {
+  for (const suffix of SQLITE_FAMILY_SUFFIXES) {
+    const source = `${sourcePath}${suffix}`
+    if (suffix && !existsSync(source)) continue
+    const destination = `${destinationPath}${suffix}`
+    copyFileSync(source, destination, constants.COPYFILE_EXCL)
+    hardenPathMode(destination, PRIVATE_FILE_MODE)
+    syncPath(destination)
+  }
+  syncPath(dirname(destinationPath))
+}
+
+function syncPath(path: string): void {
+  const fd = openSync(path, 'r')
+  try {
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
   }
 }
 
@@ -432,14 +466,16 @@ function checkpointWal(
   return result
 }
 
+class DatabaseIntegrityError extends Error {}
+
 function assertSqliteHeader(path: string): void {
   let fd: number | null = null
   try {
     fd = openSync(path, 'r')
     const header = Buffer.alloc(16)
     const bytesRead = readSync(fd, header, 0, header.length, 0)
-    if (bytesRead < header.length || !header.toString('ascii').startsWith('SQLite format 3')) {
-      throw new Error('Invalid SQLite database file')
+    if (bytesRead < header.length || header.toString('ascii') !== 'SQLite format 3\0') {
+      throw new DatabaseIntegrityError('Invalid SQLite database file')
     }
   } finally {
     if (fd !== null) closeSync(fd)
@@ -447,7 +483,8 @@ function assertSqliteHeader(path: string): void {
 }
 
 function assertRestoreSourceUsable(resolvedSourcePath: string, sourceIdentity: string): void {
-  const dbFamily = comparableSqliteFamilyPaths()
+  const livePaths = [DB_PATH, ...LEGACY_DB_PATHS]
+  const dbFamily = new Set(livePaths.flatMap((path) => [...comparableSqliteFamilyPaths(path)]))
   let sourceComparablePath = resolvedSourcePath
   try {
     sourceComparablePath = realpathSync(resolvedSourcePath)
@@ -464,7 +501,7 @@ function assertRestoreSourceUsable(resolvedSourcePath: string, sourceIdentity: s
     )
   }
 
-  if (sqliteFamilyFileIdentities().has(sourceIdentity)) {
+  if (livePaths.some((path) => sqliteFamilyFileIdentities(path).has(sourceIdentity))) {
     throw new DatabaseRestoreBlockedError(
       'Refusing to restore from the active database file or a file-system alias to one of its SQLite files. Choose a backup file from the backups directory or another safe location.',
       [],
@@ -492,25 +529,23 @@ function sqliteErrorCode(error: unknown): string | undefined {
     : undefined
 }
 
-function checkpointActiveDatabaseWalWithoutReadiness(): void {
-  if (!existsSync(DB_PATH)) return
+function isDatabaseCorruption(error: unknown): boolean {
+  const code = sqliteErrorCode(error)
+  return (
+    error instanceof DatabaseIntegrityError ||
+    code === 'SQLITE_NOTADB' ||
+    code === 'SQLITE_CORRUPT' ||
+    code?.startsWith('SQLITE_CORRUPT_') === true
+  )
+}
 
-  let db: Database.Database
+function checkpointActiveDatabaseWal(): void {
+  const db = new Database(DB_PATH, { fileMustExist: true })
   try {
-    db = new Database(DB_PATH, { fileMustExist: true })
-  } catch {
-    // Restore must still be possible when the current DB is corrupt enough that
-    // SQLite cannot open it. The replacement candidate has already been staged
-    // and validated before this point.
-    return
-  }
-
-  try {
+    // Drain any writer admitted before the marker appeared. New writers check
+    // it under their SQLite write lock, so exclusivity survives this connection.
+    db.transaction(() => assertRestoreLockHeld()).immediate()
     checkpointWal(db, { requireComplete: true })
-  } catch (error) {
-    const code = sqliteErrorCode(error)
-    if (code === 'SQLITE_NOTADB' || code === 'SQLITE_CORRUPT') return
-    throw error
   } finally {
     db.close()
   }
@@ -649,45 +684,49 @@ function applyRestoreCompatibleMigrations(db: Database.Database): void {
   }).immediate()
 }
 
+function assertDatabaseIntegrity(db: Database.Database, label: string): void {
+  const integrityCheck = db.pragma('integrity_check', { simple: true })
+  if (integrityCheck !== 'ok') {
+    throw new DatabaseIntegrityError(
+      `SQLite database failed integrity check (${label}): ${integrityCheck}`
+    )
+  }
+
+  const [violation] = db.pragma('foreign_key_check') as unknown[]
+  if (violation) {
+    throw new DatabaseIntegrityError(
+      `SQLite database failed foreign key check (${label}): ${JSON.stringify(violation)}`
+    )
+  }
+}
+
 function validateDatabaseFile(
   dbPath: string,
   label: string,
   options: { allowPreviousSchema?: boolean } = {}
 ): Omit<RestoreCandidate, 'sourcePath' | 'tempPath' | 'sizeBytes'> {
   assertSqliteHeader(dbPath)
-
-  let db: Database.Database | null = null
+  const db = new Database(dbPath, { fileMustExist: true })
   try {
-    db = new Database(dbPath, { fileMustExist: true })
-    const integrityCheck = db.pragma('integrity_check', { simple: true })
-    if (integrityCheck !== 'ok') {
-      throw new Error(`SQLite database failed integrity check (${label}): ${integrityCheck}`)
-    }
-
     db.pragma('foreign_keys = ON')
-    const foreignKeyViolations = db.pragma('foreign_key_check') as unknown[]
-    if (foreignKeyViolations.length > 0) {
-      throw new Error(
-        `SQLite database failed foreign key check (${label}): ${JSON.stringify(foreignKeyViolations[0])}`
-      )
-    }
-
+    assertDatabaseIntegrity(db, label)
     if (options.allowPreviousSchema) {
       assertSupportedRestoreSchema(db, label)
       // This is the staged COPY only: upgrade and validate before promotion.
-      db.transaction(() => applyRestoreCompatibleMigrations(db!)).immediate()
-      assertShikinSchemaReady(db, label)
-    } else {
-      assertShikinSchemaReady(db, label)
+      db.transaction(() => applyRestoreCompatibleMigrations(db)).immediate()
+      assertDatabaseIntegrity(db, label)
+      if (db.pragma('journal_mode = DELETE', { simple: true }) !== 'delete') {
+        throw new Error('Could not make the staged restore database standalone')
+      }
     }
-
+    assertShikinSchemaReady(db, label)
     return { integrityCheck: 'ok', foreignKeyViolations: 0 }
   } finally {
-    db?.close()
+    db.close()
   }
 }
 
-function stageRestoreCandidate(sourcePath: string): RestoreCandidate {
+function stageRestoreCandidate(sourcePath: string, stagingRoot: string): RestoreCandidate {
   const resolvedSourcePath = resolve(sourcePath)
   let sourceFd: number
   try {
@@ -707,10 +746,10 @@ function stageRestoreCandidate(sourcePath: string): RestoreCandidate {
     }
     assertRestoreSourceUsable(resolvedSourcePath, `${sourceStats.dev}:${sourceStats.ino}`)
 
-    const tempPath = `${DB_PATH}.restore-candidate-${process.pid}-${Date.now()}`
-    removeSqliteSidecarFiles(tempPath)
+    const stagingDir = mkdtempSync(join(stagingRoot, '.shikin-restore-'))
+    const tempPath = join(stagingDir, 'candidate.db')
     try {
-      const destinationFd = openSync(tempPath, 'w', PRIVATE_FILE_MODE)
+      const destinationFd = openSync(tempPath, 'wx', PRIVATE_FILE_MODE)
       try {
         const buffer = Buffer.allocUnsafe(64 * 1024)
         let bytesRead: number
@@ -733,8 +772,7 @@ function stageRestoreCandidate(sourcePath: string): RestoreCandidate {
         ...validation,
       }
     } catch (error) {
-      rmSync(tempPath, { force: true })
-      removeSqliteSidecarFiles(tempPath)
+      rmSync(stagingDir, { recursive: true, force: true })
       throw error
     }
   } finally {
@@ -743,8 +781,7 @@ function stageRestoreCandidate(sourcePath: string): RestoreCandidate {
 }
 
 function cleanupRestoreCandidate(candidate: RestoreCandidate): void {
-  rmSync(candidate.tempPath, { force: true })
-  removeSqliteSidecarFiles(candidate.tempPath)
+  rmSync(dirname(candidate.tempPath), { recursive: true, force: true })
 }
 
 async function backupDatabasePath(sourcePath: string, destinationPath: string): Promise<void> {
@@ -758,21 +795,41 @@ async function backupDatabasePath(sourcePath: string, destinationPath: string): 
   }
 }
 
-async function createRollbackBackup(rollbackPath: string): Promise<void> {
-  rmSync(rollbackPath, { force: true })
-  removeSqliteSidecarFiles(rollbackPath)
+async function createRollbackBackup(): Promise<string> {
+  ensurePrivateDirectory(BACKUP_DIR)
+  const now = new Date()
+  const rollbackPath = uniqueBackupPath('rollback-shikin', now)
+  const recoveryPath = uniqueBackupPath('recovery-shikin', now)
+  // SQLite may recover a hot journal or change the WAL/SHM even while opening
+  // the ledger. Preserve the whole family first whenever sidecars exist.
+  const hasSidecars = SQLITE_SIDECAR_SUFFIXES.some((suffix) => existsSync(`${DB_PATH}${suffix}`))
+  if (hasSidecars) copySqliteFamily(DB_PATH, recoveryPath)
 
   try {
+    assertSqliteHeader(DB_PATH)
+    checkpointActiveDatabaseWal()
     await backupDatabasePath(DB_PATH, rollbackPath)
+    const snapshot = new Database(rollbackPath, { readonly: true, fileMustExist: true })
+    try {
+      assertDatabaseIntegrity(snapshot, rollbackPath)
+    } finally {
+      snapshot.close()
+    }
+    syncPath(rollbackPath)
+    syncPath(BACKUP_DIR)
   } catch (error) {
-    const code = sqliteErrorCode(error)
-    if (code !== 'SQLITE_NOTADB' && code !== 'SQLITE_CORRUPT') throw error
-
-    // A corrupt current database cannot be opened by SQLite's backup API. With
-    // external handles already ruled out, preserve its bytes for manual recovery.
-    copyFileSync(DB_PATH, rollbackPath)
-    hardenPathMode(rollbackPath, PRIVATE_FILE_MODE)
+    rmSync(rollbackPath, { force: true })
+    removeSqliteSidecarFiles(rollbackPath)
+    if (!isDatabaseCorruption(error)) throw error
+    if (!hasSidecars) copySqliteFamily(DB_PATH, recoveryPath)
+    return recoveryPath
   }
+
+  if (hasSidecars) {
+    removeSqliteSidecarFiles(recoveryPath)
+    rmSync(recoveryPath, { force: true })
+  }
+  return rollbackPath
 }
 
 function normalizeProcFdTarget(target: string): string {
@@ -806,6 +863,7 @@ function listActiveDatabaseHandles(dbPath = DB_PATH): ActiveDatabaseHandle[] {
   if (process.platform !== 'linux' || !existsSync('/proc')) return []
 
   const targetPaths = comparableSqliteFamilyPaths(dbPath)
+  const targetIdentities = sqliteFamilyFileIdentities(dbPath)
   const handles: ActiveDatabaseHandle[] = []
 
   for (const entry of readdirSync('/proc', { withFileTypes: true })) {
@@ -830,14 +888,7 @@ function listActiveDatabaseHandles(dbPath = DB_PATH): ActiveDatabaseHandle[] {
       }
       if (!target.startsWith('/')) continue
 
-      const comparableTargets = new Set([resolve(target)])
-      try {
-        if (existsSync(target)) comparableTargets.add(realpathSync(target))
-      } catch {
-        // Ignore disappearing process/file races.
-      }
-
-      if ([...comparableTargets].some((candidate) => targetPaths.has(candidate))) {
+      if (targetPaths.has(target) || targetIdentities.has(fileIdentity(fdPath) ?? '')) {
         handles.push({ pid, fd, path: target, command: readProcessCommand(pid) })
       }
     }
@@ -846,7 +897,7 @@ function listActiveDatabaseHandles(dbPath = DB_PATH): ActiveDatabaseHandle[] {
   return handles
 }
 
-function assertNoActiveDatabaseHandles(): void {
+function assertRestorePlatformSupported(): void {
   if (process.platform !== 'linux' || !existsSync('/proc')) {
     throw new DatabaseRestoreBlockedError(
       'CLI restore cannot safely verify external database handles on this platform. Use the Shikin app restore flow, or stop all Shikin processes and replace the database manually after creating a backup.',
@@ -854,8 +905,10 @@ function assertNoActiveDatabaseHandles(): void {
       'RESTORE_UNSUPPORTED_PLATFORM'
     )
   }
+}
 
-  const activeHandles = listActiveDatabaseHandles()
+function assertNoActiveDatabaseHandles(dbPath = DB_PATH): void {
+  const activeHandles = listActiveDatabaseHandles(dbPath)
   if (activeHandles.length > 0) {
     throw new DatabaseRestoreBlockedError(
       `Refusing to restore while ${activeHandles.length} process handle(s) still reference the active Shikin database. Close Shikin, the browser data-server, MCP server, and any other CLI sessions, then retry.`,
@@ -865,43 +918,104 @@ function assertNoActiveDatabaseHandles(): void {
   }
 }
 
+function hostedProcessMarkerExists(): boolean {
+  let marker: string
+  try {
+    marker = readFileSync(HOSTED_PROCESS_PATH, 'utf8')
+  } catch (error) {
+    if (sqliteErrorCode(error) === 'ENOENT') return false
+    throw error
+  }
+  // A marker still being published must also block restore.
+  const data: unknown = safeJsonParse(marker, null)
+  const pid = data && typeof data === 'object' && 'pid' in data ? data.pid : null
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return true
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    const code = sqliteErrorCode(error)
+    if (code === 'ESRCH') return false
+    if (code === 'EPERM') return true
+    throw error
+  }
+}
+
+function assertHostedWebStopped(): void {
+  if (hostedProcessMarkerExists()) {
+    throw new DatabaseRestoreBlockedError(
+      'Refusing to restore while hosted web access is running or starting. Stop it, then retry.'
+    )
+  }
+}
+
+function restoreLockExists(): boolean {
+  try {
+    lstatSync(RESTORE_LOCK_PATH)
+    return true
+  } catch (error) {
+    if (sqliteErrorCode(error) === 'ENOENT') return false
+    throw error
+  }
+}
+
+function assertRestoreLockAbsent(): void {
+  if (restoreLockExists()) {
+    throw new DatabaseRestoreBlockedError(
+      'A database restore is in progress or requires recovery. Check its status before retrying.',
+      [],
+      'RESTORE_LOCK_EXISTS'
+    )
+  }
+}
+
+function assertRestoreLockHeld(): void {
+  if (!restoreLockExists()) throw new Error('The database restore lock was removed during restore')
+}
+
 function acquireRestoreLock(): () => void {
-  let fd: number | null = null
+  let fd: number
   try {
     fd = openSync(RESTORE_LOCK_PATH, 'wx', PRIVATE_FILE_MODE)
-    writeFileSync(
-      fd,
-      JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }, null, 2)
-    )
-    closeSync(fd)
-    fd = null
-    hardenPathMode(RESTORE_LOCK_PATH, PRIVATE_FILE_MODE)
   } catch (error) {
-    if (fd !== null) closeSync(fd)
-    if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
-      throw new DatabaseRestoreBlockedError(
-        `Another database restore appears to be in progress (${RESTORE_LOCK_PATH}). If no restore is running, remove the stale lock file and retry.`,
-        [],
-        'RESTORE_LOCK_EXISTS'
-      )
+    if (sqliteErrorCode(error) !== 'EEXIST') throw error
+    throw new DatabaseRestoreBlockedError(
+      `Another database restore appears to be in progress (${RESTORE_LOCK_PATH}). If no restore is running, inspect the lock for recovery instructions before removing it.`,
+      [],
+      'RESTORE_LOCK_EXISTS'
+    )
+  }
+  try {
+    try {
+      writeFileSync(fd, JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }))
+    } finally {
+      closeSync(fd)
     }
+  } catch (error) {
+    rmSync(RESTORE_LOCK_PATH, { force: true })
     throw error
   }
 
   return () => rmSync(RESTORE_LOCK_PATH, { force: true })
 }
 
-function writeRestoreLockState(state: Record<string, unknown>): void {
+function writeRestoreLockState(rollbackPath: string | null, candidatePath: string): void {
+  const fd = openSync(RESTORE_LOCK_PATH, 'r+')
   try {
-    writeFileSync(
-      RESTORE_LOCK_PATH,
-      JSON.stringify({ pid: process.pid, updatedAt: new Date().toISOString(), ...state }, null, 2)
-    )
-    hardenPathMode(RESTORE_LOCK_PATH, PRIVATE_FILE_MODE)
-  } catch {
-    // The lock already exists. Extra recovery metadata is best-effort and should
-    // not turn a safe restore into a failure.
+    const state = {
+      pid: process.pid,
+      stage: 'ready-to-restore',
+      updatedAt: new Date().toISOString(),
+      rollbackPath,
+      candidatePath,
+    }
+    ftruncateSync(fd)
+    writeFileSync(fd, JSON.stringify(state))
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
   }
+  syncPath(dirname(RESTORE_LOCK_PATH))
 }
 
 function getTableNames(db: Database.Database): Set<string> {
@@ -1257,35 +1371,70 @@ export function openDatabaseReadOnly(): void {
 }
 
 function getDb(): Database.Database {
-  if (!_db) {
-    // The in-memory constructor/close probe must happen before preparation can
-    // inspect or migrate any existing user files.
-    if (readOnlyLedger) validateNativeSqliteBinding()
-    else prepareStorageForWrite()
+  // An admitted transaction can finish while restore attempts to drain it.
+  if (_db?.inTransaction) return _db
+  assertRestoreLockAbsent()
+  if (_db) {
+    if (_dbIdentity === fileIdentity(DB_PATH)) return _db
+    close()
+  }
 
-    let db: Database.Database | null = null
-    try {
-      db = openDb()
-      if (!readOnlyLedger) db.pragma('journal_mode = WAL')
-      db.pragma('foreign_keys = ON')
-      if (!readOnlyLedger) {
-        hardenPathMode(DB_PATH, PRIVATE_FILE_MODE)
-        hardenPathMode(`${DB_PATH}-wal`, PRIVATE_FILE_MODE)
-        hardenPathMode(`${DB_PATH}-shm`, PRIVATE_FILE_MODE)
-        hardenPathMode(`${DB_PATH}-journal`, PRIVATE_FILE_MODE)
-      }
-      assertShikinSchemaReady(db)
-      _db = db
-    } catch (error) {
+  // No initialization from the read-only MCP entry point.
+  validateNativeSqliteBinding()
+  if (!readOnlyLedger) {
+    if (LEGACY_DB_PATHS.some((path) => existsSync(path))) {
+      ensurePrivateDirectory(dirname(DB_PATH))
+      const release = acquireRestoreLock()
       try {
-        db?.close()
-      } catch {
-        // Retain the initialization error as the diagnostic cause.
+        prepareStorageForWrite()
+      } finally {
+        release()
       }
-      throw databaseInitializationError(error)
+    } else {
+      prepareStorageForWrite()
     }
   }
-  return _db
+
+  const identity = fileIdentity(DB_PATH)
+  let db: Database.Database | null = null
+  try {
+    db = openDb()
+    assertRestoreLockAbsent()
+    if (identity !== fileIdentity(DB_PATH)) {
+      throw new Error('The ledger file was replaced while it was opening; retry the operation')
+    }
+    db.pragma('foreign_keys = ON')
+    assertShikinSchemaReady(db)
+    if (!readOnlyLedger) {
+      db.pragma('journal_mode = WAL')
+      for (const path of sqliteFamilyPaths()) hardenPathMode(path, PRIVATE_FILE_MODE)
+    }
+    _db = db
+    _dbIdentity = identity
+    return db
+  } catch (error) {
+    try {
+      db?.close()
+    } catch {
+      // Retain the initialization error as the diagnostic cause.
+    }
+    if (error instanceof DatabaseRestoreBlockedError) throw error
+    throw databaseInitializationError(error)
+  }
+}
+
+function writeTransaction<T>(db: Database.Database, fn: () => T): T {
+  // better-sqlite3 uses savepoints for nesting inside the already admitted writer.
+  if (db.readonly || db.inTransaction) return db.transaction(fn)()
+  return db
+    .transaction(() => {
+      assertRestoreLockAbsent()
+      if (_dbIdentity !== fileIdentity(DB_PATH)) {
+        throw new Error('The ledger file was replaced before the write; retry the operation')
+      }
+      return fn()
+    })
+    .immediate()
 }
 
 export function getDatabasePath(): string {
@@ -1327,7 +1476,7 @@ export async function backupDatabase(): Promise<DatabaseBackupMetadata> {
   }
 
   try {
-    recordBackupMetadata(db, metadata)
+    writeTransaction(db, () => recordBackupMetadata(db, metadata))
   } catch (error) {
     metadata.metadataWarning = metadataWarning('Backup', error)
   }
@@ -1342,9 +1491,9 @@ export async function restoreDatabase({
   sourcePath: string
   dryRun?: boolean
 }): Promise<DatabaseRestoreResult> {
-  prepareStorageForWrite()
-  const candidate = stageRestoreCandidate(sourcePath)
+  validateNativeSqliteBinding()
   if (dryRun) {
+    const candidate = stageRestoreCandidate(sourcePath, tmpdir())
     try {
       return {
         dryRun: true,
@@ -1352,7 +1501,7 @@ export async function restoreDatabase({
         validatedAt: new Date().toISOString(),
         backupValidated: true,
         wouldRestore: true,
-        wouldCreateRollback: existsSync(DB_PATH),
+        wouldCreateRollback: [DB_PATH, ...LEGACY_DB_PATHS].some((path) => existsSync(path)),
         requiresApply: true,
         applyPreconditionsChecked: false,
         applyMayStillFailReasons: [
@@ -1369,74 +1518,57 @@ export async function restoreDatabase({
     }
   }
 
-  let releaseRestoreLock: (() => void) | null = null
+  assertRestorePlatformSupported()
+  ensurePrivateDirectory(dirname(DB_PATH))
+  const releaseRestoreLock = acquireRestoreLock()
   const restoredAt = new Date().toISOString()
+  let candidate: RestoreCandidate | undefined
   let rollbackPath: string | null = null
-  let rollbackCreated = false
-  let replacementCreated = false
+  let liveFamilyChanged = false
+  let preserveLock = false
   let restoreMetadataWarning: string | undefined
 
-  const restoreRollback = async () => {
-    close()
-
-    if (rollbackCreated && rollbackPath && existsSync(rollbackPath)) {
-      removeSqliteSidecarFiles(DB_PATH)
-      await backupDatabasePath(rollbackPath, DB_PATH)
-      return
-    }
-
-    if (rollbackCreated) {
-      throw new Error(`Rollback backup is missing; manual recovery required at ${rollbackPath}`)
-    }
-
-    // No rollback exists for fresh-install restores. Keeping the prevalidated
-    // replacement is safer than deleting the only usable database file.
-  }
-
   try {
-    releaseRestoreLock = acquireRestoreLock()
-
     close()
-
+    assertHostedWebStopped()
     assertNoActiveDatabaseHandles()
-    checkpointActiveDatabaseWalWithoutReadiness()
-    assertNoActiveDatabaseHandles()
-    removeSqliteSidecarFiles(DB_PATH)
-
-    if (existsSync(DB_PATH)) {
-      ensurePrivateDirectory(BACKUP_DIR)
-      rollbackPath = uniqueBackupPath('rollback-shikin', new Date())
-      await createRollbackBackup(rollbackPath)
-      rollbackCreated = true
-      writeRestoreLockState({
-        stage: 'ready-to-restore',
-        rollbackPath,
-        candidatePath: candidate.tempPath,
-      })
+    for (const legacyPath of LEGACY_DB_PATHS) {
+      if (existsSync(legacyPath)) assertNoActiveDatabaseHandles(legacyPath)
     }
+    candidate = stageRestoreCandidate(sourcePath, dirname(DB_PATH))
+    // Apply is the only restore path that may migrate a legacy ledger.
+    prepareStorageForWrite()
+    assertNoActiveDatabaseHandles()
 
-    removeSqliteSidecarFiles(DB_PATH)
-    await backupDatabasePath(candidate.tempPath, DB_PATH)
-    replacementCreated = true
+    if (existsSync(DB_PATH)) rollbackPath = await createRollbackBackup()
 
-    const restoredDb = openDb()
+    const { sourcePath: stagedSource, sizeBytes } = candidate
+    const staged = new Database(candidate.tempPath, { fileMustExist: true })
     try {
-      restoredDb.pragma('journal_mode = WAL')
-      restoredDb.pragma('foreign_keys = ON')
-      validateDatabaseFile(DB_PATH, DB_PATH)
+      staged.pragma('foreign_keys = ON')
       try {
-        recordRestoreMetadata(restoredDb, {
-          sourcePath: candidate.sourcePath,
+        recordRestoreMetadata(staged, {
+          sourcePath: stagedSource,
           restoredAt,
           rollbackPath,
-          sizeBytes: candidate.sizeBytes,
+          sizeBytes,
         })
       } catch (error) {
         restoreMetadataWarning = metadataWarning('Restore', error)
       }
     } finally {
-      restoredDb.close()
+      staged.close()
     }
+    syncPath(candidate.tempPath)
+    assertHostedWebStopped()
+    assertNoActiveDatabaseHandles()
+    writeRestoreLockState(rollbackPath, candidate.tempPath)
+    liveFamilyChanged = true
+    removeSqliteSidecarFiles(DB_PATH)
+    // A same-filesystem rename publishes the checked standalone file without
+    // opening the damaged destination as SQLite.
+    renameSync(candidate.tempPath, DB_PATH)
+    syncPath(dirname(DB_PATH))
 
     return {
       sourcePath: candidate.sourcePath,
@@ -1449,20 +1581,32 @@ export async function restoreDatabase({
       foreignKeyViolations: candidate.foreignKeyViolations,
     }
   } catch (error) {
-    if (rollbackCreated || replacementCreated) {
+    if (liveFamilyChanged && rollbackPath && candidate) {
       try {
-        await restoreRollback()
+        const stagedRollback = join(dirname(candidate.tempPath), 'rollback.db')
+        copySqliteFamily(rollbackPath, stagedRollback)
+        removeSqliteSidecarFiles(DB_PATH)
+        for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+          const from = `${stagedRollback}${suffix}`
+          if (existsSync(from)) renameSync(from, `${DB_PATH}${suffix}`)
+        }
+        renameSync(stagedRollback, DB_PATH)
+        syncPath(dirname(DB_PATH))
       } catch (rollbackError) {
+        preserveLock = true
         throw new Error(
-          `Database restore failed and automatic rollback could not be completed. Manual recovery: copy ${rollbackPath ?? 'the rollback backup'} to ${DB_PATH}. Restore error: ${error instanceof Error ? error.message : String(error)}. Rollback error: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
+          `Database restore failed and automatic rollback could not be completed. Keep Shikin closed. The recovery file family is at ${rollbackPath}. Restore error: ${errorMessage(error)}. Rollback error: ${errorMessage(rollbackError)}`,
           { cause: rollbackError }
         )
       }
     }
     throw error
   } finally {
-    cleanupRestoreCandidate(candidate)
-    releaseRestoreLock?.()
+    try {
+      if (candidate) cleanupRestoreCandidate(candidate)
+    } finally {
+      if (!preserveLock) releaseRestoreLock()
+    }
   }
 }
 
@@ -1470,7 +1614,8 @@ export function query<T = Record<string, unknown>>(sql: string, params?: unknown
   const db = getDb()
   const converted = convertParams(sql)
   const stmt = db.prepare(converted)
-  return stmt.all(...(params || [])) as T[]
+  const run = () => stmt.all(...(params || [])) as T[]
+  return stmt.readonly || db.readonly || db.inTransaction ? run() : writeTransaction(db, run)
 }
 
 export function execute(
@@ -1480,19 +1625,21 @@ export function execute(
   const db = getDb()
   const converted = convertParams(sql)
   const stmt = db.prepare(converted)
-  const result = stmt.run(...(params || []))
-  return { rowsAffected: result.changes, lastInsertId: Number(result.lastInsertRowid) }
+  const run = () => {
+    const result = stmt.run(...(params || []))
+    return { rowsAffected: result.changes, lastInsertId: Number(result.lastInsertRowid) }
+  }
+  return stmt.readonly || db.readonly || db.inTransaction ? run() : writeTransaction(db, run)
 }
 
 export function transaction<T>(fn: () => T): T {
-  const db = getDb()
-  // BEGIN IMMEDIATE needs write access; a read-only ledger still gets a consistent snapshot.
-  return readOnlyLedger ? db.transaction(fn)() : db.transaction(fn).immediate()
+  return writeTransaction(getDb(), fn)
 }
 
 export function close(): void {
   if (_db) {
     _db.close()
     _db = null
+    _dbIdentity = null
   }
 }

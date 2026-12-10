@@ -29,7 +29,7 @@ function databaseOperationError(error: unknown, fallbackReason: string): Record<
     RESTORE_SOURCE_IS_ACTIVE_DB:
       'Choose a backup file from the backups directory or another safe location; never restore from the active database file or its sidecars.',
     RESTORE_LOCK_EXISTS:
-      'If no restore is running, remove the stale restore lock file after confirming no Shikin restore process is active.',
+      'Confirm no restore is running and check the lock for recovery instructions before removing it.',
     RESTORE_SOURCE_HAS_SIDECARS:
       'Create a clean backup with shikin backup-database and restore that single backup file instead of a live SQLite database family.',
   }
@@ -107,7 +107,7 @@ export const restoreDatabaseTool: ToolDefinition = {
               `Validated database backup ${restore.sourcePath}; no restore was applied.`,
               'restore it'
             ).message
-          : `Restored database from ${restore.sourcePath}. Rollback backup: ${restore.rollbackPath ?? 'none'}.`,
+          : `Restored database from ${restore.sourcePath}. Previous database saved at: ${restore.rollbackPath ?? 'none'}.`,
       }
     } catch (error) {
       return databaseOperationError(error, 'database_restore_failed')

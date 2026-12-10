@@ -27,7 +27,9 @@ function database(path: string | Buffer = ':memory:') {
 
 const hostedTemplates = new Map<number, Buffer>()
 
-function migratedDatabase(version: NonNullable<Parameters<typeof runHostedTestMigrations>[1]> = 24) {
+function migratedDatabase(
+  version: NonNullable<Parameters<typeof runHostedTestMigrations>[1]> = 24
+) {
   let template = hostedTemplates.get(version)
   if (!template) {
     const db = new Database(':memory:')
@@ -149,7 +151,10 @@ async function mockNative(db: Database.Database, fail: boolean | string = false)
       throw new Error(`Unexpected ${command}`)
     }
   )
-  vi.doMock('@tauri-apps/api/core', () => ({ invoke }))
+  vi.doMock('@tauri-apps/api/core', () => ({
+    invoke: (command: string, args: Parameters<typeof invoke>[1]) =>
+      command === 'shikin_db_check_access' ? Promise.resolve() : invoke(command, args),
+  }))
   vi.doMock('@tauri-apps/plugin-sql', () => ({
     default: {
       load: async () => {

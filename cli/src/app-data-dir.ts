@@ -4,6 +4,8 @@ import {
   cpSync,
   existsSync,
   lstatSync,
+  mkdtempSync,
+  readFileSync,
   mkdirSync,
   readdirSync,
   realpathSync,
@@ -21,6 +23,7 @@ const DB_FILE_NAME = 'shikin.db'
 const SQLITE_FILE_SUFFIXES = ['', '-wal', '-shm', '-journal']
 const SQLITE_SIDECAR_SUFFIXES = SQLITE_FILE_SUFFIXES.slice(1)
 const ENABLED_FLAG_VALUE = '1'
+const COORDINATION_FILES = new Set(['.shikin-web.pid', `${DB_FILE_NAME}.restore.lock`])
 
 export type StorageContext = Readonly<{
   platform: NodeJS.Platform
@@ -235,6 +238,51 @@ function moveDirectory(source: string, target: string): void {
   }
 }
 
+function ownsOnlyCoordinationEntries(path: string): boolean {
+  if (!lstatSync(path).isDirectory()) return false
+  const entries = readdirSync(path)
+  return (
+    entries.every((entry) => COORDINATION_FILES.has(entry)) &&
+    entries.some((entry) => {
+      try {
+        return JSON.parse(readFileSync(join(path, entry), 'utf8'))?.pid === process.pid
+      } catch {
+        return false
+      }
+    })
+  )
+}
+
+function moveDirectoryWithoutReplacingMarkers(source: string, target: string): void {
+  const entries = readdirSync(source)
+  if (entries.some((entry) => COORDINATION_FILES.has(entry))) {
+    throw new Error('Legacy data directory has a database coordination marker')
+  }
+  const staging = mkdtempSync(join(dirname(target), '.shikin-legacy-'))
+  const promoted: string[] = []
+  try {
+    // Keep the original intact until all the entries are copied. Publish the
+    // main database last so it cannot precede its committed WAL pages.
+    entries.sort((left, right) => Number(left === DB_FILE_NAME) - Number(right === DB_FILE_NAME))
+    for (const entry of entries) {
+      cpSync(join(source, entry), join(staging, entry), { recursive: true, errorOnExist: true })
+    }
+    for (const entry of entries) {
+      const destination = join(target, entry)
+      if (existsSync(destination))
+        throw new Error(`Legacy migration target already exists: ${destination}`)
+      renameSync(join(staging, entry), destination)
+      promoted.push(destination)
+    }
+  } catch (error) {
+    for (const path of promoted) rmSync(path, { recursive: true, force: true })
+    throw error
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
+  }
+  rmSync(source, { recursive: true, force: true })
+}
+
 function sqliteFamilyMembers(sourceDir: string, targetDir: string, targetName: string) {
   return SQLITE_FILE_SUFFIXES.map((suffix) => ({
     source: join(sourceDir, `${DB_FILE_NAME}${suffix}`),
@@ -313,6 +361,8 @@ function migrateLegacyAppDataDir(context: StorageContext): void {
     if (isMissingOrEmptyDirectory(appDataDir)) {
       if (existsSync(appDataDir)) rmdirSync(appDataDir)
       moveDirectory(legacyAppDataDir, appDataDir)
+    } else if (ownsOnlyCoordinationEntries(appDataDir)) {
+      moveDirectoryWithoutReplacingMarkers(legacyAppDataDir, appDataDir)
     } else {
       migrateLegacySqliteFamily(legacyAppDataDir, appDataDir)
     }

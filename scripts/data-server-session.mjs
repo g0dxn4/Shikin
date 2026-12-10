@@ -1,11 +1,10 @@
 import Database from 'better-sqlite3'
 import { ulid } from 'ulidx'
-import { existsSync, unlinkSync } from 'node:fs'
 import { PRIVATE_FILE_MODE, hardenPathMode } from './app-data-dir.mjs'
 import { exportDatabaseBuffer, importDatabaseBuffer } from './data-server-db.mjs'
 import { classifyBridgeStatement } from './data-server-sql-guard.mjs'
 
-export function createDatabaseSession({ dbPath: DB_PATH, runMigrations }) {
+export function createDatabaseSession({ dbPath: DB_PATH, runMigrations, assertNotRestoring }) {
   function sqliteErrorCode(error) {
     return error && typeof error === 'object' && typeof error.code === 'string'
       ? error.code
@@ -47,11 +46,17 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations }) {
     )
   }
 
-  function openDatabase() {
+  function openDatabase({ bootstrap = false, restoreOwner = false } = {}) {
+    if (!restoreOwner) assertNotRestoring()
     let database = null
     try {
       database = new Database(DB_PATH)
-      database.pragma('journal_mode = WAL')
+      if (!restoreOwner) assertNotRestoring()
+      if (bootstrap) {
+        // journal_mode cannot run inside BEGIN. The startup PID handshake
+        // keeps the initial journal configuration exclusive with restore.
+        database.pragma('journal_mode = WAL')
+      }
       database.pragma('foreign_keys = ON')
       database.pragma('busy_timeout = 5000')
       hardenPathMode(DB_PATH, PRIVATE_FILE_MODE)
@@ -69,7 +74,7 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations }) {
     }
   }
 
-  let db = openDatabase()
+  let db = openDatabase({ bootstrap: true })
   const TRANSACTION_TTL_MS = Number(process.env.SHIKIN_SERVER_TRANSACTION_TTL_MS || 15000)
   const activeTransactions = new Map()
   const closedTransactions = new Map()
@@ -184,6 +189,7 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations }) {
     if (databaseGate.maintenance) {
       throw createHttpError('Database restore is in progress.', 409)
     }
+    assertNotRestoring()
     return enqueueDatabaseGateOwnership(req, res, kind)
   }
 
@@ -305,6 +311,7 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations }) {
       const transactionId = ulid()
       transactionDb = openDatabase()
       transactionDb.exec('BEGIN IMMEDIATE')
+      assertNotRestoring()
       activeTransactions.set(transactionId, {
         db: transactionDb,
         timeout: null,
@@ -392,7 +399,7 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations }) {
 
   function initialize(initializeIdentity) {
     try {
-      runMigrations(db)
+      runMigrations(db, assertNotRestoring)
       initializeIdentity()
     } catch (error) {
       try {
@@ -411,6 +418,15 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations }) {
     if (!verdict.allowed) throw createHttpError(verdict.reason, 400)
   }
 
+  function admittedWrite(database, operation) {
+    return database
+      .transaction(() => {
+        assertNotRestoring()
+        return operation()
+      })
+      .immediate()
+  }
+
   async function query(req, res, sql, params, requestTransactionId, respond) {
     assertBridgeStatementAllowed(sql)
     const transactionId = normalizeTransactionId(requestTransactionId, { allowUndefined: true })
@@ -425,7 +441,9 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations }) {
     const releaseOwnership = await acquireDatabaseOwnership(req, res, 'query')
     try {
       assertDatabaseRequestConnected(req, res)
-      const rows = db.prepare(sql).all(...params)
+      const statement = db.prepare(sql)
+      const run = () => statement.all(...params)
+      const rows = statement.readonly ? run() : admittedWrite(db, run)
       return respond(rows)
     } finally {
       releaseOwnership()
@@ -446,7 +464,9 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations }) {
 
     try {
       if (releaseOwnership) assertDatabaseRequestConnected(req, res)
-      const result = database.prepare(sql).run(...params)
+      const statement = database.prepare(sql)
+      const run = () => statement.run(...params)
+      const result = transactionId || statement.readonly ? run() : admittedWrite(database, run)
       return respond({
         rowsAffected: result.changes,
         lastInsertId: Number(result.lastInsertRowid),
@@ -457,11 +477,11 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations }) {
   }
 
   // The operation and response run synchronously while the permit is held.
-  async function runSynchronous(req, res, kind, operation) {
+  async function runSynchronous(req, res, kind, operation, { write = false } = {}) {
     const releaseOwnership = await acquireDatabaseOwnership(req, res, kind)
     try {
       assertDatabaseRequestConnected(req, res)
-      return operation(db)
+      return write ? admittedWrite(db, () => operation(db)) : operation(db)
     } finally {
       releaseOwnership()
     }
@@ -489,32 +509,25 @@ export function createDatabaseSession({ dbPath: DB_PATH, runMigrations }) {
     )
     try {
       assertDatabaseRequestConnected(req, res)
-      let importResult
       try {
-        importResult = await importDatabaseBuffer({ db, dbPath: DB_PATH, buffer })
-        try {
-          db = openDatabase()
-          runMigrations(db)
-          if (importResult.backupPath && existsSync(importResult.backupPath)) {
-            try {
-              unlinkSync(importResult.backupPath)
-            } catch (cleanupError) {
-              console.warn(
-                `[data-server] Imported database successfully, but could not remove rollback backup: ${cleanupError.message}`
-              )
-            }
-          }
-        } catch (error) {
-          db?.close()
-          await importResult.restoreBackup()
-          db = openDatabase()
-          throw error
-        }
+        await importDatabaseBuffer({
+          db,
+          dbPath: DB_PATH,
+          buffer,
+          runMigrations,
+          reopen: () => {
+            db = openDatabase({ restoreOwner: true })
+          },
+        })
       } catch (error) {
-        try {
-          db.prepare('SELECT 1').get()
-        } catch {
-          db = openDatabase()
+        if (!db.open) {
+          // Reopen only after a completed rollback/release, never while a
+          // retained recovery marker says manual intervention is needed.
+          try {
+            db = openDatabase()
+          } catch {
+            // Preserve the restore or rollback failure.
+          }
         }
         throw error
       }

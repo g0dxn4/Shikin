@@ -1,11 +1,11 @@
 // @vitest-environment node
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { request as requestHttp } from 'node:http'
 import { createServer } from 'node:net'
 import { EventEmitter, once } from 'node:events'
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import Database from 'better-sqlite3'
 import dayjs from 'dayjs'
 import { createStorageContext } from './app-data-dir.js'
@@ -87,6 +87,7 @@ async function startObservedServer(
 import { createRequire } from 'node:module'
 import { Server } from 'node:http'
 import { mock } from 'node:test'
+import { writeFileSync } from 'node:fs'
 const require = createRequire(process.env.SHIKIN_TEST_REQUIRE_FROM)
 const Database = require('better-sqlite3')
 const emit = Server.prototype.emit
@@ -138,8 +139,22 @@ process.on('message', command => {
   }
   process.send('command:' + command)
 })
+const transaction = Database.prototype.transaction
+Database.prototype.transaction = function (work) {
+  return transaction.call(this, function (...args) {
+    if (pause === 'publish-marker-after-begin') {
+      pause = null
+      writeFileSync(process.env.SHIKIN_TEST_DATABASE_PATH + '.restore.lock', '')
+    }
+    return work.apply(this, args)
+  })
+}
 const backup = Database.prototype.backup
 Database.prototype.backup = async function (destination, ...args) {
+  if (pause === 'rollback' && this.name.includes('.import-check-')) {
+    await backup.call(this, destination, ...args)
+    throw new Error('injected publication failure after SQLite backup')
+  }
   if ((pause === 'export' && destination.includes('.export-')) ||
       (pause === 'rollback' && this.name.includes('.backup-')) ||
       (pause === 'restore' && destination === process.env.SHIKIN_TEST_DATABASE_PATH)) {
@@ -283,6 +298,44 @@ const FAIL_NEXT_TRANSACTION_CLOSE_PRELOAD = `process.on('message', command => {
 `
 
 describe('data-server authenticated contract', () => {
+  it('rolls back a RETURNING write if restore starts after BEGIN IMMEDIATE', async () => {
+    await withObservedServer(async (server) => {
+      await server.command('publish-marker-after-begin')
+      const write = await server.request('returning-write', 'db/query', {
+        sql: "INSERT INTO accounts (id, name, type) VALUES ('late', 'Late', 'checking') RETURNING id",
+      })
+      expect(write.status).toBe(409)
+      expect((await write.json()).error).toContain('A database restore is in progress')
+      rmSync(`${server.databasePath}.restore.lock`)
+      const result = await server.request('query-after-fence', 'db/query', {
+        sql: "SELECT id FROM accounts WHERE id = 'late'",
+      })
+      expect(result.status).toBe(200)
+      expect(await result.json()).toEqual([])
+    })
+  })
+
+  it('refuses to overwrite settings whose previous contents cannot be read', async () => {
+    const path = join(tempDataHomeDir, 'com.asf.shikin', 'settings.json')
+    const damaged = '{"theme":"owner-theme","other":'
+    writeFileSync(path, damaged)
+    try {
+      const res = await fetch(`${SERVER_URL}/api/store/theme`, {
+        method: 'PUT',
+        headers: {
+          Origin: ORIGIN,
+          'X-Shikin-Bridge': TOKEN,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ value: 'another-theme' }),
+      })
+      expect(res.status).toBe(500)
+      expect(readFileSync(path, 'utf8')).toBe(damaged)
+    } finally {
+      rmSync(path, { force: true })
+    }
+  })
+
   it('supports store and DB operations with valid bridge auth', async () => {
     const defaultHeaders = {
       Origin: ORIGIN,
@@ -1259,8 +1312,39 @@ describe('data-server authenticated contract', () => {
       importRequest.on('response', (response) => response.resume())
       importRequest.on('error', () => {})
       importRequest.end(snapshot)
-
       await server.observed('paused:restore')
+      // The pause occurs after rollback capture, before SQLite opens the
+      // destination for publication. A separate ordinary CLI writer must fail.
+      const competingWriter = spawnSync(
+        process.execPath,
+        [
+          '--import',
+          'tsx',
+          '--input-type=module',
+          '-e',
+          `
+          import { execute } from './cli/src/database.ts'
+          try {
+            execute("INSERT INTO accounts(id,name,type) VALUES ('late-writer','Late','checking')")
+          } catch (error) {
+            console.error(error.message)
+            process.exitCode = 1
+          }
+        `,
+        ],
+        {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            HOME: server.root,
+            XDG_DATA_HOME: server.dataHome,
+            SHIKIN_RESPECT_XDG_DATA_HOME: '1',
+          },
+        }
+      )
+      expect(competingWriter.status).toBe(1)
+      expect(competingWriter.stderr).toMatch(/restore is in progress|requires recovery/i)
+
       importRequest.destroy()
       await server.observed('closed:restore')
 
@@ -1362,11 +1446,10 @@ describe('database session ownership boundaries', () => {
     })
   })
 
-  it('keeps failed-migration rollback exclusive until original data is restored', async () => {
+  it('keeps publication rollback exclusive until original data is restored', async () => {
     const fixture = new Database(':memory:')
     try {
       runHostedTestMigrations(fixture, 21)
-      fixture.exec('CREATE TABLE manual_exchange_rates (incompatible TEXT)')
       await withObservedServer(async (server) => {
         expect(
           (

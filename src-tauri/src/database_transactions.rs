@@ -4,11 +4,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use sqlx::{
     sqlite::{SqliteArguments, SqliteConnectOptions, SqliteConnection, SqliteValueRef},
-    Column, ConnectOptions, Executor, Row, Sqlite, TypeInfo, Value, ValueRef,
+    Column, ConnectOptions, Connection, Executor, Row, Sqlite, TypeInfo, Value, ValueRef,
 };
 use tauri::{Manager, State};
 use tokio::sync::Mutex;
 
+use super::database_snapshot::{assert_restore_lock_absent, StagedRestore};
 use super::{ensure_private_dir, set_private_file_mode, DB_FILE_NAME};
 
 const DATABASE_TRANSACTION_TTL: Duration = Duration::from_secs(120);
@@ -22,6 +23,7 @@ pub(crate) struct ShikinDbState {
 pub(crate) struct ShikinDbInner {
     connection: Option<SqliteConnection>,
     pub(crate) active_transaction_id: Option<String>,
+    pub(crate) staged_restore: Option<StagedRestore>,
     transaction_generation: u64,
 }
 
@@ -40,7 +42,9 @@ pub(crate) struct ShikinDbExecuteResult {
     last_insert_id: i64,
 }
 
-pub(crate) async fn open_sqlite_connection_at_path(path: &Path) -> Result<SqliteConnection, String> {
+pub(crate) async fn open_sqlite_connection_at_path(
+    path: &Path,
+) -> Result<SqliteConnection, String> {
     let mut connection = SqliteConnectOptions::new()
         .filename(path)
         .create_if_missing(true)
@@ -55,18 +59,14 @@ pub(crate) async fn open_sqlite_connection_at_path(path: &Path) -> Result<Sqlite
     Ok(connection)
 }
 
-async fn open_shikin_sqlite_connection(app: &tauri::AppHandle) -> Result<SqliteConnection, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
+async fn open_shikin_sqlite_connection(app_data_dir: &Path) -> Result<SqliteConnection, String> {
+    assert_restore_lock_absent(app_data_dir)?;
+    ensure_private_dir(app_data_dir).map_err(|error| error.to_string())?;
+    let connection = SqliteConnectOptions::new()
+        .filename(app_data_dir.join(DB_FILE_NAME))
+        .connect()
+        .await
         .map_err(|error| error.to_string())?;
-    ensure_private_dir(&app_data_dir).map_err(|error| error.to_string())?;
-
-    let db_path = app_data_dir.join(DB_FILE_NAME);
-    let connection = open_sqlite_connection_at_path(&db_path).await?;
-    if db_path.exists() {
-        set_private_file_mode(&db_path).map_err(|error| error.to_string())?;
-    }
 
     Ok(connection)
 }
@@ -174,6 +174,31 @@ async fn select_on_shikin_connection(
     Ok(result)
 }
 
+async fn fence_begun_writer(
+    connection: &mut SqliteConnection,
+    app_data_dir: &Path,
+) -> Result<(), String> {
+    if let Err(error) = assert_restore_lock_absent(app_data_dir) {
+        let _ = connection.execute("ROLLBACK").await;
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn statement_connection<'a>(
+    state: &'a mut ShikinDbInner,
+    transaction_id: &str,
+) -> Result<&'a mut SqliteConnection, String> {
+    if state.staged_restore.is_some() {
+        return state
+            .staged_restore
+            .as_mut()
+            .unwrap()
+            .connection(transaction_id);
+    }
+    ensure_active_transaction(state, transaction_id)
+}
+
 fn ensure_active_transaction<'a>(
     state: &'a mut ShikinDbInner,
     transaction_id: &str,
@@ -193,11 +218,22 @@ impl ShikinDbInner {
         &mut self,
         mut connection: SqliteConnection,
         transaction_id: String,
+        app_data_dir: &Path,
     ) -> Result<u64, String> {
         connection
             .execute("BEGIN IMMEDIATE")
             .await
             .map_err(|error| error.to_string())?;
+        if let Err(error) = fence_begun_writer(&mut connection, app_data_dir)
+            .await
+            .and_then(|()| {
+                set_private_file_mode(&app_data_dir.join(DB_FILE_NAME))
+                    .map_err(|error| error.to_string())
+            })
+        {
+            let _ = connection.close().await;
+            return Err(error);
+        }
         self.connection = Some(connection);
         self.active_transaction_id = Some(transaction_id);
         self.transaction_generation = self.transaction_generation.wrapping_add(1);
@@ -237,12 +273,18 @@ pub(crate) async fn shikin_db_tx_begin(
     transaction_id: String,
 ) -> Result<(), String> {
     let mut guard = state.inner.lock().await;
-    if guard.active_transaction_id.is_some() {
-        return Err("another database transaction is already active".to_string());
+    if guard.active_transaction_id.is_some() || guard.staged_restore.is_some() {
+        return Err("another database transaction or restore is already active".to_string());
     }
 
-    let connection = open_shikin_sqlite_connection(&app).await?;
-    let generation = guard.begin(connection, transaction_id.clone()).await?;
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    let connection = open_shikin_sqlite_connection(&app_data_dir).await?;
+    let generation = guard
+        .begin(connection, transaction_id.clone(), &app_data_dir)
+        .await?;
     drop(guard);
 
     tauri::async_runtime::spawn(async move {
@@ -261,7 +303,7 @@ pub(crate) async fn shikin_db_tx_execute(
     statement: ShikinDbStatement,
 ) -> Result<ShikinDbExecuteResult, String> {
     let mut guard = state.inner.lock().await;
-    let connection = ensure_active_transaction(&mut guard, &statement.transaction_id)?;
+    let connection = statement_connection(&mut guard, &statement.transaction_id)?;
     execute_on_shikin_connection(connection, statement.query, statement.values).await
 }
 
@@ -271,7 +313,7 @@ pub(crate) async fn shikin_db_tx_query(
     statement: ShikinDbStatement,
 ) -> Result<Vec<serde_json::Map<String, JsonValue>>, String> {
     let mut guard = state.inner.lock().await;
-    let connection = ensure_active_transaction(&mut guard, &statement.transaction_id)?;
+    let connection = statement_connection(&mut guard, &statement.transaction_id)?;
     select_on_shikin_connection(connection, statement.query, statement.values).await
 }
 
@@ -408,7 +450,7 @@ mod tests {
                 .unwrap();
 
             let mut state = ShikinDbInner::default();
-            let generation = state.begin(first, "A".into()).await.unwrap();
+            let generation = state.begin(first, "A".into(), &root).await.unwrap();
             ensure_active_transaction(&mut state, "A")
                 .unwrap()
                 .execute("INSERT INTO entries VALUES (100)")
@@ -417,7 +459,7 @@ mod tests {
             state.expire("A", generation).await;
 
             let second = open_sqlite_connection_at_path(&db_path).await.unwrap();
-            state.begin(second, "B".into()).await.unwrap();
+            state.begin(second, "B".into(), &root).await.unwrap();
             ensure_active_transaction(&mut state, "B")
                 .unwrap()
                 .execute("INSERT INTO entries VALUES (200)")
@@ -441,6 +483,33 @@ mod tests {
             );
             commit.unwrap();
             assert_eq!(amounts, vec![200]);
+        });
+    }
+
+    #[test]
+    fn native_writer_rolls_back_if_restore_marker_appears_after_begin() {
+        tauri::async_runtime::block_on(async {
+            let root = temp_test_dir("writer-fence");
+            let db_path = root.join(DB_FILE_NAME);
+            let mut writer = open_sqlite_connection_at_path(&db_path).await.unwrap();
+            writer
+                .execute("CREATE TABLE entries (amount INTEGER)")
+                .await
+                .unwrap();
+            writer.execute("BEGIN IMMEDIATE").await.unwrap();
+            fs::write(root.join("shikin.db.restore.lock"), "").unwrap();
+            let result = fence_begun_writer(&mut writer, &root).await;
+            assert!(result.unwrap_err().contains("restore is in progress"));
+            let mut restoring = open_sqlite_connection_at_path(&db_path).await.unwrap();
+            restoring.execute("BEGIN IMMEDIATE").await.unwrap();
+            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entries")
+                .fetch_one(&mut restoring)
+                .await
+                .unwrap();
+            assert_eq!(count, 0);
+            writer.close().await.unwrap();
+            restoring.close().await.unwrap();
+            fs::remove_dir_all(root).unwrap();
         });
     }
 }

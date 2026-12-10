@@ -69,4 +69,16 @@ The CLI/MCP, desktop, and hosted server share one SQLite ledger. A successful wr
 
 Test the boundary by starting a second writer after rollback capture and before publication, and by publishing the marker after a writer acquires `BEGIN IMMEDIATE` but before its mutation. In both cases the writer must not report a successful write to the ledger that is being replaced.
 
+The desktop keeps its SQL plugin for normal operations. Its own restore holds the native marker
+across staged upgrades, readiness checks and publication, and pauses the desktop's database queue.
+Native transactions have post-`BEGIN` admission. The plugin does not expose admission on the same
+connection for standalone statements or legacy startup SQL; those paths use access checks and are
+**not** post-`BEGIN` fenced. The persistent installation identity is not an app-running signal.
+Close every other desktop instance before restoring through CLI or the browser bridge. They refuse
+visible active SQLite handles, but cannot detect a desktop process that has not opened its pool.
+
+The hosted server does not accept restore over remote web access. Local browser-bridge import
+requires Linux handle checks; it validates and upgrades the candidate before the SQLite backup
+API publishes into the existing database. Use the desktop app to recover corrupt ledger files.
+
 Optional bucket hierarchy is a separate enhancement, not required to close financial correctness findings. Completeness UX and diagnostics needed to avoid false claims are in scope. No install/tag/push/release until separately authorized; final supported-platform evidence and limitations must be explicit.

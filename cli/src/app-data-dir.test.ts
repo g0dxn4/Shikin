@@ -101,7 +101,8 @@ function capturePrepareAppDataDir(
 
 function prepareScriptAppDataDir(
   env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = 'linux'
+  platform: NodeJS.Platform = 'linux',
+  ownedMarker?: string
 ): PrepareResult {
   const scriptUrl = new URL('../../scripts/app-data-dir.mjs', import.meta.url).href
   const output = execFileSync(
@@ -109,7 +110,7 @@ function prepareScriptAppDataDir(
     [
       '--input-type=module',
       '-e',
-      `import { prepareAppDataDir } from ${JSON.stringify(scriptUrl)}; try { process.stdout.write(JSON.stringify({ appDataDir: prepareAppDataDir(process.env, ${JSON.stringify(platform)}) })) } catch (error) { process.stdout.write(JSON.stringify({ error: error instanceof Error ? error.message : String(error) })) }`,
+      `import { writeFileSync } from 'node:fs'; import { prepareAppDataDir } from ${JSON.stringify(scriptUrl)}; try { ${ownedMarker ? `writeFileSync(${JSON.stringify(ownedMarker)}, JSON.stringify({ pid: process.pid }));` : ''} process.stdout.write(JSON.stringify({ appDataDir: prepareAppDataDir(process.env, ${JSON.stringify(platform)}) })) } catch (error) { process.stdout.write(JSON.stringify({ error: error instanceof Error ? error.message : String(error) })) }`,
     ],
     {
       encoding: 'utf-8',
@@ -268,6 +269,37 @@ describe('XDG app data directory', () => {
     expect(readFileSync(join(expectedDir, 'shikin.db'), 'utf-8')).toBe('legacy database')
     expect(statSync(expectedDir).mode & 0o777).toBe(0o700)
   })
+
+  it.each(['.shikin-web.pid', 'shikin.db.restore.lock'])(
+    'migrates legacy settings and notes without replacing an owned %s',
+    (marker) => {
+      for (const implementation of ['cli', 'hosted'] as const) {
+        const roots = createSyntheticRoots()
+        const env = syntheticEnv(roots, { SHIKIN_MIGRATE_LEGACY_DATA: '1' })
+        const legacy = join(roots.home, '.local', 'share', SHIKIN_APP_ID)
+        const target = join(roots.data, SHIKIN_APP_ID)
+        const markerPath = join(target, marker)
+        writeMarkerFamily(legacy, 'legacy')
+        mkdirSync(join(legacy, 'notebook'))
+        mkdirSync(target)
+        writeFileSync(join(legacy, 'settings.json'), '{"theme":"legacy"}')
+        writeFileSync(join(legacy, 'notebook', 'note.md'), 'A legacy note')
+        if (implementation === 'cli') {
+          writeFileSync(markerPath, JSON.stringify({ pid: process.pid }))
+          expect(capturePrepareAppDataDir(env)).toEqual({ appDataDir: target })
+        } else {
+          expect(prepareScriptAppDataDir(env, 'linux', markerPath)).toEqual({
+            appDataDir: target,
+          })
+        }
+        expectMarkerFamily(target, 'legacy')
+        expect(readFileSync(join(target, 'settings.json'), 'utf8')).toBe('{"theme":"legacy"}')
+        expect(readFileSync(join(target, 'notebook', 'note.md'), 'utf8')).toBe('A legacy note')
+        expect(JSON.parse(readFileSync(markerPath, 'utf8')).pid).toBeGreaterThan(0)
+        expect(existsSync(legacy)).toBe(false)
+      }
+    }
+  )
 
   it('respects valid explicit XDG isolation in both helpers without moving marker families', () => {
     const roots = createSyntheticRoots()

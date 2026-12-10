@@ -1,6 +1,24 @@
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  ftruncateSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+  writeFileSync,
+} from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { dirname, join } from 'node:path'
 import Database from 'better-sqlite3'
 import { PRIVATE_FILE_MODE, hardenPathMode } from './app-data-dir.mjs'
+import { runMigrations as upgradeCandidate } from './data-server-migrations.mjs'
+
+const SIDECARS = ['-wal', '-shm', '-journal']
 
 const REQUIRED_SHIKIN_TABLES = {
   _migrations: ['id', 'name'],
@@ -43,7 +61,7 @@ function ensureSqliteDatabaseBuffer(buffer) {
 }
 
 function removeSqliteSidecarFiles(dbPath) {
-  for (const suffix of ['-wal', '-shm', '-journal']) {
+  for (const suffix of SIDECARS) {
     const sidecarPath = `${dbPath}${suffix}`
     if (existsSync(sidecarPath)) {
       unlinkSync(sidecarPath)
@@ -98,14 +116,85 @@ function validateDatabaseFile(dbPath, label = dbPath) {
   }
 }
 
-function validateImportedDatabaseBuffer(buffer, tempDbPath) {
-  ensureSqliteDatabaseBuffer(buffer)
+function stageImportedBuffer(path, runMigrations) {
+  let candidate
+  validateDatabaseFile(path, 'import candidate')
+  try {
+    candidate = new Database(path, { fileMustExist: true })
+    candidate.pragma('foreign_keys = ON')
+    runMigrations(candidate)
+    checkpointWal(candidate, { requireComplete: true })
+    candidate.pragma('journal_mode = DELETE')
+  } finally {
+    candidate?.close()
+  }
+  validateDatabaseFile(path, 'upgraded import candidate')
+  if (SIDECARS.some((suffix) => existsSync(`${path}${suffix}`))) {
+    throw new Error('Staged database was not closed as a standalone file')
+  }
+}
 
-  if (existsSync(tempDbPath)) unlinkSync(tempDbPath)
-  removeSqliteSidecarFiles(tempDbPath)
-  writeFileSync(tempDbPath, buffer, { mode: PRIVATE_FILE_MODE })
-  hardenPathMode(tempDbPath, PRIVATE_FILE_MODE)
-  validateDatabaseFile(tempDbPath, 'import candidate')
+function syncPath(path) {
+  const fd = openSync(path, 'r')
+  try {
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function fileIdentity(path) {
+  try {
+    const stat = statSync(path, { bigint: true })
+    return `${stat.dev}:${stat.ino}`
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null
+    throw error
+  }
+}
+
+function assertNoActiveDatabaseHandles(dbPath) {
+  const identities = new Set(['', ...SIDECARS].map((suffix) => fileIdentity(`${dbPath}${suffix}`)))
+  identities.delete(null)
+  for (const pid of readdirSync('/proc')) {
+    if (!/^\d+$/.test(pid)) continue
+    const descriptors = join('/proc', pid, 'fd')
+    let fds
+    try {
+      fds = readdirSync(descriptors)
+    } catch (error) {
+      if (['ENOENT', 'EACCES', 'EPERM'].includes(error?.code)) continue
+      throw error
+    }
+    for (const fd of fds) {
+      let identity
+      try {
+        identity = fileIdentity(join(descriptors, fd))
+      } catch (error) {
+        if (['EACCES', 'EPERM'].includes(error?.code)) continue
+        throw error
+      }
+      if (identities.has(identity)) {
+        const error = new Error(
+          'Close the Shikin app, MCP and CLI sessions before restoring the database.'
+        )
+        error.statusCode = 409
+        throw error
+      }
+    }
+  }
+}
+
+async function publishDatabase(sourcePath, dbPath) {
+  // This server can be running only over a readable ledger. SQLite's online
+  // backup replaces its contents transactionally, without changing the inode
+  // or independently removing a live WAL family.
+  const source = new Database(sourcePath, { readonly: true, fileMustExist: true })
+  try {
+    await source.backup(dbPath)
+  } finally {
+    source.close()
+  }
 }
 
 async function backupInto(sourceDatabase, destinationPath) {
@@ -134,48 +223,92 @@ export async function importDatabaseBuffer({
   db,
   dbPath,
   buffer,
-  tempDbPath = `${dbPath}.import-check`,
+  tempDbPath = `${dbPath}.import-check-${randomUUID()}`,
+  runMigrations = upgradeCandidate,
+  reopen,
 }) {
-  const backupPath = `${dbPath}.backup-${Date.now()}`
-  let backupCreated = false
-
-  async function restoreBackup() {
-    if (!backupCreated || !existsSync(backupPath)) return
-    removeSqliteSidecarFiles(dbPath)
-    const rollbackDb = new Database(backupPath, { readonly: true, fileMustExist: true })
-    try {
-      await rollbackDb.backup(dbPath)
-      hardenPathMode(dbPath, PRIVATE_FILE_MODE)
-    } finally {
-      rollbackDb.close()
-    }
+  if (process.platform !== 'linux') {
+    throw new Error(
+      'Cannot verify other database handles on this platform. Restore in the Shikin desktop app.'
+    )
+  }
+  const lockPath = `${dbPath}.restore.lock`
+  let lock
+  try {
+    lock = openSync(lockPath, 'wx', PRIVATE_FILE_MODE)
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw error
+    const conflict = new Error('A database restore is in progress or requires recovery.')
+    conflict.statusCode = 409
+    throw conflict
   }
 
+  const backupPath = `${dbPath}.backup-${randomUUID()}`
+  let keepLock = false
+  let hasStage = false
   try {
-    validateImportedDatabaseBuffer(buffer, tempDbPath)
-    checkpointWal(db, { requireComplete: true })
-    if (existsSync(dbPath)) {
-      await backupInto(db, backupPath)
-      backupCreated = true
-    }
-    db.close()
-    removeSqliteSidecarFiles(dbPath)
-
-    const candidateDb = new Database(tempDbPath, { readonly: true, fileMustExist: true })
+    writeFileSync(lock, JSON.stringify({ pid: process.pid }))
+    ensureSqliteDatabaseBuffer(buffer)
+    const temp = openSync(tempDbPath, 'wx', PRIVATE_FILE_MODE)
+    hasStage = true
     try {
-      await candidateDb.backup(dbPath)
-      hardenPathMode(dbPath, PRIVATE_FILE_MODE)
+      writeFileSync(temp, buffer)
     } finally {
-      candidateDb.close()
+      closeSync(temp)
     }
+    stageImportedBuffer(tempDbPath, runMigrations)
+    syncPath(tempDbPath)
 
-    validateDatabaseFile(dbPath, 'restored database')
-    return { backupPath: backupCreated ? backupPath : null, restoreBackup }
-  } catch (error) {
-    await restoreBackup()
-    throw error
+    // Drain any earlier admitted writer before checkpoint and rollback capture.
+    db.exec('BEGIN IMMEDIATE')
+    db.exec('COMMIT')
+    checkpointWal(db, { requireComplete: true })
+    await backupInto(db, backupPath)
+    validateDatabaseFile(backupPath, 'rollback snapshot')
+    syncPath(backupPath)
+    db.close()
+    assertNoActiveDatabaseHandles(dbPath)
+
+    ftruncateSync(lock)
+    writeSync(
+      lock,
+      JSON.stringify({
+        pid: process.pid,
+        stage: 'ready-to-restore',
+        rollbackPath: backupPath,
+        candidatePath: tempDbPath,
+      }),
+      0,
+      'utf8'
+    )
+    fsyncSync(lock)
+    syncPath(dirname(dbPath))
+    try {
+      await publishDatabase(tempDbPath, dbPath)
+      validateDatabaseFile(dbPath, 'restored database')
+      reopen?.()
+    } catch (error) {
+      try {
+        await publishDatabase(backupPath, dbPath)
+      } catch (rollbackError) {
+        keepLock = true
+        throw new Error(
+          `Database restore and automatic rollback failed. Keep Shikin closed. Recovery snapshot: ${backupPath}. Restore error: ${error.message}. Rollback error: ${rollbackError.message}`,
+          { cause: rollbackError }
+        )
+      }
+      throw error
+    }
+    return { backupPath }
   } finally {
-    if (existsSync(tempDbPath)) unlinkSync(tempDbPath)
-    removeSqliteSidecarFiles(tempDbPath)
+    try {
+      if (hasStage && !keepLock) {
+        rmSync(tempDbPath, { force: true })
+        removeSqliteSidecarFiles(tempDbPath)
+      }
+    } finally {
+      closeSync(lock)
+      if (!keepLock) rmSync(lockPath)
+    }
   }
 }

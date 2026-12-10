@@ -22,7 +22,8 @@ use app_data_migration::prepare_app_data_db;
 use cli_bridge::{classify_entrypoint_args, print_bridge_error, run_bridge, EntrypointMode};
 use database_transactions::ShikinDbState;
 use web_server::{
-    apply_web_server_settings_to_state, stop_web_server_on_exit, web_server_settings, WebServerState,
+    apply_web_server_settings_to_state, stop_web_server_on_exit, web_server_settings,
+    WebServerState,
 };
 
 const DB_FILE_NAME: &str = "shikin.db";
@@ -191,7 +192,9 @@ pub fn run() {
             database_transactions::shikin_db_tx_commit,
             database_transactions::shikin_db_tx_rollback,
             database_snapshot::shikin_db_create_snapshot,
-            database_snapshot::shikin_db_restore_snapshot,
+            database_snapshot::shikin_db_check_access,
+            database_snapshot::shikin_db_restore_begin,
+            database_snapshot::shikin_db_restore_finalize,
             runtime_identity::initialize_runtime_identity,
             runtime_identity::read_runtime_diagnostics,
             web_server::get_web_server_status,

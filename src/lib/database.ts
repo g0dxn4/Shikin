@@ -53,9 +53,10 @@ async function getTauriDb(): Promise<TauriDatabase> {
   if (!tauriInitPromise) {
     tauriInitPromise = (async () => {
       const { default: Database } = await import('@tauri-apps/plugin-sql')
-      const database = await Database.load(await getTauriSqliteUrl())
-      const loaded = database as unknown as TauriDatabase
+      await invokeTauri<void>('shikin_db_check_access')
+      const loaded = (await Database.load(await getTauriSqliteUrl())) as unknown as TauriDatabase
       try {
+        await invokeTauri<void>('shikin_db_check_access')
         await enableTauriForeignKeys(loaded)
         await runTauriMigrations(loaded, runTauriLoadedPoolTransaction)
         // Database initialization is the only native identity creation boundary.
@@ -67,10 +68,12 @@ async function getTauriDb(): Promise<TauriDatabase> {
         return loaded
       } catch (error) {
         await loaded.close().catch(() => {})
-        tauriInitPromise = null
         throw error
       }
-    })()
+    })().catch((error: unknown) => {
+      tauriInitPromise = null
+      throw error
+    })
   }
   return tauriInitPromise
 }
@@ -136,6 +139,34 @@ async function runTauriLoadedPoolTransaction<T>(
     }
     throw error
   }
+}
+
+async function closeTauriDb(): Promise<void> {
+  const current = tauriDb
+  tauriDb = null
+  tauriInitPromise = null
+  await current?.close()
+}
+
+async function migrateStagedRestore(restoreId: string): Promise<void> {
+  const staged = createTauriTransactionClient(restoreId)
+  await runTauriMigrations(
+    {
+      select: <T>(sql: string, params?: unknown[]) => staged.query(sql, params) as Promise<T>,
+      execute: staged.execute,
+    },
+    async (migrate) => {
+      await staged.execute('BEGIN IMMEDIATE')
+      try {
+        const result = await migrate(staged)
+        await staged.execute('COMMIT')
+        return result
+      } catch (error) {
+        await staged.execute('ROLLBACK').catch(() => {})
+        throw error
+      }
+    }
+  )
 }
 
 async function enableTauriForeignKeys(db: TauriDatabase): Promise<void> {
@@ -303,9 +334,16 @@ export async function withTransaction<T>(fn: (tx: TransactionClient) => Promise<
 // ── Public API ─────────────────────────────────────────────────────────────
 // These signatures are consumed by 74+ files — do NOT change them.
 
+const tauriFacade: TauriDatabase = {
+  select: <T>(sql: string, params?: unknown[]) => query(sql, params) as Promise<T>,
+  execute,
+  close: () => enqueueTauriDbOperation(closeTauriDb),
+}
+
 export async function getDb(): Promise<TauriDatabase> {
   if (isTauri) {
-    return getTauriDb()
+    await enqueueTauriDbOperation(getTauriDb)
+    return tauriFacade
   }
   // In browser mode, return a shim that delegates to the HTTP API.
   // getDb() is only used internally, but we expose it for compatibility.
@@ -340,6 +378,7 @@ export async function execute(
   if (isTauri) {
     return enqueueTauriDbOperation(async () => {
       const database = await getTauriDb()
+      await invokeTauri<void>('shikin_db_check_access')
       return database.execute(sql, bindValues || [])
     })
   }
@@ -416,50 +455,30 @@ export async function importDatabaseSnapshot(data: Uint8Array): Promise<void> {
 
       const fsMod = await (import('@tauri-apps/plugin-fs') as Promise<TauriFsModule>)
       const dbPath = await getTauriDbPath()
-      const tempPath = `${dbPath}.import-check-${Date.now()}`
-      await removeIfExists(fsMod, tempPath)
-      await fsMod.writeFile(tempPath, data, { mode: 0o600 })
+      const restoreId = crypto.randomUUID()
+      const tempPath = `${dbPath}.import-check-${restoreId}`
 
-      let restoreResult: { rollbackPath: string | null } | null = null
+      let ownsStage = false
       try {
-        const currentDb = tauriDb
-        tauriDb = null
-        tauriInitPromise = null
-        await currentDb?.close()
-
-        restoreResult = await invokeTauri<{ rollbackPath: string | null }>(
-          'shikin_db_restore_snapshot',
-          { candidatePath: tempPath }
-        )
-        await getTauriDb()
-      } catch (error) {
-        const failedDb = tauriDb
-        tauriDb = null
-        tauriInitPromise = null
-        await failedDb?.close().catch(() => {})
-
-        if (restoreResult?.rollbackPath) {
-          try {
-            await invokeTauri('shikin_db_restore_snapshot', {
-              candidatePath: restoreResult.rollbackPath,
-            })
-            await getTauriDb()
-          } catch (rollbackError) {
-            const symptom = new Error(
-              `Database import failed and rollback could not be completed. Import error: ${error instanceof Error ? error.message : error}. Rollback error: ${rollbackError instanceof Error ? rollbackError.message : rollbackError}`
-            ) as Error & { cause?: unknown }
-            symptom.cause = rollbackError
-            throw symptom
-          }
-        } else {
-          await getTauriDb().catch(() => {})
+        await fsMod.writeFile(tempPath, data, { mode: 0o600 })
+        await closeTauriDb()
+        await invokeTauri<void>('shikin_db_restore_begin', { restoreId, candidatePath: tempPath })
+        ownsStage = true
+        try {
+          await migrateStagedRestore(restoreId)
+        } catch (error) {
+          await invokeTauri<void>('shikin_db_restore_finalize', { restoreId, apply: false }).catch(
+            () => {}
+          )
+          throw error
         }
-        throw error
+        await invokeTauri<void>('shikin_db_restore_finalize', { restoreId, apply: true })
       } finally {
-        await removeIfExists(fsMod, tempPath)
-        await removeIfExists(fsMod, `${tempPath}-wal`)
-        await removeIfExists(fsMod, `${tempPath}-shm`)
-        await removeIfExists(fsMod, `${tempPath}-journal`)
+        if (!ownsStage) {
+          for (const suffix of ['', '-wal', '-shm', '-journal']) {
+            await removeIfExists(fsMod, `${tempPath}${suffix}`)
+          }
+        }
       }
     })
   }

@@ -6,7 +6,9 @@ import {
   writeFileSync,
   openSync,
   closeSync,
-  existsSync,
+  fsyncSync,
+  mkdirSync,
+  renameSync,
   rmSync,
   lstatSync,
   statSync,
@@ -23,12 +25,7 @@ import {
   validateRecurringOccurrences,
 } from '@shikin/finance-core'
 import { runMigrations } from './data-server-migrations.mjs'
-import {
-  PRIVATE_FILE_MODE,
-  createStorageContext,
-  hardenPathMode,
-  prepareStorageContext,
-} from './app-data-dir.mjs'
+import { PRIVATE_FILE_MODE, createStorageContext, prepareStorageContext } from './app-data-dir.mjs'
 import { createDatabaseSession } from './data-server-session.mjs'
 import { initializeRuntimeIdentity, readRuntimeIdentity } from './runtime-identity.mjs'
 import {
@@ -112,19 +109,19 @@ function initializeDataServer({
   // Native validation must succeed before preparation can inspect or migrate any
   // existing storage. The context itself is pure and immutable.
   validateNativeSqliteBinding()
-  const DATA_DIR = prepareStorageContext(STORAGE_CONTEXT)
+  const DATA_DIR = STORAGE_CONTEXT.appDataDir
   const DB_PATH = STORAGE_CONTEXT.databasePath
   const SETTINGS_PATH = join(DATA_DIR, 'settings.json')
   const HOSTED_PROCESS_PATH = join(DATA_DIR, '.shikin-web.pid')
   const RESTORE_LOCK_PATH = STORAGE_CONTEXT.restoreLockPath
 
   function processIsRunning(pid) {
-    if (!Number.isSafeInteger(pid) || pid <= 0) return false
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff) return true
     try {
       process.kill(pid, 0)
       return true
     } catch (error) {
-      return error?.code === 'EPERM'
+      return error?.code !== 'ESRCH'
     }
   }
 
@@ -138,9 +135,9 @@ function initializeDataServer({
   }
 
   function acquireHostedProcessMarker() {
-    if (!HOSTED_MODE) return () => {}
-    if (existsSync(RESTORE_LOCK_PATH)) {
-      throw new Error('Cannot start hosted web access while a database restore is in progress.')
+    mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 })
+    if (!lstatSync(DATA_DIR).isDirectory()) {
+      throw new Error(`Refusing to use non-directory app data path: ${DATA_DIR}`)
     }
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -153,21 +150,28 @@ function initializeDataServer({
         )
         closeSync(markerFd)
         markerFd = null
-        hardenPathMode(HOSTED_PROCESS_PATH, PRIVATE_FILE_MODE)
-        return () => {
-          if (readHostedProcessId() === process.pid) {
-            rmSync(HOSTED_PROCESS_PATH, { force: true })
-          }
-        }
+        return () => rmSync(HOSTED_PROCESS_PATH, { force: true })
       } catch (error) {
-        if (markerFd !== null) closeSync(markerFd)
+        if (markerFd !== null) {
+          closeSync(markerFd)
+          rmSync(HOSTED_PROCESS_PATH, { force: true })
+        }
         if (error?.code !== 'EEXIST') throw error
 
-        const existingPid = readHostedProcessId()
-        if (existingPid !== null && processIsRunning(existingPid)) {
-          throw new Error(`Hosted web access is already running in process ${existingPid}.`)
+        // Serialize stale-marker cleanup so another startup's empty, newly
+        // created marker cannot be mistaken for the dead publisher's marker.
+        const cleanupPath = `${HOSTED_PROCESS_PATH}.reap`
+        const cleanupFd = openSync(cleanupPath, 'wx', PRIVATE_FILE_MODE)
+        try {
+          const existingPid = readHostedProcessId()
+          if (existingPid === null || processIsRunning(existingPid)) {
+            throw new Error('Hosted web access is already running or starting.')
+          }
+          rmSync(HOSTED_PROCESS_PATH, { force: true })
+        } finally {
+          closeSync(cleanupFd)
+          rmSync(cleanupPath)
         }
-        rmSync(HOSTED_PROCESS_PATH, { force: true })
       }
     }
 
@@ -176,11 +180,27 @@ function initializeDataServer({
 
   const releaseHostedProcessMarker = acquireHostedProcessMarker()
 
+  function assertNotRestoring() {
+    try {
+      lstatSync(RESTORE_LOCK_PATH)
+    } catch (error) {
+      if (error?.code === 'ENOENT') return
+      throw error
+    }
+    const error = new Error('A database restore is in progress or requires recovery.')
+    error.statusCode = 409
+    throw error
+  }
+
   // ── Database Setup ─────────────────────────────────────────────────────────
 
   let databaseSession
   try {
-    databaseSession = createDatabaseSession({ dbPath: DB_PATH, runMigrations })
+    // A restore publishes its marker before checking ours; do not prepare
+    // legacy storage or open SQLite until our side of that handshake is safe.
+    assertNotRestoring()
+    prepareStorageContext(STORAGE_CONTEXT)
+    databaseSession = createDatabaseSession({ dbPath: DB_PATH, runMigrations, assertNotRestoring })
   } catch (error) {
     releaseHostedProcessMarker()
     throw error
@@ -207,22 +227,42 @@ function initializeDataServer({
   // ── Settings (Key-Value Store) ─────────────────────────────────────────────
 
   function loadSettings() {
+    let contents
     try {
-      if (existsSync(SETTINGS_PATH)) {
-        return JSON.parse(readFileSync(SETTINGS_PATH, 'utf-8'))
-      }
-    } catch {
-      // Corrupted file, start fresh
+      contents = readFileSync(SETTINGS_PATH, 'utf8')
+    } catch (error) {
+      if (error?.code === 'ENOENT') return {}
+      throw new Error('Could not read saved settings; the settings file was not changed.', {
+        cause: error,
+      })
     }
-    return {}
+    try {
+      const settings = JSON.parse(contents)
+      if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+        throw new Error('Expected a settings object')
+      }
+      return settings
+    } catch (error) {
+      throw new Error('Saved settings are invalid; the settings file was not changed.', {
+        cause: error,
+      })
+    }
   }
 
   function saveSettings(settings) {
-    writeFileSync(SETTINGS_PATH, JSON.stringify(settings, null, 2), {
-      encoding: 'utf-8',
-      mode: PRIVATE_FILE_MODE,
-    })
-    hardenPathMode(SETTINGS_PATH, PRIVATE_FILE_MODE)
+    const temporaryPath = `${SETTINGS_PATH}.${randomUUID()}.tmp`
+    const fd = openSync(temporaryPath, 'wx', PRIVATE_FILE_MODE)
+    try {
+      try {
+        writeFileSync(fd, JSON.stringify(settings, null, 2), 'utf8')
+        fsyncSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+      renameSync(temporaryPath, SETTINGS_PATH)
+    } finally {
+      rmSync(temporaryPath, { force: true })
+    }
   }
 
   // ── HTTP Helpers ───────────────────────────────────────────────────────────
@@ -591,9 +631,14 @@ function initializeDataServer({
   }
 
   async function handleRecurringMaterialization(req, res) {
-    return databaseSession.runSynchronous(req, res, 'recurring-materialization', (db) =>
-      sendJson(res, materializeRecurringBatch(db))
+    const result = await databaseSession.runSynchronous(
+      req,
+      res,
+      'recurring-materialization',
+      materializeRecurringBatch,
+      { write: true }
     )
+    return sendJson(res, result)
   }
 
   function handleStoreGetAll(res) {
@@ -603,15 +648,14 @@ function initializeDataServer({
   function handleStoreGetKey(res, storeKeyMatch) {
     const key = decodeURIComponent(storeKeyMatch[1])
     const settings = loadSettings()
-    return sendJson(res, { value: settings[key] ?? null })
+    return sendJson(res, { value: Object.hasOwn(settings, key) ? (settings[key] ?? null) : null })
   }
 
   async function handleStorePutKey(req, res, storeKeyMatch) {
     const key = decodeURIComponent(storeKeyMatch[1])
     const body = await readBody(req)
     const settings = loadSettings()
-    settings[key] = body.value
-    saveSettings(settings)
+    saveSettings({ ...settings, [key]: body.value })
     return sendJson(res, { ok: true })
   }
 

@@ -296,15 +296,32 @@ function validateCurrentDatabase(db) {
 
 // ── Migrations ─────────────────────────────────────────────────────────────
 
-export function runMigrations(db) {
+export function runMigrations(db, admitWrite) {
   const hasMigrations = db
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_migrations'")
     .get()
   const rows = hasMigrations ? db.prepare('SELECT id, name FROM _migrations').all() : []
   assertSupportedSchemaVersion(rows)
-  if (rows.length && !rows.some((row) => row.name === '019_financial_semantics'))
-    return runMigrationsOnConnection(db)
-  return db.transaction(runMigrationsOnConnection).immediate(db)
+  const legacyCetesRebuild =
+    rows.length > 0 &&
+    !rows.some(
+      ({ name }) => name === '017_investment_type_cetes' || name === '019_financial_semantics'
+    ) &&
+    !investmentTypeCheckIncludesCetes(db)
+  // Foreign-key enforcement must be toggled before the outer transaction, not
+  // inside the CETES rebuild's savepoint. Validate before committing that upgrade.
+  if (legacyCetesRebuild) db.pragma('foreign_keys = OFF')
+  try {
+    db.transaction(() => {
+      admitWrite?.()
+      runMigrationsOnConnection(db)
+      if (legacyCetesRebuild && db.pragma('foreign_key_check').length) {
+        throw new Error('Legacy database upgrade failed its foreign-key check')
+      }
+    }).immediate()
+  } finally {
+    if (legacyCetesRebuild) db.pragma('foreign_keys = ON')
+  }
 }
 
 function runMigrationsOnConnection(db) {

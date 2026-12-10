@@ -161,11 +161,21 @@ fn migrate_app_config_db_to_app_data(app_config_dir: &Path, app_data_dir: &Path)
         return Ok(());
     }
 
-    if new_db_path.exists() {
-        if paths_refer_to_same_entry(&old_db_path, &new_db_path)? {
-            return Ok(());
-        }
+    if new_db_path.exists() && paths_refer_to_same_entry(&old_db_path, &new_db_path)? {
+        return Ok(());
+    }
 
+    // Moving a legacy SQLite family is also file replacement. Use the same
+    // exclusion marker before touching either family, including orphan sidecars.
+    use super::database_snapshot::{
+        acquire_restore_operation_lock, assert_hosted_web_stopped, assert_no_active_sqlite_handles,
+    };
+    let _lock = acquire_restore_operation_lock(app_data_dir).map_err(io::Error::other)?;
+    assert_hosted_web_stopped(app_data_dir).map_err(io::Error::other)?;
+    assert_no_active_sqlite_handles(&old_db_path).map_err(io::Error::other)?;
+    assert_no_active_sqlite_handles(&new_db_path).map_err(io::Error::other)?;
+
+    if new_db_path.exists() {
         let backup_name = format!("{DB_FILE_NAME}.app-config-backup-{}", backup_suffix());
         eprintln!(
             "warning: both AppConfig and AppData databases exist; keeping AppData and moving the legacy AppConfig database to {}",

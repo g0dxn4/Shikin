@@ -5,7 +5,7 @@ import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 let serverUrl = 'http://127.0.0.1:8480'
@@ -127,6 +127,57 @@ afterAll(async () => {
 })
 
 describe('hosted data-server', () => {
+  it('publishes the hosted PID before checking for restore and before opening the ledger', () => {
+    const startupHome = mkdtempSync(join(tempHomeDir, 'startup-race-'))
+    const dataHome = join(startupHome, 'data')
+    const root = join(dataHome, 'com.asf.shikin')
+    const marker = join(root, '.shikin-web.pid')
+    const lock = join(root, 'shikin.db.restore.lock')
+    const runtime = new URL('../../scripts/data-server-runtime.mjs', import.meta.url).href
+    const probe = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+          import fs from 'node:fs'
+          import { syncBuiltinESMExports } from 'node:module'
+          const open = fs.openSync
+          fs.openSync = (path, flags, ...args) => {
+            const fd = open(path, flags, ...args)
+            if (path === ${JSON.stringify(marker)} && flags === 'wx') {
+              fs.writeFileSync(${JSON.stringify(lock)}, '')
+            }
+            return fd
+          }
+          syncBuiltinESMExports()
+          const { startDataServer } = await import(${JSON.stringify(runtime)})
+          try {
+            startDataServer({
+              port: 0,
+              hostedMode: true,
+              staticRoot: ${JSON.stringify(tempWebRoot)},
+              storageEnvironment: process.env,
+            })
+            process.exit(2)
+          } catch (error) {
+            console.error(error.message)
+            process.exitCode = 1
+          }
+        `,
+      ],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, HOME: startupHome, XDG_DATA_HOME: dataHome },
+      }
+    )
+    expect(probe.status).toBe(1)
+    expect(probe.stderr).toContain('A database restore is in progress')
+    expect(existsSync(marker)).toBe(false)
+    expect(existsSync(lock)).toBe(true)
+    expect(existsSync(join(root, 'shikin.db'))).toBe(false)
+  })
+
   it('prints Tailscale Serve and reset guidance without invoking Tailscale', () => {
     expect(serverOutput).toContain(`Allowed hosts besides loopback: ${ALLOWED_TAILNET_HOST}`)
     expect(serverOutput).toContain(`tailscale serve --bg ${serverUrl}`)

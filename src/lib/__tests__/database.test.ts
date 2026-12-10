@@ -261,18 +261,25 @@ function mockTauriDatabaseModules() {
       if (sql.includes("sqlite_master WHERE type = 'trigger'")) return triggerRows
       return []
     }),
-    execute: vi.fn(async () => ({ rowsAffected: 1, lastInsertId: 0 })),
+    execute: vi.fn(async (_sql: string, _params?: unknown[]) => ({
+      rowsAffected: 1,
+      lastInsertId: 0,
+    })),
     close: vi.fn(async () => {}),
   }
   const loadDatabase = vi.fn(async () => tauriDatabase)
   const invoke = vi.fn()
+  const checkAccess = vi.fn<() => Promise<void>>(async () => {})
 
   vi.doMock('@/lib/runtime', () => ({
     DATA_SERVER_URL: 'http://127.0.0.1:1480',
     isTauri: true,
     withDataServerHeaders: (headers?: HeadersInit) => headers ?? {},
   }))
-  vi.doMock('@tauri-apps/api/core', () => ({ invoke }))
+  vi.doMock('@tauri-apps/api/core', () => ({
+    invoke: (command: string, args?: unknown) =>
+      command === 'shikin_db_check_access' ? checkAccess() : invoke(command, args),
+  }))
   vi.doMock('@tauri-apps/api/path', () => ({
     appDataDir: vi.fn(async () => '/tmp/shikin-test'),
     join: vi.fn(async (...parts: string[]) => parts.join('/')),
@@ -281,7 +288,7 @@ function mockTauriDatabaseModules() {
     default: { load: loadDatabase },
   }))
 
-  return { invoke, loadDatabase, tauriDatabase }
+  return { invoke, loadDatabase, tauriDatabase, checkAccess }
 }
 
 describe('database browser transactions', () => {
@@ -734,6 +741,19 @@ describe('database browser transactions', () => {
 })
 
 describe('database Tauri initialization and restore', () => {
+  it('retries startup after the SQL plugin failed to open the database', async () => {
+    const { invoke, loadDatabase, tauriDatabase } = mockTauriDatabaseModules()
+    const failure = new Error('could not open SQLite')
+    loadDatabase.mockRejectedValueOnce(failure)
+    const api = await import('@/lib/database')
+
+    await expect(api.getDb()).rejects.toBe(failure)
+    await expect(api.getDb()).resolves.toMatchObject({ select: expect.any(Function) })
+    expect(loadDatabase).toHaveBeenCalledTimes(2)
+    expect(tauriDatabase.select).toHaveBeenCalled()
+    expect(invoke).toHaveBeenCalledWith('initialize_runtime_identity', expect.anything())
+  })
+
   // Reset modules and install each native mock before importing the singleton facade.
   it('loads once and does not publish either first read before readiness and identity finish', async () => {
     const { invoke, loadDatabase, tauriDatabase } = mockTauriDatabaseModules()
@@ -777,7 +797,7 @@ describe('database Tauri initialization and restore', () => {
     expect(events).toEqual(['load', 'foreign_keys', 'migrations', 'identity'])
     expect(loadDatabase).toHaveBeenCalledTimes(1)
     identity.resolve()
-    await expect(published).resolves.toBe(tauriDatabase)
+    await expect(published).resolves.toMatchObject({ select: expect.any(Function) })
     await expect(first).resolves.toEqual([])
     await expect(second).resolves.toEqual([])
     expect(events).toEqual([
@@ -786,8 +806,8 @@ describe('database Tauri initialization and restore', () => {
       'migrations',
       'identity',
       'SELECT first',
-      'publish',
       'SELECT second',
+      'publish',
     ])
     expect(tauriDatabase.execute.mock.calls).toEqual([['PRAGMA foreign_keys = ON']])
     expect(invoke).toHaveBeenCalledTimes(1)
@@ -802,7 +822,7 @@ describe('database Tauri initialization and restore', () => {
     await expect(api.getDb()).rejects.toBe(failure)
     expect(tauriDatabase.close).toHaveBeenCalledTimes(1)
     expect(invoke).not.toHaveBeenCalled()
-    await expect(api.getDb()).resolves.toBe(tauriDatabase)
+    await expect(api.getDb()).resolves.toMatchObject({ select: expect.any(Function) })
     expect(loadDatabase).toHaveBeenCalledTimes(2)
     expect(tauriDatabase.execute.mock.calls).toEqual([
       ['PRAGMA foreign_keys = ON'],
@@ -811,112 +831,107 @@ describe('database Tauri initialization and restore', () => {
     expect(invoke.mock.calls.map(([command]) => command)).toEqual(['initialize_runtime_identity'])
   })
 
-  it.each(['success', 'candidate-failure', 'rollback-failure', 'restore-failure'] as const)(
-    'preserves restore initialization, cleanup, and error precedence for %s',
+  it.each(['success', 'newer-candidate', 'begin-failure', 'apply-failure'] as const)(
+    'validates the staged file before publishing and keeps ordinary access queued: %s',
     async (scenario) => {
       const { invoke, loadDatabase, tauriDatabase } = mockTauriDatabaseModules()
       const events: string[] = []
-      const candidateFailure = new Error('candidate initialization failed')
-      const rollbackFailure = new Error('rollback initialization failed')
-      const restoreFailure = new Error('native restore failed')
+      const staged = deferred<void>()
+      const resume = deferred<void>()
+      const nativeFailure = new Error('native restore failed')
       const select = tauriDatabase.select.getMockImplementation()!
-      let generation = 0
-      let restoring = false
-      vi.spyOn(Date, 'now').mockReturnValue(1700000000000)
-      const tempPath = '/tmp/shikin-test/shikin.db.import-check-1700000000000'
       const files = new Set<string>()
       const writeFile = vi.fn(async (path: string) => {
-        events.push('write')
-        for (const suffix of ['', '-wal', '-shm', '-journal']) files.add(`${path}${suffix}`)
-      })
-      const remove = vi.fn(async (path: string) => {
-        events.push(`remove:${path.slice(tempPath.length) || 'candidate'}`)
-        files.delete(path)
+        events.push('write-private-stage')
+        files.add(path)
       })
       vi.doMock('@tauri-apps/plugin-fs', () => ({
         exists: async (path: string) => files.has(path),
         writeFile,
-        remove,
+        remove: async (path: string) => files.delete(path),
       }))
-      loadDatabase.mockImplementation(async () => {
-        generation += 1
-        events.push(`load:${generation}`)
-        return tauriDatabase
-      })
-      tauriDatabase.execute.mockImplementation(async () => {
-        events.push(`foreign_keys:${generation}`)
-        return { rowsAffected: 0, lastInsertId: 0 }
-      })
-      tauriDatabase.select.mockImplementation(async (sql) => {
-        if (sql.includes("name = '_migrations'")) {
-          events.push(`migrations:${generation}`)
-          if (generation === 2 && scenario !== 'success' && scenario !== 'restore-failure')
-            throw candidateFailure
-          if (generation === 3 && scenario === 'rollback-failure') throw rollbackFailure
-        }
-        return select(sql)
-      })
       tauriDatabase.close.mockImplementation(async () => {
-        events.push(`close:${generation}`)
+        events.push('close-live')
       })
+      tauriDatabase.execute.mockImplementation(async (sql) => {
+        if (sql.startsWith('UPDATE')) events.push('write-live')
+        return { rowsAffected: 1, lastInsertId: 0 }
+      })
+      let candidatePath = ''
+      let restoreId = ''
       invoke.mockImplementation(async (command, args) => {
-        if (command === 'initialize_runtime_identity') {
-          events.push(`identity:${generation}`)
-          return args.localInstanceId
+        if (command === 'initialize_runtime_identity') return args.localInstanceId
+        if (command === 'shikin_db_restore_begin') {
+          candidatePath = args.candidatePath
+          restoreId = args.restoreId
+          expect(files.has(candidatePath)).toBe(true)
+          events.push('begin')
+          staged.resolve()
+          await resume.promise
+          if (scenario === 'begin-failure') throw nativeFailure
+          return
         }
-        expect(command).toBe('shikin_db_restore_snapshot')
-        events.push(args.candidatePath === tempPath ? 'restore:candidate' : 'restore:rollback')
-        if (scenario === 'restore-failure') throw restoreFailure
-        restoring = true
-        return { rollbackPath: '/synthetic/rollback.db' }
+        if (command === 'shikin_db_tx_query') {
+          expect(args.statement.transactionId).toBe(restoreId)
+          const sql = args.statement.query as string
+          if (sql === 'SELECT id, name FROM _migrations') {
+            events.push('stage-version-check')
+            if (scenario === 'newer-candidate') return [{ id: 25, name: '025_future' }]
+          }
+          if (sql === 'SELECT * FROM app_data_state') events.push('stage-readiness-check')
+          return select(sql)
+        }
+        expect(command).toBe('shikin_db_restore_finalize')
+        expect(args.restoreId).toBe(restoreId)
+        files.delete(candidatePath)
+        events.push(args.apply ? 'apply' : 'cancel')
+        if (scenario === 'apply-failure') throw nativeFailure
       })
+
       const api = await import('@/lib/database')
-      await api.getDb()
-      events.length = 0
+      const live = await api.getDb()
       const bytes = new TextEncoder().encode('SQLite format 3\0synthetic')
-      const restored = api.importDatabaseSnapshot(bytes)
-      if (scenario === 'success') await expect(restored).resolves.toBeUndefined()
-      else if (scenario === 'candidate-failure')
-        await expect(restored).rejects.toBe(candidateFailure)
-      else if (scenario === 'restore-failure') await expect(restored).rejects.toBe(restoreFailure)
-      else {
-        await expect(restored).rejects.toMatchObject({
-          message:
-            'Database import failed and rollback could not be completed. Import error: candidate initialization failed. Rollback error: rollback initialization failed',
-          cause: rollbackFailure,
-        })
-      }
-      expect(restoring).toBe(scenario !== 'restore-failure')
+      const imported = api.importDatabaseSnapshot(bytes)
+      void imported.catch(() => {})
+      await staged.promise
+      const queuedWrite = live.execute('UPDATE accounts SET balance = 7')
+      expect(events).toEqual(['write-private-stage', 'close-live', 'begin'])
+      resume.resolve()
+
+      if (scenario === 'success') await expect(imported).resolves.toBeUndefined()
+      else if (scenario === 'newer-candidate') await expect(imported).rejects.toThrow(/newer/)
+      else await expect(imported).rejects.toBe(nativeFailure)
+      await expect(queuedWrite).resolves.toMatchObject({ rowsAffected: 1 })
       expect(events).toEqual([
-        'write',
-        'close:1',
-        'restore:candidate',
-        'load:2',
-        'foreign_keys:2',
-        'migrations:2',
-        ...(scenario === 'success' || scenario === 'restore-failure'
-          ? ['identity:2']
+        'write-private-stage',
+        'close-live',
+        'begin',
+        ...(scenario === 'begin-failure'
+          ? []
           : [
-              'close:2',
-              'restore:rollback',
-              'load:3',
-              'foreign_keys:3',
-              'migrations:3',
-              scenario === 'rollback-failure' ? 'close:3' : 'identity:3',
+              'stage-version-check',
+              ...(scenario === 'newer-candidate'
+                ? ['cancel']
+                : ['stage-version-check', 'stage-readiness-check', 'apply']),
             ]),
-        'remove:candidate',
-        'remove:-wal',
-        'remove:-shm',
-        'remove:-journal',
+        'write-live',
       ])
-      expect(writeFile).toHaveBeenCalledWith(tempPath, bytes, { mode: 0o600 })
+      expect(writeFile).toHaveBeenCalledWith(candidatePath, bytes, { mode: 0o600 })
       expect(files.size).toBe(0)
-      if (scenario !== 'rollback-failure') {
-        await expect(api.getDb()).resolves.toBe(tauriDatabase)
-        expect(loadDatabase).toHaveBeenCalledTimes(scenario === 'candidate-failure' ? 3 : 2)
-      }
+      expect(loadDatabase).toHaveBeenCalledTimes(2)
     }
   )
+
+  it('refuses a standalone plugin write during a restore', async () => {
+    const { checkAccess, tauriDatabase } = mockTauriDatabaseModules()
+    const api = await import('@/lib/database')
+    await api.getDb()
+    checkAccess.mockRejectedValueOnce(new Error('A database restore is in progress.'))
+    await expect(api.execute('UPDATE accounts SET balance = 7')).rejects.toThrow(
+      'A database restore is in progress.'
+    )
+    expect(tauriDatabase.execute).not.toHaveBeenCalledWith('UPDATE accounts SET balance = 7', [])
+  })
 })
 
 describe('database Tauri transactions', () => {

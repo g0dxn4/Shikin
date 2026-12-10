@@ -1,6 +1,9 @@
+import type { runMigrations } from './data-server-migrations.mjs'
+
 interface DatabaseLike {
   close(): void
   backup(path: string): Promise<{ totalPages: number; remainingPages: number }>
+  exec(sql: string): unknown
   pragma(sql: string, options?: { simple?: boolean }): unknown
   prepare(sql: string): {
     all(): Array<Record<string, unknown>>
@@ -12,7 +15,6 @@ export function checkpointWal(
   database: DatabaseLike,
   options?: { requireComplete?: boolean }
 ): Record<string, unknown>
-export function validateDatabaseFile(dbPath: string, label?: string): void
 export function exportDatabaseBuffer(args: {
   db: DatabaseLike
   dbPath: string
@@ -23,7 +25,8 @@ export function importDatabaseBuffer(args: {
   dbPath: string
   buffer: Buffer
   tempDbPath?: string
+  runMigrations?: typeof runMigrations
+  reopen?: () => void
 }): Promise<{
-  backupPath: string | null
-  restoreBackup: () => Promise<void>
+  backupPath: string
 }>

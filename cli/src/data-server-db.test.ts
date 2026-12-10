@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 
 import {
   checkpointWal,
@@ -180,12 +181,18 @@ describe('data-server database import hardening', () => {
     const importCheckPath = join(tempDir, 'candidate.db')
 
     const liveDb = createShikinDatabase(livePath, 'live account')
-    const importedDb = createShikinDatabase(importedPath, 'imported account', true)
+    const importedDb = new Database(importedPath)
+    runHostedTestMigrations(importedDb, 19)
+    importedDb
+      .prepare(
+        "INSERT INTO accounts (id, name, type, balance) VALUES ('acct-1', ?, 'checking', 700)"
+      )
+      .run('imported account')
     importedDb.close()
 
     const buffer = readFileSync(importedPath)
 
-    await importDatabaseBuffer({
+    const { backupPath } = await importDatabaseBuffer({
       db: liveDb,
       dbPath: livePath,
       buffer,
@@ -199,6 +206,17 @@ describe('data-server database import hardening', () => {
     expect(replacedDb.prepare('SELECT name FROM accounts WHERE id = ?').get('acct-1')).toEqual({
       name: 'imported account',
     })
+    expect(replacedDb.prepare('SELECT name FROM _migrations WHERE id = 24').get()).toEqual({
+      name: '024_scoped_budgets',
+    })
+    const rollback = new Database(backupPath, { readonly: true, fileMustExist: true })
+    try {
+      expect(rollback.prepare("SELECT name FROM accounts WHERE id = 'acct-1'").get()).toEqual({
+        name: 'live account',
+      })
+    } finally {
+      rollback.close()
+    }
     replacedDb.close()
   })
 

@@ -4,6 +4,31 @@ All notable changes to Shikin are documented in this file.
 
 ## [Unreleased]
 
+Spanish now shows numbers the Mexican way, and a large round of fixes makes sure your money is never charged twice, lost, or guessed.
+
+### Changed
+
+- Spanish shows numbers the Mexican way: "9,409.60 MXN", with chart axes such as "165 k MXN". English is unchanged.
+- In amount fields a point is the decimal mark and a comma only groups thousands ("1,234.50"). An entry that could mean two things, like "12,5", is refused with a hint instead of being guessed.
+- A recurring bill you already entered by hand counts as that month's payment: Shikin no longer posts it a second time.
+- Bank files (OFX, QFX, QIF): an amount with more than two decimals is refused, and the message names the line, instead of being rounded.
+- CSV imports read one number format per file. A file that shows comma grouping imports "1,234" as 1,234.00, and a problem names its line. For scripts and assistants, `import-transactions` accepts an optional `decimalSeparator` to say which format the file uses.
+
+### Fixed
+
+- A paid recurring bill could be charged a second time by automatic posting; it is now recorded once, and a billing date that does not exist (such as the 31st in a short month) is refused.
+- A database restore could lose a change that was saved a moment before it. Restores now wait for everything in progress, refuse a backup made by a newer Shikin before touching your data, and leave your current ledger untouched if the file is unusable.
+- An interrupted restore now recovers on its own, or keeps your files and tells you the next step in English or Spanish. A damaged ledger can be replaced from a backup when you ask for it.
+- Editing an amount in another currency could save a different value than the one shown in the preview, and an editor opened earlier could overwrite newer changes. Both are fixed: what you saw is what is saved, and a stale save is refused.
+- Undo could double a split entry's expense or lose its staged state. Undoing a split, and tags on an edited or undone entry, now come back as they were.
+- An older statement, balance snapshot, or account edit could overwrite a newer current balance. The newer balance is now kept, in the app and the CLI.
+- A date in a bank file could be read as an amount, and large or tiny amounts could lose a cent. Amounts are now read exactly, and a file that changes currency halfway through is refused.
+- Card totals now include foreign-currency spending, an unknown limit or cost stays unknown instead of showing 0, and a card payment or statement move in a different currency is refused. A partly paid statement turns overdue only after its due date, and an edit can no longer make an overpayment bigger.
+- Home, Net worth and the Heatmap withhold only the figures a partly linked card payment affects, and say why, instead of showing a wrong number. A failed valuation no longer leaves old figures that look current, and opening Net worth no longer writes anything.
+- Budgets with no main currency now read each currency as it is instead of silently converting to US dollars, and usage, pace and over-budget come from the exact figures. A currency you picked in a form is no longer replaced by a late-loading value.
+- Editing a holding's price keeps its verified listing, a failed edit never reprices other holdings, and tickers such as BRK.B work. Choosing "No verified price yet" really clears the price.
+- Assistants and scripts: an account name that matches more than one account is refused, strict recording rejects invalid dates and malformed amounts, redacted output hides names and IDs, and exports keep each entry's stored currency and repeat setting.
+
 ## [1.3.1] - 2026-12-10
 
 Totals on the Accounts screen now include what your holdings are worth.

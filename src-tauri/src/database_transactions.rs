@@ -188,6 +188,48 @@ fn ensure_active_transaction<'a>(
     }
 }
 
+impl ShikinDbInner {
+    async fn begin(
+        &mut self,
+        mut connection: SqliteConnection,
+        transaction_id: String,
+    ) -> Result<u64, String> {
+        connection
+            .execute("BEGIN IMMEDIATE")
+            .await
+            .map_err(|error| error.to_string())?;
+        self.connection = Some(connection);
+        self.active_transaction_id = Some(transaction_id);
+        self.transaction_generation = self.transaction_generation.wrapping_add(1);
+        Ok(self.transaction_generation)
+    }
+
+    async fn commit(&mut self, transaction_id: &str) -> Result<(), String> {
+        let connection = ensure_active_transaction(self, transaction_id)?;
+        connection
+            .execute("COMMIT")
+            .await
+            .map_err(|error| error.to_string())?;
+        self.active_transaction_id = None;
+        self.connection = None;
+        Ok(())
+    }
+
+    async fn rollback(&mut self, transaction_id: &str) -> Result<(), String> {
+        let connection = ensure_active_transaction(self, transaction_id)?;
+        let result = connection.execute("ROLLBACK").await;
+        self.active_transaction_id = None;
+        self.connection = None;
+        result.map(|_| ()).map_err(|error| error.to_string())
+    }
+
+    async fn expire(&mut self, transaction_id: &str, generation: u64) {
+        if self.transaction_generation == generation {
+            let _ = self.rollback(transaction_id).await;
+        }
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn shikin_db_tx_begin(
     app: tauri::AppHandle,
@@ -199,29 +241,15 @@ pub(crate) async fn shikin_db_tx_begin(
         return Err("another database transaction is already active".to_string());
     }
 
-    let mut connection = open_shikin_sqlite_connection(&app).await?;
-    execute_on_shikin_connection(&mut connection, "BEGIN IMMEDIATE".to_string(), vec![]).await?;
-
-    guard.connection = Some(connection);
-    guard.active_transaction_id = Some(transaction_id.clone());
-    guard.transaction_generation = guard.transaction_generation.wrapping_add(1);
-    let generation = guard.transaction_generation;
+    let connection = open_shikin_sqlite_connection(&app).await?;
+    let generation = guard.begin(connection, transaction_id.clone()).await?;
     drop(guard);
 
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(DATABASE_TRANSACTION_TTL).await;
         let state = app.state::<ShikinDbState>();
         let mut guard = state.inner.lock().await;
-        if guard.active_transaction_id.as_deref() != Some(transaction_id.as_str())
-            || guard.transaction_generation != generation
-        {
-            return;
-        }
-        if let Some(connection) = guard.connection.as_mut() {
-            let _ = execute_on_shikin_connection(connection, "ROLLBACK".to_string(), vec![]).await;
-        }
-        guard.active_transaction_id = None;
-        guard.connection = None;
+        guard.expire(&transaction_id, generation).await;
     });
 
     Ok(())
@@ -252,12 +280,7 @@ pub(crate) async fn shikin_db_tx_commit(
     state: State<'_, ShikinDbState>,
     transaction_id: String,
 ) -> Result<(), String> {
-    let mut guard = state.inner.lock().await;
-    let connection = ensure_active_transaction(&mut guard, &transaction_id)?;
-    execute_on_shikin_connection(connection, "COMMIT".to_string(), vec![]).await?;
-    guard.active_transaction_id = None;
-    guard.connection = None;
-    Ok(())
+    state.inner.lock().await.commit(&transaction_id).await
 }
 
 #[tauri::command]
@@ -265,22 +288,13 @@ pub(crate) async fn shikin_db_tx_rollback(
     state: State<'_, ShikinDbState>,
     transaction_id: String,
 ) -> Result<(), String> {
-    let mut guard = state.inner.lock().await;
-    let rollback_result = match ensure_active_transaction(&mut guard, &transaction_id) {
-        Ok(connection) => {
-            execute_on_shikin_connection(connection, "ROLLBACK".to_string(), vec![]).await
-        }
-        Err(error) => Err(error),
-    };
-    guard.active_transaction_id = None;
-    guard.connection = None;
-    rollback_result.map(|_| ())
+    state.inner.lock().await.rollback(&transaction_id).await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::backup_suffix;
+    use super::*;
     use std::{env, fs, path::PathBuf, process};
 
     fn temp_test_dir(name: &str) -> PathBuf {
@@ -379,6 +393,54 @@ mod tests {
 
             assert_eq!(rows[0].get("count"), Some(&JsonValue::from(0)));
             fs::remove_dir_all(root).unwrap();
+        });
+    }
+
+    #[test]
+    fn shikin_db_stale_rollback_after_expiry_preserves_the_new_owner() {
+        tauri::async_runtime::block_on(async {
+            let root = temp_test_dir("db-tx-stale-rollback");
+            let db_path = root.join(DB_FILE_NAME);
+            let mut first = open_sqlite_connection_at_path(&db_path).await.unwrap();
+            first
+                .execute("CREATE TABLE entries (amount INTEGER NOT NULL)")
+                .await
+                .unwrap();
+
+            let mut state = ShikinDbInner::default();
+            let generation = state.begin(first, "A".into()).await.unwrap();
+            ensure_active_transaction(&mut state, "A")
+                .unwrap()
+                .execute("INSERT INTO entries VALUES (100)")
+                .await
+                .unwrap();
+            state.expire("A", generation).await;
+
+            let second = open_sqlite_connection_at_path(&db_path).await.unwrap();
+            state.begin(second, "B".into()).await.unwrap();
+            ensure_active_transaction(&mut state, "B")
+                .unwrap()
+                .execute("INSERT INTO entries VALUES (200)")
+                .await
+                .unwrap();
+
+            let stale_rollback = state.rollback("A").await;
+            let commit = state.commit("B").await;
+            drop(state);
+            let mut reader = open_sqlite_connection_at_path(&db_path).await.unwrap();
+            let amounts = sqlx::query_scalar::<_, i64>("SELECT amount FROM entries")
+                .fetch_all(&mut reader)
+                .await
+                .unwrap();
+            drop(reader);
+            fs::remove_dir_all(root).unwrap();
+
+            assert_eq!(
+                stale_rollback.unwrap_err(),
+                "another database transaction is active"
+            );
+            commit.unwrap();
+            assert_eq!(amounts, vec![200]);
         });
     }
 }

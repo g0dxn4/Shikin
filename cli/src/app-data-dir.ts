@@ -6,9 +6,11 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   rmdirSync,
+  statSync,
 } from 'node:fs'
 import { dirname, isAbsolute, join, resolve, win32 } from 'node:path'
 
@@ -129,6 +131,15 @@ function isSamePath(left: string, right: string, platform: NodeJS.Platform): boo
   return platform === 'win32'
     ? resolvedLeft.toLowerCase() === resolvedRight.toLowerCase()
     : resolvedLeft === resolvedRight
+}
+
+function pathsReferToSameEntry(left: string, right: string): boolean {
+  const leftStat = statSync(left, { bigint: true, throwIfNoEntry: false })
+  const rightStat = statSync(right, { bigint: true, throwIfNoEntry: false })
+  if (!leftStat || !rightStat) return false
+  return leftStat.ino && rightStat.ino
+    ? leftStat.dev === rightStat.dev && leftStat.ino === rightStat.ino
+    : realpathSync.native(left) === realpathSync.native(right)
 }
 
 function hasCustomDataRoot(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): boolean {
@@ -276,9 +287,12 @@ function moveSqliteFamily(sourceDir: string, targetDir: string, targetName: stri
 }
 
 function migrateLegacySqliteFamily(legacyAppDataDir: string, appDataDir: string): void {
-  if (!existsSync(join(legacyAppDataDir, DB_FILE_NAME))) return
+  const legacyDbPath = join(legacyAppDataDir, DB_FILE_NAME)
+  if (!existsSync(legacyDbPath)) return
   ensurePrivateDirectory(appDataDir)
-  if (existsSync(join(appDataDir, DB_FILE_NAME))) {
+  const dbPath = join(appDataDir, DB_FILE_NAME)
+  if (existsSync(dbPath)) {
+    if (pathsReferToSameEntry(legacyDbPath, dbPath)) return
     const backupName = `${DB_FILE_NAME}.legacy-backup-${Date.now()}`
     console.warn(
       `[storage] Both legacy and app data databases exist; preserving legacy database as ${backupName}`
@@ -294,6 +308,7 @@ function migrateLegacyAppDataDir(context: StorageContext): void {
   const { appDataDir, legacyAppDataDir, platform } = context
   if (isSamePath(appDataDir, legacyAppDataDir, platform) || !existsSync(legacyAppDataDir)) return
   try {
+    if (pathsReferToSameEntry(legacyAppDataDir, appDataDir)) return
     mkdirSync(dirnamePath(platform, appDataDir), { recursive: true, mode: PRIVATE_DIR_MODE })
     if (isMissingOrEmptyDirectory(appDataDir)) {
       if (existsSync(appDataDir)) rmdirSync(appDataDir)
@@ -311,10 +326,14 @@ function migrateLegacyAppDataDir(context: StorageContext): void {
 function migrateAppConfigSqliteFamily(context: StorageContext): void {
   const { appConfigDir, appDataDir, platform } = context
   if (isSamePath(appConfigDir, appDataDir, platform)) return
-  if (!existsSync(join(appConfigDir, DB_FILE_NAME))) return
+  const configDbPath = join(appConfigDir, DB_FILE_NAME)
+  if (!existsSync(configDbPath)) return
   try {
+    if (pathsReferToSameEntry(appConfigDir, appDataDir)) return
     ensurePrivateDirectory(appDataDir)
-    if (existsSync(join(appDataDir, DB_FILE_NAME))) {
+    const dbPath = join(appDataDir, DB_FILE_NAME)
+    if (existsSync(dbPath)) {
+      if (pathsReferToSameEntry(configDbPath, dbPath)) return
       const backupName = `${DB_FILE_NAME}.app-config-backup-${Date.now()}`
       console.warn(
         `[storage] Both AppConfig and app data databases exist; preserving AppConfig database as ${backupName}`

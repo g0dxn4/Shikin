@@ -1,6 +1,14 @@
 // @vitest-environment node
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { parseReleaseAssetUrl, validateReleaseAssets } from './verify-release-assets.mjs'
+import {
+  parseReleaseAssetUrl,
+  validateReleaseAssets,
+  verifyDraftRelease,
+} from './verify-release-assets.mjs'
 
 const TAG = 'v1.0.10'
 const REPO = 'g0dxn4/Shikin'
@@ -245,5 +253,123 @@ describe('validateReleaseAssets', () => {
     )
 
     expect(result.errors.some((error) => error.includes('linux-x86_64-deb'))).toBe(true)
+  })
+})
+
+const sourceArchive = `shikin-cli-source-${TAG}.tar.gz`
+const appImage = 'Shikin_1.0.10_amd64.AppImage'
+const keyId = Buffer.from('fixture1')
+
+function generateSigner() {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+  const key = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url')
+  const publicKeyBody = Buffer.concat([Buffer.from('Ed'), keyId, key]).toString('base64')
+  const pubkey = Buffer.from(`untrusted comment: test public key\n${publicKeyBody}\n`).toString(
+    'base64'
+  )
+
+  return {
+    pubkey,
+    signature(data, filename) {
+      const comment = `timestamp:0\tfile:${filename}`
+      const prehash = createHash('blake2b512').update(data).digest()
+      const signature = sign(null, prehash, privateKey)
+      const body = Buffer.concat([Buffer.from('ED'), keyId, signature]).toString('base64')
+      const globalSignature = sign(
+        null,
+        Buffer.concat([signature, Buffer.from(comment)]),
+        privateKey
+      )
+      return Buffer.from(
+        `untrusted comment: test signature\n${body}\ntrusted comment: ${comment}\n${globalSignature.toString('base64')}\n`
+      ).toString('base64')
+    },
+  }
+}
+
+async function verifyFixture(change = () => {}) {
+  const signer = generateSigner()
+  const assets = new Map()
+  const platforms = Object.fromEntries(
+    Object.entries({ ...defaultPlatforms, ...aliasPlatforms }).map(([label, { url }]) => {
+      const filename = url.split('/').pop()
+      if (!assets.has(filename)) {
+        const artifact = `built ${filename}`
+        assets.set(filename, artifact)
+        assets.set(`${filename}.sig`, signer.signature(artifact, filename))
+      }
+      return [label, { url, signature: assets.get(`${filename}.sig`) }]
+    })
+  )
+  const archiveContents = 'synthetic source archive'
+  assets.set(sourceArchive, archiveContents)
+  assets.set(
+    `${sourceArchive}.sha256`,
+    `${createHash('sha256').update(archiveContents).digest('hex')}  ${sourceArchive}\n`
+  )
+  const release = validRelease({ platforms })
+  const fixture = { platforms, assets, pubkey: signer.pubkey }
+  change(fixture)
+
+  const downloadDir = mkdtempSync(join(tmpdir(), 'shikin-test-release-'))
+  try {
+    return await verifyDraftRelease(release, {
+      pubkey: fixture.pubkey,
+      downloadDir,
+      downloadAssets(names) {
+        for (const name of names) writeFileSync(join(downloadDir, name), assets.get(name))
+      },
+    })
+  } finally {
+    rmSync(downloadDir, { recursive: true, force: true })
+  }
+}
+
+describe('verifyDraftRelease', () => {
+  it('accepts signed updater files and the checksummed CLI source', async () => {
+    expect(await verifyFixture()).toEqual({ errors: [] })
+  })
+
+  it('rejects a different updater signing key even when the key ID matches', async () => {
+    const { errors } = await verifyFixture((fixture) => {
+      fixture.pubkey = generateSigner().pubkey
+    })
+    expect(errors).toContain(`Invalid updater signature for ${appImage}`)
+  })
+
+  it('rejects modified updater bytes even when both signature copies match', async () => {
+    const { errors } = await verifyFixture(({ assets }) => {
+      assets.set(appImage, 'modified updater bytes')
+    })
+    expect(errors).toEqual([`Invalid updater signature for ${appImage}`])
+  })
+
+  it('rejects unsigned changes to the trusted minisign comment', async () => {
+    const { errors } = await verifyFixture(({ assets, platforms }) => {
+      const changed = Buffer.from(assets.get(`${appImage}.sig`), 'base64')
+        .toString('utf8')
+        .replace('timestamp:0', 'timestamp:1')
+      const signature = Buffer.from(changed).toString('base64')
+      assets.set(`${appImage}.sig`, signature)
+      platforms['linux-x86_64'].signature = signature
+      platforms['linux-x86_64-appimage'].signature = signature
+    })
+    expect(errors).toEqual([`Invalid updater signature for ${appImage}`])
+  })
+
+  it('rejects an alias manifest signature that differs from the uploaded signature', async () => {
+    const { errors } = await verifyFixture(({ platforms }) => {
+      platforms['linux-x86_64-appimage'].signature = platforms['linux-x86_64-deb'].signature
+    })
+    expect(errors).toEqual([
+      `latest.json platforms.linux-x86_64-appimage signature does not match ${appImage}.sig`,
+    ])
+  })
+
+  it('rejects a CLI source archive whose bytes do not match the uploaded checksum', async () => {
+    const { errors } = await verifyFixture(({ assets }) => {
+      assets.set(sourceArchive, 'modified source archive')
+    })
+    expect(errors).toEqual([`SHA-256 checksum does not match ${sourceArchive}`])
   })
 })

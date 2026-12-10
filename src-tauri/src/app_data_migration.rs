@@ -134,6 +134,21 @@ fn move_sqlite_family(source_dir: &Path, target_dir: &Path, target_name: &str) -
     Ok(true)
 }
 
+fn paths_refer_to_same_entry(left: &Path, right: &Path) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+
+        let left = fs::metadata(left)?;
+        let right = fs::metadata(right)?;
+        Ok(left.dev() == right.dev() && left.ino() == right.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(fs::canonicalize(left)? == fs::canonicalize(right)?)
+    }
+}
+
 fn migrate_app_config_db_to_app_data(app_config_dir: &Path, app_data_dir: &Path) -> io::Result<()> {
     if app_config_dir == app_data_dir {
         return Ok(());
@@ -142,11 +157,15 @@ fn migrate_app_config_db_to_app_data(app_config_dir: &Path, app_data_dir: &Path)
     let old_db_path = app_config_dir.join(DB_FILE_NAME);
     let new_db_path = app_data_dir.join(DB_FILE_NAME);
 
-    if !old_db_path.exists() {
+    if !old_db_path.exists() || paths_refer_to_same_entry(app_config_dir, app_data_dir)? {
         return Ok(());
     }
 
     if new_db_path.exists() {
+        if paths_refer_to_same_entry(&old_db_path, &new_db_path)? {
+            return Ok(());
+        }
+
         let backup_name = format!("{DB_FILE_NAME}.app-config-backup-{}", backup_suffix());
         eprintln!(
             "warning: both AppConfig and AppData databases exist; keeping AppData and moving the legacy AppConfig database to {}",
@@ -544,5 +563,53 @@ mod tests {
         }));
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_live_sqlite_family_when_legacy_directory_is_an_alias() {
+        let root = temp_test_dir("app-config-alias");
+        let app_config_dir = root.join("config");
+        let app_data_dir = root.join("data");
+        fs::create_dir(&app_data_dir).unwrap();
+        std::os::unix::fs::symlink(&app_data_dir, &app_config_dir).unwrap();
+        let db_path = app_data_dir.join(DB_FILE_NAME);
+        let wal_path = app_data_dir.join(format!("{DB_FILE_NAME}-wal"));
+        fs::write(&db_path, "current-db").unwrap();
+        fs::write(&wal_path, "current-wal").unwrap();
+
+        let migration = migrate_app_config_db_to_app_data(&app_config_dir, &app_data_dir);
+        let db = fs::read_to_string(db_path);
+        let wal = fs::read_to_string(wal_path);
+        let file_count = fs::read_dir(&app_data_dir).unwrap().count();
+        fs::remove_dir_all(root).unwrap();
+
+        migration.unwrap();
+        assert_eq!(db.unwrap(), "current-db");
+        assert_eq!(wal.unwrap(), "current-wal");
+        assert_eq!(file_count, 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_legacy_entry_when_databases_are_hard_links() {
+        let root = temp_test_dir("app-config-hard-link");
+        let app_config_dir = root.join("config");
+        let app_data_dir = root.join("data");
+        fs::create_dir(&app_config_dir).unwrap();
+        fs::create_dir(&app_data_dir).unwrap();
+        let config_db = app_config_dir.join(DB_FILE_NAME);
+        let data_db = app_data_dir.join(DB_FILE_NAME);
+        fs::write(&data_db, "current-db").unwrap();
+        fs::hard_link(&data_db, &config_db).unwrap();
+
+        let migration = migrate_app_config_db_to_app_data(&app_config_dir, &app_data_dir);
+        let legacy = fs::read_to_string(config_db);
+        let file_count = fs::read_dir(&app_data_dir).unwrap().count();
+        fs::remove_dir_all(root).unwrap();
+
+        migration.unwrap();
+        assert_eq!(legacy.unwrap(), "current-db");
+        assert_eq!(file_count, 1);
     }
 }

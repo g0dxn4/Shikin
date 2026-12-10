@@ -2,17 +2,19 @@
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdtempSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
-import { join, win32 } from 'node:path'
+import { dirname, join, win32 } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
@@ -496,6 +498,57 @@ describe('XDG app data directory', () => {
     expectMarkerFamily(expectedDir, 'app-config')
     expect(existsSync(join(appConfigDir, 'shikin.db'))).toBe(false)
   })
+
+  it.each([
+    ['CLI', capturePrepareAppDataDir],
+    ['hosted', prepareScriptAppDataDir],
+  ] as const)(
+    '%s leaves the live SQLite family in place when a legacy directory is an alias',
+    (_, prepare) => {
+      for (const source of ['config', 'legacy'] as const) {
+        const roots = createSyntheticRoots()
+        const env = syntheticEnv(roots, { SHIKIN_MIGRATE_LEGACY_DATA: '1' })
+        const appDataDir = join(roots.data, SHIKIN_APP_ID)
+        const sourceDir =
+          source === 'config'
+            ? join(roots.config, SHIKIN_APP_ID)
+            : join(roots.home, '.local', 'share', SHIKIN_APP_ID)
+        writeMarkerFamily(appDataDir, 'current')
+        mkdirSync(dirname(sourceDir), { recursive: true })
+        symlinkSync(appDataDir, sourceDir, 'junction')
+
+        expect(prepare(env)).toEqual({ appDataDir })
+        expectMarkerFamily(appDataDir, 'current')
+        expect(readdirSync(appDataDir).sort()).toEqual(
+          sqliteFileSuffixes.map((suffix) => `shikin.db${suffix}`).sort()
+        )
+      }
+    }
+  )
+
+  it.each([
+    ['CLI', capturePrepareAppDataDir],
+    ['hosted', prepareScriptAppDataDir],
+  ] as const)(
+    '%s leaves the legacy entry in place when both database names are hard links',
+    (_, prepare) => {
+      const roots = createSyntheticRoots()
+      const env = syntheticEnv(roots, { SHIKIN_MIGRATE_LEGACY_DATA: '1' })
+      const appDataDir = join(roots.data, SHIKIN_APP_ID)
+      const appConfigDir = join(roots.config, SHIKIN_APP_ID)
+      const legacyDb = join(appConfigDir, 'shikin.db')
+      writeMarkerFamily(appDataDir, 'current')
+      mkdirSync(appConfigDir)
+      linkSync(join(appDataDir, 'shikin.db'), legacyDb)
+
+      expect(prepare(env)).toEqual({ appDataDir })
+      expect(readFileSync(legacyDb, 'utf-8')).toBe('current')
+      expectMarkerFamily(appDataDir, 'current')
+      expect(readdirSync(appDataDir).sort()).toEqual(
+        sqliteFileSuffixes.map((suffix) => `shikin.db${suffix}`).sort()
+      )
+    }
+  )
 
   it('hardens an existing app data directory', () => {
     const homeDir = createTempDir('shikin-home-')

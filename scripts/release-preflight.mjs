@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDirectExecution } from './is-direct-execution.mjs'
+import { parseUpdaterPublicKey } from './verify-release-assets.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '..')
@@ -18,7 +19,6 @@ const files = {
 }
 
 const semverPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
-const updaterPubkeyPattern = /^[A-Za-z0-9+/=]+$/
 
 function fail(message) {
   console.error(`❌ ${message}`)
@@ -251,10 +251,10 @@ async function main() {
     }
   }
 
-  if (typeof pubkey !== 'string' || pubkey.trim().length < 32) {
-    errors.push('src-tauri/tauri.conf.json plugins.updater.pubkey must be a non-empty signing key')
-  } else if (!updaterPubkeyPattern.test(pubkey.trim())) {
-    errors.push('src-tauri/tauri.conf.json plugins.updater.pubkey must look like a base64 key')
+  try {
+    parseUpdaterPublicKey(pubkey)
+  } catch (error) {
+    errors.push(error.message)
   }
 
   if (createUpdaterArtifacts !== true) {

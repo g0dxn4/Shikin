@@ -18,6 +18,7 @@ import Database from 'better-sqlite3'
 import { ulid } from 'ulidx'
 import {
   planRecurringOccurrence,
+  RECORDED_RECURRING_OCCURRENCES_SQL,
   recurringOccurrenceFailureMessage,
   validateRecurringOccurrences,
 } from '@shikin/finance-core'
@@ -349,6 +350,8 @@ function initializeDataServer({
       }
 
       let created = 0
+      let advancedRecorded = false
+      const readRecorded = db.prepare(convertParams(RECORDED_RECURRING_OCCURRENCES_SQL))
       for (const rule of dueRules) {
         let date = rule.next_date
         while (date <= today) {
@@ -356,7 +359,8 @@ function initializeDataServer({
             rule,
             date,
             today,
-            advanceShortRecurringDate(date, rule.frequency)
+            advanceShortRecurringDate(date, rule.frequency),
+            readRecorded.all(rule.id, date)
           )
           if (!plan) break
           if (plan.kind === 'deactivate') {
@@ -375,6 +379,12 @@ function initializeDataServer({
             )
             .run(plan.active, plan.nextDate, rule.id, plan.date)
           if (claimResult.changes !== 1) break
+          if (plan.kind === 'advance') {
+            advancedRecorded = true
+            if (plan.active === 0) break
+            date = plan.nextDate
+            continue
+          }
 
           const occurrence = plan.transaction
           db.prepare(
@@ -411,10 +421,12 @@ function initializeDataServer({
         message:
           created > 0
             ? `Created ${created} transaction(s) from recurring rules.`
-            : 'No recurring transactions were due.',
+            : advancedRecorded
+              ? 'Advanced recurring rules for already recorded transactions without posting again.'
+              : 'No recurring transactions were due.',
       }
     })
-    return runBatch()
+    return runBatch.immediate()
   }
 
   function sendForbidden(res, message) {

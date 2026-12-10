@@ -1,5 +1,60 @@
 import { advanceAnchoredRecurrence, advanceLegacyRecurrence } from './recurrence.js'
-import { calculateSignedLedgerDeltas, type LedgerEntry } from './ledger.js'
+import { calculateSignedLedgerDeltas, normalizePostingStatus, type LedgerEntry } from './ledger.js'
+import { isRealCalendarDate } from './transaction-write-policy.js'
+
+export const UNSUPPORTED_RECURRING_TRANSFER =
+  'Recurring transfers are not supported yet. Create separate recurring income/expense rules until destination-account support is fully implemented.'
+
+export function validateRecurringRuleWrite({
+  type,
+  previousType,
+  nextDate,
+  endDate,
+  account,
+  categoryType,
+}: {
+  type: string
+  previousType?: string
+  nextDate: string
+  endDate: string | null
+  account: { id: string; isArchived: number | null; mode: string | null }
+  categoryType?: string
+}): { reason: string; message: string } | null {
+  if (type === 'transfer' || previousType === 'transfer') {
+    return { reason: 'unsupported_recurring_transfer', message: UNSUPPORTED_RECURRING_TRANSFER }
+  }
+  if (account.isArchived !== 0) {
+    return {
+      reason: 'account_archived',
+      message: `Account ${account.id} is archived. Unarchive it before using it for new writes.`,
+    }
+  }
+  if ((account.mode ?? 'transactional') !== 'transactional') {
+    return {
+      reason: 'snapshot_only_account',
+      message: `Account ${account.id} cannot accept recurring ledger writes. Choose an active transactional account instead of a snapshot-only account.`,
+    }
+  }
+  const dateProblem = recurringRuleDateProblem(nextDate, endDate)
+  if (dateProblem) return { reason: 'invalid_ledger_evidence', message: `${dateProblem}.` }
+  if (categoryType !== undefined && categoryType !== type) {
+    return {
+      reason: 'category_direction_mismatch',
+      message: 'Category direction must match the recurring rule type.',
+    }
+  }
+  return null
+}
+
+function recurringRuleDateProblem(nextDate: string, endDate: string | null): string | null {
+  if (!isRealCalendarDate(nextDate)) {
+    return `next date ${nextDate} must be a real calendar date in YYYY-MM-DD format`
+  }
+  if (endDate !== null && !isRealCalendarDate(endDate)) {
+    return `end date ${endDate} must be a real calendar date in YYYY-MM-DD format`
+  }
+  return null
+}
 
 /** Stored rule and joined account evidence; adapters retain SQL, IDs, and transaction ownership. */
 export interface RecurringOccurrenceRule {
@@ -62,6 +117,8 @@ export function validateRecurringOccurrences(
         detail: error instanceof Error ? error.message : String(error),
       }
     }
+    const dateProblem = recurringRuleDateProblem(rule.next_date, rule.end_date)
+    if (dateProblem) return { reason: 'invalid_ledger_evidence', rule, detail: dateProblem }
   }
   return null
 }
@@ -73,11 +130,11 @@ export function recurringOccurrenceFailureMessage({
 }: RecurringOccurrenceFailure): string {
   switch (reason) {
     case 'unsupported_recurring_transfer':
-      return 'Recurring transfers are not supported yet. Create separate recurring income/expense rules until destination-account support is fully implemented.'
+      return `${UNSUPPORTED_RECURRING_TRANSFER} Pause the existing transfer rule to unblock materialization.`
     case 'account_archived':
       return `Recurring rule "${rule.description}" points at archived account ${rule.account_id}. Unarchive the account or pause the rule before materializing it.`
     case 'snapshot_only_account':
-      return `Recurring rule "${rule.description}" points at snapshot-only account ${rule.account_id}. Snapshot-only accounts do not accept transaction ledger writes.`
+      return `Recurring rule "${rule.description}" points at snapshot-only account ${rule.account_id}. Move it to a transactional account or pause the rule before materializing it.`
     case 'unknown_rule_currency':
       return `${rule.description ? `Recurring rule "${rule.description}"` : `Recurring rule ${rule.id}`} has no stored currency. Repair or recreate the rule before moving or materializing it.`
     case 'rule_account_currency_mismatch':
@@ -98,13 +155,26 @@ export class RecurringAnchorRequiredError extends Error {
   }
 }
 
+// Read only exact, ordinary ledger links inside the same transaction as the schedule claim.
+// Report exclusions do not make an otherwise posted entry balance-neutral.
+export const RECORDED_RECURRING_OCCURRENCES_SQL = `SELECT status FROM transactions
+  WHERE recurring_rule_id = $1 AND date = $2
+    AND COALESCE(ledger_treatment, 'normal') = 'normal'
+    AND COALESCE(transaction_kind, 'standard') = 'standard'
+    AND COALESCE(is_archived, 0) = 0`
+
+export type RecordedRecurringOccurrence = { status: string | null }
+
+// PD-1 option A: leave a pending entry untouched and let it consume its scheduled date.
+const pendingRecurringOccurrenceAdvancesSchedule = true
+
+type RecurringOccurrenceAdvance = { date: string; nextDate: string; active: 0 | 1 }
+
 export type RecurringOccurrencePlan =
   | { kind: 'deactivate'; date: string }
-  | {
+  | ({ kind: 'advance' } & RecurringOccurrenceAdvance)
+  | ({
       kind: 'occurrence'
-      date: string
-      nextDate: string
-      active: 0 | 1
       transaction: {
         account_id: string
         category_id: string | null
@@ -120,15 +190,18 @@ export type RecurringOccurrencePlan =
         recurring_rule_id: string
       }
       balanceDelta: number
-    }
+    } & RecurringOccurrenceAdvance)
 
 /** Plan one guarded step. Short-frequency dates are advanced by the adapter's local calendar. */
 export function planRecurringOccurrence(
   rule: RecurringOccurrenceRule,
   date: string,
   today: string,
-  advancedDate?: string
+  advancedDate?: string,
+  recordedOccurrences: readonly RecordedRecurringOccurrence[] = []
 ): RecurringOccurrencePlan | null {
+  const dateProblem = recurringRuleDateProblem(date, rule.end_date)
+  if (dateProblem) throw new RangeError(`${dateProblem}. Edit and save the rule.`)
   if (date > today) return null
   if (rule.end_date && date > rule.end_date) return { kind: 'deactivate', date }
 
@@ -170,9 +243,13 @@ export function planRecurringOccurrence(
     default:
       throw new Error(`Unsupported recurring frequency: ${rule.frequency}`)
   }
+  if (!isRealCalendarDate(nextDate) || nextDate <= date) {
+    throw new RangeError(
+      `Recurring rule "${rule.description}" did not advance to a valid later calendar date from ${date}. Edit or pause the rule before materializing it.`
+    )
+  }
 
-  return {
-    kind: 'occurrence',
+  const schedule: RecurringOccurrenceAdvance = {
     date,
     nextDate,
     active: rule.end_date && nextDate > rule.end_date ? 0 : 1,

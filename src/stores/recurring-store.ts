@@ -1,9 +1,9 @@
 import { create } from 'zustand'
 import {
   query,
-  execute,
   withTransaction,
   materializeRecurringTransactionsBrowser,
+  type TransactionClient,
 } from '@/lib/database'
 import { getErrorMessage } from '@/lib/errors'
 import { invalidateTransactionPage } from '@/lib/transaction-query-events'
@@ -12,14 +12,19 @@ import { generateId } from '@/lib/ulid'
 import { toCentavos } from '@/lib/money'
 import {
   planRecurringOccurrence,
+  RECORDED_RECURRING_OCCURRENCES_SQL,
   recurringOccurrenceFailureMessage,
+  resolveRecurringRuleAnchor,
+  UNSUPPORTED_RECURRING_TRANSFER,
   validateRecurringOccurrences,
+  validateRecurringRuleWrite,
+  type RecordedRecurringOccurrence,
   type RecurringOccurrenceRule,
 } from '@shikin/finance-core'
 import { useAccountStore } from './account-store'
 import { useTransactionStore } from './transaction-store'
 import type { RecurringRule } from '@/types/database'
-import type { TransactionType, RecurringFrequency, CurrencyCode } from '@/types/common'
+import type { TransactionType, RecurringFrequency } from '@/types/common'
 import dayjs from 'dayjs'
 
 export interface RecurringRuleWithDetails extends RecurringRule {
@@ -72,8 +77,6 @@ interface RecurringState {
   materializeTransactions: () => Promise<number>
 }
 
-type StoredRecurrenceAnchor = Pick<RecurringRule, 'anchor_kind' | 'anchor_day'>
-
 function advanceShortRecurringDate(date: string, frequency: string): string | undefined {
   const d = dayjs(date)
   switch (frequency) {
@@ -86,39 +89,39 @@ function advanceShortRecurringDate(date: string, frequency: string): string | un
   }
 }
 
-function deriveRecurrenceAnchor(
-  date: string,
-  frequency: RecurringFrequency,
-  anchorKind: RecurringRuleFormData['anchorKind']
-): StoredRecurrenceAnchor {
-  if (!['monthly', 'quarterly', 'yearly'].includes(frequency)) {
-    return { anchor_kind: null, anchor_day: null }
-  }
-  if (anchorKind === 'end_of_month') {
-    return { anchor_kind: 'end_of_month', anchor_day: null }
-  }
-  return { anchor_kind: 'fixed_day', anchor_day: dayjs(date).date() }
-}
-
-async function resolveAccountCurrency(accountId: string): Promise<CurrencyCode> {
-  const accounts = await query<{ currency: CurrencyCode; is_archived: number | null }>(
-    'SELECT currency, is_archived FROM accounts WHERE id = ? LIMIT 1',
-    [accountId]
+async function resolveWritableRuleCurrency(
+  tx: TransactionClient,
+  data: Pick<RecurringRuleFormData, 'accountId' | 'type' | 'nextDate' | 'endDate' | 'categoryId'>
+): Promise<string> {
+  const [account] = await tx.query<{
+    currency: string
+    is_archived: number | null
+    account_mode: string | null
+    category_type: string | null
+  }>(
+    `SELECT a.currency, a.is_archived, a.account_mode, c.type AS category_type
+     FROM accounts a LEFT JOIN categories c ON c.id = $1 WHERE a.id = $2`,
+    [data.categoryId, data.accountId]
   )
-  if (accounts.length === 0) {
-    throw new Error(`Account ${accountId} not found.`)
-  }
-  if (accounts[0].is_archived !== 0) {
+  if (!account) throw new Error(`Account ${data.accountId} not found.`)
+  const failure = validateRecurringRuleWrite({
+    ...data,
+    account: { id: data.accountId, isArchived: account.is_archived, mode: account.account_mode },
+    categoryType: account.category_type ?? undefined,
+  })
+  if (failure) throw new Error(failure.message)
+  if (data.categoryId && account.category_type === null) throw new Error('Category not found.')
+  const currency = normalizeRecurringCurrency(account.currency)
+  if (currency === '') {
     throw new Error(
-      `Account ${accountId} is archived. Unarchive it before using it for new writes.`
+      `Account ${data.accountId} has no valid stored currency. Repair the account currency before creating or updating recurring rules.`
     )
   }
-
-  return accounts[0].currency
+  return currency
 }
 
-async function countLinkedRecurringTransactions(ruleId: string) {
-  const rows = await query<{ count: number }>(
+async function countLinkedRecurringTransactions(tx: TransactionClient, ruleId: string) {
+  const rows = await tx.query<{ count: number }>(
     'SELECT COUNT(*) as count FROM transactions WHERE recurring_rule_id = ?',
     [ruleId]
   )
@@ -133,16 +136,8 @@ function normalizeRecurringCurrency(value: string | null | undefined) {
   return typeof value === 'string' ? value.trim().toUpperCase() : ''
 }
 
-function invalidAccountCurrencyMessage(accountId: string) {
-  return `Account ${accountId} has no valid stored currency. Repair the account currency before creating or updating recurring rules.`
-}
-
 function crossCurrencyRecurringRuleMoveMessage(from: string, to: string) {
   return `Cannot move this recurring rule from ${from} to ${to}. Cross-currency moves are not supported because they would change amount semantics without FX conversion.`
-}
-
-function unsupportedRecurringTransferMessage() {
-  return 'Recurring transfers are not supported yet. Create separate recurring income/expense rules until destination-account support is fully implemented.'
 }
 
 export const useRecurringStore = create<RecurringState>((set, get) => ({
@@ -169,20 +164,14 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
   create: async (data) => {
     set({ error: null })
     try {
-      if (data.type === 'transfer') {
-        throw new Error(unsupportedRecurringTransferMessage())
-      }
-
-      const id = generateId()
-      const now = new Date().toISOString()
-      const amountCentavos = toCentavos(data.amount)
-      const currency = normalizeRecurringCurrency(await resolveAccountCurrency(data.accountId))
-      const anchor = deriveRecurrenceAnchor(data.nextDate, data.frequency, data.anchorKind)
-      if (currency === '') {
-        throw new Error(invalidAccountCurrencyMessage(data.accountId))
-      }
-
-      await execute(
+      if (data.type === 'transfer') throw new Error(UNSUPPORTED_RECURRING_TRANSFER)
+      await withTransaction(async (tx) => {
+        const currency = await resolveWritableRuleCurrency(tx, data)
+        const anchor = resolveRecurringRuleAnchor(data)
+        const id = generateId()
+        const now = new Date().toISOString()
+        const amountCentavos = toCentavos(data.amount)
+        await tx.execute(
           `INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, end_date, account_id, to_account_id, category_id, subcategory_id, tags, notes, active, anchor_kind, anchor_day, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
           [
@@ -206,6 +195,7 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
             now,
           ]
         )
+      })
     } catch (error) {
       set({ error: getErrorMessage(error) })
       throw error
@@ -222,58 +212,31 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
   update: async (id, data) => {
     set({ error: null })
     try {
-      if (data.type === 'transfer') {
-        throw new Error(unsupportedRecurringTransferMessage())
-      }
-
-      const existing = await query<RecurringRule>(
-        'SELECT * FROM recurring_rules WHERE id = ? LIMIT 1',
-        [id]
-      )
-      if (existing.length === 0) {
-        throw new Error(`Recurring rule ${id} not found.`)
-      }
-
-      const rule = existing[0]
-      if (normalizeRecurringCurrency(rule.currency) === '') {
-        throw new Error(unknownRecurringRuleCurrencyMessage(rule))
-      }
-
-      const now = new Date().toISOString()
-      const amountCentavos = toCentavos(data.amount)
-      const isMovingAccounts = data.accountId !== rule.account_id
-      const isChangingIdentity = isMovingAccounts || data.type !== rule.type
-      let currency = normalizeRecurringCurrency(rule.currency)
-
-      if (isMovingAccounts) {
-        const targetCurrency = normalizeRecurringCurrency(
-          await resolveAccountCurrency(data.accountId)
+      if (data.type === 'transfer') throw new Error(UNSUPPORTED_RECURRING_TRANSFER)
+      await withTransaction(async (tx) => {
+        const [rule] = await tx.query<RecurringRule>(
+          'SELECT * FROM recurring_rules WHERE id = ? LIMIT 1',
+          [id]
         )
-        if (targetCurrency !== normalizeRecurringCurrency(rule.currency)) {
-          throw new Error(crossCurrencyRecurringRuleMoveMessage(currency, targetCurrency))
+        if (!rule) throw new Error(`Recurring rule ${id} not found.`)
+        if (rule.type === 'transfer') throw new Error(UNSUPPORTED_RECURRING_TRANSFER)
+        const currency = normalizeRecurringCurrency(rule.currency)
+        if (currency === '') throw new Error(unknownRecurringRuleCurrencyMessage(rule))
+
+        const isMovingAccounts = data.accountId !== rule.account_id
+        const isChangingIdentity = isMovingAccounts || data.type !== rule.type
+        if (isMovingAccounts) {
+          const targetCurrency = await resolveWritableRuleCurrency(tx, data)
+          if (targetCurrency !== currency) {
+            throw new Error(crossCurrencyRecurringRuleMoveMessage(currency, targetCurrency))
+          }
         }
-        currency = targetCurrency
       }
 
-      if (isChangingIdentity) {
-        const linkedTransactionCount = await countLinkedRecurringTransactions(id)
-        if (linkedTransactionCount > 0) {
-          throw new Error(
-            `Recurring rule ${id} has ${linkedTransactionCount} linked transaction${linkedTransactionCount === 1 ? '' : 's'}. Clear or migrate those links before changing the rule account or type.`
-          )
-        }
-      }
-
-      const anchorIntent = data.anchorKind ?? rule.anchor_kind ?? 'fixed_day'
-      const scheduleChanged =
-        data.nextDate !== rule.next_date ||
-        data.frequency !== rule.frequency ||
-        (data.anchorKind !== undefined && data.anchorKind !== rule.anchor_kind)
-      const anchor =
-        !scheduleChanged && rule.anchor_kind
-          ? { anchor_kind: rule.anchor_kind, anchor_day: rule.anchor_day }
-          : deriveRecurrenceAnchor(data.nextDate, data.frequency, anchorIntent)
-      await execute(
+        const now = new Date().toISOString()
+        const amountCentavos = toCentavos(data.amount)
+        const anchor = resolveRecurringRuleAnchor(data, rule)
+        await tx.execute(
           `UPDATE recurring_rules SET description = ?, amount = ?, currency = ?, type = ?, frequency = ?, next_date = ?, end_date = ?, account_id = ?, to_account_id = ?, category_id = ?, subcategory_id = ?, tags = ?, notes = ?, anchor_kind = ?, anchor_day = ?, updated_at = ?
          WHERE id = ?`,
           [
@@ -296,6 +259,7 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
             id,
           ]
         )
+      })
     } catch (error) {
       set({ error: getErrorMessage(error) })
       throw error
@@ -364,9 +328,12 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
   materializeTransactions: async () => {
     set({ error: null, refreshWarning: null })
     let created: number
+    let scheduleChanged = false
     try {
       if (!isTauri) {
         created = (await materializeRecurringTransactionsBrowser()).created
+        // A zero count can still mean the hosted writer advanced already recorded occurrences.
+        scheduleChanged = true
       } else {
         const today = dayjs().format('YYYY-MM-DD')
         created = await withTransaction(async (tx) => {
@@ -389,14 +356,19 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
                 rule,
                 date,
                 today,
-                advanceShortRecurringDate(date, rule.frequency)
+                advanceShortRecurringDate(date, rule.frequency),
+                await tx.query<RecordedRecurringOccurrence>(RECORDED_RECURRING_OCCURRENCES_SQL, [
+                  rule.id,
+                  date,
+                ])
               )
               if (!plan) break
               if (plan.kind === 'deactivate') {
-                await tx.execute(
+                const deactivated = await tx.execute(
                   "UPDATE recurring_rules SET active = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND active = 1 AND next_date = ?",
                   [rule.id, plan.date]
                 )
+                scheduleChanged ||= deactivated.rowsAffected === 1
                 break
               }
               const claimResult = await tx.execute(
@@ -404,6 +376,12 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
                 [plan.active, plan.nextDate, rule.id, plan.date]
               )
               if (claimResult.rowsAffected !== 1) break
+              scheduleChanged = true
+              if (plan.kind === 'advance') {
+                if (plan.active === 0) break
+                date = plan.nextDate
+                continue
+              }
 
               const occurrence = plan.transaction
               await tx.execute(
@@ -442,14 +420,19 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
       throw error
     }
 
-    if (created > 0) {
-      invalidateTransactionPage('add')
+    if (scheduleChanged || created > 0) {
+      set((state) => ({ revision: state.revision + 1 }))
       const warnings: string[] = []
-      for (const refresh of [
-        () => useTransactionStore.getState().fetch(),
-        () => useAccountStore.getState().fetch(),
-        () => get().fetch(),
-      ]) {
+      const refreshes = []
+      if (created > 0) {
+        invalidateTransactionPage('add')
+        refreshes.push(
+          () => useTransactionStore.getState().fetch(),
+          () => useAccountStore.getState().fetch()
+        )
+      }
+      refreshes.push(() => get().fetch())
+      for (const refresh of refreshes) {
         try {
           await refresh()
         } catch (error) {

@@ -64,6 +64,7 @@ describe('recurring-store', () => {
     vi.clearAllMocks()
     runtimeState.isTauri = true
     mockQuery.mockReset()
+    mockQuery.mockResolvedValue([])
     mockExecute.mockReset()
     mockMaterializeRecurringTransactionsBrowser.mockReset()
     mockWithTransaction.mockReset()
@@ -142,7 +143,9 @@ describe('recurring-store', () => {
   describe('create', () => {
     it('inserts rule with centavos and next_date', async () => {
       mockExecute.mockResolvedValueOnce({ rowsAffected: 1, lastInsertId: 0 })
-      mockQuery.mockResolvedValueOnce([{ currency: ' eur ', is_archived: 0 }])
+      mockQuery.mockResolvedValueOnce([
+        { currency: ' eur ', is_archived: 0, category_type: 'expense' },
+      ])
       mockQuery.mockResolvedValueOnce([]) // re-fetch
 
       await useRecurringStore.getState().create({
@@ -178,7 +181,9 @@ describe('recurring-store', () => {
 
     it('does not reject when refresh fails after a committed write', async () => {
       mockExecute.mockResolvedValueOnce({ rowsAffected: 1, lastInsertId: 0 })
-      mockQuery.mockResolvedValueOnce([{ currency: 'EUR', is_archived: 0 }])
+      mockQuery.mockResolvedValueOnce([
+        { currency: 'EUR', is_archived: 0, category_type: 'expense' },
+      ])
       mockQuery.mockRejectedValueOnce(new Error('refresh failed'))
 
       await expect(
@@ -300,7 +305,7 @@ describe('recurring-store', () => {
             updated_at: '2026-01-01T00:00:00Z',
           },
         ])
-        .mockResolvedValueOnce([{ currency: 'EUR', is_archived: 0 }])
+        .mockResolvedValueOnce([{ currency: 'EUR', is_archived: 0, category_type: 'expense' }])
         .mockResolvedValueOnce([])
       mockExecute.mockResolvedValueOnce({ rowsAffected: 1, lastInsertId: 0 })
 
@@ -352,7 +357,7 @@ describe('recurring-store', () => {
             updated_at: '2026-01-01T00:00:00Z',
           },
         ])
-        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ currency: 'USD', is_archived: 0, category_type: 'expense' }])
       mockExecute.mockResolvedValueOnce({ rowsAffected: 1, lastInsertId: 0 })
 
       await useRecurringStore.getState().update('01RULE031', {
@@ -558,31 +563,7 @@ describe('recurring-store', () => {
 
   describe('toggleActive', () => {
     it('flips active flag from 1 to 0', async () => {
-      useRecurringStore.setState({
-        rules: [
-          {
-            id: '01RULE001',
-            description: 'Netflix',
-            amount: 1599,
-            currency: 'EUR',
-            type: 'expense',
-            frequency: 'monthly',
-            next_date: '2026-04-01',
-            end_date: null,
-            account_id: '01ACC001',
-            to_account_id: null,
-            category_id: null,
-            subcategory_id: null,
-            tags: '',
-            notes: null,
-            active: 1,
-            anchor_kind: 'fixed_day',
-            anchor_day: 1,
-            created_at: '2026-01-01T00:00:00Z',
-            updated_at: '2026-01-01T00:00:00Z',
-          },
-        ],
-      })
+      mockQuery.mockResolvedValueOnce([{ id: '01RULE001', active: 1 }])
 
       mockExecute.mockResolvedValueOnce({ rowsAffected: 1, lastInsertId: 0 })
       mockQuery.mockResolvedValueOnce([]) // re-fetch
@@ -699,17 +680,20 @@ describe('recurring-store', () => {
       }
     )
 
-    it('does not refresh when the browser commits zero occurrences', async () => {
+    it('refreshes only rules when the hosted writer advanced a schedule without creating a transaction', async () => {
       runtimeState.isTauri = false
       mockMaterializeRecurringTransactionsBrowser.mockResolvedValueOnce({
         success: true,
         created: 0,
-        message: 'No due rules.',
+        message:
+          'Advanced recurring rules for already recorded transactions without posting again.',
       })
+      const advancedRule = { id: 'rent', next_date: '2026-12-08', active: 1 }
+      mockQuery.mockResolvedValueOnce([advancedRule])
       expect(await useRecurringStore.getState().materializeTransactions()).toBe(0)
       expect(mockTxFetch).not.toHaveBeenCalled()
       expect(mockAccountFetch).not.toHaveBeenCalled()
-      expect(mockQuery).not.toHaveBeenCalled()
+      expect(useRecurringStore.getState().getById('rent')).toEqual(advancedRule)
       expect(mockInvalidate).not.toHaveBeenCalled()
     })
 

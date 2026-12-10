@@ -2,11 +2,17 @@ import {
   advanceAnchoredRecurrence,
   advanceLegacyRecurrence,
   planRecurringOccurrence,
+  RECORDED_RECURRING_OCCURRENCES_SQL,
   RecurringAnchorRequiredError,
   recurringOccurrenceFailureMessage,
+  resolveRecurringRuleAnchor,
   validateRecurringOccurrences,
+  validateRecurringRuleWrite,
+  type RecordedRecurringOccurrence,
+  type StoredRecurrenceAnchor,
   type RecurrenceAnchor,
 } from '@shikin/finance-core'
+import { validateCategory } from '../transaction-corrections.js'
 import {
   z,
   query,
@@ -90,23 +96,6 @@ type RecurringOccurrence = {
   currency: string
 }
 
-function deriveRecurrenceAnchor(
-  date: string,
-  frequency: string,
-  anchorKind: 'fixed_day' | 'end_of_month'
-): {
-  anchor_kind: RecurringRuleRow['anchor_kind']
-  anchor_day: number | null
-} {
-  if (!['monthly', 'quarterly', 'yearly'].includes(frequency)) {
-    return { anchor_kind: null, anchor_day: null }
-  }
-  if (anchorKind === 'end_of_month') {
-    return { anchor_kind: 'end_of_month', anchor_day: null }
-  }
-  return { anchor_kind: 'fixed_day', anchor_day: dayjs(date).date() }
-}
-
 function advanceRecurringDate(
   date: string,
   frequency: string,
@@ -133,8 +122,8 @@ function advanceRecurringDate(
   return legacy.date
 }
 
-async function countLinkedRecurringTransactions(ruleId: string) {
-  const rows = await query<CountRow>(
+function countLinkedRecurringTransactions(ruleId: string) {
+  const rows = query<CountRow>(
     'SELECT COUNT(*) as count FROM transactions WHERE recurring_rule_id = $1',
     [ruleId]
   )
@@ -257,8 +246,7 @@ function findRecurringMatch(input: {
     tx.account_id === occurrence.rule.account_id &&
     tx.type === occurrence.rule.type &&
     tx.amount === occurrence.amount &&
-    normalizeCurrencyCode(tx.currency) === occurrence.currency &&
-    Math.abs(dayjs(tx.date).diff(dayjs(occurrence.dueDate), 'day')) <= fallbackWindowDays
+    normalizeCurrencyCode(tx.currency) === occurrence.currency
 
   const byLink = transactions
     .filter((tx) => tx.recurring_rule_id === occurrence.rule.id && sameShape(tx))
@@ -274,6 +262,7 @@ function findRecurringMatch(input: {
       (tx) =>
         !tx.recurring_rule_id &&
         sameShape(tx) &&
+        Math.abs(dayjs(tx.date).diff(dayjs(occurrence.dueDate), 'day')) <= fallbackWindowDays &&
         descriptionMatchesRecurringRule(occurrence.rule.description, tx.description)
     )
     .sort(
@@ -338,55 +327,37 @@ function nullableClearConflict(
   return null
 }
 
-function resolveRecurringCategory(
-  category: string,
-  expectedType: string
-): { success: true; id: string | null } | { success: false; message: string } {
-  const exactMatches =
-    query<{ id: string; name: string; type: string }>(
-      'SELECT id, name, type FROM categories WHERE LOWER(name) = LOWER($1) ORDER BY name ASC LIMIT 2',
-      [category]
-    ) ?? []
+type ResolvedRecurringAccount = { success: true; id: string; currency: string; accountMode: string }
 
-  const pick = (matches: Array<{ id: string; name: string; type: string }>) => {
-    const match = matches[0]
-    if (match.type && match.type !== expectedType) {
-      return {
-        success: false as const,
-        message: 'Category direction must match the recurring rule type.',
-      }
+function validateRecurringWrite(
+  rule: {
+    type: RecurringRuleRow['type']
+    previousType?: RecurringRuleRow['type']
+    nextDate: string
+    endDate: string | null
+    categoryId: string | null
+  },
+  account: ResolvedRecurringAccount
+): RecurringRuleActionFailure | null {
+  const failure = validateRecurringRuleWrite({
+    ...rule,
+    account: { id: account.id, mode: account.accountMode, isArchived: 0 },
+  })
+  if (failure) return { success: false, ...failure }
+
+  try {
+    validateCategory(rule.categoryId, null, rule.type)
+  } catch (error) {
+    if (!(error instanceof Error)) throw error
+    if (error.message === 'Category direction must match the transaction direction.') {
+      return { success: false, message: 'Category direction must match the recurring rule type.' }
     }
-    return { success: true as const, id: match.id }
-  }
-
-  if (exactMatches.length === 1) return pick(exactMatches)
-  if (exactMatches.length > 1) {
-    return {
-      success: false as const,
-      message: `Category "${category}" is ambiguous. Use a more specific existing category name.`,
+    if (error.message === 'Category not found.' || error.message === 'Category cannot be blank.') {
+      return { success: false, message: error.message }
     }
+    throw error
   }
-
-  const partialMatches =
-    query<{ id: string; name: string; type: string }>(
-      'SELECT id, name, type FROM categories WHERE LOWER(name) LIKE LOWER($1) ORDER BY name ASC LIMIT 3',
-      [`%${category}%`]
-    ) ?? []
-
-  if (partialMatches.length === 1) return pick(partialMatches)
-  if (partialMatches.length > 1) {
-    return {
-      success: false as const,
-      message: `Category "${category}" matches multiple categories (${partialMatches
-        .map((match) => match.name)
-        .join(', ')}). Use a more specific existing category name.`,
-    }
-  }
-
-  return {
-    success: false as const,
-    message: `Category "${category}" not found. Use list-categories to pick an existing category name.`,
-  }
+  return null
 }
 
 function requireRecurringRuleId(
@@ -454,7 +425,7 @@ type RecurringRuleCreationPlan = {
   notes: string | null
   currency: string
   hasCurrencyColumn: boolean
-  anchor: ReturnType<typeof deriveRecurrenceAnchor>
+  anchor: StoredRecurrenceAnchor
 }
 
 function planRecurringRuleCreation(
@@ -490,6 +461,13 @@ function planRecurringRuleCreation(
   if (!resolvedAccount.success) {
     return { success: false, message: resolvedAccount.message }
   }
+  const resolvedNextDate = nextDate ?? dayjs().format('YYYY-MM-DD')
+  const failure = validateRecurringWrite(
+    { type, nextDate: resolvedNextDate, endDate: endDate ?? null, categoryId: resolvedCategory.id },
+    resolvedAccount
+  )
+  if (failure) return failure
+
   const currency = normalizeCurrencyCode(resolvedAccount.currency)
   if (currency === '') {
     return { success: false, message: invalidAccountCurrencyMessage(resolvedAccount.id) }
@@ -497,9 +475,8 @@ function planRecurringRuleCreation(
 
   const id = generateId()
   const amountCentavos = toCentavos(amount)
-  const resolvedNextDate = nextDate || dayjs().format('YYYY-MM-DD')
   const hasCurrencyColumn = recurringRulesHasCurrencyColumn()
-  const anchor = deriveRecurrenceAnchor(resolvedNextDate, frequency, anchorKind ?? 'fixed_day')
+  const anchor = resolveRecurringRuleAnchor({ nextDate: resolvedNextDate, frequency, anchorKind })
 
   return {
     success: true,
@@ -520,11 +497,8 @@ function planRecurringRuleCreation(
   }
 }
 
-async function insertRecurringRule(
-  plan: RecurringRuleCreationPlan,
-  hasCurrencyColumn: boolean
-): Promise<void> {
-  await execute(
+function insertRecurringRule(plan: RecurringRuleCreationPlan, hasCurrencyColumn: boolean): void {
+  execute(
     hasCurrencyColumn
       ? `INSERT INTO recurring_rules (id, description, amount, type, frequency, next_date, end_date, account_id, category_id, notes, currency, anchor_kind, anchor_day)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`
@@ -563,7 +537,7 @@ async function insertRecurringRule(
   )
 }
 
-async function createRecurringRule(input: RecurringRuleActionInput) {
+function createRecurringRule(input: RecurringRuleActionInput) {
   const plan = planRecurringRuleCreation(input)
   if (!plan.success) return plan
 
@@ -591,7 +565,7 @@ async function createRecurringRule(input: RecurringRuleActionInput) {
     }
   }
 
-  await insertRecurringRule(plan, plan.hasCurrencyColumn)
+  insertRecurringRule(plan, plan.hasCurrencyColumn)
 
   return {
     success: true,
@@ -617,7 +591,7 @@ type RecurringRuleUpdatePlan = {
   setClauses: string[]
   params: unknown[]
   parameterIndex: number
-  resolvedAccount: { success: true; id: string; currency: string } | null
+  resolvedAccount: ResolvedRecurringAccount | null
   updatedCategoryId: string | null
 }
 
@@ -632,32 +606,17 @@ function addRecurringRuleUpdateClause(
 
 function appendRecurringRuleValueUpdates(
   plan: RecurringRuleUpdatePlan,
-  input: RecurringRuleActionInput,
-  rule: RecurringRuleRow
-): RecurringRuleActionFailure | null {
-  const { description, amount, type, frequency, nextDate, anchorKind, endDate, notes } = input
+  input: RecurringRuleActionInput
+): void {
+  const { description, amount, type, frequency, nextDate, endDate, notes } = input
 
   if (description !== undefined) addRecurringRuleUpdateClause(plan, 'description', description)
   if (amount !== undefined) addRecurringRuleUpdateClause(plan, 'amount', toCentavos(amount))
-  if (type !== undefined) {
-    if (type === 'transfer') return unsupportedRecurringTransferFailure()
-    addRecurringRuleUpdateClause(plan, 'type', type)
-  }
+  if (type !== undefined) addRecurringRuleUpdateClause(plan, 'type', type)
   if (frequency !== undefined) addRecurringRuleUpdateClause(plan, 'frequency', frequency)
   if (nextDate !== undefined) addRecurringRuleUpdateClause(plan, 'next_date', nextDate)
-  if (nextDate !== undefined || frequency !== undefined || anchorKind !== undefined) {
-    const anchor = deriveRecurrenceAnchor(
-      nextDate ?? rule.next_date,
-      frequency ?? rule.frequency,
-      anchorKind ?? rule.anchor_kind ?? 'fixed_day'
-    )
-    addRecurringRuleUpdateClause(plan, 'anchor_kind', anchor.anchor_kind)
-    addRecurringRuleUpdateClause(plan, 'anchor_day', anchor.anchor_day)
-  }
   if (endDate !== undefined) addRecurringRuleUpdateClause(plan, 'end_date', endDate)
   if (notes !== undefined) addRecurringRuleUpdateClause(plan, 'notes', notes)
-
-  return null
 }
 
 function appendRecurringRuleReferenceUpdates(
@@ -670,7 +629,7 @@ function appendRecurringRuleReferenceUpdates(
     const resolvedCategory =
       input.category === null || input.category === ''
         ? { success: true as const, id: null }
-        : resolveRecurringCategory(input.category, input.type ?? rule.type)
+        : resolveCategoryId(input.category)
     if (!resolvedCategory.success) return { success: false, message: resolvedCategory.message }
     addRecurringRuleUpdateClause(plan, 'category_id', resolvedCategory.id)
     plan.updatedCategoryId = resolvedCategory.id
@@ -741,7 +700,7 @@ function buildUpdatedRecurringRule(
   }
 }
 
-async function updateRecurringRule(input: RecurringRuleActionInput) {
+function updateRecurringRule(input: RecurringRuleActionInput) {
   const endDateConflict = nullableClearConflict(
     input.clearEndDate,
     input.endDate,
@@ -767,7 +726,7 @@ async function updateRecurringRule(input: RecurringRuleActionInput) {
   if (!ruleIdResult.success) return ruleIdResult
   const { ruleId } = ruleIdResult
 
-  const rule = await findRecurringRule(ruleId)
+  const rule = findRecurringRule(ruleId)
   if (!rule) {
     return { success: false, message: `Recurring rule ${ruleId} not found.` }
   }
@@ -783,12 +742,11 @@ async function updateRecurringRule(input: RecurringRuleActionInput) {
     resolvedAccount: null,
     updatedCategoryId: rule.category_id,
   }
-  const valueFailure = appendRecurringRuleValueUpdates(plan, input, rule)
-  if (valueFailure) return valueFailure
+  appendRecurringRuleValueUpdates(plan, input)
   const referenceFailure = appendRecurringRuleReferenceUpdates(plan, input, rule, sourceCurrency)
   if (referenceFailure) return referenceFailure
 
-  if (plan.setClauses.length === 0) {
+  if (plan.setClauses.length === 0 && input.anchorKind === undefined) {
     return { success: false, message: 'No fields to update.' }
   }
 
@@ -796,7 +754,7 @@ async function updateRecurringRule(input: RecurringRuleActionInput) {
   const identityChanged =
     updatedRule.type !== rule.type || updatedRule.accountId !== rule.account_id
   if (identityChanged) {
-    const linkedTransactionCount = await countLinkedRecurringTransactions(rule.id)
+    const linkedTransactionCount = countLinkedRecurringTransactions(rule.id)
     if (linkedTransactionCount > 0) {
       return {
         success: false,
@@ -835,7 +793,7 @@ async function updateRecurringRule(input: RecurringRuleActionInput) {
   plan.setClauses.push(`updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`)
   plan.params.push(ruleId)
 
-  await execute(
+  execute(
     `UPDATE recurring_rules SET ${plan.setClauses.join(', ')} WHERE id = $${plan.parameterIndex}`,
     plan.params
   )
@@ -854,12 +812,12 @@ async function deleteRecurringRule(input: RecurringRuleActionInput) {
   if (!ruleIdResult.success) return ruleIdResult
   const { ruleId } = ruleIdResult
 
-  const rule = await findRecurringRule(ruleId)
+  const rule = findRecurringRule(ruleId)
   if (!rule) {
     return { success: false, message: `Recurring rule ${ruleId} not found.` }
   }
 
-  const linkedTransactionCount = await countLinkedRecurringTransactions(ruleId)
+  const linkedTransactionCount = countLinkedRecurringTransactions(ruleId)
 
   if (!gate.apply) {
     return {
@@ -894,13 +852,13 @@ async function deleteRecurringRule(input: RecurringRuleActionInput) {
   }
 }
 
-async function toggleRecurringRule(input: RecurringRuleActionInput) {
+function toggleRecurringRule(input: RecurringRuleActionInput) {
   const ruleIdResult = requireRecurringRuleId('toggle', input.ruleId)
   if (!ruleIdResult.success) return ruleIdResult
   const { ruleId } = ruleIdResult
   const { dryRun } = input
 
-  const rule = await findRecurringRule(ruleId)
+  const rule = findRecurringRule(ruleId)
   if (!rule) {
     return { success: false, message: `Recurring rule ${ruleId} not found.` }
   }
@@ -919,7 +877,7 @@ async function toggleRecurringRule(input: RecurringRuleActionInput) {
       message: `Dry run: recurring rule "${rule.description}" would be ${newActive ? 'activated' : 'paused'}.`,
     }
   }
-  await execute(
+  execute(
     "UPDATE recurring_rules SET active = $1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = $2",
     [newActive, ruleId]
   )
@@ -1031,6 +989,7 @@ async function materializeDueRecurringRules() {
       }
 
       let created = 0
+      let advancedRecorded = false
       for (const rule of dueRules) {
         let date = rule.next_date
         while (date <= today) {
@@ -1040,7 +999,11 @@ async function materializeDueRecurringRules() {
             rule.frequency === 'biweekly'
               ? advanceDate(date, rule.frequency)
               : undefined
-          const plan = planRecurringOccurrence(rule, date, today, advancedDate)
+          const recorded = query<RecordedRecurringOccurrence>(RECORDED_RECURRING_OCCURRENCES_SQL, [
+            rule.id,
+            date,
+          ])
+          const plan = planRecurringOccurrence(rule, date, today, advancedDate, recorded)
           if (!plan) break
           if (plan.kind === 'deactivate') {
             execute(
@@ -1054,6 +1017,12 @@ async function materializeDueRecurringRules() {
             [plan.active, plan.nextDate, rule.id, plan.date]
           )
           if (claimResult.rowsAffected !== 1) break
+          if (plan.kind === 'advance') {
+            advancedRecorded = true
+            if (plan.active === 0) break
+            date = plan.nextDate
+            continue
+          }
 
           const occurrence = plan.transaction
           execute(
@@ -1090,7 +1059,9 @@ async function materializeDueRecurringRules() {
         message:
           created > 0
             ? `Created ${created} transaction(s) from recurring rules.`
-            : 'No recurring transactions were due.',
+            : advancedRecorded
+              ? 'Advanced recurring rules for already recorded transactions without posting again.'
+              : 'No recurring transactions were due.',
       }
     })
   } catch (error) {

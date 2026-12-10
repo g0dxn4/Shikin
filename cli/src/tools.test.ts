@@ -9310,6 +9310,8 @@ describe('CLI tool validation regressions', () => {
           amount: 100000,
           type: 'expense',
           frequency: 'monthly',
+          next_date: '2026-04-01',
+          end_date: null,
           account_id: 'acct-1',
           currency: 'USD',
         },
@@ -9317,6 +9319,8 @@ describe('CLI tool validation regressions', () => {
       .mockReturnValueOnce([{ id: 'cat-rent', name: 'Rent' }])
       .mockReturnValueOnce([{ id: 'acct-2', currency: 'USD', is_archived: 0 }])
       .mockReturnValueOnce([{ name: 'currency' }])
+      .mockReturnValueOnce([{ count: 0 }])
+      .mockReturnValueOnce([{ type: 'expense' }])
 
     const input = manageRecurringTransaction.schema.parse({
       action: 'update',
@@ -9911,7 +9915,7 @@ describe('CLI tool validation regressions', () => {
       success: false,
       reason: 'unsupported_recurring_transfer',
       message:
-        'Recurring transfers are not supported yet. Create separate recurring income/expense rules until destination-account support is fully implemented.',
+        'Recurring transfers are not supported yet. Create separate recurring income/expense rules until destination-account support is fully implemented. Pause the existing transfer rule to unblock materialization.',
     })
     expect(mockTransaction).toHaveBeenCalledTimes(1)
     expect(mockExecute).not.toHaveBeenCalled()

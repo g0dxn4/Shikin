@@ -73,7 +73,6 @@ function seed(
         },
       ]
     }
-    if (sql.includes('COALESCE(SUM(t.amount), 0)')) return [{ total: 0 }]
     return []
   })
 }

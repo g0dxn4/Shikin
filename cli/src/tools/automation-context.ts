@@ -1,4 +1,9 @@
 import { recurringEquivalentCentavos } from '@shikin/finance-core'
+import {
+  decimalFromCentavos,
+  decimalFromNumber,
+  multiplyDecimalsToCentavos,
+} from '@shikin/finance-core/valuation'
 import { INVALID_SUBSCRIPTION_ESTIMATE, summarizeCurrencyTotals } from '../insights/shared.js'
 import {
   z,
@@ -17,7 +22,12 @@ import { goalTotalsByCurrency } from '../dated-read.js'
 import { UNKNOWN_DUE_NOTE, unknownDueReason, type DueCheckStatement } from './credit-cards.js'
 import { setupStatusTools } from './setup-status.js'
 import { recurringTools } from './recurring.js'
-import { paymentAmounts, effectiveStatementStatus } from '../statement-read.js'
+import {
+  paymentAmounts,
+  effectiveStatementStatus,
+  LATEST_STATEMENT_ORDER_SQL,
+  statementAmountDueCentavos,
+} from '../statement-read.js'
 import {
   isPlainObject,
   redactAuditStructuredValue,
@@ -40,11 +50,11 @@ Automation context source inventory (kept here so future maintainers can audit e
 - financeProfile: `getJsonSetting(FINANCE_PROFILE_SETTING_KEY)` from settings key `finance_profile`.
 - budgets: SQL `SELECT b.id, b.name, b.amount, b.period, b.category_id, b.is_active, c.name AS category_name FROM budgets b LEFT JOIN categories c ON c.id = b.category_id WHERE b.is_active = 1 ORDER BY b.period ASC, b.name ASC, b.id ASC`.
 - subscriptions: SQL `SELECT s.*, a.name AS account_name, c.name AS category_name FROM subscriptions s LEFT JOIN accounts a ON a.id = s.account_id LEFT JOIN categories c ON c.id = s.category_id WHERE s.is_active = 1 ORDER BY s.next_billing_date ASC, s.name ASC, s.id ASC`.
-- creditCards: SQL `SELECT id, name, currency, balance, credit_limit, statement_closing_day, payment_due_day FROM accounts WHERE type = 'credit_card' AND is_archived = 0 ORDER BY name ASC, id ASC` plus SQL `SELECT s.*, a.name AS account_name FROM credit_card_statements s JOIN accounts a ON a.id = s.account_id WHERE a.type = 'credit_card' AND a.is_archived = 0 ORDER BY s.due_date ASC, s.statement_end_date DESC, s.id ASC LIMIT 50`; due summaries use the same centavo payment math as credit-card tools.
+- creditCards: active credit card accounts and their closed statements. Counts and dues use the complete statement set; statement details are capped for display.
 - recurring: direct `get-recurring-expected-vs-paid` tool execute from `cli/src/tools/recurring.ts` for the next 30 days (no CLI shell).
 - support.goals: SQL `SELECT g.id, g.name, g.currency, g.target_amount, g.current_amount, g.deadline, g.account_id, g.notes, a.name AS account_name FROM goals g LEFT JOIN accounts a ON a.id = g.account_id ORDER BY g.deadline IS NULL ASC, g.deadline ASC, g.name ASC, g.id ASC`; mirrors existing `get-goal-status` table shape without invoking CLI. Summary totals are per currency (shared `goalTotalsByCurrency`); scalar totals only for a single currency. Display rows are capped after summaries are computed.
 - support.debt: SQL `SELECT id, name, currency, balance, credit_limit, statement_closing_day, payment_due_day FROM accounts WHERE type = 'credit_card' AND is_archived = 0 AND balance < 0 ORDER BY ABS(balance) DESC, name ASC, id ASC`; mirrors existing `get-debt-payoff-plan` source and its no-APR limitation.
-- support.investments: SQL `SELECT id, account_id, symbol, name, type, shares, avg_cost_basis, currency, notes FROM investments ORDER BY symbol ASC, id ASC`; no investment feature expansion or price fetching; discoverability points to `list-investments`, `manage-investment`, and `generate-portfolio-review` tools. Display rows are capped after summaries are computed.
+- support.investments: stored holdings and exact known cost basis, without price fetching. Discoverability points to `list-investments`, `manage-investment`, and `generate-portfolio-review`. Display rows are capped after summaries are computed.
 - recentAuditEntries: SQL `SELECT id, entity, entity_id, action, before_json, after_json, source, note, created_at FROM audit_log ORDER BY created_at DESC, id DESC LIMIT $1` via the shared audit formatter in `cli/src/audit-read.ts`.
 */
 
@@ -90,7 +100,10 @@ type InvestmentContextRow = {
   name: string
   type: string
   shares: number
+  quantity_decimal: string | null
   avg_cost_basis: number
+  avg_cost_basis_decimal: string | null
+  cost_basis_known: number
   currency: string
   notes: string | null
 }
@@ -403,50 +416,42 @@ function getCreditCardsContext(redacted: boolean, warnings: ContextWarning[]) {
         'credit_card_statements table is missing or incomplete; persisted statement context is unavailable.',
     })
   }
-  const statements = hasStatementColumns
-    ? query<CreditCardStatementContextRow>(
-        `SELECT s.*, a.name AS account_name
+  const asOf = dayjs()
+  const today = asOf.format('YYYY-MM-DD')
+  const closedStatements = hasStatementColumns
+    ? query<
+        Pick<
+          CreditCardStatementContextRow,
+          | 'account_id'
+          | 'currency'
+          | 'statement_end_date'
+          | 'due_date'
+          | 'statement_balance'
+          | 'paid_amount'
+          | 'status'
+        >
+      >(
+        `SELECT s.account_id, s.currency, s.statement_end_date, s.due_date,
+                s.statement_balance, s.paid_amount, s.status
          FROM credit_card_statements s
          JOIN accounts a ON a.id = s.account_id
          WHERE a.type = 'credit_card'
            AND a.is_archived = 0
-          ORDER BY CASE WHEN s.statement_balance > s.paid_amount THEN 0 ELSE 1 END ASC,
-                   s.due_date ASC, s.statement_end_date DESC, s.id ASC
-          LIMIT 50`
+           AND s.statement_end_date <= $1
+         ORDER BY s.account_id ASC, ${LATEST_STATEMENT_ORDER_SQL}`,
+        [today]
       )
     : []
-  // The newest statement of each card decides whether its amount due is known.
+  // The newest closed statement of each card decides whether its amount due is known.
   const newestStatements = new Map<string, DueCheckStatement>()
-  if (hasStatementColumns) {
-    const newestFirst = query<
-      Pick<
-        CreditCardStatementContextRow,
-        | 'account_id'
-        | 'currency'
-        | 'statement_end_date'
-        | 'due_date'
-        | 'statement_balance'
-        | 'minimum_payment'
-        | 'paid_amount'
-      >
-    >(
-      `SELECT s.account_id, s.currency, s.statement_end_date, s.due_date,
-              s.statement_balance, s.minimum_payment, s.paid_amount
-       FROM credit_card_statements s
-       JOIN accounts a ON a.id = s.account_id
-       WHERE a.type = 'credit_card'
-         AND a.is_archived = 0
-       ORDER BY s.account_id ASC, s.statement_end_date DESC, s.created_at DESC, s.id DESC`
-    )
-    for (const row of newestFirst) {
-      if (newestStatements.has(row.account_id)) continue
-      newestStatements.set(row.account_id, {
-        currency: row.currency,
-        statementEndDate: row.statement_end_date,
-        dueDate: row.due_date,
-        amountToPayCentavos: paymentAmounts(row).amountToPayCentavos,
-      })
-    }
+  for (const row of closedStatements) {
+    if (newestStatements.has(row.account_id)) continue
+    newestStatements.set(row.account_id, {
+      currency: row.currency,
+      statementEndDate: row.statement_end_date,
+      dueDate: row.due_date,
+      amountToPayCentavos: statementAmountDueCentavos(row),
+    })
   }
   const cardRows = cards.map((card) => ({
     card,
@@ -458,16 +463,37 @@ function getCreditCardsContext(redacted: boolean, warnings: ContextWarning[]) {
   )
 
   const dueTotals = new Map<string, number>()
+  const dueCurrencies = new Set(cardRows.map((row) => row.currency).filter(Boolean))
+  const paymentStatusCounts = { open: 0, partial: 0, paid: 0, overdue: 0 }
+  let dueCount = 0
+  for (const statement of closedStatements) {
+    const due = statementAmountDueCentavos(statement)
+    const dueCurrency = normalizeCurrencyCode(statement.currency)
+    if (due > 0) dueCount += 1
+    paymentStatusCounts[effectiveStatementStatus(statement, asOf)] += 1
+    if (dueCurrency) {
+      dueCurrencies.add(dueCurrency)
+      if (knownDueAccountIds.has(statement.account_id))
+        addCurrencyTotal(dueTotals, dueCurrency, due)
+    }
+  }
+
+  const statements = hasStatementColumns
+    ? query<CreditCardStatementContextRow>(
+        `SELECT s.*, a.name AS account_name
+         FROM credit_card_statements s
+         JOIN accounts a ON a.id = s.account_id
+         WHERE a.type = 'credit_card'
+           AND a.is_archived = 0
+           AND s.statement_end_date <= $1
+          ORDER BY CASE WHEN s.statement_balance > s.paid_amount THEN 0 ELSE 1 END ASC,
+                   s.due_date ASC, s.statement_end_date DESC, s.id ASC
+          LIMIT 50`,
+        [today]
+      )
+    : []
   const statementRows = statements.map((statement) => {
     const payment = paymentAmounts(statement)
-    const dueCurrency = normalizeCurrencyCode(statement.currency)
-    if (
-      payment.amountToPayCentavos > 0 &&
-      dueCurrency &&
-      knownDueAccountIds.has(statement.account_id)
-    ) {
-      addCurrencyTotal(dueTotals, dueCurrency, payment.amountToPayCentavos)
-    }
     return {
       id: statement.id,
       accountId: statement.account_id,
@@ -494,7 +520,7 @@ function getCreditCardsContext(redacted: boolean, warnings: ContextWarning[]) {
       ...payment,
       currency: statement.currency,
       status: statement.status,
-      paymentStatus: effectiveStatementStatus(statement),
+      paymentStatus: effectiveStatementStatus(statement, asOf),
       source: redactText(statement.source, redacted),
       note: redactText(statement.note, redacted),
     }
@@ -511,26 +537,13 @@ function getCreditCardsContext(redacted: boolean, warnings: ContextWarning[]) {
       currency: currency || null,
       reason: dueReason,
     }))
-  const dueCurrencies = [
-    ...new Set([
-      ...cardRows.map((row) => row.currency),
-      ...statementRows.map((statement) => normalizeCurrencyCode(statement.currency)),
-    ]),
-  ]
-    .filter(Boolean)
-    .sort()
-  const totalDueByCurrency = dueCurrencies.map((currency) => {
-    const known = statementRows.some(
-      (statement) =>
-        knownDueAccountIds.has(statement.accountId) &&
-        normalizeCurrencyCode(statement.currency) === currency
-    )
-    const total = dueTotals.get(currency) ?? 0
+  const totalDueByCurrency = [...dueCurrencies].sort().map((currency) => {
+    const total = dueTotals.get(currency) ?? null
     const unknown = cardsWithUnknownDue.filter((card) => card.currency === currency)
     return {
       currency,
-      amount: known ? fromCentavos(total) : null,
-      amountCentavos: known ? total : null,
+      amount: total === null ? null : fromCentavos(total),
+      amountCentavos: total,
       dueComplete: unknown.length === 0,
       cardsWithUnknownDue: unknown.map(({ id, name, reason }) => ({ id, name, reason })),
     }
@@ -565,20 +578,17 @@ function getCreditCardsContext(redacted: boolean, warnings: ContextWarning[]) {
       }
     }),
     statements: statementRows,
+    statementsOmitted: closedStatements.length - statementRows.length,
     dues,
+    duesOmitted: dueCount - dues.length,
     summary: {
       cardCount: cards.length,
-      statementCount: statementRows.length,
-      dueCount: dues.length,
+      statementCount: closedStatements.length,
+      dueCount,
       dueComplete: cardsWithUnknownDue.length === 0,
       cardsWithUnknownDue,
       totalDueByCurrency,
-      paymentStatusCounts: {
-        open: statementRows.filter((statement) => statement.paymentStatus === 'open').length,
-        partial: statementRows.filter((statement) => statement.paymentStatus === 'partial').length,
-        paid: statementRows.filter((statement) => statement.paymentStatus === 'paid').length,
-        overdue: statementRows.filter((statement) => statement.paymentStatus === 'overdue').length,
-      },
+      paymentStatusCounts,
     },
   }
 }
@@ -836,7 +846,10 @@ function getInvestmentSupport(redacted: boolean, warnings: ContextWarning[]) {
       'name',
       'type',
       'shares',
+      'quantity_decimal',
       'avg_cost_basis',
+      'avg_cost_basis_decimal',
+      'cost_basis_known',
       'currency',
       'notes',
       'created_at',
@@ -860,7 +873,8 @@ function getInvestmentSupport(redacted: boolean, warnings: ContextWarning[]) {
   }
 
   const holdings = query<InvestmentContextRow>(
-    `SELECT id, account_id, symbol, name, type, shares, avg_cost_basis, currency, notes
+    `SELECT id, account_id, symbol, name, type, shares, quantity_decimal, avg_cost_basis,
+            avg_cost_basis_decimal, cost_basis_known, currency, notes
      FROM investments
      ORDER BY symbol ASC, id ASC`
   )
@@ -871,13 +885,41 @@ function getInvestmentSupport(redacted: boolean, warnings: ContextWarning[]) {
     'manage-investment',
     ...(stockPricesAvailable ? ['generate-portfolio-review'] : []),
   ]
+  const unknownCosts = new Map<string, number>()
+  const holdingDetails = []
   for (const holding of holdings) {
-    addCurrencyTotal(
-      costBasisTotals,
-      holding.currency,
-      Math.round(holding.avg_cost_basis * holding.shares)
-    )
+    const avgCostBasisDecimal =
+      holding.cost_basis_known === 1
+        ? holding.avg_cost_basis_decimal?.trim() || decimalFromCentavos(holding.avg_cost_basis)
+        : null
+    const costBasisCentavos =
+      avgCostBasisDecimal === null
+        ? null
+        : multiplyDecimalsToCentavos([
+            holding.quantity_decimal?.trim() || decimalFromNumber(holding.shares),
+            avgCostBasisDecimal,
+          ])
+    if (costBasisCentavos === null)
+      unknownCosts.set(holding.currency, (unknownCosts.get(holding.currency) ?? 0) + 1)
+    else addCurrencyTotal(costBasisTotals, holding.currency, costBasisCentavos)
     countByType.set(holding.type, (countByType.get(holding.type) ?? 0) + 1)
+    if (holdingDetails.length < ASSISTANT_CONTEXT_ITEM_LIMIT) {
+      holdingDetails.push({
+        id: holding.id,
+        accountId: holding.account_id,
+        symbol: holding.symbol,
+        name: redactText(holding.name, redacted),
+        type: holding.type,
+        shares: holding.shares,
+        avgCostBasis: avgCostBasisDecimal === null ? null : Number(avgCostBasisDecimal),
+        avgCostBasisCentavos: avgCostBasisDecimal === null ? null : holding.avg_cost_basis,
+        costBasisKnown: costBasisCentavos !== null,
+        costBasis: costBasisCentavos === null ? null : fromCentavos(costBasisCentavos),
+        costBasisCentavos,
+        currency: holding.currency,
+        notes: redactText(holding.notes, redacted),
+      })
+    }
   }
 
   return {
@@ -887,24 +929,25 @@ function getInvestmentSupport(redacted: boolean, warnings: ContextWarning[]) {
     catalogTools: INVESTMENT_SUPPORT_TOOLS,
     stockPricesAvailable,
     count: holdings.length,
-    holdings: holdings.slice(0, ASSISTANT_CONTEXT_ITEM_LIMIT).map((holding) => ({
-      id: holding.id,
-      accountId: holding.account_id,
-      symbol: holding.symbol,
-      name: redactText(holding.name, redacted),
-      type: holding.type,
-      shares: holding.shares,
-      avgCostBasis: fromCentavos(holding.avg_cost_basis),
-      avgCostBasisCentavos: holding.avg_cost_basis,
-      currency: holding.currency,
-      notes: redactText(holding.notes, redacted),
-    })),
+    holdings: holdingDetails,
     summary: {
       holdingCount: holdings.length,
       countByType: Object.fromEntries(
         [...countByType.entries()].sort(([a], [b]) => a.localeCompare(b))
       ),
-      costBasisByCurrency: currencyTotalsSnapshot(costBasisTotals),
+      costBasisByCurrency: [...new Set([...costBasisTotals.keys(), ...unknownCosts.keys()])]
+        .sort((a, b) => a.localeCompare(b))
+        .map((currency) => {
+          const amountCentavos = costBasisTotals.get(currency) ?? null
+          const unknownHoldingCount = unknownCosts.get(currency) ?? 0
+          return {
+            currency,
+            amount: amountCentavos === null ? null : fromCentavos(amountCentavos),
+            amountCentavos,
+            complete: unknownHoldingCount === 0,
+            unknownHoldingCount,
+          }
+        }),
       limitation:
         'Investment context uses stored holdings only; no new pricing or portfolio features are expanded here.',
     },
@@ -1151,7 +1194,7 @@ export const automationContext: ToolDefinition = {
                 paymentStatus,
               })
             ),
-          duesOmitted: Math.max(dues.length - SUMMARY_ITEM_LIMIT, 0),
+          duesOmitted: Math.max(creditCards.summary.dueCount - SUMMARY_ITEM_LIMIT, 0),
           summary: creditCards.summary,
         },
         recurring: {

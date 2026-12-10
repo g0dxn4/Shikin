@@ -52,6 +52,8 @@ import { applyExistingPaymentLink, paymentLinkTools } from '../payment-links.js'
 import {
   paymentAmounts,
   effectiveStatementStatus,
+  previousDateForDay,
+  readLatestStatementForAccount,
   type StatementStatus,
 } from '../statement-read.js'
 import {
@@ -142,7 +144,6 @@ type CardPaymentBalanceChange = {
 const statementStatusSchema = z.enum(['open', 'partial', 'paid', 'overdue'])
 
 const cardPaymentModeSchema = z.enum(['transfer', 'cleanup-expense', 'statement-payment-only'])
-const STATEMENT_FILTER_SCAN_LIMIT = 1000
 
 function deriveStatementStatus(input: {
   statementBalance: number
@@ -527,11 +528,18 @@ function resolveCreditCardAccount(accountId?: string, account?: string) {
   return { success: true as const, account: cards[0] }
 }
 
-function getStatementAccountById(accountId: string, includeArchivedAccounts: boolean) {
-  const account = query<StatementAccountFilterRow>(
+function readStatementAccountById(accountId: string) {
+  return query<StatementAccountFilterRow>(
     'SELECT id, type, is_archived FROM accounts WHERE id = $1 LIMIT 1',
     [accountId]
   )[0]
+}
+
+function checkStatementAccount(
+  accountId: string,
+  account: StatementAccountFilterRow | undefined,
+  includeArchivedAccounts: boolean
+) {
   if (!account) {
     return {
       success: false as const,
@@ -568,23 +576,34 @@ function resolveStatementAccountFilter(
       message: 'Use either accountId or account, not both.',
     }
   }
-  if (accountId) return getStatementAccountById(accountId, includeArchivedAccounts)
+  if (accountId) {
+    return checkStatementAccount(
+      accountId,
+      readStatementAccountById(accountId),
+      includeArchivedAccounts
+    )
+  }
   if (!account) return { success: true as const, accountId: null }
 
   const aliasAccountId = getAccountAliases()[normalizeAccountAlias(account)]
-  if (aliasAccountId) return getStatementAccountById(aliasAccountId, includeArchivedAccounts)
+  if (aliasAccountId)
+    return checkStatementAccount(
+      aliasAccountId,
+      readStatementAccountById(aliasAccountId),
+      includeArchivedAccounts
+    )
 
-  const matches = query<StatementAccountFilterRow>(
-    `SELECT id, type, is_archived
-     FROM accounts
-     WHERE id = $1 OR LOWER(name) = LOWER($2)
+  const exact = readStatementAccountById(account)
+  if (exact) return checkStatementAccount(account, exact, includeArchivedAccounts)
+
+  const visible = query<{ id: string }>(
+    `SELECT id FROM accounts
+     WHERE type = 'credit_card' AND LOWER(name) = LOWER($1)
+       ${includeArchivedAccounts ? '' : 'AND is_archived = 0'}
      ORDER BY id ASC
      LIMIT 2`,
-    [account, account]
+    [account]
   )
-  const creditCards = matches.filter((row) => row.type === 'credit_card')
-  const visible = includeArchivedAccounts ? creditCards : creditCards.filter(isAccountWriteEligible)
-
   if (visible.length === 1) return { success: true as const, accountId: visible[0].id }
   if (visible.length > 1) {
     return {
@@ -593,7 +612,15 @@ function resolveStatementAccountFilter(
       message: `Account reference "${account}" matches multiple credit card accounts. Use accountId.`,
     }
   }
-  if (creditCards.length > 0) {
+  if (
+    !includeArchivedAccounts &&
+    query<{ id: string }>(
+      `SELECT id FROM accounts
+       WHERE type = 'credit_card' AND LOWER(name) = LOWER($1) AND is_archived <> 0
+       LIMIT 1`,
+      [account]
+    ).length > 0
+  ) {
     return {
       success: false as const,
       reason: 'account_archived',
@@ -703,14 +730,6 @@ function statementConflictExists(
   return existing ?? null
 }
 
-function previousDateForDay(day: number): dayjs.Dayjs {
-  const today = dayjs()
-  const thisMonth = today.date(Math.min(day, today.daysInMonth()))
-  if (thisMonth.isBefore(today, 'day') || thisMonth.isSame(today, 'day')) return thisMonth
-  const previousMonth = today.subtract(1, 'month')
-  return previousMonth.date(Math.min(day, previousMonth.daysInMonth()))
-}
-
 function dateForDayInMonth(month: dayjs.Dayjs, day: number): dayjs.Dayjs {
   return month.date(Math.min(day, month.daysInMonth()))
 }
@@ -758,54 +777,53 @@ function cycleForDate(input: {
   }
 }
 
-function getLatestStatementForAccount(accountId: string): CreditCardStatementRow | null {
-  return (
-    query<CreditCardStatementRow>(
-      `SELECT s.*
-       FROM credit_card_statements s
-       WHERE s.account_id = $1
-       ORDER BY s.statement_end_date DESC, s.created_at DESC, s.id DESC
-       LIMIT 1`,
-      [accountId]
-    )[0] ?? null
-  )
-}
-
 function getCurrentPeriodSpending(
   card: CreditCardAccountRow,
-  latest: CreditCardStatementRow | null
+  latest: CreditCardStatementRow | null,
+  asOf: dayjs.Dayjs
 ) {
-  const today = dayjs().format('YYYY-MM-DD')
-  const startDate = latest?.statement_end_date
-    ? dayjs(latest.statement_end_date).add(1, 'day').format('YYYY-MM-DD')
-    : card.statement_closing_day
-      ? previousDateForDay(card.statement_closing_day).add(1, 'day').format('YYYY-MM-DD')
-      : dayjs().startOf('month').format('YYYY-MM-DD')
+  const endDate = asOf.format('YYYY-MM-DD')
+  const scheduledClosing = card.statement_closing_day
+    ? previousDateForDay(card.statement_closing_day, asOf)
+    : null
+  const statementClosing = latest ? dayjs(latest.statement_end_date) : null
+  const closing =
+    scheduledClosing && (!statementClosing || scheduledClosing.isAfter(statementClosing, 'day'))
+      ? scheduledClosing
+      : statementClosing
+  const startDate = (closing ? closing.add(1, 'day') : asOf.startOf('month')).format('YYYY-MM-DD')
+  const basis = scheduledClosing
+    ? 'billing_cycle'
+    : closing
+      ? 'since_last_statement'
+      : 'calendar_month'
+  const window = { startDate, endDate, basis }
+  const incomplete = (reason: string) => ({
+    ...window,
+    complete: false as const,
+    reason,
+    spending: null,
+    spendingCentavos: null,
+  })
 
-  const failure = reportingReadFailure(startDate, today, { accountId: card.id })
-  if (failure) {
-    return {
-      startDate,
-      endDate: today,
-      complete: false as const,
-      reason: failure.reason,
-      spending: null,
-      spendingCentavos: null,
-    }
-  }
+  const cardCurrency = normalizeCurrencyCode(card.currency)
+  if (!cardCurrency) return incomplete('unknown_account_currency')
+  const failure = reportingReadFailure(startDate, endDate, { accountId: card.id })
+  if (failure) return incomplete(failure.reason)
 
-  const total =
-    query<{ total: number | null }>(
-      `SELECT COALESCE(SUM(t.amount), 0) as total
-       FROM transactions t
-       WHERE t.account_id = $1 AND t.type = 'expense'
-         AND t.date >= $2 AND t.date <= $3 AND ${CASH_FLOW_SQL}`,
-      [card.id, startDate, today]
-    )[0]?.total ?? 0
-
+  const spending = query<{ currency: string; total: number }>(
+    `SELECT UPPER(TRIM(t.currency)) AS currency, SUM(t.amount) AS total
+     FROM transactions t
+     WHERE t.account_id = $1 AND t.type = 'expense'
+       AND t.date >= $2 AND t.date <= $3 AND ${CASH_FLOW_SQL}
+     GROUP BY UPPER(TRIM(t.currency))`,
+    [card.id, startDate, endDate]
+  )
+  if (spending.length > 1 || (spending[0] && spending[0].currency !== cardCurrency))
+    return incomplete('currency_mismatch')
+  const total = spending[0]?.total ?? 0
   return {
-    startDate,
-    endDate: today,
+    ...window,
     complete: true as const,
     spending: fromCentavos(total),
     spendingCentavos: total,
@@ -875,7 +893,9 @@ function cardTotalsByCurrency(
     dueReason: UnknownDueReason | null
   }>
 ) {
-  const cardAmounts: Array<CurrencyAmount & { limitCentavos: number; creditCentavos: number }> = []
+  const cardAmounts: Array<CurrencyAmount & { creditCentavos: number }> = []
+  const cardLimits: CurrencyAmount[] = []
+  const currenciesWithUnknownLimit = new Set<string>()
   const statements: Array<{ currency: string; statement: StatementTotalsInput }> = []
   const unknownCurrencyCards: Array<{ id: string; name: string }> = []
   const unknownDueCards: Array<{
@@ -889,13 +909,15 @@ function cardTotalsByCurrency(
     const statementCurrency = statement ? normalizeCurrencyCode(statement.currency) : null
     if (!cardCurrency || statementCurrency === '')
       unknownCurrencyCards.push({ id: card.id, name: card.name })
-    if (cardCurrency)
+    if (cardCurrency) {
       cardAmounts.push({
         currency: cardCurrency,
         amountCentavos: owedBalanceCentavos(card.balance),
         creditCentavos: creditBalanceCentavos(card.balance),
-        limitCentavos: card.credit_limit ?? 0,
       })
+      if (card.credit_limit === null) currenciesWithUnknownLimit.add(cardCurrency)
+      else cardLimits.push({ currency: cardCurrency, amountCentavos: card.credit_limit })
+    }
     if (statement && statementCurrency && dueReason === null)
       statements.push({ currency: statementCurrency, statement })
     if (dueReason)
@@ -917,9 +939,7 @@ function cardTotalsByCurrency(
       amountCentavos: creditCentavos,
     }))
   )
-  const limits = totalsOf(
-    cardAmounts.map(({ currency, limitCentavos }) => ({ currency, amountCentavos: limitCentavos }))
-  )
+  const limits = totalsOf(cardLimits)
   const statementTotals = (pick: (statement: StatementTotalsInput) => number) =>
     totalsOf(
       statements.map(({ currency, statement }) => ({ currency, amountCentavos: pick(statement) }))
@@ -934,16 +954,17 @@ function cardTotalsByCurrency(
     cardsWithUnknownDue: unknownDueCards.map(({ id, name, reason }) => ({ id, name, reason })),
     totalsByCurrency: currencies.map((currency) => {
       const balance = balances.get(currency) ?? 0
-      const limit = limits.get(currency) ?? 0
+      const limit = currenciesWithUnknownLimit.has(currency) ? null : (limits.get(currency) ?? null)
       const knownDueCount = statements.filter((entry) => entry.currency === currency).length
       return {
         currency,
         cardCount: cardAmounts.filter((amount) => amount.currency === currency).length,
         totalBalance: fromCentavos(balance),
         totalCreditBalance: fromCentavos(credits.get(currency) ?? 0),
-        totalLimit: limit > 0 ? fromCentavos(limit) : null,
-        totalAvailable: limit > 0 ? fromCentavos(limit - balance) : null,
-        overallUtilization: limit > 0 ? Math.round((balance / limit) * 100) : null,
+        totalLimit: limit === null ? null : fromCentavos(limit),
+        totalAvailable: limit === null ? null : fromCentavos(limit - balance),
+        overallUtilization:
+          limit !== null && limit > 0 ? Math.round((balance / limit) * 100) : null,
         totalStatementBalance: fromCentavos(statementBalances.get(currency) ?? 0),
         totalAmountToPay: knownDueCount > 0 ? fromCentavos(amountsToPay.get(currency) ?? 0) : null,
         totalMinimumDue: knownDueCount > 0 ? fromCentavos(minimumsDue.get(currency) ?? 0) : null,
@@ -1131,7 +1152,7 @@ const recordCardPayment: ToolDefinition = {
         }
       }
     } else if (applyToLatestStatement) {
-      selectedStatement = getLatestStatementForAccount(card.id)
+      selectedStatement = readLatestStatementForAccount(card.id, null)
       if (!selectedStatement) {
         warnings.push({
           type: 'statement_not_found',
@@ -1551,7 +1572,7 @@ const creditCardCycleExplain: ToolDefinition = {
       explicitClosingDate: closingDate,
       explicitDueDate: dueDate,
     })
-    const latest = getLatestStatementForAccount(card.id)
+    const latest = readLatestStatementForAccount(card.id, asOfDate.format('YYYY-MM-DD'))
     const latestPaymentStatus = latest ? effectiveStatementStatus(latest, asOfDate) : null
     const latestPayment = latest ? paymentAmounts(latest) : null
     const latestDuePassed = latest ? dayjs(latest.due_date).isBefore(asOfDate, 'day') : null
@@ -2165,25 +2186,43 @@ const listCreditCardStatements: ToolDefinition = {
     if (endDate) addFilter('s.statement_end_date <= ?', endDate)
     if (!includeArchivedAccounts) filters.push('COALESCE(a.is_archived, 0) = 0')
 
-    const scanLimit = status === 'all' ? limit : Math.max(limit, STATEMENT_FILTER_SCAN_LIMIT)
-    params.push(scanLimit)
-    const rows = query<CreditCardStatementRow>(
-      `SELECT s.*, a.name as account_name, a.currency as account_currency, a.type as account_type,
-              a.is_archived as account_is_archived
-       FROM credit_card_statements s
-       LEFT JOIN accounts a ON s.account_id = a.id
-       ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''}
-       ORDER BY s.statement_end_date DESC, s.due_date DESC, s.id DESC
-        LIMIT $${params.length}`,
-      params
-    )
-    const statements = rows
-      .map((row) => {
+    const statements = []
+    const pageSize = status === 'all' ? limit : Math.max(limit, 100)
+    const asOf = dayjs()
+    let after: CreditCardStatementRow | undefined
+    // Use canonical display status without letting nonmatching rows consume the result limit.
+    while (statements.length < limit) {
+      const pageFilters = [...filters]
+      const pageParams = [...params]
+      if (after) {
+        const n = pageParams.length
+        pageFilters.push(
+          `(s.statement_end_date, s.due_date, s.id) < ($${n + 1}, $${n + 2}, $${n + 3})`
+        )
+        pageParams.push(after.statement_end_date, after.due_date, after.id)
+      }
+      pageParams.push(pageSize)
+      const rows: CreditCardStatementRow[] = query<CreditCardStatementRow>(
+        `SELECT s.*, a.name as account_name, a.currency as account_currency, a.type as account_type,
+                a.is_archived as account_is_archived
+         FROM credit_card_statements s
+         LEFT JOIN accounts a ON s.account_id = a.id
+         ${pageFilters.length ? `WHERE ${pageFilters.join(' AND ')}` : ''}
+         ORDER BY s.statement_end_date DESC, s.due_date DESC, s.id DESC
+         LIMIT $${pageParams.length}`,
+        pageParams
+      )
+      for (const row of rows) {
+        if (status !== 'all' && effectiveStatementStatus(row, asOf) !== status) continue
         assertStatementPaymentInvariant(row)
-        return statementSnapshot(row)
-      })
-      .filter((statement) => status === 'all' || statement.paymentStatus === status)
-      .slice(0, limit)
+        const statement = statementSnapshot(row)
+        if (status !== 'all') statement.paymentStatus = status
+        statements.push(statement)
+        if (statements.length === limit) break
+      }
+      if (rows.length < pageSize) break
+      after = rows.at(-1)
+    }
 
     return {
       success: true,
@@ -2323,20 +2362,24 @@ const getCreditCardStatus: ToolDefinition = {
       }
     }
 
-    const today = dayjs().format('YYYY-MM-DD')
+    const asOf = dayjs()
+    const today = asOf.format('YYYY-MM-DD')
     const rows = cards.map((card) => {
-      const latestStatement = getLatestStatementForAccount(card.id)
+      const latestStatement = readLatestStatementForAccount(card.id, today)
       const statement = latestStatement
         ? statementSnapshot({ ...latestStatement, account_name: card.name })
         : null
       return { card, latestStatement, statement, dueReason: unknownDueReason(card, statement) }
     })
     const statuses = rows.map(({ card, latestStatement, statement, dueReason }) => {
-      const balance = fromCentavos(owedBalanceCentavos(card.balance))
-      const limit = card.credit_limit ? fromCentavos(card.credit_limit) : null
-      const available = limit !== null ? limit - balance : null
-      const utilization = limit !== null && limit > 0 ? Math.round((balance / limit) * 100) : null
-      const currentPeriod = getCurrentPeriodSpending(card, latestStatement)
+      const owedCentavos = owedBalanceCentavos(card.balance)
+      const limitCentavos = card.credit_limit
+      const available = limitCentavos === null ? null : fromCentavos(limitCentavos - owedCentavos)
+      const utilization =
+        limitCentavos !== null && limitCentavos > 0
+          ? Math.round((owedCentavos / limitCentavos) * 100)
+          : null
+      const currentPeriod = getCurrentPeriodSpending(card, latestStatement, asOf)
       // A past due date is shown as the next one only while that statement still has an amount due.
       const showsStatementDueDate =
         statement !== null &&
@@ -2349,9 +2392,9 @@ const getCreditCardStatus: ToolDefinition = {
         // No stored currency is reported as unknown, never relabeled.
         currency: normalizeCurrencyCode(card.currency) || null,
         // Amount owed; a credit balance (money the issuer owes you) is never shown as debt.
-        currentBalance: balance,
+        currentBalance: fromCentavos(owedCentavos),
         creditBalance: fromCentavos(creditBalanceCentavos(card.balance)),
-        creditLimit: limit,
+        creditLimit: limitCentavos === null ? null : fromCentavos(limitCentavos),
         availableCredit: available,
         utilizationPercent: utilization,
         nextClosingDate: card.statement_closing_day
@@ -2375,7 +2418,8 @@ const getCreditCardStatus: ToolDefinition = {
         paymentStatus: statement?.paymentStatus ?? null,
         statementDueDate: statement?.dueDate ?? null,
         currentPeriod,
-        currentPeriodSpending: currentPeriod.spending,
+        currentPeriodSpending:
+          currentPeriod.basis === 'billing_cycle' ? currentPeriod.spending : null,
       }
     })
 

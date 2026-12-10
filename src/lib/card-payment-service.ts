@@ -1,6 +1,8 @@
 import {
+  assertStatementDenomination,
   assertPaymentLinkCapacity,
   assertStatementPaymentEquation,
+  deriveStatementDisplayStatus,
   planStatementBaselinePayment,
   planStatementPaymentLink,
   planStatementPaymentUnlink,
@@ -9,6 +11,7 @@ import {
   type PaymentAccount,
   type PaymentTransaction,
   type StatementPaymentLinkMode,
+  type StatementPaymentPlan,
   type StatementPaymentState,
 } from '@shikin/finance-core/payments'
 import { importPlanToken } from '@shikin/finance-core/imports'
@@ -459,15 +462,11 @@ async function statementRow(tx: TransactionClient, id: string): Promise<Statemen
   return row
 }
 
-async function assertStatementOwnerWritable(
-  tx: TransactionClient,
-  row: StatementRow
-): Promise<void> {
+async function statementOwnerDenomination(tx: TransactionClient, row: StatementRow) {
   const owner = await account(tx, row.account_id)
   assertWritableAccount(owner)
   if (owner.type !== 'credit_card') throw new Error('Statement account is not a credit card.')
-  if (owner.currency?.trim().toUpperCase() !== row.currency.trim().toUpperCase())
-    throw new Error('Statement and card currencies do not match.')
+  return { statementCurrency: row.currency, cardCurrency: owner.currency }
 }
 
 async function linksForStatement(
@@ -518,7 +517,9 @@ async function applyStatementTransition(
   if (result.rowsAffected !== 1) throw new Error('Card statement changed. Refresh and retry.')
 }
 
-export async function listCardStatements(accountId: string): Promise<CardStatement[]> {
+export async function listCardStatements(
+  accountId: string
+): Promise<(CardStatement & { storedStatus: CardStatementStatus })[]> {
   return withTransaction(async (tx) => {
     const card = await account(tx, accountId)
     if (card.type !== 'credit_card')
@@ -527,8 +528,16 @@ export async function listCardStatements(accountId: string): Promise<CardStateme
       'SELECT * FROM credit_card_statements WHERE account_id = ? ORDER BY statement_end_date DESC, id DESC',
       [accountId]
     )
-    const result: CardStatement[] = []
-    for (const row of rows) result.push(statementPublic(row, await linksForStatement(tx, row.id)))
+    const asOf = today()
+    const result = []
+    for (const row of rows) {
+      const statement = statementPublic(row, await linksForStatement(tx, row.id))
+      result.push({
+        ...statement,
+        storedStatus: statement.status,
+        status: deriveStatementDisplayStatus(statement, asOf),
+      })
+    }
     return result
   })
 }
@@ -649,6 +658,8 @@ async function buildCreateStatement(
       dueDate: draft.dueDate,
       status: 'open',
     },
+    statementCurrency: card.currency,
+    cardCurrency: card.currency,
     activeLinkedAmount: 0,
     today: today(),
   })
@@ -757,7 +768,7 @@ async function buildUpdateStatement(
   patch: StatementUpdate
 ): Promise<{ before: CardStatement; row: StatementRow; after: CardStatement }> {
   const row = await statementRow(tx, id)
-  await assertStatementOwnerWritable(tx, row)
+  const denomination = await statementOwnerDenomination(tx, row)
   const links = await linksForStatement(tx, id)
   const before = statementPublic(row, links)
   const end = patch.statementEndDate ?? row.statement_end_date
@@ -778,6 +789,7 @@ async function buildUpdateStatement(
     if (duplicate.length) throw new Error('A statement already exists for this closing date.')
   }
   const transition = planStatementTotalsEdit({
+    ...denomination,
     statement: coreStatement(row),
     activeLinkedAmount: before.linkedPaidAmount,
     statementBalance: patch.statementBalance,
@@ -886,7 +898,7 @@ export async function previewDeleteCardStatement(
   assertAudit(source, note)
   return withTransaction(async (tx) => {
     const row = await statementRow(tx, id)
-    await assertStatementOwnerWritable(tx, row)
+    assertStatementDenomination(await statementOwnerDenomination(tx, row))
     const links = await linksForStatement(tx, id)
     const before = statementPublic(row, links)
     if (before.activeLinks.length)
@@ -916,7 +928,7 @@ export async function deleteCardStatement(
   assertAudit(source, note)
   return withTransaction(async (tx) => {
     const row = await statementRow(tx, id)
-    await assertStatementOwnerWritable(tx, row)
+    assertStatementDenomination(await statementOwnerDenomination(tx, row))
     const links = await linksForStatement(tx, id)
     const before = statementPublic(row, links)
     if (before.activeLinks.length)
@@ -956,12 +968,12 @@ async function buildLink(
   link: LinkRow
   before: CardStatement
   after: CardStatement
-  transition: ReturnType<typeof planStatementPaymentLink>
+  transition: StatementPaymentPlan
 }> {
   assertSafePositive(input.amount, 'Payment link amount')
   assertAudit(input.source, input.note)
   const row = await statementRow(tx, input.statementId)
-  await assertStatementOwnerWritable(tx, row)
+  const denomination = await statementOwnerDenomination(tx, row)
   const links = await linksForStatement(tx, row.id)
   const before = statementPublic(row, links)
   const evidence = await readFrontendPaymentEvidenceSequential(tx)
@@ -976,9 +988,8 @@ async function buildLink(
     activeLinks: evidence.activeLinks,
     additionalAmount: input.amount,
   })
-  if (resolved.currency !== row.currency.trim().toUpperCase())
-    throw new Error('Payment currency does not match the statement currency.')
   const transition = planStatementPaymentLink({
+    ...denomination,
     statement: coreStatement(row),
     activeLinkedAmount: before.linkedPaidAmount,
     amount: input.amount,
@@ -1191,26 +1202,23 @@ async function buildRecordPayment(
   assertIsoDate(date, 'Payment date')
   let row: StatementRow | null = null
   let before: CardStatement | null = null
-  let transition: ReturnType<typeof planStatementBaselinePayment> | null = null
+  let transition: StatementPaymentPlan | null = null
   if (input.statementId) {
     row = await statementRow(tx, input.statementId)
     if (row.account_id !== card.id) throw new Error('Statement belongs to another credit card.')
     const links = await linksForStatement(tx, row.id)
     before = statementPublic(row, links)
+    const payment = {
+      statement: coreStatement(row),
+      statementCurrency: row.currency,
+      cardCurrency: card.currency,
+      activeLinkedAmount: before.linkedPaidAmount,
+      amount: input.amount,
+      today: today(),
+    }
     transition = input.statementOnly
-      ? planStatementBaselinePayment({
-          statement: coreStatement(row),
-          activeLinkedAmount: before.linkedPaidAmount,
-          amount: input.amount,
-          today: today(),
-        })
-      : planStatementPaymentLink({
-          statement: coreStatement(row),
-          activeLinkedAmount: before.linkedPaidAmount,
-          amount: input.amount,
-          mode: 'apply_to_unpaid',
-          today: today(),
-        })
+      ? planStatementBaselinePayment(payment)
+      : planStatementPaymentLink({ ...payment, mode: 'apply_to_unpaid' })
   }
   if (input.statementOnly) {
     if (!row || !before || !transition)

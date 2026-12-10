@@ -191,6 +191,8 @@ function planLink(input: {
   })
   const transition = planStatementPaymentLink({
     statement: coreStatement(statement),
+    statementCurrency: statement.currency,
+    cardCurrency: resolved.currency,
     activeLinkedAmount: activeForStatement,
     amount: input.amountCentavos,
     mode: input.mode,

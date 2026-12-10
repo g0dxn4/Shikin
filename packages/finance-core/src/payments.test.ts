@@ -264,7 +264,9 @@ describe('payment evidence policy', () => {
       dueDate: '2026-03-15',
       status: 'partial' as const,
     }
+    const denomination = { statementCurrency: 'USD', cardCurrency: 'USD' }
     const linked = planStatementPaymentLink({
+      ...denomination,
       statement,
       activeLinkedAmount: 0,
       amount: 400,
@@ -283,6 +285,7 @@ describe('payment evidence policy', () => {
     ).toEqual(statement)
     expect(() =>
       planStatementTotalsEdit({
+        ...denomination,
         statement,
         activeLinkedAmount: 0,
         statementBalance: 500,
@@ -292,6 +295,7 @@ describe('payment evidence policy', () => {
     const legacy = { ...statement, paidAmount: 1200, unattributedPaidAmount: 1200 }
     expect(
       planStatementTotalsEdit({
+        ...denomination,
         statement: legacy,
         activeLinkedAmount: 0,
         today: '2026-03-01',
@@ -299,12 +303,36 @@ describe('payment evidence policy', () => {
     ).toBe(true)
     expect(() =>
       planStatementTotalsEdit({
+        ...denomination,
         statement: legacy,
         activeLinkedAmount: 0,
         paidAmount: 1300,
         today: '2026-03-01',
       })
     ).toThrow(/overpayment/)
+  })
+
+  it('refuses a statement edit that increases the legacy overpayment excess', () => {
+    const input = {
+      statement: {
+        statementBalance: 1000,
+        paidAmount: 1200,
+        unattributedPaidAmount: 1200,
+        dueDate: '2026-03-15',
+        status: 'paid' as const,
+      },
+      statementCurrency: 'USD',
+      cardCurrency: 'USD',
+      activeLinkedAmount: 0,
+      today: '2026-03-01',
+    }
+    expect(() => planStatementTotalsEdit({ ...input, statementBalance: 500 })).toThrow(
+      /overpayment/
+    )
+    expect(planStatementTotalsEdit({ ...input, paidAmount: 1100 }).after).toMatchObject({
+      paidAmount: 1100,
+      unattributedPaidAmount: 1100,
+    })
   })
 
   it('accepts real leap days and rejects normalized overflow or blank calendar dates', () => {

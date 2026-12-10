@@ -305,6 +305,52 @@ describe('browser/Tauri card payment service on real SQLite 021', () => {
     )
   })
 
+  it('shows an unchanged partial statement as overdue only after its due date', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 1, 15, 12))
+      const statement = await createStatement(200)
+      const before = allTableSnapshot()
+      expect(await listCardStatements('card')).toMatchObject([
+        { id: statement.id, status: 'partial' },
+      ])
+
+      vi.setSystemTime(new Date(2026, 1, 16, 12))
+      expect(await listCardStatements('card')).toMatchObject([
+        { id: statement.id, status: 'overdue', storedStatus: 'partial' },
+      ])
+      expect(allTableSnapshot()).toEqual(before)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([false, true])(
+    'rejects mismatched statement currency in payment preview and apply (statement-only: %s)',
+    async (statementOnly) => {
+      const statement = await createStatement()
+      const input = {
+        cardAccountId: 'card',
+        fromAccountId: statementOnly ? undefined : 'bank',
+        statementId: statement.id,
+        statementOnly,
+        amount: 500,
+        date: '2026-02-02',
+        source: 'operator',
+        note: 'confirmed payment',
+      }
+      const preview = await previewRecordCardPayment(input)
+      db.prepare("UPDATE credit_card_statements SET currency = 'EUR' WHERE id = ?").run(
+        statement.id
+      )
+      const before = allTableSnapshot()
+
+      await expect(previewRecordCardPayment(input)).rejects.toThrow(/statement.*currenc/i)
+      await expect(recordCardPayment(input, preview.token)).rejects.toThrow(/statement.*currenc/i)
+      expect(allTableSnapshot()).toEqual(before)
+    }
+  )
+
   it('creates a real transfer and optional evidence link atomically, including rollback on link failure', async () => {
     const statement = await createStatement()
     const input = {

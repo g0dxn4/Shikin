@@ -1,4 +1,6 @@
-import { fromCentavos, dayjs } from './tools/shared.js'
+import { deriveStatementDisplayStatus } from '@shikin/finance-core/payments'
+import dayjs from 'dayjs'
+import { fromCentavos } from './money.js'
 
 export type StatementStatus = 'open' | 'partial' | 'paid' | 'overdue'
 
@@ -34,14 +36,13 @@ export function effectiveStatementStatus(
   statement: StatementDisplayRow,
   asOf?: dayjs.Dayjs
 ): StatementStatus {
-  const payment = paymentAmounts(statement)
-  if (payment.amountToPayCentavos <= 0) return 'paid'
-  if (
-    statement.status === 'overdue' ||
-    dayjs(statement.due_date).isBefore(asOf ?? dayjs(), 'day')
-  ) {
-    return 'overdue'
-  }
-  if (statement.status === 'partial' || statement.paid_amount > 0) return 'partial'
-  return 'open'
+  return deriveStatementDisplayStatus(
+    {
+      statementBalance: statement.statement_balance,
+      paidAmount: statement.paid_amount,
+      dueDate: statement.due_date,
+      status: statement.status,
+    },
+    (asOf ?? dayjs()).format('YYYY-MM-DD')
+  )
 }

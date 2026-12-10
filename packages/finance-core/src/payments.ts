@@ -333,6 +333,38 @@ export interface StatementPaymentState {
   status: StatementPaymentStatus
 }
 
+type StatementDenomination = {
+  statementCurrency: string | null
+  cardCurrency: string | null
+}
+
+export class StatementDenominationError extends Error {
+  constructor(
+    readonly reason: 'statement_currency_invalid' | 'statement_currency_mismatch',
+    message: string
+  ) {
+    super(message)
+  }
+}
+
+export function assertStatementDenomination(input: StatementDenomination): void {
+  const statementCode = normalizedCurrency(input.statementCurrency)
+  const cardCode = normalizedCurrency(input.cardCurrency)
+  const currencyCode = /^[A-Z0-9]{2,10}$/
+  if (!currencyCode.test(statementCode) || !currencyCode.test(cardCode)) {
+    throw new StatementDenominationError(
+      'statement_currency_invalid',
+      'Statement and card must have valid currencies.'
+    )
+  }
+  if (statementCode !== cardCode) {
+    throw new StatementDenominationError(
+      'statement_currency_mismatch',
+      `Statement currency ${statementCode} does not match card currency ${cardCode}.`
+    )
+  }
+}
+
 export interface StatementPaymentPlan {
   before: StatementPaymentState
   after: StatementPaymentState
@@ -374,6 +406,17 @@ export function deriveStatementPaymentStatus(input: {
   if (input.statementBalance === 0 || input.paidAmount >= input.statementBalance) return 'paid'
   if (input.paidAmount > 0) return 'partial'
   return input.dueDate < input.today ? 'overdue' : 'open'
+}
+
+/** Read-time policy: an unpaid balance can be overdue even after a partial payment. */
+export function deriveStatementDisplayStatus(
+  statement: Pick<StatementPaymentState, 'statementBalance' | 'paidAmount' | 'status' | 'dueDate'>,
+  asOf: string
+): StatementPaymentStatus {
+  if (statement.paidAmount >= statement.statementBalance) return 'paid'
+  if (statement.status === 'overdue' || statement.dueDate < asOf) return 'overdue'
+  if (statement.status === 'partial' || statement.paidAmount > 0) return 'partial'
+  return 'open'
 }
 
 export function assertStatementPaymentEquation(
@@ -418,13 +461,16 @@ function statementPlan(
   }
 }
 
-export function planStatementPaymentLink(input: {
-  statement: StatementPaymentState
-  activeLinkedAmount: number
-  amount: number
-  mode: StatementPaymentLinkMode
-  today: string
-}): StatementPaymentPlan {
+export function planStatementPaymentLink(
+  input: StatementDenomination & {
+    statement: StatementPaymentState
+    activeLinkedAmount: number
+    amount: number
+    mode: StatementPaymentLinkMode
+    today: string
+  }
+): StatementPaymentPlan {
+  assertStatementDenomination(input)
   positiveSafeAmount(input.amount, 'Payment link amount')
   const activeAfter = safeAdd(
     input.activeLinkedAmount,
@@ -493,12 +539,15 @@ export function planStatementPaymentUnlink(input: {
   )
 }
 
-export function planStatementBaselinePayment(input: {
-  statement: StatementPaymentState
-  activeLinkedAmount: number
-  amount: number
-  today: string
-}): StatementPaymentPlan {
+export function planStatementBaselinePayment(
+  input: StatementDenomination & {
+    statement: StatementPaymentState
+    activeLinkedAmount: number
+    amount: number
+    today: string
+  }
+): StatementPaymentPlan {
+  assertStatementDenomination(input)
   positiveSafeAmount(input.amount, 'Statement-only payment amount')
   const paidAmount = safeAdd(input.statement.paidAmount, input.amount, 'Statement paid total')
   if (paidAmount > input.statement.statementBalance)
@@ -520,14 +569,34 @@ export function planStatementBaselinePayment(input: {
   )
 }
 
-export function planStatementTotalsEdit(input: {
-  statement: StatementPaymentState
-  activeLinkedAmount: number
-  statementBalance?: number
-  paidAmount?: number
-  dueDate?: string
-  today: string
-}): StatementPaymentPlan {
+export function planStatementTotalsEdit(
+  input: StatementDenomination & {
+    statement: StatementPaymentState
+    activeLinkedAmount: number
+    statementBalance?: number
+    paidAmount?: number
+    dueDate?: string
+    requestedCurrency?: string
+    targetCardCurrency?: string | null
+    today: string
+  }
+): StatementPaymentPlan {
+  assertStatementDenomination(input)
+  if (input.targetCardCurrency !== undefined) {
+    assertStatementDenomination({
+      statementCurrency: input.statementCurrency,
+      cardCurrency: input.targetCardCurrency,
+    })
+  }
+  if (
+    input.requestedCurrency !== undefined &&
+    normalizedCurrency(input.requestedCurrency) !== normalizedCurrency(input.statementCurrency)
+  ) {
+    throw new StatementDenominationError(
+      'statement_currency_mismatch',
+      'An existing statement currency cannot be changed.'
+    )
+  }
   const statementBalance =
     input.statementBalance === undefined
       ? input.statement.statementBalance
@@ -540,8 +609,9 @@ export function planStatementTotalsEdit(input: {
     throw new Error('Statement balance cannot be lower than active linked payment allocations.')
   if (paidAmount < input.activeLinkedAmount)
     throw new Error('Paid amount cannot be lower than active linked payment allocations.')
-  const wasOverpaid = input.statement.paidAmount > input.statement.statementBalance
-  if (paidAmount > statementBalance && (!wasOverpaid || paidAmount !== input.statement.paidAmount))
+  const previousExcess = Math.max(0, input.statement.paidAmount - input.statement.statementBalance)
+  const newExcess = Math.max(0, paidAmount - statementBalance)
+  if (newExcess > previousExcess)
     throw new Error('A changed statement total cannot introduce or increase overpayment.')
   const dueDate = input.dueDate ?? input.statement.dueDate
   assertIsoDate(dueDate, 'Statement due date')

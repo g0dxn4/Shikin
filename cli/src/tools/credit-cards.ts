@@ -42,6 +42,7 @@ import {
   type TransactionDuplicateCheck,
 } from '../duplicate-detection.js'
 import {
+  StatementDenominationError,
   assertStatementPaymentEquation,
   planStatementBaselinePayment,
   planStatementPaymentLink,
@@ -339,6 +340,7 @@ function coreStatementPaymentState(statement: CreditCardStatementRow) {
 
 function buildStatementPaymentImpact(input: {
   statement: CreditCardStatementRow
+  cardCurrency: string
   activeLinkedAmount: number
   amountCentavos: number
   attribution: 'baseline' | 'link'
@@ -346,21 +348,18 @@ function buildStatementPaymentImpact(input: {
   note?: string
 }) {
   const previousPaidAmountCentavos = input.statement.paid_amount
+  const paymentInput = {
+    statement: coreStatementPaymentState(input.statement),
+    statementCurrency: input.statement.currency,
+    cardCurrency: input.cardCurrency,
+    activeLinkedAmount: input.activeLinkedAmount,
+    amount: input.amountCentavos,
+    today: dayjs().format('YYYY-MM-DD'),
+  }
   const transition =
     input.attribution === 'baseline'
-      ? planStatementBaselinePayment({
-          statement: coreStatementPaymentState(input.statement),
-          activeLinkedAmount: input.activeLinkedAmount,
-          amount: input.amountCentavos,
-          today: dayjs().format('YYYY-MM-DD'),
-        })
-      : planStatementPaymentLink({
-          statement: coreStatementPaymentState(input.statement),
-          activeLinkedAmount: input.activeLinkedAmount,
-          amount: input.amountCentavos,
-          mode: 'apply_to_unpaid',
-          today: dayjs().format('YYYY-MM-DD'),
-        })
+      ? planStatementBaselinePayment(paymentInput)
+      : planStatementPaymentLink({ ...paymentInput, mode: 'apply_to_unpaid' })
   const newPaidAmountCentavos = transition.after.paidAmount
   const updatedStatement: CreditCardStatementRow = {
     ...input.statement,
@@ -1156,25 +1155,22 @@ const recordCardPayment: ToolDefinition = {
       }
     }
 
-    const statementImpact = selectedStatement
-      ? buildStatementPaymentImpact({
-          statement: selectedStatement,
-          activeLinkedAmount: selectedStatementActiveAmount,
-          amountCentavos,
-          attribution: mode === 'statement-payment-only' ? 'baseline' : 'link',
-          source,
-          note,
-        })
-      : null
-    if (
-      statementImpact &&
-      statementImpact.statement.paid_amount > statementImpact.statement.statement_balance
-    ) {
-      return {
-        success: false,
-        reason: 'statement_payment_exceeds_balance',
-        message: 'This payment would newly increase the statement paid total above its balance.',
-      }
+    let statementImpact
+    try {
+      statementImpact = selectedStatement
+        ? buildStatementPaymentImpact({
+            statement: selectedStatement,
+            cardCurrency: card.currency,
+            activeLinkedAmount: selectedStatementActiveAmount,
+            amountCentavos,
+            attribution: mode === 'statement-payment-only' ? 'baseline' : 'link',
+            source,
+            note,
+          })
+        : null
+    } catch (error) {
+      if (!(error instanceof StatementDenominationError)) throw error
+      return { success: false, reason: error.reason, message: error.message }
     }
 
     const transactionDescription =
@@ -1440,6 +1436,8 @@ const recordCardPayment: ToolDefinition = {
         }
         const lockedActiveAmount = assertStatementPaymentInvariant(lockedStatement)
         if (
+          lockedStatement.account_id !== card.id ||
+          lockedStatement.currency !== selectedStatement!.currency ||
           lockedStatement.paid_amount !== selectedStatement!.paid_amount ||
           (lockedStatement.unattributed_paid_amount ?? lockedStatement.paid_amount) !==
             (selectedStatement!.unattributed_paid_amount ?? selectedStatement!.paid_amount) ||
@@ -1451,8 +1449,11 @@ const recordCardPayment: ToolDefinition = {
             `Credit card statement ${statementImpact.statement.id} changed; retry the payment.`
           )
         }
+        const lockedCard = getCreditCardAccountById(card.id)
+        if (!lockedCard.success) throw new Error(lockedCard.message)
         const lockedImpact = buildStatementPaymentImpact({
           statement: lockedStatement,
+          cardCurrency: lockedCard.account.currency,
           activeLinkedAmount: lockedActiveAmount,
           amountCentavos,
           attribution: 'baseline',
@@ -1900,25 +1901,25 @@ const updateCreditCardStatement: ToolDefinition = {
         minimumPayment !== undefined ? toCentavos(minimumPayment) : existing.minimum_payment,
       paid_amount: existing.paid_amount,
       unattributed_paid_amount: existing.unattributed_paid_amount ?? existing.paid_amount,
-      currency: normalizeCurrencyCode(currency ?? existing.currency),
       source: source !== undefined ? source : existing.source,
       note: note !== undefined ? note : existing.note,
       status: existing.status,
     }
 
-    if (
-      activeLinkedAmount > 0 &&
-      (updated.account_id !== existing.account_id || updated.currency !== existing.currency)
-    ) {
+    if (activeLinkedAmount > 0 && updated.account_id !== existing.account_id) {
       return {
         success: false,
         reason: 'active_payment_links',
-        message: 'Unlink active payments before moving a statement or changing its currency.',
+        message: 'Unlink active payments before moving a statement.',
       }
     }
     try {
       const totals = planStatementTotalsEdit({
         statement: coreStatementPaymentState(existing),
+        statementCurrency: existing.currency,
+        cardCurrency: existing.account_currency ?? null,
+        requestedCurrency: currency,
+        targetCardCurrency: targetAccount ? (targetAccount.currency ?? null) : undefined,
         activeLinkedAmount,
         statementBalance: statementBalance === undefined ? undefined : toCentavos(statementBalance),
         paidAmount: paidAmount === undefined ? undefined : toCentavos(paidAmount),
@@ -1930,6 +1931,8 @@ const updateCreditCardStatement: ToolDefinition = {
       updated.unattributed_paid_amount = totals.after.unattributedPaidAmount
       updated.status = totals.after.status
     } catch (error) {
+      if (error instanceof StatementDenominationError)
+        return { success: false, reason: error.reason, message: error.message }
       const message = error instanceof Error ? error.message : String(error)
       const reason = message.includes('balance cannot be lower')
         ? 'statement_balance_below_links'
@@ -1945,12 +1948,6 @@ const updateCreditCardStatement: ToolDefinition = {
       dueDate: updated.due_date,
     })
     if (!dates.success) return dates
-
-    const accountCurrency =
-      targetAccount?.currency ?? existing.account_currency ?? existing.currency
-    const resolvedCurrency = resolveStatementCurrency(accountCurrency, updated.currency)
-    if (!resolvedCurrency.success) return resolvedCurrency
-    updated.currency = resolvedCurrency.currency
 
     const shouldDeriveStatus =
       status === undefined &&
@@ -2011,8 +2008,6 @@ const updateCreditCardStatement: ToolDefinition = {
       (existing.unattributed_paid_amount ?? existing.paid_amount)
     )
       addSet('unattributed_paid_amount', updated.unattributed_paid_amount)
-    if (normalizeCurrencyCode(updated.currency) !== normalizeCurrencyCode(existing.currency))
-      addSet('currency', updated.currency)
     if (updated.status !== existing.status) addSet('status', updated.status)
     if (source !== undefined && updated.source !== existing.source) addSet('source', updated.source)
     if (note !== undefined && updated.note !== existing.note) addSet('note', updated.note)
@@ -2059,9 +2054,17 @@ const updateCreditCardStatement: ToolDefinition = {
       ) {
         throw new Error(`Credit card statement ${statementId} changed; retry the update.`)
       }
+      const writable = ensureStatementWritable(locked)
+      if (!writable.success) throw new Error(writable.message)
+      const lockedTarget = targetAccount && getCreditCardAccountById(targetAccount.id)
+      if (lockedTarget && !lockedTarget.success) throw new Error(lockedTarget.message)
       const lockedActiveAmount = assertStatementPaymentInvariant(locked)
       const lockedTotals = planStatementTotalsEdit({
         statement: coreStatementPaymentState(locked),
+        statementCurrency: locked.currency,
+        cardCurrency: locked.account_currency ?? null,
+        requestedCurrency: currency,
+        targetCardCurrency: lockedTarget ? (lockedTarget.account.currency ?? null) : undefined,
         activeLinkedAmount: lockedActiveAmount,
         statementBalance: statementBalance === undefined ? undefined : toCentavos(statementBalance),
         paidAmount: paidAmount === undefined ? undefined : toCentavos(paidAmount),

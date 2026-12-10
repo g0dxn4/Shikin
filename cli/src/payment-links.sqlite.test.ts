@@ -370,8 +370,15 @@ describe('card statement payment links on real SQLite', () => {
     ).toMatchObject({ success: true })
     expect(rows('credit_card_statements')[0]).toMatchObject({ paid_amount: 1200 })
     expect(
-      await run('update-credit-card-statement', { statementId: 's1', paidAmount: 11 })
+      await run('update-credit-card-statement', { statementId: 's1', paidAmount: 13 })
     ).toMatchObject({ success: false, reason: 'statement_payment_exceeds_balance' })
+    expect(
+      await run('update-credit-card-statement', { statementId: 's1', paidAmount: 11 })
+    ).toMatchObject({ success: true })
+    expect(rows('credit_card_statements')[0]).toMatchObject({
+      paid_amount: 1100,
+      unattributed_paid_amount: 1100,
+    })
   })
 
   it('records statement-only payment into the unattributed baseline without fake evidence', async () => {
@@ -393,6 +400,87 @@ describe('card statement payment links on real SQLite', () => {
       paid_amount: 200,
       unattributed_paid_amount: 200,
     })
+  })
+
+  it('rejects statement-only payments in a different or unknown currency without writes', async () => {
+    statement('s1')
+    const input = {
+      cardAccount: 'card',
+      statementId: 's1',
+      amount: 2,
+      mode: 'statement-payment-only',
+    }
+    for (const [currency, reason] of [
+      ['EUR', 'statement_currency_mismatch'],
+      ['', 'statement_currency_invalid'],
+    ]) {
+      state
+        .db!.prepare("UPDATE credit_card_statements SET currency = ? WHERE id = 's1'")
+        .run(currency)
+      const before = snapshot()
+      for (const dryRun of [true, false]) {
+        expect(await run('record-card-payment', { ...input, dryRun })).toMatchObject({
+          success: false,
+          reason,
+        })
+        expect(snapshot()).toEqual(before)
+      }
+    }
+  })
+
+  it('rechecks the card currency inside a statement-only payment transaction', async () => {
+    statement('s1')
+    let afterConcurrentChange: Record<string, unknown> | undefined
+    state.beforeTransaction = () => {
+      state.db!.exec("UPDATE accounts SET currency = 'EUR' WHERE id = 'card'")
+      afterConcurrentChange = snapshot()
+    }
+    await expect(
+      run('record-card-payment', {
+        cardAccount: 'card',
+        statementId: 's1',
+        amount: 2,
+        mode: 'statement-payment-only',
+      })
+    ).rejects.toThrow(/statement.*currenc/i)
+    expect(snapshot()).toEqual(afterConcurrentChange)
+  })
+
+  it('rejects moves that would relabel a statement while allowing same-currency moves', async () => {
+    statement('s1', 100, 4000)
+    state.db!.exec("UPDATE accounts SET currency = 'EUR' WHERE id = 'other-card'")
+    state.db!.exec("UPDATE credit_card_statements SET minimum_payment = 2500 WHERE id = 's1'")
+    const before = snapshot()
+    const input = { statementId: 's1', accountId: 'other-card' }
+    for (const dryRun of [true, false]) {
+      expect(
+        await run('update-credit-card-statement', { ...input, currency: 'EUR', dryRun })
+      ).toMatchObject({ success: false, reason: 'statement_currency_mismatch' })
+      expect(snapshot()).toEqual(before)
+    }
+
+    state.db!.exec("UPDATE accounts SET currency = 'USD' WHERE id = 'other-card'")
+    expect(await run('update-credit-card-statement', input)).toMatchObject({ success: true })
+    expect(rows('credit_card_statements')[0]).toMatchObject({
+      account_id: 'other-card',
+      currency: 'USD',
+      statement_balance: 4000,
+      paid_amount: 100,
+      minimum_payment: 2500,
+    })
+  })
+
+  it('rejects a statement move if its destination currency changes before the write', async () => {
+    statement('s1')
+    let afterConcurrentChange: Record<string, unknown> | undefined
+    state.beforeTransaction = () => {
+      state.db!.exec("UPDATE accounts SET currency = 'EUR' WHERE id = 'other-card'")
+      afterConcurrentChange = snapshot()
+    }
+    await expect(
+      run('update-credit-card-statement', { statementId: 's1', accountId: 'other-card' })
+    ).rejects.toThrow(/statement.*currenc/i)
+    expect(snapshot()).toEqual(afterConcurrentChange)
   })
 
   it('revalidates payment accounts and statement-only totals after acquiring the write lock', async () => {

@@ -28,33 +28,6 @@ async function run(input: Record<string, unknown> = {}) {
   )
 }
 
-function publicPlan(result: Record<string, unknown>) {
-  const {
-    success,
-    mode,
-    previewToken,
-    databaseId,
-    dataRevision,
-    summary,
-    rows,
-    conflicts,
-    requiredDecisions,
-    account,
-  } = result
-  return {
-    success,
-    mode,
-    previewToken,
-    databaseId,
-    dataRevision,
-    summary,
-    rows,
-    conflicts,
-    requiredDecisions,
-    account,
-  }
-}
-
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'shikin-csv-plan-'))
   file = join(dir, 'transactions.csv')
@@ -77,65 +50,49 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-describe('CSV parent-baseline plan compatibility', () => {
-  it('pins parsed row identities and token, then writes to the parsed account ID', async () => {
+describe('CSV import plan and apply', () => {
+  it('binds preview identities, stored evidence and balance changes to the exact resolved account', async () => {
     writeFileSync(
       file,
       'date,description,amount,type,category,notes,status,currency,source,note,externalId\n' +
         ' 2026-05-01 , Coffee fixture ,-0.10,expense, foo , note fixture ,posted, usd , Row source , workflow note ,  opaque-01  \n' +
-        '2026-05-02,Salary fixture,12.345,income,,,pending,USD,,,salary-02\n'
+        '2026-05-02,Salary fixture,12345.00,income,,,pending,USD,,,\n'
     )
     const before = state.db.serialize()
-    const preview = await run({ source: ' Bank CSV ', reportingTreatment: 'exclude_from_cashflow' })
-    // These literal vectors are captured from the pre-E parent (042228c), not recomputed by the test.
-    expect(publicPlan(preview)).toMatchInlineSnapshot(`
-      {
-        "account": {
-          "currency": "USD",
-          "id": " bank ",
+    const options = { source: ' Bank CSV ', reportingTreatment: 'exclude_from_cashflow' }
+    const preview = await run(options)
+    expect(preview).toMatchObject({
+      success: true,
+      mode: 'preview',
+      account: { id: ' bank ', currency: 'USD' },
+      dataRevision: 37,
+      databaseId: 'csv-parent-baseline',
+      previewToken: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+      summary: { importedRows: 2, skippedRows: 0 },
+      rows: [
+        {
+          lineNumber: 2,
+          status: 'create',
+          externalId: '  opaque-01  ',
+          importFingerprint: expect.stringContaining('"accountId":" bank "'),
         },
-        "conflicts": [],
-        "dataRevision": 37,
-        "databaseId": "csv-parent-baseline",
-        "mode": "preview",
-        "previewToken": "sha256:a93342e9b86aa80410da1d7168c5131ad60e0133c9285f0f468220a1b5b51c9a",
-        "requiredDecisions": [],
-        "rows": [
-          {
-            "contentFingerprint": "sha256:6df619293d6dc0a91f032a377ce347c3a52caf2fa653ac8fb957ea1e6694ee40",
-            "existingTransactionId": undefined,
-            "externalId": "  opaque-01  ",
-            "identityKey": "sha256:b2b4f6c1a1712dfdd1fcc7d700885dfd19948dd2a29fa05c17fcb3a041720c86",
-            "importFingerprint": "{"version":1,"namespace":"shikin-statement-identity","strategy":"external_id","accountId":"bank","sourceNamespace":"Bank CSV","externalId":"  opaque-01  "}",
-            "lineNumber": 2,
-            "row": 2,
-            "status": "create",
-          },
-          {
-            "contentFingerprint": "sha256:888b3e41d4898d1b1622d3695e21fc902a3a64534b1dd1808893ef2bcd390ca0",
-            "existingTransactionId": undefined,
-            "externalId": "salary-02",
-            "identityKey": "sha256:f48d6b46cb07bd1367833f42be20402a48a4740ba420ad0f12022ea3e6907eb3",
-            "importFingerprint": "{"version":1,"namespace":"shikin-statement-identity","strategy":"external_id","accountId":"bank","sourceNamespace":"Bank CSV","externalId":"salary-02"}",
-            "lineNumber": 3,
-            "row": 3,
-            "status": "create",
-          },
-        ],
-        "success": true,
-        "summary": {
-          "importedRows": 2,
-          "skippedRows": 0,
-          "totalRows": 2,
+        {
+          lineNumber: 3,
+          status: 'create',
+          externalId: null,
+          importFingerprint: expect.stringContaining('"accountId":" bank "'),
         },
-      }
-    `)
+      ],
+    })
+    const otherPreview = await run({ ...options, account: 'Canonical fixture' })
+    const hashes = (plan: Record<string, unknown>) =>
+      (plan.rows as { contentFingerprint: string }[]).map((row) => row.contentFingerprint)
+    expect(hashes(preview)).not.toEqual(hashes(otherPreview))
     expect(state.db.serialize()).toEqual(before)
 
     expect(
       await run({
-        source: ' Bank CSV ',
-        reportingTreatment: 'exclude_from_cashflow',
+        ...options,
         apply: true,
         previewToken: preview.previewToken,
       })
@@ -150,7 +107,7 @@ describe('CSV parent-baseline plan compatibility', () => {
         .all()
     ).toEqual([
       {
-        account_id: 'bank',
+        account_id: ' bank ',
         category_id: 'food',
         type: 'expense',
         amount: 10,
@@ -166,7 +123,7 @@ describe('CSV parent-baseline plan compatibility', () => {
         import_external_id: '  opaque-01  ',
       },
       {
-        account_id: 'bank',
+        account_id: ' bank ',
         category_id: null,
         type: 'income',
         amount: 1234500,
@@ -179,24 +136,53 @@ describe('CSV parent-baseline plan compatibility', () => {
         note: null,
         ledger_treatment: 'normal',
         reporting_treatment: 'exclude_from_cashflow',
-        import_external_id: 'salary-02',
+        import_external_id: null,
       },
     ])
     expect(state.db.prepare('SELECT id, balance FROM accounts ORDER BY id').all()).toEqual([
-      { id: ' bank ', balance: 20000 },
-      { id: 'bank', balance: 9990 },
+      { id: ' bank ', balance: 19990 },
+      { id: 'bank', balance: 10000 },
     ])
   })
 
-  it('detects duplicates on the parsed account ID rather than the raw resolved ID', async () => {
+  it('keeps the existing identity and content fingerprints for a standard account ULID', async () => {
+    state.db.exec(`
+      INSERT INTO accounts (id, name, type, currency, balance)
+      VALUES ('01JZAZ7F1GZNRB5D02WYHJ3CYA', 'ULID fixture', 'checking', 'USD', 10000);
+    `)
+    writeFileSync(
+      file,
+      'date,description,amount,externalId\n' +
+        '2026-05-01,Coffee,-0.10,  bank-row  \n' +
+        '2026-05-01,Coffee,-0.10,\n'
+    )
+    expect(await run({ account: 'ULID fixture' })).toMatchObject({
+      success: true,
+      // Captured before changing account ID handling, for both identity strategies.
+      rows: [
+        {
+          identityKey: 'sha256:ac29f8dddec7cfc71e7c503cfc2875305c08887b2f1a9857152c2cb7c73b90f5',
+          contentFingerprint:
+            'sha256:8670296422342c4f86cb42dd6425a250c4647bfe0d62ca89d83106096ce90f42',
+        },
+        {
+          identityKey: 'sha256:5d8908a13cb8f14efe404ff763d6e80f246a442a16581e1079c3d1e840ae0fd1',
+          contentFingerprint:
+            'sha256:3b940d6e81258c9517ecee6e9cfa8826e94b1684b537064d2e6e4697f449473b',
+        },
+      ],
+    })
+  })
+
+  it('checks duplicates against the exact resolved account, not a similarly named ID', async () => {
     state.db.exec(`
       INSERT INTO transactions (
         id, account_id, type, amount, currency, description, date,
         import_source, import_external_id, created_at, updated_at
       ) VALUES
-        ('bank-duplicate', 'bank', 'expense', 10, 'USD', 'Existing canonical', '2026-05-01',
+        ('bank-decoy', 'bank', 'expense', 10, 'USD', 'Existing canonical', '2026-05-01',
          'csv-import', 'opaque-id', '2026-05-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z'),
-        ('padded-decoy', ' bank ', 'expense', 99, 'USD', 'Existing padded', '2026-05-01',
+        ('padded-duplicate', ' bank ', 'expense', 10, 'USD', 'Existing padded', '2026-05-01',
          'csv-import', 'opaque-id', '2026-05-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z');
       UPDATE app_data_state SET data_revision = 37 WHERE id = 1;
     `)
@@ -206,39 +192,11 @@ describe('CSV parent-baseline plan compatibility', () => {
     )
     const before = state.db.serialize()
     const preview = await run()
-    expect(publicPlan(preview)).toMatchInlineSnapshot(`
-      {
-        "account": {
-          "currency": "USD",
-          "id": " bank ",
-        },
-        "conflicts": [],
-        "dataRevision": 37,
-        "databaseId": "csv-parent-baseline",
-        "mode": "preview",
-        "previewToken": "sha256:86761d51262f0c9a3b77b6ba6c1d82960762fc2aceac3175f0f48fa7b3567789",
-        "requiredDecisions": [],
-        "rows": [
-          {
-            "contentFingerprint": "sha256:cb503c1e8aec0f515a9e1fcd73d4b61d37ae060bcb2bd074db67847ec18e9841",
-            "existingTransactionId": "bank-duplicate",
-            "externalId": "opaque-id",
-            "identityKey": "sha256:f7b315d1188c1a2440c550c7f5178eba58607e936b0e8e18cee81f817290f6be",
-            "importFingerprint": "{"version":1,"namespace":"shikin-statement-identity","strategy":"external_id","accountId":"bank","sourceNamespace":"csv-import","externalId":"opaque-id"}",
-            "legacyEvidenceUnverified": true,
-            "lineNumber": 2,
-            "row": 2,
-            "status": "idempotent",
-          },
-        ],
-        "success": true,
-        "summary": {
-          "importedRows": 0,
-          "skippedRows": 1,
-          "totalRows": 1,
-        },
-      }
-    `)
+    expect(preview).toMatchObject({
+      success: true,
+      account: { id: ' bank ', currency: 'USD' },
+      rows: [{ status: 'idempotent', existingTransactionId: 'padded-duplicate' }],
+    })
     expect(await run({ apply: true, previewToken: preview.previewToken })).toMatchObject({
       success: true,
       mode: 'reviewed_atomic',
@@ -246,4 +204,60 @@ describe('CSV parent-baseline plan compatibility', () => {
     })
     expect(state.db.serialize()).toEqual(before)
   })
+
+  it.each([
+    ['(-5.00)', /sign/i],
+    ['€12.34', /EUR.*USD/i],
+    ['1.005', /at most two decimal places/i],
+    ['"10,0.25"', /invalid amount/i],
+  ])(
+    'refuses CSV amount %s on its file line without importing a prefix',
+    async (amount, message) => {
+      writeFileSync(
+        file,
+        'date,description,amount,currency\n2026-05-01,Valid,-2.00,USD\n\n' +
+          `2026-05-02,Invalid,${amount},USD\n`
+      )
+      const before = state.db.serialize()
+      expect(await run({ apply: true })).toMatchObject({
+        success: false,
+        reason: 'csv_validation_failed',
+        errors: [{ lineNumber: 4, messages: [expect.stringMatching(message)] }],
+      })
+      expect(state.db.serialize()).toEqual(before)
+    }
+  )
+
+  it('preserves valid accounting negatives and grouped decimal amounts', async () => {
+    state.db.exec("UPDATE accounts SET currency = 'EUR' WHERE id = ' bank '")
+    writeFileSync(
+      file,
+      'date,description,amount,currency\n' +
+        '2026-05-01,European debit,"(€1.234,56)",EUR\n' +
+        '2026-05-02,Grouped credit,"€1,234.57",EUR\n'
+    )
+    expect(await run({ apply: true })).toMatchObject({ success: true })
+    expect(
+      state.db.prepare('SELECT type, amount, currency FROM transactions ORDER BY date').all()
+    ).toEqual([
+      { type: 'expense', amount: 123456, currency: 'EUR' },
+      { type: 'income', amount: 123457, currency: 'EUR' },
+    ])
+  })
+
+  it.each([false, true])(
+    'refuses a currency change during file read (reviewed=%s)',
+    async (reviewed) => {
+      writeFileSync(file, 'date,description,amount,currency\n2026-05-01,Deposit,20.00,USD\n')
+      const review = reviewed ? { previewToken: (await run()).previewToken } : {}
+      const applying = run({ apply: true, ...review })
+      state.db.exec("UPDATE accounts SET currency = 'EUR' WHERE id = ' bank '")
+      const afterCurrencyChange = state.db.serialize()
+      expect(await applying).toMatchObject({
+        success: false,
+        message: expect.stringMatching(/currency.*USD.*EUR/i),
+      })
+      expect(state.db.serialize()).toEqual(afterCurrencyChange)
+    }
+  )
 })

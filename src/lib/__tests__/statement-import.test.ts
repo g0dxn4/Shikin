@@ -35,7 +35,7 @@ describe('statement import service boundaries', () => {
 
   it('returns committed counts without owning store refreshes', async () => {
     mocks.parseStatement.mockReturnValue([
-      { date: '2026-01-01', amount: 1, description: 'Coffee', type: 'expense' },
+      { date: '2026-01-01', amountCentavos: 100, description: 'Coffee', type: 'expense' },
     ])
     mocks.withTransaction.mockResolvedValue({ imported: 1, skipped: 0 })
     const statement = await readStatementFile(file())
@@ -49,7 +49,7 @@ describe('statement import service boundaries', () => {
 
   it('rejects unsupported parser rows inside the transactional plan', async () => {
     mocks.parseStatement.mockReturnValue([
-      { date: '2026-01-01', amount: 1, description: 'Transfer', type: 'transfer' },
+      { date: '2026-01-01', amountCentavos: 100, description: 'Transfer', type: 'transfer' },
     ])
     mocks.withTransaction.mockImplementation(
       (callback: (tx: TransactionClient) => Promise<unknown>) =>
@@ -65,7 +65,7 @@ describe('statement import service boundaries', () => {
 
   it('reports planning database failures without claiming a preview token', async () => {
     mocks.parseStatement.mockReturnValue([
-      { date: '2026-01-01', amount: 1, description: 'Coffee', type: 'expense' },
+      { date: '2026-01-01', amountCentavos: 100, description: 'Coffee', type: 'expense' },
     ])
     mocks.withTransaction.mockRejectedValue(new Error('database unavailable'))
 
@@ -84,7 +84,7 @@ describe('statement import service boundaries', () => {
 
   it('reports a duplicate lookup failure without attempting a write', async () => {
     mocks.parseStatement.mockReturnValue([
-      { date: '2026-01-01', amount: 1, description: 'Coffee', type: 'expense' },
+      { date: '2026-01-01', amountCentavos: 100, description: 'Coffee', type: 'expense' },
     ])
     const execute = vi.fn()
     mocks.withTransaction.mockImplementation(
@@ -120,7 +120,7 @@ describe('statement import service boundaries', () => {
 
   it('keeps a committed import successful when post-commit refresh fails', async () => {
     mocks.parseStatement.mockReturnValue([
-      { date: '2026-01-01', amount: 1, description: 'Coffee', type: 'expense' },
+      { date: '2026-01-01', amountCentavos: 100, description: 'Coffee', type: 'expense' },
     ])
     mocks.withTransaction.mockResolvedValue({ imported: 1, skipped: 0 })
     mocks.fetchTransactions.mockRejectedValue(new Error('refresh exploded'))
@@ -140,7 +140,7 @@ describe('statement import service boundaries', () => {
 
   it('labels a failed token-bound apply as reviewed atomic', async () => {
     mocks.parseStatement.mockReturnValue([
-      { date: '2026-01-01', amount: 1, description: 'Coffee', type: 'expense' },
+      { date: '2026-01-01', amountCentavos: 100, description: 'Coffee', type: 'expense' },
     ])
     mocks.withTransaction.mockRejectedValue(new Error('stale revision'))
 

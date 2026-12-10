@@ -68,7 +68,7 @@ export function assignStatementOccurrenceOrdinals(
 export function canonicalStatementIdentityMaterial(
   input: StatementIdentityInput
 ): StatementIdentityMaterial {
-  const accountId = requiredTrimmed(input.accountId, 'accountId')
+  const accountId = requiredAccountId(input.accountId)
   const sourceNamespace = requiredTrimmed(input.sourceNamespace, 'sourceNamespace')
 
   if (hasExternalId(input.externalId)) {
@@ -124,7 +124,7 @@ function canonicalFallbackGroupMaterial(input: StatementIdentityInput): string {
   return JSON.stringify({
     version: 1,
     namespace: 'shikin-statement-fallback-group',
-    accountId: requiredTrimmed(input.accountId, 'accountId'),
+    accountId: requiredAccountId(input.accountId),
     sourceNamespace: requiredTrimmed(input.sourceNamespace, 'sourceNamespace'),
     date: requiredTrimmed(input.date, 'date'),
     type: input.type,
@@ -135,7 +135,7 @@ function canonicalFallbackGroupMaterial(input: StatementIdentityInput): string {
 }
 
 function validateExternalIdentity(input: StatementIdentityInput): void {
-  requiredTrimmed(input.accountId, 'accountId')
+  requiredAccountId(input.accountId)
   requiredTrimmed(input.sourceNamespace, 'sourceNamespace')
   requiredExact(input.externalId as string, 'externalId')
 }
@@ -146,6 +146,12 @@ function hasExternalId(value: string | null | undefined): value is string {
 
 function normalizeDescription(value: string): string {
   return requiredTrimmed(value, 'description').replace(/\s+/g, ' ').toLowerCase()
+}
+
+function requiredAccountId(value: string): string {
+  if (typeof value !== 'string') throw new TypeError('accountId must be a string')
+  if (!value) throw new TypeError('accountId must not be empty')
+  return value
 }
 
 function requiredTrimmed(value: string, label: string): string {

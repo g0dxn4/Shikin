@@ -23,13 +23,13 @@ describe('statement-parser', () => {
       expect(result).toHaveLength(2)
 
       expect(result[0].date).toBe('2024-01-15')
-      expect(result[0].amount).toBe(42.5)
+      expect(result[0].amountCentavos).toBe(4250)
       expect(result[0].type).toBe('expense')
       expect(result[0].description).toBe('WHOLE FOODS')
       expect(result[0].externalId).toBe('bank-row-42')
 
       expect(result[1].date).toBe('2024-01-31')
-      expect(result[1].amount).toBe(3000)
+      expect(result[1].amountCentavos).toBe(300_000)
       expect(result[1].type).toBe('income')
       expect(result[1].description).toBe('DIRECT DEPOSIT')
     })
@@ -47,7 +47,7 @@ describe('statement-parser', () => {
       const result = parseOFX(ofx)
       expect(result).toHaveLength(1)
       expect(result[0].description).toBe('NETFLIX - Monthly subscription')
-      expect(result[0].amount).toBe(15.99)
+      expect(result[0].amountCentavos).toBe(1599)
       expect(result[0].date).toBe('2024-02-01')
     })
 
@@ -86,6 +86,12 @@ describe('statement-parser', () => {
       expect(() =>
         parseOFX(`<STMTTRN><DTPOSTED>20240101<TRNAMT>${amount}<NAME>Bad</STMTTRN>`)
       ).toThrow(/invalid amount|safe centavo/i)
+    })
+
+    it('reports the source line of an over-precise OFX amount', () => {
+      expect(() =>
+        parseOFX('<STMTTRN>\n<DTPOSTED>20240101\n<TRNAMT>\n10.005</TRNAMT>\n</STMTTRN>')
+      ).toThrow(/OFX transaction 1.*two decimal places \(line 4\)/i)
     })
 
     it('rejects impossible dates and unclosed recognized OFX rows', () => {
@@ -142,12 +148,12 @@ PDirect Deposit
       expect(result).toHaveLength(2)
 
       expect(result[0].date).toBe('2024-01-15')
-      expect(result[0].amount).toBe(42.5)
+      expect(result[0].amountCentavos).toBe(4250)
       expect(result[0].type).toBe('expense')
       expect(result[0].description).toBe('Whole Foods')
 
       expect(result[1].date).toBe('2024-01-31')
-      expect(result[1].amount).toBe(3000)
+      expect(result[1].amountCentavos).toBe(300_000)
       expect(result[1].type).toBe('income')
     })
 
@@ -198,7 +204,7 @@ T-1,500.00
 PBig Purchase
 ^`
       const result = parseQIF(qif)
-      expect(result[0].amount).toBe(1500)
+      expect(result[0].amountCentavos).toBe(150_000)
     })
 
     it('handles U field as amount alternative', () => {
@@ -207,7 +213,7 @@ U-25.00
 PStore
 ^`
       const result = parseQIF(qif)
-      expect(result[0].amount).toBe(25)
+      expect(result[0].amountCentavos).toBe(2500)
       expect(result[0].type).toBe('expense')
     })
 
@@ -221,6 +227,37 @@ T10oops
 PInvalid
 ^`
       expect(() => parseQIF(qif)).toThrow(/QIF transaction 2 has invalid amount/i)
+    })
+
+    it.each([
+      [
+        'investment sections',
+        '!Type:Invst\nD01/02/2024\nNBuy\nYABC\nI10\nQ10\nT100.00\n^',
+        /QIF transaction 2.*investment.*Buy/i,
+      ],
+      [
+        'investment actions',
+        'D01/02/2024\nT100.00\nNBuy\n^',
+        /QIF transaction 2.*investment.*Buy/i,
+      ],
+      [
+        'transfers',
+        'D01/02/2024\nT-100.00\nL[Savings]\n^',
+        /QIF transaction 2.*transfer.*Savings/i,
+      ],
+      [
+        'split transfers',
+        'D01/02/2024\nT-100.00\nS[Savings]\n$100.00\n^',
+        /QIF transaction 2.*transfer.*Savings/i,
+      ],
+    ])('refuses QIF %s instead of returning a valid prefix', (_, record, reason) => {
+      expect(() => parseQIF(`!Type:Bank\nD01/01/2024\nT-10.00\n^\n${record}`)).toThrow(reason)
+    })
+
+    it('reports the source line of an over-precise QIF amount', () => {
+      expect(() => parseQIF('!Type:Bank\nD01/01/2024\nT-1,234.005\n^')).toThrow(
+        /QIF transaction 1.*two decimal places \(line 3\)/i
+      )
     })
 
     it('rejects missing amounts and impossible QIF dates', () => {

@@ -1,9 +1,10 @@
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
+import { parseDecimalCentavos } from '@shikin/finance-core'
 import {
   z,
   query,
-  toCentavos,
+  fromCentavos,
   boundedText,
   resolveAccountId,
   normalizeCurrencyCode,
@@ -126,6 +127,9 @@ const SUPPORTED_IMPORT_COLUMNS = new Set<string>([
   ...OPTIONAL_IMPORT_COLUMNS,
 ])
 
+// Validate user-entered fields without normalizing the already-resolved database key.
+const csvTransactionInputSchema = addTransactionInputSchema.omit({ accountId: true })
+
 function parseCsv(text: string): ParsedCsv {
   const rows: CsvRow[] = []
   const errors: Array<{ lineNumber: number; message: string }> = []
@@ -191,32 +195,54 @@ function normalizeHeader(value: string): string {
     .toLowerCase()
 }
 
-function parseMoneyCell(value: string): number | null {
-  const trimmed = value.trim()
-  if (!trimmed) return null
-  const isParenthesizedNegative = trimmed.startsWith('(') && trimmed.endsWith(')')
-  const unsigned = isParenthesizedNegative ? trimmed.slice(1, -1) : trimmed
-  const token = unsigned.replace(/[$€£¥\s]/g, '')
-  const lastComma = token.lastIndexOf(',')
-  const lastDot = token.lastIndexOf('.')
-  const decimalSeparator = lastComma > lastDot ? ',' : lastDot > lastComma ? '.' : null
-  let normalized = token
+function normalizeMoneyDigits(digits: string): string {
+  // A single separator is a decimal point. Grouping must be unambiguous.
+  if (/^\d{1,3}(?:,\d{3})+\.\d*$|^\d{1,3}(?:,\d{3}){2,}$/.test(digits)) {
+    return digits.replace(/,/g, '')
+  }
+  if (/^\d{1,3}(?:\.\d{3})+,\d*$|^\d{1,3}(?:\.\d{3}){2,}$/.test(digits)) {
+    return digits.replace(/\./g, '').replace(',', '.')
+  }
+  return digits.replace(',', '.')
+}
 
-  if (lastComma !== -1 && lastDot !== -1 && decimalSeparator) {
-    const thousandsSeparator = decimalSeparator === ',' ? '.' : ','
-    normalized = token.split(thousandsSeparator).join('').replace(decimalSeparator, '.')
-  } else if (decimalSeparator) {
-    const separatorIndex = decimalSeparator === ',' ? lastComma : lastDot
-    const decimals = token.length - separatorIndex - 1
-    const looksLikeThousands = decimals === 3 && /^-?\d{1,3}([,.]\d{3})+$/.test(token)
-    normalized = looksLikeThousands
-      ? token.split(decimalSeparator).join('')
-      : token.replace(decimalSeparator, '.')
+function parseMoneyCell(
+  value: string,
+  accountCurrency: string,
+  accountCurrencySymbol: string | undefined
+): { centavos: number } | { error: string } {
+  const trimmed = value.trim()
+  const parentheses = trimmed.startsWith('(') && trimmed.endsWith(')')
+  const token = parentheses ? trimmed.slice(1, -1).trim() : trimmed
+  const match =
+    /^(?<leadingSign>[+-])?\s*(?<prefix>[$€£¥])?\s*(?<innerSign>[+-])?\s*(?<digits>[\d.,]+)(?:\s*(?<suffix>[$€£¥]))?$/.exec(
+      token
+    )
+  if (!match?.groups) return { error: 'Invalid amount.' }
+  const { leadingSign, prefix, innerSign, digits, suffix } = match.groups
+  if ((parentheses && (leadingSign || innerSign)) || (leadingSign && innerSign)) {
+    return { error: 'Amount must not contain more than one sign.' }
+  }
+  if (prefix && suffix) return { error: 'Amount must not contain more than one currency symbol.' }
+  const symbol = prefix ?? suffix
+  if (symbol && symbol !== accountCurrencySymbol) {
+    const denomination = symbol === '€' ? ' (EUR)' : symbol === '£' ? ' (GBP)' : ''
+    return {
+      error: `Amount currency symbol ${symbol}${denomination} does not match account currency ${accountCurrency}.`,
+    }
   }
 
-  const parsed = Number(normalized)
-  if (!Number.isFinite(parsed)) return null
-  return isParenthesizedNegative ? -parsed : parsed
+  const sign = parentheses ? '-' : (leadingSign ?? innerSign ?? '')
+  const result = parseDecimalCentavos(sign + normalizeMoneyDigits(digits))
+  if (result.ok) return { centavos: result.centavos }
+  switch (result.reason) {
+    case 'invalid_decimal':
+      return { error: 'Invalid amount.' }
+    case 'excess_precision':
+      return { error: 'Amount must have at most two decimal places.' }
+    case 'unsafe_centavos':
+      return { error: 'Amount is outside the safe centavo range.' }
+  }
 }
 
 function normalizeOptionalCell(value: string | undefined): string | undefined {
@@ -227,7 +253,7 @@ function normalizeOptionalCell(value: string | undefined): string | undefined {
 function buildImportRowInput({
   row,
   headers,
-  accountId,
+  accountCurrencySymbol,
   accountCurrency,
   defaultSource,
   ledgerTreatment,
@@ -236,14 +262,19 @@ function buildImportRowInput({
 }: {
   row: CsvRow
   headers: string[]
-  accountId: string
+  accountCurrencySymbol: string | undefined
   accountCurrency: string
   defaultSource: string
   ledgerTreatment: 'normal' | 'staged_no_balance_impact'
   reportingTreatment: 'normal' | 'exclude_from_cashflow'
   stagingBatchId?: string
 }):
-  | { success: true; input: ImportTransactionInput; externalId: string | null }
+  | {
+      success: true
+      input: Omit<ImportTransactionInput, 'accountId'>
+      amountCentavos: number
+      externalId: string | null
+    }
   | { success: false; errors: string[] } {
   const errors: string[] = []
   const values = Object.fromEntries(
@@ -258,8 +289,9 @@ function buildImportRowInput({
     errors.push(`Row has ${row.fields.length} cells but header has ${headers.length}.`)
   }
 
-  const amount = parseMoneyCell(values.amount ?? '')
-  if (amount === null) errors.push('amount must be a finite number.')
+  const money = parseMoneyCell(values.amount ?? '', accountCurrency, accountCurrencySymbol)
+  const amount = 'centavos' in money ? money.centavos : null
+  if ('error' in money) errors.push(money.error)
   if (amount === 0) errors.push('amount must be non-zero.')
 
   const rawType = normalizeOptionalCell(values.type)?.toLowerCase()
@@ -295,12 +327,12 @@ function buildImportRowInput({
   const noteParts = [normalizeOptionalCell(values.note)].filter((value): value is string =>
     Boolean(value)
   )
-  const input: ImportTransactionInput = {
-    amount: Math.abs(amount),
+  const amountCentavos = Math.abs(amount)
+  const input: Omit<ImportTransactionInput, 'accountId'> = {
+    amount: fromCentavos(amountCentavos),
     type,
     description: values.description.trim(),
     date: values.date.trim(),
-    accountId,
     dryRun: true,
     ledgerTreatment,
     reportingTreatment,
@@ -317,7 +349,7 @@ function buildImportRowInput({
   if (source) input.source = source
   if (note) input.note = note
 
-  return { success: true, input, externalId }
+  return { success: true, input, amountCentavos, externalId }
 }
 
 function extractExternalIds(note: string | null | undefined): string[] {
@@ -333,7 +365,8 @@ function extractExternalIds(note: string | null | undefined): string[] {
 
 function findDuplicateImportTransaction(
   input: ImportTransactionInput,
-  externalId: string | null
+  externalId: string | null,
+  amountCentavos: number
 ): ImportDuplicateMatch {
   if (externalId) {
     const rows =
@@ -360,7 +393,7 @@ function findDuplicateImportTransaction(
   const duplicateCheck = findTransactionDuplicate({
     accountId: input.accountId,
     date: input.date,
-    amountCentavos: toCentavos(input.amount),
+    amountCentavos,
     type: input.type,
     status: input.status,
     description: input.description,
@@ -584,6 +617,7 @@ async function planCsvImportRow({
   rowNumber,
   headers,
   account,
+  accountCurrencySymbol,
   defaultSource,
   ledgerTreatment,
   reportingTreatment,
@@ -594,6 +628,7 @@ async function planCsvImportRow({
   rowNumber: number
   headers: string[]
   account: ResolvedImportAccount
+  accountCurrencySymbol: string | undefined
   defaultSource: string
   ledgerTreatment: 'normal' | 'staged_no_balance_impact'
   reportingTreatment: 'normal' | 'exclude_from_cashflow'
@@ -603,7 +638,7 @@ async function planCsvImportRow({
   const built = buildImportRowInput({
     row,
     headers,
-    accountId: account.id,
+    accountCurrencySymbol,
     accountCurrency: account.currency,
     defaultSource,
     ledgerTreatment,
@@ -623,7 +658,7 @@ async function planCsvImportRow({
     }
   }
 
-  const parsedInput = safeParseToolInput(addTransactionInputSchema, built.input)
+  const parsedInput = safeParseToolInput(csvTransactionInputSchema, built.input)
   if (!parsedInput.success) {
     const messages = parsedInput.error.issues.map((issue) => issue.message)
     const error = { row: rowNumber, lineNumber: row.lineNumber, messages }
@@ -638,9 +673,13 @@ async function planCsvImportRow({
     }
   }
 
-  // CSV construction narrows the shape; keep the schema's transformed field values intact.
-  const validatedInput = parsedInput.data as ImportTransactionInput
-  const duplicate = findDuplicateImportTransaction(validatedInput, built.externalId)
+  const accountId = account.id
+  const validatedInput = { ...parsedInput.data, accountId } as ImportTransactionInput
+  const duplicate = findDuplicateImportTransaction(
+    validatedInput,
+    built.externalId,
+    built.amountCentavos
+  )
   if (duplicate && !allowDuplicate) {
     return {
       row: {
@@ -660,11 +699,10 @@ async function planCsvImportRow({
     }
   }
 
-  const prepared = prepareAddTransaction({
-    ...parsedInput.data,
-    dryRun: true,
-    allowDuplicate,
-  })
+  const prepared = prepareAddTransaction(
+    { ...parsedInput.data, accountId, dryRun: true, allowDuplicate },
+    built.amountCentavos
+  )
   if (!prepared.success) {
     const messages = [String(prepared.message ?? 'Row failed validation.')]
     const error = { row: rowNumber, lineNumber: row.lineNumber, messages }
@@ -685,7 +723,7 @@ async function planCsvImportRow({
       lineNumber: row.lineNumber,
       externalId: built.externalId,
       input: {
-        accountId: validatedInput.accountId,
+        accountId,
         amountCentavos: prepared.amountCentavos,
         type: validatedInput.type,
         description: validatedInput.description,
@@ -743,12 +781,23 @@ async function planCsvImportRows({
   const previewRows: ImportRowOutput[] = []
   const errors: ImportValidationIssue[] = []
   const atomicRows: AtomicImportRow[] = []
+  const currency = normalizeCurrencyCode(account.currency)
+  const accountCurrencySymbol = /^[A-Z]{3}$/.test(currency)
+    ? new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency,
+        currencyDisplay: 'narrowSymbol',
+      })
+        .formatToParts(0)
+        .find((part) => part.type === 'currency')?.value
+    : undefined
 
   for (const [index, row] of dataRows.entries()) {
     const plannedRow = await planCsvImportRow({
       row,
       rowNumber: index + 2,
       headers,
+      accountCurrencySymbol,
       account,
       defaultSource,
       ledgerTreatment,

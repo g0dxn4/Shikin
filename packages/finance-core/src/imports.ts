@@ -61,13 +61,19 @@ function exactExternalId(value: string | null | undefined): string | null {
 }
 
 function assertFinancialContent(input: ImportFinancialContentInput): void {
+  if (typeof input.accountId !== 'string' || !input.accountId) {
+    throw new TypeError('accountId must not be empty')
+  }
   if (!['income', 'expense', 'transfer'].includes(input.type)) {
     throw new TypeError(`Unsupported transaction type: ${String(input.type)}`)
   }
   if (!Number.isSafeInteger(input.amountCentavos) || input.amountCentavos < 0) {
     throw new RangeError('amountCentavos must be a non-negative safe integer')
   }
-  if (input.type === 'transfer' && !input.transferToAccountId) {
+  if (
+    input.type === 'transfer' &&
+    (typeof input.transferToAccountId !== 'string' || !input.transferToAccountId)
+  ) {
     throw new TypeError('transferToAccountId is required for transfer content')
   }
   if (input.type !== 'transfer' && input.transferToAccountId) {
@@ -81,16 +87,14 @@ export function canonicalImportFinancialContent(input: ImportFinancialContentInp
   return JSON.stringify({
     version: 1,
     namespace: 'shikin-import-financial-content',
-    accountId: requiredTrimmed(input.accountId, 'accountId'),
+    accountId: input.accountId,
     sourceNamespace: requiredTrimmed(input.sourceNamespace, 'sourceNamespace'),
     externalId: exactExternalId(input.externalId),
     date: requiredTrimmed(input.date, 'date'),
     type: input.type,
     amountCentavos: input.amountCentavos,
     currency: requiredTrimmed(input.currency, 'currency').toUpperCase(),
-    transferToAccountId: input.transferToAccountId
-      ? requiredTrimmed(input.transferToAccountId, 'transferToAccountId')
-      : null,
+    transferToAccountId: input.transferToAccountId || null,
   })
 }
 

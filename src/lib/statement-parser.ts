@@ -1,11 +1,12 @@
 /**
  * OFX/QFX/QIF bank statement parsers.
- * Returns parsed transactions with main-unit amounts (caller converts to centavos).
+ * Returns parsed transactions with exact integer centavos.
  */
+import { parseDecimalCentavos } from '@shikin/finance-core'
 
 export interface ParsedTransaction {
   date: string // ISO 8601 date (YYYY-MM-DD)
-  amount: number // Positive magnitude; type carries direction
+  amountCentavos: number // Positive magnitude; type carries direction
   description: string
   type: 'expense' | 'income'
   externalId?: string
@@ -13,8 +14,11 @@ export interface ParsedTransaction {
   currency?: string
 }
 
-const STRICT_NUMBER_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/
-const STRICT_GROUPED_NUMBER_PATTERN = /^[+-]?(?:(?:\d{1,3}(?:,\d{3})+)|\d+)(?:\.\d*)?$/
+const QIF_GROUPED_AMOUNT = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?$/
+const QIF_LEDGER_SECTION = /^(?:bank|cash|ccard|oth a|oth l)$/i
+const QIF_INVESTMENT_ACTION =
+  /^(?:(?:buy|sell|cg(?:long|mid|short)|div|intinc|margint|miscexp|miscinc|rtrncap)x?|reinv(?:div|int|lg|md|sh|misc)|shrs(?:in|out)|stksplit|x(?:in|out))$/i
+const QIF_TRANSFER_ACTION = /^(?:transfer|xfer)$/i
 
 function isRealIsoDate(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
@@ -28,16 +32,21 @@ function isRealIsoDate(value: string): boolean {
   )
 }
 
-function parseStrictAmount(raw: string, label: string, allowGroupedThousands = false): number {
-  const token = raw.trim()
-  const pattern = allowGroupedThousands ? STRICT_GROUPED_NUMBER_PATTERN : STRICT_NUMBER_PATTERN
-  if (!pattern.test(token)) throw new Error(`${label} has invalid amount "${raw}"`)
-  const amount = Number(token.replace(/,/g, ''))
-  const centavos = Math.round(Math.abs(amount) * 100)
-  if (!Number.isFinite(amount) || !Number.isSafeInteger(centavos) || centavos <= 0) {
+function parseStatementAmount(raw: string, label: string, line: number, qif = false): number {
+  const token = qif && QIF_GROUPED_AMOUNT.test(raw) ? raw.replace(/,/g, '') : raw
+  const result = parseDecimalCentavos(token)
+  if (!result.ok) {
+    if (result.reason === 'excess_precision') {
+      throw new Error(`${label} amount must have at most two decimal places (line ${line})`)
+    }
+    if (result.reason === 'invalid_decimal') {
+      throw new Error(`${label} has invalid amount "${raw}"`)
+    }
+  }
+  if (!result.ok || result.centavos === 0) {
     throw new Error(`${label} amount is not a positive safe centavo value`)
   }
-  return amount
+  return result.centavos
 }
 
 function declaredOfxCurrency(content: string): string | undefined {
@@ -80,6 +89,9 @@ export function parseOFX(content: string): ParsedTransaction[] {
   }
 
   let rowIndex = 0
+  const lineBreaks = /\r\n?|\n/g
+  let nextLineBreak = lineBreaks.exec(content)
+  let line = 1
   for (const match of blocks) {
     rowIndex++
     const block = match[1]
@@ -92,14 +104,20 @@ export function parseOFX(content: string): ParsedTransaction[] {
     if (!dateRaw) throw new Error(`OFX transaction ${rowIndex} is missing DTPOSTED`)
     if (!amountRaw) throw new Error(`OFX transaction ${rowIndex} is missing TRNAMT`)
     const date = parseOFXDate(dateRaw, rowIndex)
-    const amount = parseStrictAmount(amountRaw, `OFX transaction ${rowIndex}`)
+    const amountTag = /<TRNAMT>\s*/i.exec(block)!
+    const amountOffset = match.index + '<STMTTRN>'.length + amountTag.index + amountTag[0].length
+    while (nextLineBreak && nextLineBreak.index < amountOffset) {
+      line++
+      nextLineBreak = lineBreaks.exec(content)
+    }
+    const amount = parseStatementAmount(amountRaw, `OFX transaction ${rowIndex}`, line)
     const description = (
       name && memo && name !== memo ? `${name} - ${memo}` : name || memo || 'Unknown'
     ).trim()
 
     transactions.push({
       date,
-      amount: Math.abs(amount),
+      amountCentavos: Math.abs(amount),
       description,
       type: amount >= 0 ? 'income' : 'expense',
       ...(externalId ? { externalId } : {}),
@@ -131,22 +149,41 @@ function parseOFXDate(raw: string, rowIndex: number): string {
 /** Parse QIF records, rejecting malformed recognized financial records instead of omitting them. */
 export function parseQIF(content: string): ParsedTransaction[] {
   const transactions: ParsedTransaction[] = []
-  const lines = content.split(/\r?\n/)
+  const lines = content.split(/\r\n?|\n/)
   let currentDate: string | null = null
   let currentAmount: number | null = null
   let currentPayee = ''
   let currentMemo = ''
   let hasData = false
   let recordIndex = 1
+  let unsupportedSection: string | null = null
+  let action = ''
+  let hasInvestmentFields = false
+  let transferAccount = ''
 
   const flush = () => {
     if (!hasData) return
+    if (unsupportedSection !== null) {
+      const kind = /^(?:invst|port)$/i.test(unsupportedSection) ? 'investment ' : ''
+      const detail = action ? ` (action "${action}")` : ''
+      throw new Error(
+        `QIF transaction ${recordIndex} uses unsupported ${kind}section "${unsupportedSection}"${detail}`
+      )
+    }
+    if (hasInvestmentFields || QIF_INVESTMENT_ACTION.test(action)) {
+      const detail = action ? ` "${action}"` : ''
+      throw new Error(`QIF transaction ${recordIndex} has unsupported investment action${detail}`)
+    }
+    if (transferAccount || QIF_TRANSFER_ACTION.test(action)) {
+      const detail = transferAccount ? ` ${transferAccount}` : ''
+      throw new Error(`QIF transaction ${recordIndex} has an unsupported account transfer${detail}`)
+    }
     if (!currentDate) throw new Error(`QIF transaction ${recordIndex} is missing a valid date`)
     if (currentAmount === null)
       throw new Error(`QIF transaction ${recordIndex} is missing an amount`)
     transactions.push({
       date: currentDate,
-      amount: Math.abs(currentAmount),
+      amountCentavos: Math.abs(currentAmount),
       description: currentPayee || currentMemo || 'Unknown',
       type: currentAmount >= 0 ? 'income' : 'expense',
     })
@@ -155,14 +192,31 @@ export function parseQIF(content: string): ParsedTransaction[] {
     currentPayee = ''
     currentMemo = ''
     hasData = false
+    action = ''
+    hasInvestmentFields = false
+    transferAccount = ''
     recordIndex++
   }
 
-  for (const rawLine of lines) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith('!')) continue
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index].trim()
+    if (!line) continue
+    if (line.startsWith('!')) {
+      const header = /^!Type:\s*(.*)$/i.exec(line)
+      if (header || /^!Account$/i.test(line)) {
+        flush()
+        const section = header ? header[1] : 'Account'
+        unsupportedSection = QIF_LEDGER_SECTION.test(section) ? null : section || line
+      }
+      continue
+    }
     const code = line[0]
     const value = line.substring(1).trim()
+    if (unsupportedSection !== null && code !== '^') {
+      hasData = true
+      if (code === 'N') action = value
+      continue
+    }
     switch (code) {
       case 'D':
         hasData = true
@@ -171,7 +225,12 @@ export function parseQIF(content: string): ParsedTransaction[] {
       case 'T':
       case 'U':
         hasData = true
-        currentAmount = parseStrictAmount(value, `QIF transaction ${recordIndex}`, true)
+        currentAmount = parseStatementAmount(
+          value,
+          `QIF transaction ${recordIndex}`,
+          index + 1,
+          true
+        )
         break
       case 'P':
         currentPayee = value
@@ -180,6 +239,26 @@ export function parseQIF(content: string): ParsedTransaction[] {
       case 'M':
         currentMemo = value
         hasData = true
+        break
+      case 'N':
+        if (QIF_INVESTMENT_ACTION.test(value) || QIF_TRANSFER_ACTION.test(value)) {
+          action = value
+          hasData = true
+        }
+        break
+      case 'Y':
+      case 'I':
+      case 'Q':
+      case 'O':
+        hasInvestmentFields = true
+        hasData = true
+        break
+      case 'L':
+      case 'S':
+        if (value.startsWith('[')) {
+          transferAccount = value
+          hasData = true
+        }
         break
       case '^':
         flush()

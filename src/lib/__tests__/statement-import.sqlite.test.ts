@@ -152,7 +152,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
       mockParseStatement.mockReturnValue([
         {
           date: '2026-07-13',
-          amount: 1,
+          amountCentavos: 100,
           description: 'Malformed currency',
           type: 'expense',
           currency: 'US-D',
@@ -180,7 +180,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 12.25,
+        amountCentavos: 1225,
         description: 'Default expense',
         type: 'expense',
       },
@@ -220,13 +220,13 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2025-01-10',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'History expense',
         type: 'expense',
       },
       {
         date: '2025-01-11',
-        amount: 25,
+        amountCentavos: 2500,
         description: 'History income',
         type: 'income',
       },
@@ -312,7 +312,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2025-01-10',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Not interpreted',
         type: 'expense',
       },
@@ -359,7 +359,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2025-01-10',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Bound treatment',
         type: 'expense',
       },
@@ -392,7 +392,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2025-01-10',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Stable identity',
         type: 'expense',
         externalId: 'same-row',
@@ -423,7 +423,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValueOnce([
       {
         date: '2025-01-10',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Posted history',
         type: 'expense',
         externalId: 'posted-history',
@@ -438,7 +438,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValueOnce([
       {
         date: '2025-01-11',
-        amount: 5,
+        amountCentavos: 500,
         description: 'Pending hold',
         type: 'expense',
         externalId: 'pending-hold',
@@ -525,13 +525,13 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Earlier row',
         type: 'expense',
       },
       {
         date: '2026-07-14',
-        amount: 20,
+        amountCentavos: 2000,
         description: 'Failing row',
         type: 'expense',
       },
@@ -555,13 +555,13 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Coffee',
         type: 'expense',
       },
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Coffee',
         type: 'expense',
       },
@@ -595,7 +595,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Bound row',
         type: 'expense',
         externalId: 'opaque-001',
@@ -627,7 +627,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Original source description',
         type: 'expense',
         externalId: 'Case-Sensitive-01',
@@ -648,7 +648,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 11,
+        amountCentavos: 1100,
         description: 'Original source description',
         type: 'expense',
         externalId: 'Case-Sensitive-01',
@@ -675,11 +675,11 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Expense',
         type: 'expense',
       },
-      { date: '2026-07-14', amount: 25, description: 'Income', type: 'income' },
+      { date: '2026-07-14', amountCentavos: 2500, description: 'Income', type: 'income' },
     ])
 
     const result = await importStatementFile(statementFile(), 'account-1')
@@ -700,11 +700,11 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 12.25,
+        amountCentavos: 1225,
         description: 'Groceries',
         type: 'expense',
       },
-      { date: '2026-07-14', amount: 30, description: 'Refund', type: 'income' },
+      { date: '2026-07-14', amountCentavos: 3000, description: 'Refund', type: 'income' },
     ])
 
     const result = await importStatementFile(statementFile(), 'account-1')
@@ -724,7 +724,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Incoming source label',
         type: 'expense',
         externalId: 'incoming-id',
@@ -774,7 +774,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Incoming',
         type: 'expense',
         externalId: 'incoming-id',
@@ -800,7 +800,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Incoming source B row',
         type: 'expense',
         externalId: 'source-b-id',
@@ -903,7 +903,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Incoming',
         type: 'expense',
         externalId: 'incoming-id',
@@ -943,7 +943,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Incoming',
         type: 'expense',
         externalId: 'incoming-id',
@@ -979,7 +979,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'One row',
         type: 'expense',
         externalId: 'source-id',
@@ -1007,7 +1007,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Blocked',
         type: 'expense',
       },
@@ -1030,7 +1030,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Archive account',
         type: 'income',
       },
@@ -1060,11 +1060,11 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: Number.MAX_SAFE_INTEGER / 100,
+        amountCentavos: Number.MAX_SAFE_INTEGER,
         description: 'At limit',
         type,
       },
-      { date: '2026-07-14', amount: 0.01, description: 'Overflow', type },
+      { date: '2026-07-14', amountCentavos: 1, description: 'Overflow', type },
     ])
 
     const result = await importStatementFile(statementFile(), 'account-1')
@@ -1081,13 +1081,13 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: Number.MAX_SAFE_INTEGER / 100,
+        amountCentavos: Number.MAX_SAFE_INTEGER,
         description: 'At limit',
         type: 'income',
       },
       {
         date: '2026-07-14',
-        amount: 0.01,
+        amountCentavos: 1,
         description: 'Overflow',
         type: 'income',
       },
@@ -1109,7 +1109,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 0.1,
+        amountCentavos: 10,
         description: 'Overflow',
         type: 'income',
       },
@@ -1129,13 +1129,13 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 0.02,
+        amountCentavos: 2,
         description: 'Intermediate overflow',
         type: 'income',
       },
       {
         date: '2026-07-14',
-        amount: 0.02,
+        amountCentavos: 2,
         description: 'Cancelling expense',
         type: 'expense',
       },
@@ -1186,7 +1186,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'Audited row',
         type: 'expense',
       },
@@ -1203,7 +1203,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'USD row',
         type: 'expense',
         currency: 'USD',
@@ -1234,7 +1234,7 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     mockParseStatement.mockReturnValue([
       {
         date: '2026-07-13',
-        amount: 10,
+        amountCentavos: 1000,
         description: 'No currency',
         type: 'expense',
       },
@@ -1262,6 +1262,28 @@ describe('importStatementFile real schema 021 SQLite rollback and staging', () =
     })
     expect(db.prepare("SELECT balance FROM accounts WHERE id='account-1'").get()).toEqual({
       balance: 10_000,
+    })
+  })
+
+  it('keeps large OFX amounts exact in the ledger and source identity', async () => {
+    mockParseStatement.mockImplementation(actualStatementParser.parseStatement)
+    const payload = `<OFX><STMTRS><CURDEF>USD
+<STMTTRN><DTPOSTED>20260713<TRNAMT>70368744177664.01<NAME>Exact deposit</STMTTRN>
+</STMTRS></OFX>`
+
+    expect(
+      await importStatementFile(statementFile('exact.ofx', payload), 'account-1')
+    ).toMatchObject({
+      imported: 1,
+      skipped: 0,
+      errors: [],
+    })
+    expect(db.prepare('SELECT amount, import_fingerprint FROM transactions').get()).toEqual({
+      amount: 7_036_874_417_766_401,
+      import_fingerprint: expect.stringContaining('"amountCentavos":7036874417766401'),
+    })
+    expect(db.prepare("SELECT balance FROM accounts WHERE id='account-1'").get()).toEqual({
+      balance: 7_036_874_417_776_401,
     })
   })
 })

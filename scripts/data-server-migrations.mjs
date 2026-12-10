@@ -6,6 +6,9 @@ import {
 import {
   CURRENT_SHIKIN_MIGRATIONS,
   CURRENT_SHIKIN_SCHEMA,
+  QUOTE_CURRENCY_BACKFILL_SQL,
+  QUOTE_RECURRENCE_IMPORT_INDEX_QUERY,
+  planQuoteRecurrenceImportIndexRepair,
   CLASSIFICATION_TYPES_MIGRATION,
   CLASSIFICATION_TYPES_SCHEMA,
   classificationTypesStatements,
@@ -193,6 +196,18 @@ function assertTransactionStatusReady(database) {
   }
 }
 
+function repairImportIndexes(db) {
+  const { checks, statements } = planQuoteRecurrenceImportIndexRepair(
+    db.prepare(QUOTE_RECURRENCE_IMPORT_INDEX_QUERY).all()
+  )
+  for (const { sql, message } of checks) {
+    if (db.prepare(sql).get()) {
+      throw new Error(`${message}. Cannot repair the index without changing recorded evidence.`)
+    }
+  }
+  for (const statement of statements) db.exec(statement)
+}
+
 function validateCurrentDatabase(db) {
   const tableRows = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()
   const existingTables = new Set(tableRows.map((row) => row.name))
@@ -216,6 +231,12 @@ function validateCurrentDatabase(db) {
   }
 
   assertTransactionStatusReady(db)
+  if (
+    planQuoteRecurrenceImportIndexRepair(db.prepare(QUOTE_RECURRENCE_IMPORT_INDEX_QUERY).all())
+      .statements.length
+  ) {
+    throw new Error('Database is missing required Shikin quote or transaction import indexes.')
+  }
 
   const migrationRows = db.prepare('SELECT id, name FROM _migrations').all()
   assertSupportedSchemaVersion(migrationRows)
@@ -305,8 +326,7 @@ function runMigrationsOnConnection(db) {
 
   assertSupportedSchemaVersion(db.prepare('SELECT id, name FROM _migrations').all())
   if (applied.has(SCOPED_BUDGETS_MIGRATION)) {
-    validateCurrentDatabase(db)
-    return
+    return runBackendFoundationUpgrade(db, applied)
   }
 
   // Do not replay already-applied status/timestamp repair DML on 019/020.
@@ -1078,11 +1098,24 @@ WHERE (currency IS NULL OR TRIM(currency) = '') AND account_id IS NOT NULL;
 }
 
 function runBackendFoundationUpgrade(db, applied) {
+  if (!db.inTransaction) {
+    return db
+      .transaction(() => {
+        const rows = db.prepare('SELECT id, name FROM _migrations').all()
+        assertSupportedSchemaVersion(rows)
+        runBackendFoundationUpgrade(db, new Set(rows.map(({ name }) => name)))
+      })
+      .immediate()
+  }
+  if (applied.has(SCOPED_BUDGETS_MIGRATION)) {
+    repairImportIndexes(db)
+    validateCurrentDatabase(db)
+    return
+  }
+
   if (!applied.has('020_quote_recurrence_import_identity')) {
     ensureTableColumn(db, 'stock_prices', 'quote_currency', 'TEXT')
-    db.prepare(
-      `UPDATE stock_prices SET quote_currency = UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'USD')) WHERE quote_currency IS NULL OR TRIM(quote_currency) = ''`
-    ).run()
+    db.exec(QUOTE_CURRENCY_BACKFILL_SQL)
     ensureTableColumn(
       db,
       'recurring_rules',
@@ -1099,21 +1132,12 @@ function runBackendFoundationUpgrade(db, applied) {
     ensureTableColumn(db, 'transactions', 'import_external_id', 'TEXT')
     ensureTableColumn(db, 'transactions', 'import_fingerprint', 'TEXT')
     ensureTableColumn(db, 'net_worth_snapshots', 'currency', 'TEXT')
-    db.exec(`
-      CREATE INDEX IF NOT EXISTS idx_stock_prices_quote
-        ON stock_prices(symbol, quote_currency, date);
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_import_external
-        ON transactions(account_id, import_source, import_external_id)
-        WHERE import_external_id IS NOT NULL;
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_import_fingerprint
-        ON transactions(import_fingerprint)
-        WHERE import_fingerprint IS NOT NULL;
-    `)
     db.prepare(
       "INSERT OR IGNORE INTO _migrations (id, name) VALUES (20, '020_quote_recurrence_import_identity')"
     ).run()
     applied.add('020_quote_recurrence_import_identity')
   }
+  repairImportIndexes(db)
 
   db.exec(`
     CREATE TRIGGER IF NOT EXISTS trg_transactions_snapshot_account_insert

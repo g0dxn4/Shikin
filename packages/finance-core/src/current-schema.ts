@@ -198,6 +198,75 @@ export const CURRENT_SHIKIN_SCHEMA = {
   ],
 } as const
 
+// 020 quote denominations come from recorded evidence, never a fallback currency.
+export const QUOTE_CURRENCY_BACKFILL_SQL = `
+  UPDATE stock_prices SET quote_currency = UPPER(TRIM(currency))
+  WHERE (quote_currency IS NULL OR TRIM(quote_currency) = '') AND TRIM(currency) <> ''
+`
+
+const legacyImportIdentityIndex = 'idx_transactions_import_identity'
+export const QUOTE_RECURRENCE_IMPORT_INDEXES = [
+  {
+    name: 'idx_stock_prices_quote',
+    sql: 'CREATE INDEX idx_stock_prices_quote ON stock_prices(symbol, quote_currency, date)',
+  },
+  {
+    name: 'idx_transactions_import_external',
+    sql: 'CREATE UNIQUE INDEX idx_transactions_import_external ON transactions(account_id, import_source, import_external_id) WHERE import_external_id IS NOT NULL',
+    conflict: {
+      // SQLite's unique index treats NULL key parts as distinct.
+      sql: `SELECT 1 FROM transactions
+        WHERE account_id IS NOT NULL AND import_source IS NOT NULL AND import_external_id IS NOT NULL
+        GROUP BY account_id, import_source, import_external_id HAVING COUNT(*) > 1 LIMIT 1`,
+      message: 'Conflicting transaction import external IDs',
+    },
+  },
+  {
+    name: 'idx_transactions_import_fingerprint',
+    sql: 'CREATE UNIQUE INDEX idx_transactions_import_fingerprint ON transactions(import_fingerprint) WHERE import_fingerprint IS NOT NULL',
+    conflict: {
+      sql: `SELECT 1 FROM transactions WHERE import_fingerprint IS NOT NULL
+        GROUP BY import_fingerprint HAVING COUNT(*) > 1 LIMIT 1`,
+      message: 'Conflicting transaction import fingerprints',
+    },
+  },
+] as const
+
+export const QUOTE_RECURRENCE_IMPORT_INDEX_QUERY = `
+  SELECT name, sql FROM sqlite_master WHERE type = 'index' AND LOWER(name) IN (
+    ${[...QUOTE_RECURRENCE_IMPORT_INDEXES.map(({ name }) => name), legacyImportIdentityIndex]
+      .map((name) => `'${name}'`)
+      .join(', ')}
+  )
+`
+
+type IndexDefinition = { name: string; sql: string | null }
+
+function normalizeIndexSql(sql: string | null | undefined): string | undefined {
+  return sql
+    ?.trim()
+    .toLowerCase()
+    .replace(/\s*([(),])\s*/g, '$1')
+    .replace(/\s+/g, ' ')
+}
+
+/** Run all returned checks before the statements, under the migration writer lock. */
+export function planQuoteRecurrenceImportIndexRepair(indexes: readonly IndexDefinition[]) {
+  const checks: Array<{ sql: string; message: string }> = []
+  const statements: string[] = []
+  for (const index of QUOTE_RECURRENCE_IMPORT_INDEXES) {
+    const existing = indexes.find(({ name }) => name.toLowerCase() === index.name)
+    if (normalizeIndexSql(existing?.sql) === normalizeIndexSql(index.sql)) continue
+    if ('conflict' in index) checks.push(index.conflict)
+    if (existing) statements.push(`DROP INDEX ${index.name}`)
+    statements.push(index.sql)
+  }
+  if (indexes.some(({ name }) => name.toLowerCase() === legacyImportIdentityIndex)) {
+    statements.push(`DROP INDEX ${legacyImportIdentityIndex}`)
+  }
+  return { checks, statements }
+}
+
 /** Only protects callers shipping this check; it cannot protect older binaries. */
 export function assertSupportedSchemaVersion(rows: readonly { id?: number; name: string }[]): void {
   if (

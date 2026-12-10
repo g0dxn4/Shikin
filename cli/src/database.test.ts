@@ -12,48 +12,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  CURRENT_SHIKIN_MIGRATIONS,
-  BACKEND_FOUNDATION_MIGRATION,
-  FINANCIAL_REVISION_TABLES,
-} from '@shikin/finance-core'
-import { applyBackendFoundationTestSchema } from './backend-foundation-test-schema.js'
-import { applyFinancialSemanticsTestSchema } from './financial-semantics-test-schema.js'
+import { CURRENT_SHIKIN_MIGRATIONS } from '@shikin/finance-core'
+import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 
 const tempHomes = new Set<string>()
-
-function seedTransactionStatusTriggers(db: Database.Database): void {
-  db.exec(`
-    CREATE TRIGGER trg_transactions_status_insert_valid
-    BEFORE INSERT ON transactions
-    FOR EACH ROW
-    WHEN NEW.status IS NOT NULL AND TRIM(NEW.status) != '' AND NEW.status NOT IN ('pending', 'posted', 'cleared')
-    BEGIN
-      SELECT RAISE(ABORT, 'Invalid transaction status');
-    END;
-    CREATE TRIGGER trg_transactions_status_insert_default
-    AFTER INSERT ON transactions
-    FOR EACH ROW
-    WHEN NEW.status IS NULL OR TRIM(NEW.status) = ''
-    BEGIN
-      UPDATE transactions SET status = 'posted' WHERE id = NEW.id;
-    END;
-    CREATE TRIGGER trg_transactions_status_update_valid
-    BEFORE UPDATE OF status ON transactions
-    FOR EACH ROW
-    WHEN NEW.status IS NOT NULL AND TRIM(NEW.status) != '' AND NEW.status NOT IN ('pending', 'posted', 'cleared')
-    BEGIN
-      SELECT RAISE(ABORT, 'Invalid transaction status');
-    END;
-    CREATE TRIGGER trg_transactions_status_update_default
-    AFTER UPDATE OF status ON transactions
-    FOR EACH ROW
-    WHEN NEW.status IS NULL OR TRIM(NEW.status) = ''
-    BEGIN
-      UPDATE transactions SET status = 'posted' WHERE id = NEW.id;
-    END;
-  `)
-}
 
 function createCliDatabasePath(homeDir: string): string {
   return createCliDatabasePathFromDataHome(join(homeDir, '.local', 'share'))
@@ -68,212 +30,39 @@ function createCliDatabasePathFromDataHome(dataHome: string): string {
 function seedCoreShikinSchema(
   dbPath: string,
   migrations: readonly string[] = CURRENT_SHIKIN_MIGRATIONS,
-  options: {
-    includeCliQolTransactionColumns?: boolean
-    includeCliQolTables?: boolean
-    transactionStatusDefinition?: string
-  } = {}
+  mutate?: (db: Database.Database) => void
 ): void {
-  const includeCliQolTransactionColumns = options.includeCliQolTransactionColumns ?? true
-  const includeCliQolTables = options.includeCliQolTables ?? true
-  const transactionStatusDefinition =
-    options.transactionStatusDefinition ?? "status TEXT NOT NULL DEFAULT 'posted'"
   const db = new Database(dbPath)
-  db.exec(`
-    CREATE TABLE _migrations (
-      id INTEGER PRIMARY KEY,
-      name TEXT NOT NULL UNIQUE,
-      applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE TABLE accounts (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      balance INTEGER NOT NULL DEFAULT 0,
-      type TEXT NOT NULL DEFAULT 'checking'
-    );
-    CREATE TABLE categories (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      type TEXT NOT NULL
-    );
-    CREATE TABLE transactions (
-      id TEXT PRIMARY KEY,
-      account_id TEXT NOT NULL,
-      transfer_to_account_id TEXT,
-      type TEXT NOT NULL,
-      amount INTEGER NOT NULL,
-      date TEXT NOT NULL
-      ${
-        includeCliQolTransactionColumns
-          ? `,
-      ${transactionStatusDefinition},
-      source TEXT,
-      note TEXT,
-      recurring_rule_id TEXT,
-      is_placeholder INTEGER NOT NULL DEFAULT 0,
-      placeholder_status TEXT,
-      resolved_at TEXT,
-      resolved_by_transaction_id TEXT,
-      placeholder_reason TEXT,
-      placeholder_parent_transaction_id TEXT,
-      import_source TEXT,
-      import_external_id TEXT,
-      import_fingerprint TEXT`
-          : ''
-      }
-    );
-    CREATE TABLE settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL,
-      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-  `)
-
-  if (includeCliQolTables) {
-    db.exec(`
-      CREATE TABLE audit_log (
-        id TEXT PRIMARY KEY,
-        entity TEXT NOT NULL,
-        entity_id TEXT,
-        action TEXT NOT NULL,
-        before_json TEXT,
-        after_json TEXT,
-        source TEXT,
-        note TEXT,
-        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-      );
-      CREATE TABLE cashflow_buckets (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        description TEXT,
-        target_amount INTEGER,
-        balance INTEGER NOT NULL DEFAULT 0,
-        currency TEXT NOT NULL DEFAULT 'USD',
-        sort_order INTEGER NOT NULL DEFAULT 0,
-        is_active INTEGER NOT NULL DEFAULT 1,
-        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-      );
-      CREATE TABLE cashflow_bucket_allocations (
-        id TEXT PRIMARY KEY,
-        bucket_id TEXT NOT NULL,
-        transaction_id TEXT,
-        amount INTEGER NOT NULL,
-        currency TEXT NOT NULL DEFAULT 'USD',
-        allocation_date TEXT NOT NULL,
-        source TEXT,
-        note TEXT,
-        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-      );
-      CREATE TABLE category_suggestions (
-        id TEXT PRIMARY KEY,
-        transaction_id TEXT,
-        description TEXT NOT NULL,
-        suggested_category_id TEXT,
-        suggested_subcategory_id TEXT,
-        confidence REAL NOT NULL DEFAULT 0,
-        status TEXT NOT NULL DEFAULT 'pending',
-        source TEXT,
-        note TEXT,
-        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-        reviewed_at TEXT
-      );
-      CREATE TABLE credit_card_statements (
-        id TEXT PRIMARY KEY,
-        account_id TEXT NOT NULL,
-        statement_start_date TEXT,
-        statement_end_date TEXT NOT NULL,
-        due_date TEXT NOT NULL,
-        statement_balance INTEGER NOT NULL DEFAULT 0,
-        minimum_payment INTEGER NOT NULL DEFAULT 0,
-        paid_amount INTEGER NOT NULL DEFAULT 0,
-        currency TEXT NOT NULL DEFAULT 'USD',
-        status TEXT NOT NULL DEFAULT 'open',
-        source TEXT,
-        note TEXT,
-        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-      );
-      CREATE TABLE stock_prices (
-        id TEXT PRIMARY KEY,
-        currency TEXT,
-        quote_currency TEXT
-      );
-      CREATE TABLE recurring_rules (
-        id TEXT PRIMARY KEY,
-        anchor_kind TEXT,
-        anchor_day INTEGER
-      );
-      CREATE TABLE net_worth_snapshots (
-        id TEXT PRIMARY KEY,
-        currency TEXT
-      );
-    `)
-  }
-
-  if (includeCliQolTransactionColumns) {
-    seedTransactionStatusTriggers(db)
-  }
-
-  if (migrations.includes('019_financial_semantics')) {
-    applyFinancialSemanticsTestSchema(db)
-  }
-
-  if (
-    includeCliQolTables &&
-    includeCliQolTransactionColumns &&
-    migrations.includes('019_financial_semantics')
-  ) {
-    // Abbreviated readiness fixtures still need all financial trigger targets.
-    for (const table of FINANCIAL_REVISION_TABLES) {
-      if (
-        [
-          'instrument_prices',
-          'transaction_consumption_classifications',
-          'source_coverage',
-          'reconciliation_corrections',
-          'transfer_match_provenance',
-          'duplicate_review_decisions',
-          'card_statement_payment_links',
-        ].includes(table)
-      )
-        continue
-      db.exec(
-        table === 'budgets'
-          ? 'CREATE TABLE IF NOT EXISTS budgets (id TEXT PRIMARY KEY, category_id TEXT)'
-          : `CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY)`
-      )
+  try {
+    runHostedTestMigrations(db)
+    for (const name of CURRENT_SHIKIN_MIGRATIONS) {
+      if (!migrations.includes(name)) db.prepare('DELETE FROM _migrations WHERE name = ?').run(name)
     }
-    db.exec(
-      'CREATE TABLE IF NOT EXISTS recaps (id TEXT PRIMARY KEY); ALTER TABLE investments ADD COLUMN avg_cost_basis INTEGER NOT NULL DEFAULT 0'
-    )
-    if (migrations.includes(BACKEND_FOUNDATION_MIGRATION))
-      applyBackendFoundationTestSchema(db, migrations.includes('024_scoped_budgets'))
+    mutate?.(db)
+  } finally {
+    db.close()
   }
-
-  for (const migration of migrations) {
-    db.prepare('INSERT OR IGNORE INTO _migrations (id, name) VALUES (?, ?)').run(
-      Number(migration.slice(0, 3)),
-      migration
-    )
-  }
-
-  db.close()
 }
 
-function addCreditCardColumns(dbPath: string): void {
-  const db = new Database(dbPath)
-  db.exec(`
-    ALTER TABLE accounts ADD COLUMN credit_limit INTEGER;
-    ALTER TABLE accounts ADD COLUMN statement_closing_day INTEGER;
-    ALTER TABLE accounts ADD COLUMN payment_due_day INTEGER;
-  `)
-  db.close()
+function removeTransactionStatusColumn(db: Database.Database) {
+  const triggers = db
+    .prepare<
+      [],
+      { name: string; sql: string }
+    >("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'trg_transactions_status_*'")
+    .all()
+  for (const { name } of triggers) db.exec(`DROP TRIGGER ${name}`)
+  db.exec('DROP INDEX idx_transactions_status; ALTER TABLE transactions DROP COLUMN status')
+  return triggers
 }
 
 function insertAccount(dbPath: string, name: string, id = 'acct-1'): void {
   const db = new Database(dbPath)
-  db.prepare('INSERT INTO accounts (id, name, balance) VALUES (?, ?, ?)').run(id, name, 1000)
+  db.prepare("INSERT INTO accounts (id, name, type, balance) VALUES (?, ?, 'checking', ?)").run(
+    id,
+    name,
+    1000
+  )
   db.close()
 }
 
@@ -414,7 +203,6 @@ describe('CLI database readiness', { timeout: 20_000 }, () => {
       dbPath,
       CURRENT_SHIKIN_MIGRATIONS.filter((m) => m !== '001_core_tables' && m !== '003_credit_cards')
     )
-    addCreditCardColumns(dbPath)
     const { query, close } = await importFreshDatabaseModule(homeDir)
     expect(() => query('SELECT 1')).toThrow(/Missing required migration metadata/)
     close()
@@ -435,7 +223,8 @@ describe('CLI database readiness', { timeout: 20_000 }, () => {
 
     seedCoreShikinSchema(
       createCliDatabasePath(homeDir),
-      CURRENT_SHIKIN_MIGRATIONS.filter((migration) => migration !== '003_credit_cards')
+      CURRENT_SHIKIN_MIGRATIONS.filter((migration) => migration !== '003_credit_cards'),
+      (db) => db.exec('ALTER TABLE accounts DROP COLUMN credit_limit')
     )
 
     const { query, close } = await importFreshDatabaseModule(homeDir)
@@ -453,7 +242,6 @@ describe('CLI database readiness', { timeout: 20_000 }, () => {
 
     const dbPath = createCliDatabasePath(homeDir)
     seedCoreShikinSchema(dbPath, [])
-    addCreditCardColumns(dbPath)
 
     const { query, close } = await importFreshDatabaseModule(homeDir)
 
@@ -486,8 +274,14 @@ describe('CLI database readiness', { timeout: 20_000 }, () => {
     const homeDir = mkdtempSync(join(tmpdir(), 'shikin-db-'))
     tempHomes.add(homeDir)
 
-    seedCoreShikinSchema(createCliDatabasePath(homeDir), CURRENT_SHIKIN_MIGRATIONS, {
-      includeCliQolTransactionColumns: false,
+    seedCoreShikinSchema(createCliDatabasePath(homeDir), CURRENT_SHIKIN_MIGRATIONS, (db) => {
+      removeTransactionStatusColumn(db)
+      db.exec(`
+        DROP INDEX idx_transactions_recurring_rule;
+        ALTER TABLE transactions DROP COLUMN source;
+        ALTER TABLE transactions DROP COLUMN note;
+        ALTER TABLE transactions DROP COLUMN recurring_rule_id;
+      `)
     })
 
     const { query, close } = await importFreshDatabaseModule(homeDir)
@@ -503,8 +297,10 @@ describe('CLI database readiness', { timeout: 20_000 }, () => {
     const homeDir = mkdtempSync(join(tmpdir(), 'shikin-db-'))
     tempHomes.add(homeDir)
 
-    seedCoreShikinSchema(createCliDatabasePath(homeDir), CURRENT_SHIKIN_MIGRATIONS, {
-      transactionStatusDefinition: "status TEXT DEFAULT 'pending'",
+    seedCoreShikinSchema(createCliDatabasePath(homeDir), CURRENT_SHIKIN_MIGRATIONS, (db) => {
+      const triggers = removeTransactionStatusColumn(db)
+      db.exec("ALTER TABLE transactions ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'")
+      for (const { sql } of triggers) db.exec(sql)
     })
 
     const { query, close } = await importFreshDatabaseModule(homeDir)
@@ -538,8 +334,8 @@ describe('CLI database readiness', { timeout: 20_000 }, () => {
     const homeDir = mkdtempSync(join(tmpdir(), 'shikin-db-'))
     tempHomes.add(homeDir)
 
-    seedCoreShikinSchema(createCliDatabasePath(homeDir), CURRENT_SHIKIN_MIGRATIONS, {
-      includeCliQolTables: false,
+    seedCoreShikinSchema(createCliDatabasePath(homeDir), CURRENT_SHIKIN_MIGRATIONS, (db) => {
+      db.exec('DROP TABLE audit_log')
     })
 
     const { query, close } = await importFreshDatabaseModule(homeDir)
@@ -696,15 +492,15 @@ describe('CLI database readiness', { timeout: 20_000 }, () => {
     const homeDir = mkdtempSync(join(tmpdir(), 'shikin-db-'))
     tempHomes.add(homeDir)
     const dbPath = createCliDatabasePath(homeDir)
-    const candidatePath = join(homeDir, 'candidate-v019.db')
+    const candidatePath = join(homeDir, 'candidate-v023.db')
     seedCoreShikinSchema(dbPath)
-    seedCoreShikinSchema(candidatePath, CURRENT_SHIKIN_MIGRATIONS.slice(0, -1))
-    insertAccount(candidatePath, 'previous schema account')
     const previousSchemaDb = new Database(candidatePath)
-    previousSchemaDb
-      .prepare('INSERT INTO net_worth_snapshots (id, currency) VALUES (?, NULL)')
-      .run('snapshot-1')
+    runHostedTestMigrations(previousSchemaDb, 23)
+    previousSchemaDb.exec(
+      "INSERT INTO net_worth_snapshots (id, date, currency) VALUES ('snapshot-1', '2026-01-01', NULL)"
+    )
     previousSchemaDb.close()
+    insertAccount(candidatePath, 'previous schema account')
 
     const { restoreDatabase, close } = await importFreshDatabaseModule(homeDir)
     const preview = await restoreDatabase({ sourcePath: candidatePath })

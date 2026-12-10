@@ -6,45 +6,10 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type * as DatabaseModule from './database.js'
 import type * as OsModule from 'node:os'
-import { CURRENT_SHIKIN_MIGRATIONS } from '@shikin/finance-core'
-import { applyFinancialSemanticsTestSchema } from './financial-semantics-test-schema.js'
-import { applyBackendFoundationTestSchema } from './backend-foundation-test-schema.js'
+import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 
 const tempDirs = new Set<string>()
 const cleanupCallbacks = new Set<() => void>()
-
-function seedTransactionStatusTriggers(db: Database.Database): void {
-  db.exec(`
-    CREATE TRIGGER trg_transactions_status_insert_valid
-    BEFORE INSERT ON transactions
-    FOR EACH ROW
-    WHEN NEW.status IS NOT NULL AND TRIM(NEW.status) != '' AND NEW.status NOT IN ('pending', 'posted', 'cleared')
-    BEGIN
-      SELECT RAISE(ABORT, 'Invalid transaction status');
-    END;
-    CREATE TRIGGER trg_transactions_status_insert_default
-    AFTER INSERT ON transactions
-    FOR EACH ROW
-    WHEN NEW.status IS NULL OR TRIM(NEW.status) = ''
-    BEGIN
-      UPDATE transactions SET status = 'posted' WHERE id = NEW.id;
-    END;
-    CREATE TRIGGER trg_transactions_status_update_valid
-    BEFORE UPDATE OF status ON transactions
-    FOR EACH ROW
-    WHEN NEW.status IS NOT NULL AND TRIM(NEW.status) != '' AND NEW.status NOT IN ('pending', 'posted', 'cleared')
-    BEGIN
-      SELECT RAISE(ABORT, 'Invalid transaction status');
-    END;
-    CREATE TRIGGER trg_transactions_status_update_default
-    AFTER UPDATE OF status ON transactions
-    FOR EACH ROW
-    WHEN NEW.status IS NULL OR TRIM(NEW.status) = ''
-    BEGIN
-      UPDATE transactions SET status = 'posted' WHERE id = NEW.id;
-    END;
-  `)
-}
 
 function createTempHome(): string {
   const dir = mkdtempSync(join(tmpdir(), 'shikin-tools-sqlite-'))
@@ -81,214 +46,8 @@ function seedDatabase({
 
   const db = new Database(dbPath)
   db.pragma('foreign_keys = ON')
-  db.exec(`
-    CREATE TABLE _migrations (
-      id INTEGER PRIMARY KEY,
-      name TEXT NOT NULL UNIQUE,
-      applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE TABLE accounts (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      type TEXT NOT NULL CHECK (type IN ('checking', 'savings', 'credit_card', 'cash', 'investment', 'crypto', 'other')),
-      currency TEXT NOT NULL DEFAULT 'USD',
-      balance INTEGER NOT NULL DEFAULT 0,
-      icon TEXT,
-      color TEXT,
-      is_archived INTEGER NOT NULL DEFAULT 0,
-      credit_limit INTEGER,
-      statement_closing_day INTEGER,
-      payment_due_day INTEGER,
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE TABLE categories (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL UNIQUE,
-      icon TEXT,
-      color TEXT,
-      type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer')),
-      sort_order INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE TABLE subcategories (
-      id TEXT PRIMARY KEY,
-      category_id TEXT NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
-      name TEXT NOT NULL,
-      sort_order INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE TABLE settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL,
-      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE TABLE recurring_rules (
-      id TEXT PRIMARY KEY,
-      description TEXT NOT NULL,
-      amount INTEGER NOT NULL,
-      currency TEXT NOT NULL DEFAULT 'USD',
-      type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer')),
-      frequency TEXT NOT NULL CHECK (frequency IN ('daily', 'weekly', 'biweekly', 'monthly', 'quarterly', 'yearly')),
-      next_date TEXT NOT NULL,
-      end_date TEXT,
-      account_id TEXT NOT NULL REFERENCES accounts(id),
-      to_account_id TEXT REFERENCES accounts(id),
-      category_id TEXT REFERENCES categories(id),
-      subcategory_id TEXT REFERENCES subcategories(id),
-      tags TEXT DEFAULT '',
-      notes TEXT,
-      active INTEGER DEFAULT 1,
-      anchor_kind TEXT,
-      anchor_day INTEGER,
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE TABLE transactions (
-      id TEXT PRIMARY KEY,
-      account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-      category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
-      subcategory_id TEXT,
-      type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer')),
-      amount INTEGER NOT NULL,
-      currency TEXT NOT NULL DEFAULT 'USD',
-      description TEXT NOT NULL,
-      notes TEXT,
-      date TEXT NOT NULL,
-      tags TEXT DEFAULT '[]',
-      is_recurring INTEGER NOT NULL DEFAULT 0,
-      transfer_to_account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
-      status TEXT NOT NULL DEFAULT 'posted',
-      source TEXT,
-      note TEXT,
-      recurring_rule_id TEXT,
-      import_source TEXT,
-      import_external_id TEXT,
-      import_fingerprint TEXT,
-      is_placeholder INTEGER NOT NULL DEFAULT 0,
-      placeholder_status TEXT,
-      resolved_at TEXT,
-      resolved_by_transaction_id TEXT,
-      placeholder_reason TEXT,
-      placeholder_parent_transaction_id TEXT,
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE TABLE account_balance_history (
-      id TEXT PRIMARY KEY,
-      account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-      date TEXT NOT NULL,
-      balance INTEGER NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-      UNIQUE(account_id, date)
-    );
-    CREATE TABLE audit_log (
-      id TEXT PRIMARY KEY,
-      entity TEXT NOT NULL,
-      entity_id TEXT,
-      action TEXT NOT NULL,
-      before_json TEXT,
-      after_json TEXT,
-      source TEXT,
-      note TEXT,
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE TABLE cashflow_buckets (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      description TEXT,
-      target_amount INTEGER,
-      balance INTEGER NOT NULL DEFAULT 0,
-      currency TEXT NOT NULL DEFAULT 'USD',
-      sort_order INTEGER NOT NULL DEFAULT 0,
-      is_active INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE TABLE cashflow_bucket_allocations (
-      id TEXT PRIMARY KEY,
-      bucket_id TEXT NOT NULL,
-      transaction_id TEXT,
-      amount INTEGER NOT NULL,
-      currency TEXT NOT NULL DEFAULT 'USD',
-      allocation_date TEXT NOT NULL,
-      source TEXT,
-      note TEXT,
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE TABLE category_suggestions (
-      id TEXT PRIMARY KEY,
-      transaction_id TEXT,
-      description TEXT NOT NULL,
-      suggested_category_id TEXT,
-      suggested_subcategory_id TEXT,
-      confidence REAL NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'pending',
-      source TEXT,
-      note TEXT,
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-      reviewed_at TEXT
-    );
-    CREATE TABLE credit_card_statements (
-      id TEXT PRIMARY KEY,
-      account_id TEXT NOT NULL,
-      statement_start_date TEXT,
-      statement_end_date TEXT NOT NULL,
-      due_date TEXT NOT NULL,
-      statement_balance INTEGER NOT NULL DEFAULT 0,
-      minimum_payment INTEGER NOT NULL DEFAULT 0,
-      paid_amount INTEGER NOT NULL DEFAULT 0,
-      currency TEXT NOT NULL DEFAULT 'USD',
-      status TEXT NOT NULL DEFAULT 'open',
-      source TEXT,
-      note TEXT,
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE TABLE transaction_splits (
-      id TEXT PRIMARY KEY,
-      transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
-      category_id TEXT NOT NULL REFERENCES categories(id),
-      subcategory_id TEXT REFERENCES subcategories(id),
-      amount INTEGER NOT NULL,
-      notes TEXT,
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE TABLE subscriptions (id TEXT PRIMARY KEY, account_id TEXT REFERENCES accounts(id));
-    CREATE TABLE budgets (id TEXT PRIMARY KEY);
-    CREATE TABLE budget_periods (id TEXT PRIMARY KEY);
-    CREATE TABLE investments (
-      id TEXT PRIMARY KEY,
-      account_id TEXT REFERENCES accounts(id),
-      avg_cost_basis INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE stock_prices (
-      id TEXT PRIMARY KEY,
-      quote_currency TEXT
-    );
-    CREATE TABLE exchange_rates (id TEXT PRIMARY KEY);
-    CREATE TABLE category_rules (id TEXT PRIMARY KEY);
-    CREATE TABLE goals (id TEXT PRIMARY KEY, account_id TEXT REFERENCES accounts(id));
-    CREATE TABLE net_worth_snapshots (
-      id TEXT PRIMARY KEY,
-      currency TEXT
-    );
-    CREATE TABLE recaps (id TEXT PRIMARY KEY);
-  `)
-
-  seedTransactionStatusTriggers(db)
-  applyFinancialSemanticsTestSchema(db)
-
-  // This fixture supplies the pre-021 schema; the helper installs the complete 021+ tail.
-  for (const migration of CURRENT_SHIKIN_MIGRATIONS.filter(
-    (name) => Number.parseInt(name, 10) < 21
-  )) {
-    db.prepare('INSERT INTO _migrations (id, name) VALUES (?, ?)').run(
-      Number(migration.slice(0, 3)),
-      migration
-    )
-  }
-  applyBackendFoundationTestSchema(db)
+  runHostedTestMigrations(db)
+  db.exec('DELETE FROM categories')
 
   db.prepare(
     `INSERT INTO accounts (id, name, type, currency, balance, is_archived)
@@ -746,6 +505,7 @@ describe('CLI tools SQLite transaction rollback', () => {
       .get() as { sql: string }
     // Bypass only the fixture's input gate to represent an already-stored legacy row.
     fixture.exec('DROP TRIGGER trg_transactions_status_update_valid')
+    fixture.pragma('ignore_check_constraints = ON')
     fixture.exec(`UPDATE transactions SET ${assignment} WHERE id = 'tx-1'`)
     fixture.exec(statusTrigger.sql)
     fixture.close()

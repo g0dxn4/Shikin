@@ -1,10 +1,13 @@
 // @vitest-environment node
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { CURRENT_SHIKIN_MIGRATIONS } from '@shikin/finance-core'
 import Database from 'better-sqlite3'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // @ts-expect-error CLI tsconfig has no '@' alias; Vitest resolves it.
 import { runTauriMigrations } from '@/lib/tauri-database-schema'
+import type * as Ledger from './database.js'
 import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 
 type Row = Record<string, unknown>
@@ -96,10 +99,7 @@ function maskGeneratedRows(name: string, columns: Column[], rows: Row[], generat
     if (!isNew) continue
     for (const { name: column } of nowColumns) {
       const value = row[column]
-      if (
-        typeof value === 'string' &&
-        /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)
-      ) {
+      if (typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)) {
         row[column] = generatedNow
       }
     }
@@ -108,25 +108,30 @@ function maskGeneratedRows(name: string, columns: Column[], rows: Row[], generat
 
 function inspect(db: Database.Database, generated?: GeneratedRows): DatabaseSnapshot {
   const master = db
-    .prepare<[], SchemaObject>(
-      'SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name'
-    )
+    .prepare<
+      [],
+      SchemaObject
+    >('SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name')
     .all()
   const tables = Object.fromEntries(
-    master.filter(({ type }) => type === 'table').map(({ name }) => {
-      const columns = db.prepare<[string], Column>('SELECT * FROM pragma_table_xinfo(?)').all(name)
-      const indexes = db
-        .prepare<[string], { name: string }>('SELECT * FROM pragma_index_list(?)')
-        .all(name)
-        .map((index) => ({
-          ...index,
-          columns: db.prepare('SELECT * FROM pragma_index_xinfo(?)').all(index.name),
-        }))
-      const foreignKeys = db.prepare('SELECT * FROM pragma_foreign_key_list(?)').all(name)
-      const rows = tableRows(db, name)
-      if (generated) maskGeneratedRows(name, columns, rows, generated)
-      return [name, { columns, indexes, foreignKeys, rows }]
-    })
+    master
+      .filter(({ type }) => type === 'table')
+      .map(({ name }) => {
+        const columns = db
+          .prepare<[string], Column>('SELECT * FROM pragma_table_xinfo(?)')
+          .all(name)
+        const indexes = db
+          .prepare<[string], { name: string }>('SELECT * FROM pragma_index_list(?)')
+          .all(name)
+          .map((index) => ({
+            ...index,
+            columns: db.prepare('SELECT * FROM pragma_index_xinfo(?)').all(index.name),
+          }))
+        const foreignKeys = db.prepare('SELECT * FROM pragma_foreign_key_list(?)').all(name)
+        const rows = tableRows(db, name)
+        if (generated) maskGeneratedRows(name, columns, rows, generated)
+        return [name, { columns, indexes, foreignKeys, rows }]
+      })
   )
   return {
     master: generated
@@ -181,6 +186,64 @@ function legacyEvidence(db: Database.Database) {
   `)
 }
 
+function reproduceOldCliIndexes(db: Database.Database) {
+  db.exec(`
+    DROP INDEX idx_stock_prices_quote;
+    DROP INDEX idx_transactions_import_external;
+    DROP INDEX idx_transactions_import_fingerprint;
+    CREATE INDEX idx_transactions_import_identity
+      ON transactions(account_id, import_source, import_external_id);
+    CREATE INDEX idx_transactions_import_fingerprint
+      ON transactions(account_id, import_fingerprint);
+  `)
+}
+
+function seedImportEvidence(db: Database.Database) {
+  db.exec(`
+    INSERT INTO accounts (id, name, type) VALUES ('bank', 'Bank', 'checking');
+    INSERT INTO transactions
+      (id, account_id, type, amount, description, date, import_source, import_external_id, import_fingerprint)
+    VALUES ('first', 'bank', 'expense', 100, 'First', '2026-01-01', 'statement', 'bank-1', 'sha-first');
+  `)
+}
+
+function insertImportEvidence(
+  db: Database.Database,
+  account: string,
+  externalId: string | null,
+  fingerprint: string | null
+) {
+  db.prepare(
+    `INSERT INTO transactions
+      (id, account_id, type, amount, description, date, import_source, import_external_id, import_fingerprint)
+     VALUES ('second', ?, 'expense', 100, 'Second', '2026-01-02', 'statement', ?, ?)`
+  ).run(account, externalId, fingerprint)
+}
+
+function expectImportIndexesEnforced(db: Database.Database) {
+  expect(
+    db
+      .prepare(
+        `SELECT name, "unique", partial FROM pragma_index_list('transactions')
+        WHERE name LIKE 'idx_transactions_import_%' ORDER BY name`
+      )
+      .all()
+  ).toEqual([
+    { name: 'idx_transactions_import_external', unique: 1, partial: 1 },
+    { name: 'idx_transactions_import_fingerprint', unique: 1, partial: 1 },
+  ])
+  expect(
+    db
+      .prepare("SELECT name FROM pragma_index_info('idx_stock_prices_quote') ORDER BY seqno")
+      .pluck()
+      .all()
+  ).toEqual(['symbol', 'quote_currency', 'date'])
+  expect(() => insertImportEvidence(db, 'bank', 'bank-1', 'sha-new')).toThrow(/UNIQUE/)
+  db.exec("INSERT INTO accounts (id, name, type) VALUES ('other', 'Other', 'checking')")
+  expect(() => insertImportEvidence(db, 'other', null, 'sha-first')).toThrow(/UNIQUE/)
+  insertImportEvidence(db, 'other', 'bank-1', null)
+}
+
 describe('bridge and Tauri migration copies', () => {
   it('normalizes SQL formatting without changing quoted tokens', () => {
     expect(
@@ -201,19 +264,16 @@ describe('bridge and Tauri migration copies', () => {
   it.each([
     ['bridge', 'Tauri'],
     ['Tauri', 'bridge'],
-  ] as const)(
-    'leaves %s output unchanged when opened by %s',
-    async (writer, reader) => {
-      const db = database()
-      await migrate[writer](db)
-      const before = inspect(db)
-      const totalChanges = db.prepare('SELECT total_changes()').pluck()
-      const changesBefore = totalChanges.get()
-      await migrate[reader](db)
-      expectSameDatabase(inspect(db), before)
-      expect(totalChanges.get()).toBe(changesBefore)
-    }
-  )
+  ] as const)('leaves %s output unchanged when opened by %s', async (writer, reader) => {
+    const db = database()
+    await migrate[writer](db)
+    const before = inspect(db)
+    const totalChanges = db.prepare('SELECT total_changes()').pluck()
+    const changesBefore = totalChanges.get()
+    await migrate[reader](db)
+    expectSameDatabase(inspect(db), before)
+    expect(totalChanges.get()).toBe(changesBefore)
+  })
 
   // 019 is the oldest boundary runHostedTestMigrations can construct.
   it.each([19, 20] as const)('agree on an upgrade from %i with legacy rows', async (through) => {
@@ -224,9 +284,10 @@ describe('bridge and Tauri migration copies', () => {
     const tauri = database(bridge.serialize())
     await migrateCopies(bridge, tauri)
     const bridgeResult = inspect(bridge, { through })
-    expect(bridgeResult.tables.categories.rows, '019/020 tail preserves category deletions').toEqual(
-      categories
-    )
+    expect(
+      bridgeResult.tables.categories.rows,
+      '019/020 tail preserves category deletions'
+    ).toEqual(categories)
     expectSameDatabase(inspect(tauri, { through }), bridgeResult)
   })
 
@@ -234,7 +295,10 @@ describe('bridge and Tauri migration copies', () => {
     const bridge = database()
     // Use the historical SQL as a fixture, not as a third migration runner.
     bridge.exec(
-      readFileSync(new URL('../../src-tauri/migrations/001_core_tables.sql', import.meta.url), 'utf8')
+      readFileSync(
+        new URL('../../src-tauri/migrations/001_core_tables.sql', import.meta.url),
+        'utf8'
+      )
     )
     bridge.exec(`
       CREATE TABLE _migrations (
@@ -264,11 +328,148 @@ describe('bridge and Tauri migration copies', () => {
     expect(
       tauriResult.tables.categories.rows,
       'Tauri restores exactly the deleted 001 defaults'
-    ).toEqual([
-      ...retained,
-      ...deleted.map((row) => ({ ...row, created_at: generatedNow })),
-    ])
+    ).toEqual([...retained, ...deleted.map((row) => ({ ...row, created_at: generatedNow }))])
     tauriResult.tables.categories.rows = retained
     expectSameDatabase(tauriResult, bridgeResult)
+  })
+})
+
+describe('CLI restore schema parity', () => {
+  let home: string
+  let source: string
+  let ledger: typeof Ledger
+
+  beforeEach(async () => {
+    home = mkdtempSync(join(tmpdir(), 'shikin-schema-parity-'))
+    source = join(home, 'backup.db')
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('SHIKIN_RESPECT_XDG_DATA_HOME', '0')
+    vi.resetModules()
+    // Load the CLI after setting the home; storage paths are resolved at module load.
+    ledger = await import('./database.js')
+  })
+
+  afterEach(() => {
+    ledger.close()
+    vi.unstubAllEnvs()
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it.each([19, 24] as const)(
+    'restores schema %i with canonical import constraints and preserves source evidence',
+    async (version) => {
+      const backup = database()
+      runHostedTestMigrations(backup, version)
+      if (version === 24) reproduceOldCliIndexes(backup)
+      seedImportEvidence(backup)
+      const original = backup.serialize()
+      writeFileSync(source, original)
+
+      await expect(
+        ledger.restoreDatabase({ sourcePath: source, dryRun: false })
+      ).resolves.toMatchObject({ dryRun: false })
+      expect(readFileSync(source)).toEqual(original)
+      const restored = database(readFileSync(ledger.getDatabasePath()))
+      const readEvidence = (db: Database.Database) =>
+        db
+          .prepare(
+            `SELECT id, account_id, type, amount, description, date,
+            import_source, import_external_id, import_fingerprint FROM transactions ORDER BY id`
+          )
+          .all()
+      expect(readEvidence(restored)).toEqual(readEvidence(backup))
+      expectImportIndexesEnforced(restored)
+    }
+  )
+
+  it.each([
+    [19, 'external ID', 'bank-1', 'sha-new'],
+    [24, 'fingerprint', null, 'sha-first'],
+  ] as const)(
+    'refuses schema %i with a duplicate %s without replacing data',
+    async (version, name, externalId, fingerprint) => {
+      const backup = database()
+      runHostedTestMigrations(backup, version)
+      if (version === 24) reproduceOldCliIndexes(backup)
+      seedImportEvidence(backup)
+      insertImportEvidence(backup, 'bank', externalId, fingerprint)
+      const original = backup.serialize()
+      writeFileSync(source, original)
+      const live = database()
+      runHostedTestMigrations(live)
+      const livePath = ledger.getDatabasePath()
+      const liveBytes = live.serialize()
+      mkdirSync(dirname(livePath), { recursive: true })
+      writeFileSync(livePath, liveBytes)
+
+      await expect(ledger.restoreDatabase({ sourcePath: source })).rejects.toThrow(
+        `Conflicting transaction import ${name}`
+      )
+      expect(readFileSync(source)).toEqual(original)
+      expect(readFileSync(livePath)).toEqual(liveBytes)
+    }
+  )
+
+  it('rejects a backup missing accounts.currency before promotion', async () => {
+    const backup = database()
+    runHostedTestMigrations(backup)
+    backup.exec('ALTER TABLE accounts DROP COLUMN currency')
+    const original = backup.serialize()
+    writeFileSync(source, original)
+
+    await expect(ledger.restoreDatabase({ sourcePath: source })).rejects.toThrow(
+      /accounts: currency/
+    )
+    await expect(ledger.restoreDatabase({ sourcePath: source, dryRun: false })).rejects.toThrow(
+      /accounts: currency/
+    )
+    expect(readFileSync(source)).toEqual(original)
+  })
+
+  it('refuses ordinary CLI access to affected schema without repairing it', () => {
+    const affected = database()
+    runHostedTestMigrations(affected)
+    reproduceOldCliIndexes(affected)
+    const original = affected.serialize()
+    const livePath = ledger.getDatabasePath()
+    mkdirSync(dirname(livePath), { recursive: true })
+    writeFileSync(livePath, original)
+
+    expect(() => ledger.query('SELECT 1')).toThrow(/not ready.*import.*index/i)
+    expect(readFileSync(livePath)).toEqual(original)
+  })
+})
+
+describe.each([
+  ['hosted', runHostedTestMigrations],
+  ['Tauri', migrateTauri],
+] as const)('%s migration repair', (_adapter, migrate) => {
+  it('repairs already-marked ledgers without rewriting evidence', async () => {
+    const db = database()
+    runHostedTestMigrations(db)
+    reproduceOldCliIndexes(db)
+    seedImportEvidence(db)
+    const evidence = tableRows(db, 'transactions')
+    const markers = tableRows(db, '_migrations')
+
+    await migrate(db)
+
+    expect(tableRows(db, '_migrations')).toEqual(markers)
+    expect(tableRows(db, 'transactions')).toEqual(evidence)
+    expectImportIndexesEnforced(db)
+  })
+
+  it('refuses conflicting evidence without changing rows or indexes', async () => {
+    const db = database()
+    runHostedTestMigrations(db)
+    reproduceOldCliIndexes(db)
+    seedImportEvidence(db)
+    insertImportEvidence(db, 'bank', 'bank-2', 'sha-first')
+    const before = inspect(db)
+
+    await expect(async () => migrate(db)).rejects.toThrow(
+      'Conflicting transaction import fingerprint'
+    )
+    expectSameDatabase(inspect(db), before)
   })
 })

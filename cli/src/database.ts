@@ -6,6 +6,9 @@ import {
 import {
   CURRENT_SHIKIN_MIGRATIONS,
   CURRENT_SHIKIN_SCHEMA,
+  QUOTE_CURRENCY_BACKFILL_SQL,
+  QUOTE_RECURRENCE_IMPORT_INDEX_QUERY,
+  planQuoteRecurrenceImportIndexRepair,
   CLASSIFICATION_TYPES_MIGRATION,
   CLASSIFICATION_TYPES_SCHEMA,
   classificationTypesStatements,
@@ -73,9 +76,6 @@ const REQUIRED_CORE_TABLES = [
 ] as const
 // fallow-ignore-next-line unused-export
 export const REQUIRED_MIGRATIONS = CURRENT_SHIKIN_MIGRATIONS
-const REQUIRED_CORE_SCHEMA: Record<string, readonly string[]> = {
-  _migrations: CURRENT_SHIKIN_SCHEMA._migrations,
-}
 // Minimum legacy inputs for the supported staged 019 -> 020 -> 021 path.
 // Do not substitute latest-schema requirements here.
 const RESTORE_MIGRATION_INPUT_SCHEMA: Record<string, readonly string[]> = {
@@ -85,12 +85,6 @@ const RESTORE_MIGRATION_INPUT_SCHEMA: Record<string, readonly string[]> = {
   recurring_rules: ['id'],
   net_worth_snapshots: ['id'],
   recaps: ['id'],
-}
-const QUOTE_RECURRENCE_IMPORT_SCHEMA: Record<string, readonly string[]> = {
-  transactions: ['import_source', 'import_external_id', 'import_fingerprint'],
-  stock_prices: ['quote_currency'],
-  recurring_rules: ['anchor_kind', 'anchor_day'],
-  net_worth_snapshots: ['currency'],
 }
 // CLI-owned on purpose: staged-restore validation (assertSupportedRestoreSchema) also uses this
 // list, so it must not follow CURRENT_SHIKIN_SCHEMA. A future current-schema change must not
@@ -608,80 +602,68 @@ function addColumnIfMissing(
 }
 
 function applyRestoreCompatibleMigrations(db: Database.Database): void {
-  assertSupportedSchemaVersion(
-    db.prepare('SELECT id, name FROM _migrations').all() as Array<{ id: number; name: string }>
-  )
+  const migrations = db.prepare('SELECT id, name FROM _migrations').all() as Array<{
+    id: number
+    name: string
+  }>
+  assertSupportedSchemaVersion(migrations)
   ensureMigrationAppliedAtColumn(db)
-  const applied = new Set(
-    (db.prepare('SELECT name FROM _migrations').all() as Array<{ name: string }>).map(
-      (row) => row.name
+  const applied = new Set(migrations.map(({ name }) => name))
+  if (!applied.has('020_quote_recurrence_import_identity')) {
+    addColumnIfMissing(db, 'transactions', 'import_source', 'TEXT')
+    addColumnIfMissing(db, 'transactions', 'import_external_id', 'TEXT')
+    addColumnIfMissing(db, 'transactions', 'import_fingerprint', 'TEXT')
+    addColumnIfMissing(db, 'stock_prices', 'quote_currency', 'TEXT')
+    addColumnIfMissing(
+      db,
+      'recurring_rules',
+      'anchor_kind',
+      "TEXT CHECK (anchor_kind IN ('fixed_day', 'end_of_month'))"
     )
-  )
-  if (!applied.has('020_quote_recurrence_import_identity'))
-    db.transaction(() => {
-      addColumnIfMissing(db, 'transactions', 'import_source', 'TEXT')
-      addColumnIfMissing(db, 'transactions', 'import_external_id', 'TEXT')
-      addColumnIfMissing(db, 'transactions', 'import_fingerprint', 'TEXT')
-      addColumnIfMissing(db, 'stock_prices', 'quote_currency', 'TEXT')
-      addColumnIfMissing(
-        db,
-        'recurring_rules',
-        'anchor_kind',
-        "TEXT CHECK (anchor_kind IN ('fixed_day', 'end_of_month'))"
-      )
-      addColumnIfMissing(
-        db,
-        'recurring_rules',
-        'anchor_day',
-        'INTEGER CHECK (anchor_day BETWEEN 1 AND 31)'
-      )
-      addColumnIfMissing(db, 'net_worth_snapshots', 'currency', 'TEXT')
-      db.exec(`
-      CREATE INDEX IF NOT EXISTS idx_transactions_import_identity
-        ON transactions(account_id, import_source, import_external_id);
-      CREATE INDEX IF NOT EXISTS idx_transactions_import_fingerprint
-        ON transactions(account_id, import_fingerprint);
-      UPDATE stock_prices
-      SET quote_currency = UPPER(currency)
-      WHERE quote_currency IS NULL AND currency IS NOT NULL AND TRIM(currency) <> '';
-    `)
-      db.prepare(
-        "INSERT OR IGNORE INTO _migrations (id, name, applied_at) VALUES (20, '020_quote_recurrence_import_identity', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
-      ).run()
-    })()
+    addColumnIfMissing(
+      db,
+      'recurring_rules',
+      'anchor_day',
+      'INTEGER CHECK (anchor_day BETWEEN 1 AND 31)'
+    )
+    addColumnIfMissing(db, 'net_worth_snapshots', 'currency', 'TEXT')
+    db.exec(QUOTE_CURRENCY_BACKFILL_SQL)
+    db.prepare(
+      "INSERT OR IGNORE INTO _migrations (id, name, applied_at) VALUES (20, '020_quote_recurrence_import_identity', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+    ).run()
+  }
 
-  db.transaction(() => {
-    const migrations = db.prepare('SELECT id, name FROM _migrations').all() as Array<{
-      id: number
-      name: string
-    }>
-    assertSupportedSchemaVersion(migrations)
-    if (!migrations.some((row) => row.name === BACKEND_FOUNDATION_MIGRATION)) {
-      const columns = Object.fromEntries(
-        Object.keys(BACKEND_FOUNDATION_SCHEMA).map((table) => [
-          table,
-          [...getColumnNames(db, table)],
-        ])
-      )
-      for (const statement of backendFoundationStatements(columns)) db.exec(statement)
+  const { checks, statements } = planQuoteRecurrenceImportIndexRepair(
+    db.prepare<[], { name: string; sql: string | null }>(QUOTE_RECURRENCE_IMPORT_INDEX_QUERY).all()
+  )
+  for (const { sql, message } of checks) {
+    if (db.prepare(sql).get()) {
+      throw new Error(`${message}. Cannot repair the index without changing recorded evidence.`)
     }
-    if (!migrations.some((row) => row.name === DATED_FX_MIGRATION)) {
-      const columns = Object.fromEntries(
-        Object.keys(DATED_FX_SCHEMA).map((table) => [table, [...getColumnNames(db, table)]])
-      )
-      for (const statement of datedFxStatements(columns)) db.exec(statement)
-    }
-    if (!migrations.some((row) => row.name === CLASSIFICATION_TYPES_MIGRATION)) {
-      for (const statement of classificationTypesStatements()) db.exec(statement)
-    }
-    if (!migrations.some((row) => row.name === SCOPED_BUDGETS_MIGRATION)) {
-      for (const statement of scopedBudgetsStatements({
-        budgets: [...getColumnNames(db, 'budgets')],
-      }))
-        db.exec(statement)
-    }
-    assertShikinSchemaReady(db)
-  }).immediate()
+  }
+  for (const statement of statements) db.exec(statement)
+
+  if (!applied.has(BACKEND_FOUNDATION_MIGRATION)) {
+    const columns = Object.fromEntries(
+      Object.keys(BACKEND_FOUNDATION_SCHEMA).map((table) => [table, [...getColumnNames(db, table)]])
+    )
+    for (const statement of backendFoundationStatements(columns)) db.exec(statement)
+  }
+  if (!applied.has(DATED_FX_MIGRATION)) {
+    const columns = Object.fromEntries(
+      Object.keys(DATED_FX_SCHEMA).map((table) => [table, [...getColumnNames(db, table)]])
+    )
+    for (const statement of datedFxStatements(columns)) db.exec(statement)
+  }
+  if (!applied.has(CLASSIFICATION_TYPES_MIGRATION)) {
+    for (const statement of classificationTypesStatements()) db.exec(statement)
+  }
+  if (!applied.has(SCOPED_BUDGETS_MIGRATION)) {
+    for (const statement of scopedBudgetsStatements({
+      budgets: [...getColumnNames(db, 'budgets')],
+    }))
+      db.exec(statement)
+  }
 }
 
 function assertDatabaseIntegrity(db: Database.Database, label: string): void {
@@ -713,13 +695,17 @@ function validateDatabaseFile(
     if (options.allowPreviousSchema) {
       assertSupportedRestoreSchema(db, label)
       // This is the staged COPY only: upgrade and validate before promotion.
-      db.transaction(() => applyRestoreCompatibleMigrations(db)).immediate()
+      db.transaction(() => {
+        applyRestoreCompatibleMigrations(db)
+        assertShikinSchemaReady(db, label)
+      }).immediate()
       assertDatabaseIntegrity(db, label)
       if (db.pragma('journal_mode = DELETE', { simple: true }) !== 'delete') {
         throw new Error('Could not make the staged restore database standalone')
       }
+    } else {
+      assertShikinSchemaReady(db, label)
     }
-    assertShikinSchemaReady(db, label)
     return { integrityCheck: 'ok', foreignKeyViolations: 0 }
   } finally {
     db.close()
@@ -1043,17 +1029,20 @@ function ensureMigrationAppliedAtColumn(db: Database.Database): void {
   ).run()
 }
 
-function assertCoreSchemaReady(db: Database.Database, dbPath: string): void {
-  for (const [tableName, requiredColumns] of Object.entries(REQUIRED_CORE_SCHEMA)) {
-    const existingColumns = getColumnNames(db, tableName)
-    const missingColumns = requiredColumns.filter((column) => !existingColumns.has(column))
-    if (missingColumns.length > 0) {
-      throw new Error(
-        `Shikin database at ${dbPath} is not ready for CLI/MCP use. ` +
-          `Missing required columns on ${tableName}: ${missingColumns.join(', ')}. ` +
-          'Open the Shikin app to finish initializing or migrating the shared database.'
-      )
-    }
+function assertRequiredColumns(
+  db: Database.Database,
+  dbPath: string,
+  tableName: string,
+  requiredColumns: readonly string[]
+): void {
+  const existingColumns = getColumnNames(db, tableName)
+  const missingColumns = requiredColumns.filter((column) => !existingColumns.has(column))
+  if (missingColumns.length > 0) {
+    throw new Error(
+      `Shikin database at ${dbPath} is not ready for CLI/MCP use. ` +
+        `Missing required columns on ${tableName}: ${missingColumns.join(', ')}. ` +
+        'Open the Shikin app to finish initializing or migrating the shared database.'
+    )
   }
 }
 
@@ -1160,8 +1149,7 @@ function assertTransactionStatusReady(db: Database.Database, dbPath: string): vo
   }
 }
 
-function assertCliQolSchemaReady(db: Database.Database, dbPath: string): void {
-  const existingTables = getTableNames(db)
+function assertCliQolTablesReady(existingTables: ReadonlySet<string>, dbPath: string): void {
   const missingTables = Object.keys(REQUIRED_CLI_QOL_SCHEMA).filter(
     (tableName) => !existingTables.has(tableName)
   )
@@ -1173,17 +1161,12 @@ function assertCliQolSchemaReady(db: Database.Database, dbPath: string): void {
         'Open the Shikin app to finish initializing or migrating the shared database.'
     )
   }
+}
 
-  for (const [tableName, requiredColumns] of Object.entries(REQUIRED_CLI_QOL_SCHEMA)) {
-    const existingColumns = getColumnNames(db, tableName)
-    const missingColumns = requiredColumns.filter((column) => !existingColumns.has(column))
-    if (missingColumns.length > 0) {
-      throw new Error(
-        `Shikin database at ${dbPath} is not ready for CLI/MCP use. ` +
-          `Missing required columns on ${tableName}: ${missingColumns.join(', ')}. ` +
-          'Open the Shikin app to finish initializing or migrating the shared database.'
-      )
-    }
+function assertCliQolSchemaReady(db: Database.Database, dbPath: string): void {
+  assertCliQolTablesReady(getTableNames(db), dbPath)
+  for (const [tableName, columns] of Object.entries(REQUIRED_CLI_QOL_SCHEMA)) {
+    assertRequiredColumns(db, dbPath, tableName, columns)
   }
 
   assertTransactionStatusReady(db, dbPath)
@@ -1201,17 +1184,13 @@ export function assertShikinSchemaReady(db: Database.Database, dbPath = DB_PATH)
     )
   }
 
-  assertCoreSchemaReady(db, dbPath)
+  assertRequiredColumns(db, dbPath, '_migrations', CURRENT_SHIKIN_SCHEMA._migrations)
 
-  const appliedMigrations = new Set(
-    (db.prepare('SELECT name FROM _migrations').all() as Array<{ name: string }>).map(
-      (row) => row.name
-    )
-  )
-
-  assertSupportedSchemaVersion(
-    db.prepare('SELECT id, name FROM _migrations').all() as Array<{ id: number; name: string }>
-  )
+  const migrationRows = db
+    .prepare<[], { id: number; name: string }>('SELECT id, name FROM _migrations')
+    .all()
+  assertSupportedSchemaVersion(migrationRows)
+  const appliedMigrations = new Set(migrationRows.map(({ name }) => name))
 
   const missingMigrations = REQUIRED_MIGRATIONS.filter(
     (migration) => !appliedMigrations.has(migration)
@@ -1225,12 +1204,30 @@ export function assertShikinSchemaReady(db: Database.Database, dbPath = DB_PATH)
     )
   }
 
-  assertCliQolSchemaReady(db, dbPath)
-  for (const [table, columns] of Object.entries(QUOTE_RECURRENCE_IMPORT_SCHEMA)) {
-    const existing = getColumnNames(db, table)
-    if (columns.some((column) => !existing.has(column))) {
-      throw new Error(`Database is not ready for CLI/MCP use. Missing 020 columns on ${table}.`)
-    }
+  assertCliQolTablesReady(existingTables, dbPath)
+  const missingCurrentTables = Object.keys(CURRENT_SHIKIN_SCHEMA).filter(
+    (tableName) => !existingTables.has(tableName)
+  )
+  if (missingCurrentTables.length > 0) {
+    throw new Error(
+      `Shikin database at ${dbPath} is not ready for CLI/MCP use. ` +
+        `Missing required tables: ${missingCurrentTables.join(', ')}. ` +
+        'Open the Shikin app to finish initializing or migrating the shared database.'
+    )
+  }
+  for (const [tableName, columns] of Object.entries(CURRENT_SHIKIN_SCHEMA)) {
+    if (tableName !== '_migrations') assertRequiredColumns(db, dbPath, tableName, columns)
+  }
+
+  assertTransactionStatusReady(db, dbPath)
+  const { statements } = planQuoteRecurrenceImportIndexRepair(
+    db.prepare<[], { name: string; sql: string | null }>(QUOTE_RECURRENCE_IMPORT_INDEX_QUERY).all()
+  )
+  if (statements.length) {
+    throw new Error(
+      `Shikin database at ${dbPath} is not ready for CLI/MCP use. ` +
+        'Quote or transaction import indexes need repair. Open the Shikin app to finish migration.'
+    )
   }
   assertScopedBudgetsReady(
     { budgets: [...getColumnNames(db, 'budgets')] },

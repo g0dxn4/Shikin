@@ -5,6 +5,8 @@ import {
   SCOPED_BUDGETS_OBJECTS,
 } from '@shikin/finance-core/scoped-budgets-migration'
 import {
+  QUOTE_RECURRENCE_IMPORT_INDEXES,
+  QUOTE_RECURRENCE_IMPORT_INDEX_QUERY,
   CLASSIFICATION_TYPES_MIGRATION,
   CLASSIFICATION_TYPES_SCHEMA,
   CLASSIFICATION_TYPES_OBJECTS,
@@ -242,6 +244,8 @@ function mockTauriDatabaseModules() {
         return migrationRows
       if (sql === 'SELECT * FROM app_data_state')
         return [{ id: 1, database_id: 'synthetic', data_revision: 0 }]
+      if (sql === QUOTE_RECURRENCE_IMPORT_INDEX_QUERY)
+        return QUOTE_RECURRENCE_IMPORT_INDEXES.map(({ name, sql }) => ({ name, sql }))
       if (
         sql.includes("type IN ('index', 'trigger')") ||
         sql.includes("type IN ('table', 'index', 'trigger')")

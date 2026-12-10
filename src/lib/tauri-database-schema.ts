@@ -6,6 +6,9 @@ import {
 import {
   CURRENT_SHIKIN_MIGRATIONS,
   CURRENT_SHIKIN_SCHEMA,
+  QUOTE_CURRENCY_BACKFILL_SQL,
+  QUOTE_RECURRENCE_IMPORT_INDEX_QUERY,
+  planQuoteRecurrenceImportIndexRepair,
   CLASSIFICATION_TYPES_MIGRATION,
   CLASSIFICATION_TYPES_SCHEMA,
   classificationTypesStatements,
@@ -33,6 +36,13 @@ type SchemaTransactionClient = {
 
 // The facade supplies its already-loaded-pool runner, never its initializing queue.
 type RunLoadedPoolTransaction = <T>(fn: (tx: SchemaTransactionClient) => Promise<T>) => Promise<T>
+
+function schemaClient(tx: SchemaTransactionClient): TauriSchemaClient {
+  return {
+    select: async <T>(sql: string, params?: unknown[]) => tx.query(sql, params) as Promise<T>,
+    execute: tx.execute,
+  }
+}
 
 const TAURI_CORE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS accounts (
@@ -402,7 +412,27 @@ async function assertTauriTransactionStatusReady(db: TauriSchemaClient): Promise
   }
 }
 
-async function validateTauriCurrentDatabase(db: TauriSchemaClient): Promise<void> {
+async function getTauriImportIndexRepair(db: TauriSchemaClient) {
+  const indexes = await db.select<{ name: string; sql: string | null }[]>(
+    QUOTE_RECURRENCE_IMPORT_INDEX_QUERY
+  )
+  return planQuoteRecurrenceImportIndexRepair(indexes)
+}
+
+async function repairTauriImportIndexes(db: TauriSchemaClient): Promise<void> {
+  const { checks, statements } = await getTauriImportIndexRepair(db)
+  for (const { sql, message } of checks) {
+    if ((await db.select<unknown[]>(sql)).length) {
+      throw new Error(`${message}. Cannot repair the index without changing recorded evidence.`)
+    }
+  }
+  for (const statement of statements) await db.execute(statement)
+}
+
+async function validateTauriCurrentDatabase(
+  db: TauriSchemaClient,
+  importIndexRepairs?: readonly string[]
+): Promise<void> {
   const tableRows = await db.select<{ name: string }[]>(
     "SELECT name FROM sqlite_master WHERE type = 'table'"
   )
@@ -426,6 +456,9 @@ async function validateTauriCurrentDatabase(db: TauriSchemaClient): Promise<void
   }
 
   await assertTauriTransactionStatusReady(db)
+  if ((importIndexRepairs ?? (await getTauriImportIndexRepair(db)).statements).length) {
+    throw new Error('Database is missing required Shikin quote or transaction import indexes.')
+  }
 
   const migrationRows = await db.select<{ id: number; name: string }[]>(
     'SELECT id, name FROM _migrations'
@@ -503,8 +536,11 @@ export async function runTauriMigrations(
     : []
   assertSupportedSchemaVersion(rows)
   if (rows.some((row) => row.name === SCOPED_BUDGETS_MIGRATION)) {
-    await validateTauriCurrentDatabase(db)
-    return
+    const { statements } = await getTauriImportIndexRepair(db)
+    if (!statements.length) {
+      await validateTauriCurrentDatabase(db, statements)
+      return
+    }
   }
   // Fresh databases and the supported restore tail are one atomic unit.
   // Pre-019 legacy table rebuilding retains its existing dedicated transaction.
@@ -513,14 +549,7 @@ export async function runTauriMigrations(
     return
   }
   await runLoadedPoolTransaction(async (tx) => {
-    await runTauriMigrationsOnConnection(
-      {
-        select: async <T>(sql: string, params?: unknown[]) => tx.query(sql, params) as Promise<T>,
-        execute: tx.execute,
-      },
-      true,
-      runLoadedPoolTransaction
-    )
+    await runTauriMigrationsOnConnection(schemaClient(tx), true, runLoadedPoolTransaction)
   })
 }
 
@@ -541,15 +570,9 @@ async function runTauriMigrationsOnConnection(
   const rows = await db.select<{ id: number; name: string }[]>('SELECT id, name FROM _migrations')
   assertSupportedSchemaVersion(rows)
   const applied = new Set(rows.map((r) => r.name))
-  if (applied.has(SCOPED_BUDGETS_MIGRATION)) {
-    await validateTauriCurrentDatabase(db)
-    return
-  }
-
-  // 019/020 databases need only the supported additive tail. Do not replay
-  // older status/timestamp repair DML against existing financial evidence.
-  if (applied.has('019_financial_semantics')) {
-    await runTauriBackendFoundationUpgrade(db, applied, inTransaction, runLoadedPoolTransaction)
+  // 019+ needs only the supported tail. Do not replay older data repairs.
+  if (applied.has('019_financial_semantics') || applied.has(SCOPED_BUDGETS_MIGRATION)) {
+    await runTauriBackendFoundationUpgrade(db, inTransaction, runLoadedPoolTransaction)
     return
   }
 
@@ -1254,20 +1277,31 @@ async function runTauriMigrationsOnConnection(
     applied.add('019_financial_semantics')
   }
 
-  await runTauriBackendFoundationUpgrade(db, applied, inTransaction, runLoadedPoolTransaction)
+  await runTauriBackendFoundationUpgrade(db, inTransaction, runLoadedPoolTransaction)
 }
 
 async function runTauriBackendFoundationUpgrade(
   db: TauriSchemaClient,
-  applied: Set<string>,
   inTransaction: boolean,
   runLoadedPoolTransaction: RunLoadedPoolTransaction
 ): Promise<void> {
+  if (inTransaction) await migrateTauriBackendFoundation(db)
+  else await runLoadedPoolTransaction((tx) => migrateTauriBackendFoundation(schemaClient(tx)))
+}
+
+async function migrateTauriBackendFoundation(db: TauriSchemaClient): Promise<void> {
+  // Recheck under the write lock, not against the pre-transaction snapshot.
+  const rows = await db.select<{ id: number; name: string }[]>('SELECT id, name FROM _migrations')
+  assertSupportedSchemaVersion(rows)
+  const applied = new Set(rows.map(({ name }) => name))
+  if (applied.has(SCOPED_BUDGETS_MIGRATION)) {
+    await repairTauriImportIndexes(db)
+    await validateTauriCurrentDatabase(db)
+    return
+  }
   if (!applied.has('020_quote_recurrence_import_identity')) {
     await ensureTableColumn(db, 'stock_prices', 'quote_currency', 'TEXT')
-    await db.execute(
-      `UPDATE stock_prices SET quote_currency = UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'USD')) WHERE quote_currency IS NULL OR TRIM(quote_currency) = ''`
-    )
+    await db.execute(QUOTE_CURRENCY_BACKFILL_SQL)
     await ensureTableColumn(
       db,
       'recurring_rules',
@@ -1285,19 +1319,10 @@ async function runTauriBackendFoundationUpgrade(
     await ensureTableColumn(db, 'transactions', 'import_fingerprint', 'TEXT')
     await ensureTableColumn(db, 'net_worth_snapshots', 'currency', 'TEXT')
     await db.execute(
-      `CREATE INDEX IF NOT EXISTS idx_stock_prices_quote ON stock_prices(symbol, quote_currency, date)`
-    )
-    await db.execute(
-      `CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_import_external ON transactions(account_id, import_source, import_external_id) WHERE import_external_id IS NOT NULL`
-    )
-    await db.execute(
-      `CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_import_fingerprint ON transactions(import_fingerprint) WHERE import_fingerprint IS NOT NULL`
-    )
-    await db.execute(
       "INSERT OR IGNORE INTO _migrations (id, name) VALUES (20, '020_quote_recurrence_import_identity')"
     )
-    applied.add('020_quote_recurrence_import_identity')
   }
+  await repairTauriImportIndexes(db)
 
   await db.execute(`
     CREATE TRIGGER IF NOT EXISTS trg_transactions_snapshot_account_insert
@@ -1340,50 +1365,34 @@ async function runTauriBackendFoundationUpgrade(
     END
   `)
 
-  const finish = async (tx: SchemaTransactionClient) => {
-    // Recheck under the write lock, not against the pre-transaction snapshot.
-    const migrations = await tx.query<{ id: number; name: string }>(
-      'SELECT id, name FROM _migrations'
-    )
-    assertSupportedSchemaVersion(migrations)
-    if (!migrations.some((row) => row.name === BACKEND_FOUNDATION_MIGRATION)) {
-      const columns: Record<string, string[]> = {}
-      for (const table of Object.keys(BACKEND_FOUNDATION_SCHEMA)) {
-        columns[table] = (await tx.query<{ name: string }>(`PRAGMA table_info(${table})`)).map(
-          (column) => column.name
-        )
-      }
-      for (const statement of backendFoundationStatements(columns)) await tx.execute(statement)
+  if (!applied.has(BACKEND_FOUNDATION_MIGRATION)) {
+    const columns: Record<string, string[]> = {}
+    for (const table of Object.keys(BACKEND_FOUNDATION_SCHEMA)) {
+      columns[table] = (await db.select<{ name: string }[]>(`PRAGMA table_info(${table})`)).map(
+        (column) => column.name
+      )
     }
-    if (!migrations.some((row) => row.name === DATED_FX_MIGRATION)) {
-      const columns: Record<string, string[]> = {}
-      for (const table of Object.keys(DATED_FX_SCHEMA)) {
-        columns[table] = (await tx.query<{ name: string }>(`PRAGMA table_info(${table})`)).map(
-          (column) => column.name
-        )
-      }
-      for (const statement of datedFxStatements(columns)) await tx.execute(statement)
-    }
-    if (!migrations.some((row) => row.name === CLASSIFICATION_TYPES_MIGRATION)) {
-      for (const statement of classificationTypesStatements()) await tx.execute(statement)
-    }
-    if (!migrations.some((row) => row.name === SCOPED_BUDGETS_MIGRATION)) {
-      const columns = {
-        budgets: (await tx.query<{ name: string }>('PRAGMA table_info(budgets)')).map(
-          (column) => column.name
-        ),
-      }
-      for (const statement of scopedBudgetsStatements(columns)) await tx.execute(statement)
-    }
-    await validateTauriCurrentDatabase({
-      select: async <T>(sql: string, params?: unknown[]) => tx.query(sql, params) as Promise<T>,
-      execute: tx.execute,
-    })
+    for (const statement of backendFoundationStatements(columns)) await db.execute(statement)
   }
-  if (inTransaction)
-    await finish({
-      query: <T>(sql: string, params?: unknown[]) => db.select<T[]>(sql, params),
-      execute: db.execute.bind(db),
-    })
-  else await runLoadedPoolTransaction(finish)
+  if (!applied.has(DATED_FX_MIGRATION)) {
+    const columns: Record<string, string[]> = {}
+    for (const table of Object.keys(DATED_FX_SCHEMA)) {
+      columns[table] = (await db.select<{ name: string }[]>(`PRAGMA table_info(${table})`)).map(
+        (column) => column.name
+      )
+    }
+    for (const statement of datedFxStatements(columns)) await db.execute(statement)
+  }
+  if (!applied.has(CLASSIFICATION_TYPES_MIGRATION)) {
+    for (const statement of classificationTypesStatements()) await db.execute(statement)
+  }
+  if (!applied.has(SCOPED_BUDGETS_MIGRATION)) {
+    const columns = {
+      budgets: (await db.select<{ name: string }[]>('PRAGMA table_info(budgets)')).map(
+        (column) => column.name
+      ),
+    }
+    for (const statement of scopedBudgetsStatements(columns)) await db.execute(statement)
+  }
+  await validateTauriCurrentDatabase(db)
 }

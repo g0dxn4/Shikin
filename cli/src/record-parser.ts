@@ -1,4 +1,7 @@
+import { parseDecimalCentavos } from '@shikin/finance-core'
+import { FX_CURRENCIES } from '@shikin/finance-core/fx'
 import dayjs from 'dayjs'
+import { fromCentavos } from './money.js'
 
 type RecordTransactionType = 'expense' | 'income'
 
@@ -26,9 +29,9 @@ type RecordTypeCandidate = {
 }
 
 type RecordDateCandidate = TextSpan & {
-  date: string
+  date: string | null
   source: string
-  kind: 'relative' | 'iso' | 'month_day' | 'date_range' | 'default_today'
+  kind: 'relative' | 'iso' | 'month_day' | 'date_range' | 'default_today' | 'invalid'
   selected: boolean
   rangeEndDate?: string
 }
@@ -46,7 +49,7 @@ export type ParsedRecordEntry = {
   description: string | null
   category: string | null
   account: string | null
-  date: string
+  date: string | null
   confidence: number
   confidenceLabel: 'low' | 'medium' | 'high'
   parseWarnings: RecordParseWarning[]
@@ -67,8 +70,24 @@ export type ParsedRecordEntry = {
   }
 }
 
-const RECORD_AMOUNT_PATTERN =
-  /(-?(?:\d{1,3}(?:[,.]\d{3})+(?:[,.]\d{1,2})?|\d+(?:[,.]\d{1,2})?))\s*([A-Z]{3})?\b/g
+// Consume the whole number-like token, even when its grouping or precision is invalid.
+const RECORD_AMOUNT_PATTERN = /[+-]?(?:\d+|[.,]+\d+)(?:[.,]+\d+)*(?:e[+-]?\d+(?:[.,]+\d+)*)?/gi
+const RECORD_CURRENCIES = new Set<string>(FX_CURRENCIES)
+const ISO_CURRENCIES = new Set(Intl.supportedValuesOf('currency'))
+const CURRENCY_BEFORE_AMOUNT = /(?<![\p{L}\p{N}_])[a-z]{3}\s*/iuy
+const CURRENCY_AFTER_AMOUNT = /(\s*)(?:([a-z]{3})(?![\p{L}\p{N}_]))?/iuy
+const CATEGORY_TERM = /(?:category|categor(?:í|i\u0301?)a)/u.source
+const ACCOUNT_TERM = /(?:account|cuenta)/u.source
+const TOMORROW_TERM = /(?:tomorrow|ma(?:ñ|n\u0303?)ana)/u.source
+const RELATIVE_DATE_TERM = `(?:today|hoy|yesterday|ayer|${TOMORROW_TERM})`
+const CATEGORY_PATTERN = new RegExp(
+  String.raw`\b${CATEGORY_TERM}\s+(.+?)(?=\s+(?:${ACCOUNT_TERM}|${RELATIVE_DATE_TERM}|${CATEGORY_TERM})\b|$)`,
+  'giu'
+)
+const ACCOUNT_PATTERN = new RegExp(
+  String.raw`\b${ACCOUNT_TERM}\s+(.+?)(?=\s+(?:${CATEGORY_TERM}|${RELATIVE_DATE_TERM})\b|$)`,
+  'giu'
+)
 
 const MONTHS: Record<string, number> = {
   jan: 1,
@@ -109,8 +128,13 @@ const MONTHS: Record<string, number> = {
   diciembre: 12,
 }
 
-type RecordParseCandidates = {
+type RecordAmountScan = {
   amountCandidates: RecordAmountCandidate[]
+  invalidAmount: boolean
+  currencyConflict: boolean
+}
+
+type RecordParseCandidates = RecordAmountScan & {
   typeCandidates: RecordTypeCandidate[]
   dateCandidates: RecordDateCandidate[]
   explicitDateCandidates: RecordDateCandidate[]
@@ -159,27 +183,19 @@ export function parseRecordEntry(entry: string): ParsedRecordEntry {
 }
 
 function collectRecordParseCandidates(entry: string): RecordParseCandidates {
-  const dateCandidates = findRecordDateCandidates(entry)
-  const explicitDateCandidates = dateCandidates.filter(
-    (candidate) => candidate.kind !== 'default_today'
+  const urlSpans = findUrlSpans(entry)
+  const explicitDateCandidates = findRecordDateCandidates(entry).filter(
+    (candidate) => !urlSpans.some((url) => spansOverlap(candidate, url))
   )
-
+  const dateCandidates =
+    explicitDateCandidates.length > 0 ? explicitDateCandidates : [defaultRecordDateCandidate()]
   return {
     dateCandidates,
     explicitDateCandidates,
-    amountCandidates: findRecordAmountCandidates(entry, [
-      ...findUrlSpans(entry),
-      ...explicitDateCandidates,
-    ]),
+    ...findRecordAmountCandidates(entry, [...urlSpans, ...explicitDateCandidates]),
     typeCandidates: findRecordTypeCandidates(entry),
-    categoryCandidates: findRecordTextCandidates(
-      entry,
-      /\b(?:category|categoria)\s+(.+?)(?=\s+(?:account|cuenta|today|yesterday|tomorrow|hoy|ayer|manana|category|categoria)\b|$)/gi
-    ),
-    accountCandidates: findRecordTextCandidates(
-      entry,
-      /\b(?:account|cuenta)\s+(.+?)(?=\s+(?:category|categoria|today|yesterday|tomorrow|hoy|ayer|manana)\b|$)/gi
-    ),
+    categoryCandidates: findRecordTextCandidates(entry, CATEGORY_PATTERN),
+    accountCandidates: findRecordTextCandidates(entry, ACCOUNT_PATTERN),
   }
 }
 
@@ -192,12 +208,7 @@ function selectRecordParseCandidates(
   const selectedDate = candidates.dateCandidates[0]
   const selectedCategory = candidates.categoryCandidates[0] ?? null
   const selectedAccount = candidates.accountCandidates[0] ?? null
-  const parseWarnings = buildRecordParseWarnings({
-    amountCandidates: candidates.amountCandidates,
-    typeCandidates: candidates.typeCandidates,
-    explicitDateCandidates: candidates.explicitDateCandidates,
-    selectedAmount,
-  })
+  const parseWarnings = buildRecordParseWarnings(candidates)
   const description = buildRecordDescription(entry, [
     ...(selectedAmount ? [selectedAmount] : []),
     ...(selectedCategory ? [selectedCategory] : []),
@@ -260,32 +271,60 @@ function formatRecordCandidates(
   }
 }
 
-function findRecordAmountCandidates(
-  entry: string,
-  excludedSpans: TextSpan[]
-): RecordAmountCandidate[] {
-  return Array.from(entry.matchAll(RECORD_AMOUNT_PATTERN))
-    .map((match): RecordAmountCandidate | null => {
-      const token = match[1]
-      const amount = parseAmountToken(token)
-      if (amount === null) return null
+function findRecordAmountCandidates(entry: string, excludedSpans: TextSpan[]): RecordAmountScan {
+  const amountCandidates: RecordAmountCandidate[] = []
+  let invalidAmount = false
+  let currencyConflict = false
+  for (const match of entry.matchAll(RECORD_AMOUNT_PATTERN)) {
+    const token = match[0]
+    const start = match.index
+    const end = start + token.length
+    if (excludedSpans.some((excluded) => spansOverlap({ start, end }, excluded))) continue
 
-      const start = match.index ?? 0
-      const end = (match.index ?? 0) + match[0].length
-      const span = { start, end }
-      const previous = start > 0 ? entry[start - 1] : ''
-      if (previous && /[\w/.-]/.test(previous)) return null
-      if (excludedSpans.some((excluded) => spansOverlap(span, excluded))) return null
+    const before = currencyBeforeAmount(entry, start)
+    const prefix = recordCurrencyCode(before?.[0].slice(0, 3))
+    if (!prefix && /[\p{L}\p{N}_/.-]/u.test(entry[start - 1] ?? '')) continue
 
-      return {
-        ...span,
-        amount,
-        currency: match[2] ? match[2].toUpperCase() : null,
-        token,
-        selected: false,
-      }
+    CURRENCY_AFTER_AMOUNT.lastIndex = end
+    const after = CURRENCY_AFTER_AMOUNT.exec(entry)!
+    const suffix = recordCurrencyCode(after[2])
+    const spaces = after[1].length
+    if (!suffix && spaces === 0 && /[\p{L}\p{N}_]/u.test(entry[end] ?? '')) continue
+
+    const amount = parseAmountToken(token)
+    if (amount === null) {
+      invalidAmount = true
+      continue
+    }
+
+    if (prefix && suffix && prefix !== suffix) currencyConflict = true
+    amountCandidates.push({
+      start: prefix && before ? before.index : start,
+      end: end + (suffix ? after[0].length : /\w/.test(entry[end + spaces] ?? '') ? spaces : 0),
+      amount,
+      currency: prefix ?? suffix,
+      token,
+      selected: false,
     })
-    .filter((candidate): candidate is RecordAmountCandidate => candidate !== null)
+  }
+
+  return { amountCandidates, invalidAmount, currencyConflict }
+}
+
+function currencyBeforeAmount(entry: string, start: number): RegExpExecArray | null {
+  let currencyEnd = start
+  while (currencyEnd > 0 && /\s/.test(entry[currencyEnd - 1])) currencyEnd--
+  if (currencyEnd < 3) return null
+  CURRENCY_BEFORE_AMOUNT.lastIndex = currencyEnd - 3
+  return CURRENCY_BEFORE_AMOUNT.exec(entry)
+}
+
+function recordCurrencyCode(token: string | undefined): string | null {
+  if (!token) return null
+  const code = token.toUpperCase()
+  // Case-fold the app's currencies; preserve other explicit uppercase ISO codes
+  // without treating ordinary words such as "try" or "all" as denominations.
+  return RECORD_CURRENCIES.has(code) || ISO_CURRENCIES.has(token) ? code : null
 }
 
 function findRecordTypeCandidates(entry: string): RecordTypeCandidate[] {
@@ -329,14 +368,12 @@ function uniqueRecordTypes(candidates: RecordTypeCandidate[]): RecordTransaction
 }
 
 function findRecordDateCandidates(entry: string): RecordDateCandidate[] {
-  const candidates = uniqueRecordDateCandidates([
+  return uniqueRecordDateCandidates([
     ...findRelativeRecordDateCandidates(entry),
     ...findIsoRecordDateCandidates(entry),
     ...findEnglishRecordDateCandidates(entry),
     ...findSpanishRecordDateCandidates(entry),
   ])
-
-  return candidates.length > 0 ? candidates : [defaultRecordDateCandidate()]
 }
 
 function uniqueRecordDateCandidates(candidates: RecordDateCandidate[]): RecordDateCandidate[] {
@@ -352,7 +389,7 @@ function findRelativeRecordDateCandidates(entry: string): RecordDateCandidate[] 
   const relativeDates: Array<{ pattern: RegExp; offsetDays: number }> = [
     { pattern: /\b(today|hoy)\b/gi, offsetDays: 0 },
     { pattern: /\b(yesterday|ayer)\b/gi, offsetDays: -1 },
-    { pattern: /\b(tomorrow|manana)\b/gi, offsetDays: 1 },
+    { pattern: new RegExp(String.raw`\b${TOMORROW_TERM}\b`, 'giu'), offsetDays: 1 },
   ]
 
   return relativeDates.flatMap(({ pattern, offsetDays }) =>
@@ -368,20 +405,20 @@ function findRelativeRecordDateCandidates(entry: string): RecordDateCandidate[] 
 }
 
 function findIsoRecordDateCandidates(entry: string): RecordDateCandidate[] {
-  return Array.from(entry.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)).flatMap((match) => {
-    const date = normalizeRecordDate(Number(match[1]), Number(match[2]), Number(match[3]))
-    if (!date) return []
-
-    return [
-      {
-        start: match.index ?? 0,
-        end: (match.index ?? 0) + match[0].length,
-        date,
-        source: match[0],
-        kind: 'iso' as const,
-        selected: false,
-      },
-    ]
+  return Array.from(entry.matchAll(/\b(\d{4})-(\d+)-(\d+)\b/g), (match) => {
+    const [, year, month, day] = match
+    const date =
+      month.length <= 2 && day.length <= 2
+        ? normalizeRecordDate(Number(year), Number(month), Number(day))
+        : null
+    return {
+      start: match.index,
+      end: match.index + match[0].length,
+      date,
+      source: match[0],
+      kind: date ? 'iso' : 'invalid',
+      selected: false,
+    }
   })
 }
 
@@ -410,24 +447,22 @@ function findMonthDayRecordDateCandidates(
     endDay: string | undefined
   }
 ): RecordDateCandidate[] {
-  return Array.from(entry.matchAll(pattern)).flatMap((match) => {
+  const year = dayjs().year()
+  return Array.from(entry.matchAll(pattern), (match) => {
     const { monthName, startDay, endDay } = getParts(match)
     const month = MONTHS[monthName.toLowerCase()]
-    const startDate = normalizeRecordDate(dayjs().year(), month, Number(startDay))
-    if (!startDate) return []
-
-    const rangeEndDate = endDay ? normalizeRecordDate(dayjs().year(), month, Number(endDay)) : null
-    return [
-      {
-        start: match.index ?? 0,
-        end: (match.index ?? 0) + match[0].length,
-        date: startDate,
-        source: match[0],
-        kind: rangeEndDate ? 'date_range' : 'month_day',
-        ...(rangeEndDate ? { rangeEndDate } : {}),
-        selected: false,
-      },
-    ]
+    const startDate = normalizeRecordDate(year, month, Number(startDay))
+    const rangeEndDate = endDay ? normalizeRecordDate(year, month, Number(endDay)) : null
+    const valid = startDate !== null && (!endDay || rangeEndDate !== null)
+    return {
+      start: match.index,
+      end: match.index + match[0].length,
+      date: valid ? startDate : null,
+      source: match[0],
+      kind: !valid ? 'invalid' : rangeEndDate ? 'date_range' : 'month_day',
+      ...(valid && rangeEndDate ? { rangeEndDate } : {}),
+      selected: false,
+    }
   })
 }
 
@@ -457,20 +492,27 @@ function findRecordTextCandidates(entry: string, pattern: RegExp): RecordTextCan
     .filter((candidate): candidate is RecordTextCandidate => candidate !== null)
 }
 
-function buildRecordParseWarnings(input: {
-  amountCandidates: RecordAmountCandidate[]
-  typeCandidates: RecordTypeCandidate[]
-  explicitDateCandidates: RecordDateCandidate[]
-  selectedAmount: RecordAmountCandidate | null
-}): RecordParseWarning[] {
+function buildRecordParseWarnings(input: RecordParseCandidates): RecordParseWarning[] {
   const warnings: RecordParseWarning[] = []
 
-  if (!input.selectedAmount) {
+  if (input.invalidAmount) {
+    warnings.push({
+      type: 'amount_invalid',
+      message: 'Use a valid amount with consistent grouping and at most two decimal places.',
+    })
+  } else if (input.amountCandidates.length === 0) {
     warnings.push({ type: 'amount_missing', message: 'No explicit transaction amount was found.' })
   } else if (input.amountCandidates.length > 1) {
     warnings.push({
       type: 'multiple_amounts',
       message: 'Multiple possible amounts were found; the first amount was selected.',
+    })
+  }
+
+  if (input.currencyConflict) {
+    warnings.push({
+      type: 'currency_conflict',
+      message: 'The currency codes before and after the amount do not match.',
     })
   }
 
@@ -487,6 +529,12 @@ function buildRecordParseWarnings(input: {
     })
   }
 
+  if (input.explicitDateCandidates.some((candidate) => candidate.kind === 'invalid')) {
+    warnings.push({
+      type: 'date_invalid',
+      message: 'An explicit date is not a valid calendar date.',
+    })
+  }
   const dateRanges = input.explicitDateCandidates.filter(
     (candidate) => candidate.kind === 'date_range'
   )
@@ -556,11 +604,7 @@ function calculateRecordParseConfidence(input: {
 }
 
 function buildRecordDescription(entry: string, spans: TextSpan[]): string | null {
-  const description = removeRecordSpans(entry, spans)
-    .replace(/\b(?:today|yesterday|tomorrow|hoy|ayer|manana)\b/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-
+  const description = removeRecordSpans(entry, spans).replace(/\s+/g, ' ').trim()
   return description || null
 }
 
@@ -606,25 +650,14 @@ function relativeIsoDate(offsetDays: number): string {
   return dayjs().add(offsetDays, 'day').format('YYYY-MM-DD')
 }
 
-function parseAmountToken(value: string): number | null {
-  const token = value.trim()
-  const lastComma = token.lastIndexOf(',')
-  const lastDot = token.lastIndexOf('.')
-  const decimalSeparator = lastComma > lastDot ? ',' : lastDot > lastComma ? '.' : null
-  let normalized = token
-
-  if (lastComma !== -1 && lastDot !== -1 && decimalSeparator) {
-    const thousandsSeparator = decimalSeparator === ',' ? '.' : ','
-    normalized = token.split(thousandsSeparator).join('').replace(decimalSeparator, '.')
-  } else if (decimalSeparator) {
-    const separatorIndex = decimalSeparator === ',' ? lastComma : lastDot
-    const decimals = token.length - separatorIndex - 1
-    const looksLikeThousands = decimals === 3 && /^-?\d{1,3}([,.]\d{3})+$/.test(token)
-    normalized = looksLikeThousands
-      ? token.split(decimalSeparator).join('')
-      : token.replace(decimalSeparator, '.')
-  }
-
-  const amount = Number(normalized)
-  return Number.isFinite(amount) ? amount : null
+function parseAmountToken(token: string): number | null {
+  const commaGrouped = /^([+-]?\d{1,3}(?:,\d{3})+)(\.\d+)?$/.exec(token)
+  const dotGrouped = commaGrouped ? null : /^([+-]?\d{1,3}(?:\.\d{3})+)(,\d+)?$/.exec(token)
+  const normalized = commaGrouped
+    ? commaGrouped[1].replaceAll(',', '') + (commaGrouped[2] ?? '')
+    : dotGrouped
+      ? dotGrouped[1].replaceAll('.', '') + (dotGrouped[2] ?? '').replace(',', '.')
+      : token.replace(',', '.')
+  const parsed = parseDecimalCentavos(normalized)
+  return parsed.ok ? fromCentavos(parsed.centavos) : null
 }

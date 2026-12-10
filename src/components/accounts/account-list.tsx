@@ -7,7 +7,8 @@ import {
   accountIconAccentStyle,
   accountRowId,
 } from '@/components/accounts/account-visuals'
-import { nativeGroupTotals } from '@/components/accounts/account-groups'
+import type { AccountGroupView } from '@/components/accounts/use-account-group-views'
+import { Skeleton } from '@/components/ui/skeleton'
 import { formatAmountWithLabel } from '@/components/accounts/amount-label'
 import { cn } from '@/lib/utils'
 import type { Account } from '@/types/database'
@@ -24,6 +25,8 @@ export interface AccountTableGroup {
   title: string
   accounts: readonly Account[]
   archived?: boolean
+  /** The group's worth, as on its KPI tab; archived accounts have none. */
+  view?: AccountGroupView
 }
 
 /** Hairline account table grouped by type. Each row selects the account into the pane. */
@@ -97,7 +100,7 @@ function AccountGroupRows({
 }) {
   const { t, i18n } = useTranslation('accounts')
   const titleId = `accounts-group-${group.key}`
-  const totals = group.archived ? null : nativeGroupTotals(group.accounts)
+  const figure = group.view?.figure
   const dateFormat = new Intl.DateTimeFormat(i18n.language, {
     dateStyle: 'medium',
     timeZone: 'UTC',
@@ -106,33 +109,45 @@ function AccountGroupRows({
     <section aria-labelledby={titleId} className="min-w-0">
       <div className="native-day flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <div className="flex min-w-0 items-baseline gap-2">
-          <h3 id={titleId} className="text-foreground text-sm font-semibold">
+          <h3 id={titleId} className="text-foreground shrink-0 text-sm font-semibold">
             {group.title}
           </h3>
-          <span className="font-normal">{t('groups.count', { count: group.accounts.length })}</span>
+          <span className="min-w-0 font-normal">
+            {[t('groups.count', { count: group.accounts.length }), group.view?.holdingsNote]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
         </div>
-        {group.archived ? null : (
+        {figure === undefined ? null : figure.status === 'loading' ? (
+          <span className="block">
+            <Skeleton className="inline-block h-[1em] w-24 rounded-md align-middle" />
+            <span className="sr-only">{t('load.loading')}</span>
+          </span>
+        ) : figure.status === 'amounts' ? (
           <p className="tabular-nums">
-            {totals === null
-              ? t('kpi.totalUnavailable')
-              : totals.map((total, index) => {
-                  const { amount, label } = formatAmountWithLabel(
-                    total.centavos,
-                    total.currency,
-                    i18n.language
-                  )
-                  // Each amount stays whole with its label; lines break only between totals.
-                  return (
-                    <Fragment key={total.currency}>
-                      {index > 0 ? ' · ' : null}
-                      <span className="whitespace-nowrap">
-                        {amount} {label}
-                      </span>
-                    </Fragment>
-                  )
-                })}
+            {figure.amounts.map((total, index) => {
+              const { amount, label } = formatAmountWithLabel(
+                total.centavos,
+                total.currency,
+                i18n.language
+              )
+              // Each amount stays whole with its label; lines break only between totals.
+              return (
+                <Fragment key={total.currency}>
+                  {index > 0 ? ' · ' : null}
+                  <span className="whitespace-nowrap">
+                    {amount} {label}
+                  </span>
+                </Fragment>
+              )
+            })}
           </p>
-        )}
+        ) : figure.status === 'unavailable' ? (
+          <p>
+            <span aria-hidden="true">— </span>
+            {figure.reason}
+          </p>
+        ) : null}
       </div>
       <ul role="list" className="min-w-0">
         {group.accounts.map((account) => {

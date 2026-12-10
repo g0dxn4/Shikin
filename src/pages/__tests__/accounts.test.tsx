@@ -1,4 +1,5 @@
 import { afterEach, describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest'
+import { instrumentIdentityKey, type HoldingValuationInput } from '@shikin/finance-core/valuation'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
@@ -270,11 +271,13 @@ vi.mock('@/stores/account-store', () => ({
 }))
 
 let mockInvestments: unknown[] = []
+let mockValuationInputs: HoldingValuationInput[] | null = []
 const mockFetchInvestments = vi.fn().mockResolvedValue(undefined)
 
 vi.mock('@/stores/investment-store', () => {
   const state = () => ({
     investments: mockInvestments,
+    valuationInputs: mockValuationInputs,
     isLoading: false,
     loaded: true,
     fetchError: null,
@@ -316,6 +319,37 @@ const holding = (id: string, accountId: string | null, symbol: string) => ({
   valuationReasons: [],
 })
 
+/** The same holding as the ownership valuation reads it: `quantity` USD units at `price`. */
+const valuationInput = (
+  id: string,
+  accountId: string | null,
+  quantity: string,
+  price: string | null
+): HoldingValuationInput => {
+  const identity = {
+    assetType: 'stock' as const,
+    provider: 'manual' as const,
+    instrumentId: id,
+    exchange: '',
+    quoteCurrency: 'USD',
+  }
+  const instrumentKey = instrumentIdentityKey(identity)
+  return {
+    id,
+    accountId,
+    assetType: 'stock',
+    quantityDecimal: quantity,
+    costCurrency: 'USD',
+    costBasisKnown: false,
+    avgCostBasisDecimal: null,
+    instrumentKey,
+    price:
+      price === null
+        ? null
+        : { ...identity, instrumentKey, unitPriceDecimal: price, quoteDate: '2026-09-21' },
+  }
+}
+
 const fxRate = (fromCurrency: string, toCurrency: string, rateDecimal: string) => ({
   id: `${fromCurrency}-${toCurrency}-${rateDecimal}`,
   fromCurrency,
@@ -337,6 +371,7 @@ describe('Accounts', () => {
     mockAccounts = []
     mockArchivedAccounts = []
     mockInvestments = []
+    mockValuationInputs = []
     mockIsLoading = false
     mockFetchError = null
     mockBalanceHistory = new Map()
@@ -1568,6 +1603,53 @@ describe('Accounts', () => {
     expect(within(holdings).getByText('holdings.empty')).toBeInTheDocument()
     await user.click(within(detail).getByRole('button', { name: 'actions.more — Brokerage' }))
     expect(within(detail).getByRole('button', { name: 'action' })).toBeInTheDocument()
+  })
+
+  it('counts holdings in the investments total, the same on its tab and its group row', async () => {
+    mockAccounts = [
+      { id: 'acc-1', name: 'Checking', type: 'checking', currency: 'USD', balance: 10000 },
+      {
+        id: 'acc-broker',
+        name: 'Brokerage',
+        type: 'investment',
+        currency: 'USD',
+        balance: 9_990_000,
+        valuation_mode: 'cash_plus_holdings',
+      },
+    ]
+    mockInvestments = [holding('inv-1', 'acc-broker', 'VOO'), holding('inv-2', null, 'FREE')]
+    mockValuationInputs = [
+      valuationInput('inv-1', 'acc-broker', '2', '50'),
+      valuationInput('inv-2', null, '1', '100'),
+    ]
+
+    const { unmount } = renderAccounts()
+
+    const kpi = screen.getByRole('region', { name: 'kpi.label' })
+    const investmentsTab = within(kpi).getByRole('tab', { name: 'groups.investments' })
+    // $99,900.00 balance + $100.00 held there + $100.00 held without an account.
+    expect(investmentsTab).toHaveAccessibleDescription(
+      /\$100,100\.00.*groups\.count · groups\.includesHoldings · groups\.unlinkedHoldings/
+    )
+    expect(within(kpi).getByRole('tab', { name: 'groups.bank' })).toHaveAccessibleDescription(
+      /\$100\.00 groups\.count$/
+    )
+    const group = screen.getByRole('region', { name: 'groups.investments' })
+    expect(group).toHaveTextContent('groups.includesHoldings')
+    expect(group).toHaveTextContent('$100,100.00 USD')
+    expect(within(group).getByRole('link', { name: 'Brokerage' })).toHaveTextContent('$99,900.00')
+
+    // An unpriced holding leaves the total unknown, never a partial sum.
+    mockValuationInputs = [valuationInput('inv-1', 'acc-broker', '2', null)]
+    unmount()
+    renderAccounts()
+    const unpriced = within(screen.getByRole('region', { name: 'kpi.label' })).getByRole('tab', {
+      name: 'groups.investments',
+    })
+    expect(unpriced).toHaveAccessibleDescription(/kpi\.unavailable\s*kpi\.priceMissing/)
+    expect(screen.getByRole('region', { name: 'groups.investments' })).toHaveTextContent(
+      'kpi.priceMissing'
+    )
   })
 
   it('hides history maintenance on snapshot-only investment accounts', async () => {

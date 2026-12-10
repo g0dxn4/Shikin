@@ -47,10 +47,13 @@
     "investments": "Investments",
     "cards": "Credit cards",
     "count_one": "{{count}} account",
-    "count_other": "{{count}} accounts"
+    "count_other": "{{count}} accounts",
+    "includesHoldings": "includes holdings",
+    "unlinkedHoldings_one": "{{count}} holding without an account",
+    "unlinkedHoldings_other": "{{count}} holdings without an account"
   },
   "kpi": {
-    "label": "Account balances by group",
+    "label": "Account totals by group",
     "caption": "Recorded balance · {{group}}",
     "empty": "No recorded balances in this range.",
     "totalUnavailable": "Total unavailable: an account has invalid balance or currency data.",
@@ -60,7 +63,11 @@
     "historyInvalid": "History unavailable for {{currencies}}: an account has an unreadable balance record.",
     "historyInvalidShort": "{{currencies}} history unreadable",
     "historyOverflow": "History unavailable for {{currencies}}: the total is too large to show exactly.",
-    "historyOverflowShort": "{{currencies}} history too large"
+    "historyOverflowShort": "{{currencies}} history too large",
+    "captionWithoutHoldings": "Recorded account balances, without holdings · {{group}}",
+    "priceMissing": "Total unavailable: no price for {{holdings}}.",
+    "ownershipUnresolved": "Total unavailable: choose Balance ownership for {{accounts}}.",
+    "holdingsUnreadable": "Total unavailable: holdings could not be read."
   },
   "range": {
     "label": "History range",

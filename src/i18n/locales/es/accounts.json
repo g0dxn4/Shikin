@@ -47,10 +47,13 @@
     "investments": "Inversiones",
     "cards": "Tarjetas de crédito",
     "count_one": "{{count}} cuenta",
-    "count_other": "{{count}} cuentas"
+    "count_other": "{{count}} cuentas",
+    "includesHoldings": "incluye inversiones",
+    "unlinkedHoldings_one": "{{count}} inversión sin cuenta",
+    "unlinkedHoldings_other": "{{count}} inversiones sin cuenta"
   },
   "kpi": {
-    "label": "Saldos de cuentas por grupo",
+    "label": "Totales de cuentas por grupo",
     "caption": "Saldo registrado · {{group}}",
     "empty": "No hay saldos registrados en este rango.",
     "totalUnavailable": "Total no disponible: una cuenta tiene datos de saldo o moneda inválidos.",
@@ -60,7 +63,11 @@
     "historyInvalid": "Historial no disponible en {{currencies}}: una cuenta tiene un registro de saldo ilegible.",
     "historyInvalidShort": "Historial de {{currencies}} ilegible",
     "historyOverflow": "Historial no disponible en {{currencies}}: el total es demasiado grande para mostrarlo con exactitud.",
-    "historyOverflowShort": "Historial de {{currencies}} demasiado grande"
+    "historyOverflowShort": "Historial de {{currencies}} demasiado grande",
+    "captionWithoutHoldings": "Saldos registrados de las cuentas, sin inversiones · {{group}}",
+    "priceMissing": "Total no disponible: falta el precio de {{holdings}}.",
+    "ownershipUnresolved": "Total no disponible: elige la composición del saldo de {{accounts}}.",
+    "holdingsUnreadable": "Total no disponible: no se pudieron leer las inversiones."
   },
   "range": {
     "label": "Rango del historial",

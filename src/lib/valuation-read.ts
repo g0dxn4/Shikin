@@ -4,6 +4,7 @@ import {
   decimalFromNumber,
   type HoldingValuationInput,
   type OwnershipValuationResult,
+  type ValuationAccountInput,
   type ValuationRate,
   type VerifiedInstrumentPrice,
 } from '@shikin/finance-core/valuation'
@@ -79,17 +80,28 @@ export function rowToHoldingInput(row: InvestmentValuationRow): HoldingValuation
   }
 }
 
-function accountValuationMode(account: Account) {
-  if (
-    account.valuation_mode === 'cash_plus_holdings' ||
-    account.valuation_mode === 'portfolio_snapshot' ||
-    account.valuation_mode === 'unresolved'
-  ) {
-    return account.valuation_mode
+/** An account as the ownership valuation reads it; Net worth and the Accounts totals share it. */
+export function valuationAccountInput(
+  account: Pick<
+    Account,
+    'id' | 'name' | 'type' | 'currency' | 'balance' | 'valuation_mode' | 'account_mode'
+  >
+): ValuationAccountInput {
+  return {
+    id: account.id,
+    name: account.name,
+    type: account.type,
+    currency: account.currency,
+    balanceCentavos: account.balance,
+    valuationMode:
+      account.valuation_mode === 'cash_plus_holdings' ||
+      account.valuation_mode === 'portfolio_snapshot' ||
+      account.valuation_mode === 'unresolved'
+        ? account.valuation_mode
+        : account.account_mode === 'snapshot_only'
+          ? 'portfolio_snapshot'
+          : 'unresolved',
   }
-  return account.account_mode === 'snapshot_only'
-    ? ('portfolio_snapshot' as const)
-    : ('unresolved' as const)
 }
 
 /** Current ownership valuation. The caller supplies the exact dated manual-rate selection. */
@@ -131,14 +143,7 @@ export async function readOwnershipValuation(input: {
   const valuation = calculateOwnershipValuation({
     targetCurrency,
     rates: input.targetCurrency ? input.rates : [],
-    accounts: accounts.map((account) => ({
-      id: account.id,
-      name: account.name,
-      type: account.type,
-      currency: account.currency,
-      balanceCentavos: account.balance,
-      valuationMode: accountValuationMode(account),
-    })),
+    accounts: accounts.map(valuationAccountInput),
     holdings: holdingInputs,
   })
   if (!input.targetCurrency) {

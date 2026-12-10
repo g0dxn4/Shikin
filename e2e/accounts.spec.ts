@@ -108,7 +108,7 @@ test.describe('Accounts', () => {
 
       await page.goto('/accounts')
       await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
-      const kpi = page.getByRole('region', { name: 'Account balances by group' })
+      const kpi = page.getByRole('region', { name: 'Account totals by group' })
       await expect(kpi.getByRole('tab', { name: 'Cash and bank' })).toHaveAccessibleDescription(
         /\$1,234\.56/
       )

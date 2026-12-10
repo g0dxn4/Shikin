@@ -1,24 +1,27 @@
 import dayjs from 'dayjs'
 import { useTranslation } from 'react-i18next'
 import { KpiChart, type KpiTab } from '@/components/charts/kpi-chart'
-import type { KpiFigure, KpiSeries } from '@/components/charts/kpi-chart-model'
+import type { KpiSeries } from '@/components/charts/kpi-chart-model'
 import {
   ACCOUNT_GROUPS,
   accountGroupSeries,
   groupAccountsByKind,
-  nativeGroupTotals,
+  type AccountGroupKind,
 } from '@/components/accounts/account-groups'
 import {
   ACCOUNT_HISTORY_RANGES,
   type AccountHistoryRange,
 } from '@/components/accounts/account-history-batch'
 import type { AccountHistoryBatch } from '@/components/accounts/use-account-history-batch'
+import type { AccountGroupView } from '@/components/accounts/use-account-group-views'
 import { useCurrencyStore } from '@/stores/currency-store'
 import type { Account } from '@/types/database'
 
 interface AccountsKpiProps {
   /** Open accounts only; archived balances are not part of a group total. */
   accounts: readonly Account[]
+  /** Each group's worth, shared with the table's group totals. */
+  views: Record<AccountGroupKind, AccountGroupView>
   history: AccountHistoryBatch
   range: AccountHistoryRange
   onRangeChange: (range: AccountHistoryRange) => void
@@ -34,23 +37,23 @@ const INCOMPLETE_KEYS = {
 } as const
 
 /**
- * One tab per account group with its current native totals and recorded balance history.
- * Groups and currencies are never added together or converted.
+ * One tab per account group with what it is worth per native currency (holdings included, as in
+ * Net worth) and its recorded account balance history. Groups and currencies are never added
+ * together or converted.
  */
-export function AccountsKpi({ accounts, history, range, onRangeChange }: AccountsKpiProps) {
+export function AccountsKpi({ accounts, views, history, range, onRangeChange }: AccountsKpiProps) {
   const { t } = useTranslation('accounts')
   const mainCurrency = useCurrencyStore((state) => state.mainCurrency)
   const today = dayjs().format('YYYY-MM-DD')
   const groups = groupAccountsByKind(accounts)
 
-  const tabs: KpiTab[] = ACCOUNT_GROUPS.filter((kind) => groups[kind].length > 0).map((kind) => {
+  const shown = ACCOUNT_GROUPS.filter(
+    (kind) => groups[kind].length > 0 || views[kind].holdsHoldings
+  )
+  const tabs: KpiTab[] = shown.map((kind) => {
     const members = groups[kind]
+    const view = views[kind]
     const label = t(`groups.${kind}`)
-    const totals = nativeGroupTotals(members)
-    const figure: KpiFigure =
-      totals === null
-        ? { status: 'unavailable', reason: t('kpi.totalUnavailable') }
-        : { status: 'amounts', amounts: totals }
     const plotted = accountGroupSeries(members, history, today)
     // One sentence per reason, each naming its currencies.
     const incompleteText = (form: 'long' | 'short') =>
@@ -77,15 +80,20 @@ export function AccountsKpi({ accounts, history, range, onRangeChange }: Account
     return {
       id: kind,
       label,
-      figure,
-      detail: partlyIncomplete ? `${count} · ${incompleteText('short')}` : count,
+      figure: view.figure,
+      detail: [count, view.holdingsNote, partlyIncomplete ? incompleteText('short') : null]
+        .filter(Boolean)
+        .join(' · '),
       series: {
         shape: 'balance',
         unit: 'money',
         state,
         window: plotted.status === 'ready' ? plotted.window : undefined,
         byCurrency: plotted.status === 'ready' ? plotted.byCurrency : [],
-        caption: t('kpi.caption', { group: label }),
+        // The plot is recorded balances only; with holdings counted, it is not the figure's history.
+        caption: t(view.holdsHoldings ? 'kpi.captionWithoutHoldings' : 'kpi.caption', {
+          group: label,
+        }),
         emptyText: t('kpi.empty'),
       },
     }

@@ -38,6 +38,7 @@ import {
 } from '@/components/accounts/account-groups'
 import type { AccountHistoryRange } from '@/components/accounts/account-history-batch'
 import { useAccountHistoryBatch } from '@/components/accounts/use-account-history-batch'
+import { useAccountGroupViews } from '@/components/accounts/use-account-group-views'
 import { useUIStore } from '@/stores/ui-store'
 import { useAccountStore } from '@/stores/account-store'
 import { useInvestmentStore } from '@/stores/investment-store'
@@ -144,6 +145,7 @@ export function Accounts() {
   const fromAccountList = Boolean(location.state?.fromAccountList)
 
   const groups = useMemo(() => groupAccountsByKind(accounts), [accounts])
+  const groupViews = useAccountGroupViews(accounts)
   const accountIds = useMemo(
     () => new Set([...accounts, ...archivedAccounts].map((account) => account.id)),
     [accounts, archivedAccounts]
@@ -239,7 +241,12 @@ export function Accounts() {
     (kind) =>
       groups[kind].length > 0 &&
       (filter === 'all' || (filter === 'debts' ? kind === 'cards' : kind !== 'cards'))
-  ).map((kind) => ({ key: kind, title: t(`groups.${kind}`), accounts: groups[kind] }))
+  ).map((kind) => ({
+    key: kind,
+    title: t(`groups.${kind}`),
+    accounts: groups[kind],
+    view: groupViews[kind],
+  }))
   const filteredEmpty = accounts.length > 0 && tableGroups.length === 0
   if (archivedOpen && archivedAccounts.length > 0) {
     tableGroups.push({
@@ -394,6 +401,7 @@ export function Accounts() {
               {accounts.length > 0 ? (
                 <AccountsKpi
                   accounts={accounts}
+                  views={groupViews}
                   history={history}
                   range={range}
                   onRangeChange={setRange}

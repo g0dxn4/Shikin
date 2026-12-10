@@ -1,4 +1,10 @@
+import {
+  calculateOwnershipValuation,
+  type HoldingValuationInput,
+  type OwnershipValuationResult,
+} from '@shikin/finance-core/valuation'
 import { accountGroupHistory } from '@/lib/account-group-history'
+import { valuationAccountInput } from '@/lib/valuation-read'
 import type { KpiAmount, KpiCurrencySeries } from '@/components/charts/kpi-chart-model'
 import type { AccountHistoryBatch } from '@/components/accounts/use-account-history-batch'
 import type { AccountHistoryPoint } from '@/components/accounts/account-history-batch'
@@ -9,6 +15,7 @@ export const ACCOUNT_GROUPS = ['bank', 'investments', 'cards'] as const
 export type AccountGroupKind = (typeof ACCOUNT_GROUPS)[number]
 
 type GroupedAccount = Pick<Account, 'id' | 'type' | 'currency' | 'balance'>
+type ValuedAccount = GroupedAccount & Pick<Account, 'name' | 'valuation_mode' | 'account_mode'>
 
 export function accountGroupOf(account: Pick<Account, 'type'>): AccountGroupKind {
   if (account.type === 'credit_card') return 'cards'
@@ -24,23 +31,88 @@ export function groupAccountsByKind<T extends Pick<Account, 'type'>>(
   return groups
 }
 
+export type AccountGroupValue =
+  | { status: 'loading' }
+  /** An account has no currency, or a balance or total is not safe integer centavos. */
+  | { status: 'unavailable'; reason: 'invalid' | 'holdings_unreadable' }
+  /** Holdings counted in the group have no price, so their value is unknown. */
+  | { status: 'unavailable'; reason: 'price_missing'; holdingIds: string[] }
+  /** An account holds holdings but does not say whether its balance already includes them. */
+  | { status: 'unavailable'; reason: 'ownership_unresolved'; accountIds: string[] }
+  | {
+      status: 'ready'
+      /** Per native currency, sorted by code. Never converted. */
+      amounts: KpiAmount[]
+      /** Holdings in the group's accounts plus, for investments, holdings without an account. */
+      holdingCount: number
+      unlinkedHoldingCount: number
+    }
+
 /**
- * Current balances summed per native currency, sorted by code. Never converted. Null when an
- * account has no currency or a balance or total is not safe integer centavos: the caller shows
- * the total as unavailable, never a partial sum.
+ * What each group of open accounts is worth, per native currency, by the ownership valuation Net
+ * worth uses: a `cash_plus_holdings` account adds its holdings to its balance, a
+ * `portfolio_snapshot` balance already holds them, and an `unresolved` account with holdings
+ * leaves the total unknown. Holdings without an account count under investments. A missing
+ * price leaves the total unknown, never a partial sum.
  */
-export function nativeGroupTotals(accounts: readonly GroupedAccount[]): KpiAmount[] | null {
-  const totals = new Map<string, number>()
-  for (const account of accounts) {
-    const currency = (account.currency ?? '').trim().toUpperCase()
-    if (!currency || !Number.isSafeInteger(account.balance)) return null
-    const next = (totals.get(currency) ?? 0) + account.balance
-    if (!Number.isSafeInteger(next)) return null
-    totals.set(currency, next)
+export function accountGroupValues(
+  accounts: readonly ValuedAccount[],
+  holdings: readonly HoldingValuationInput[] | 'loading' | 'unreadable'
+): Record<AccountGroupKind, AccountGroupValue> {
+  const groups = groupAccountsByKind(accounts)
+  const value = (kind: AccountGroupKind): AccountGroupValue => {
+    if (holdings === 'loading') return { status: 'loading' }
+    if (holdings === 'unreadable') return { status: 'unavailable', reason: 'holdings_unreadable' }
+    const members = groups[kind]
+    const ids = new Set(members.map((account) => account.id))
+    const owned = holdings.filter((holding) =>
+      holding.accountId === null ? kind === 'investments' : ids.has(holding.accountId)
+    )
+    if (members.some((account) => !(account.currency ?? '').trim())) {
+      return { status: 'unavailable', reason: 'invalid' }
+    }
+    const probe = members[0]?.currency ?? owned[0]?.costCurrency
+    if (!probe) {
+      return { status: 'ready', amounts: [], holdingCount: 0, unlinkedHoldingCount: 0 }
+    }
+    let valuation: OwnershipValuationResult
+    try {
+      // Native totals do not depend on the target, so any group currency serves; nothing converts.
+      valuation = calculateOwnershipValuation({
+        targetCurrency: probe,
+        accounts: members.map(valuationAccountInput),
+        holdings: owned,
+      })
+    } catch (error) {
+      if (error instanceof RangeError || error instanceof TypeError) {
+        return { status: 'unavailable', reason: 'invalid' }
+      }
+      throw error
+    }
+    if (valuation.unresolvedAccountIds.length > 0) {
+      return {
+        status: 'unavailable',
+        reason: 'ownership_unresolved',
+        accountIds: valuation.unresolvedAccountIds,
+      }
+    }
+    const unpriced = valuation.holdings
+      .filter((holding) => holding.included && holding.valueCentavos === null)
+      .map((holding) => holding.id)
+    if (unpriced.length > 0) {
+      return { status: 'unavailable', reason: 'price_missing', holdingIds: unpriced }
+    }
+    return {
+      status: 'ready',
+      amounts: valuation.nativeTotals.map((total) => ({
+        currency: total.currency,
+        centavos: total.netWorthCentavos,
+      })),
+      holdingCount: owned.length,
+      unlinkedHoldingCount: owned.filter((holding) => holding.accountId === null).length,
+    }
   }
-  return [...totals.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([currency, centavos]) => ({ currency, centavos }))
+  return { bank: value('bank'), investments: value('investments'), cards: value('cards') }
 }
 
 export type AccountGroupSeries =

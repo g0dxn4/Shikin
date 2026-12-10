@@ -8,6 +8,7 @@ import {
   canonicalDecimal,
   instrumentIdentityKey,
   valueHolding,
+  type HoldingValuationInput,
   type InstrumentIdentity,
   type PriceProvider,
   type VerifiedInstrumentPrice,
@@ -62,6 +63,11 @@ export interface InvestmentWithPrice extends Investment {
 
 interface InvestmentState {
   investments: InvestmentWithPrice[]
+  /**
+   * The same holdings as the ownership valuation reads them, for totals that must match Net
+   * worth. Null until a holdings read has succeeded.
+   */
+  valuationInputs: HoldingValuationInput[] | null
   isLoading: boolean
   /** A holdings read has settled at least once; before it, nothing is known yet. */
   loaded: boolean
@@ -169,6 +175,7 @@ async function persistQuoteEvidence(quote: VerifiedInstrumentPrice) {
 let investmentFetchRequest = 0
 export const useInvestmentStore = create<InvestmentState>((set, get) => ({
   investments: [],
+  valuationInputs: null,
   isLoading: false,
   loaded: false,
   fetchError: null,
@@ -187,8 +194,9 @@ export const useInvestmentStore = create<InvestmentState>((set, get) => ({
       const currencyState = useCurrencyStore.getState()
       const targetCurrency = currencyState.mainCurrency
       const rates = currencyState.getCurrentValuationRates()
-      const investments: InvestmentWithPrice[] = rows.map((row) => {
-        const input = rowToHoldingInput(row)
+      const valuationInputs = rows.map(rowToHoldingInput)
+      const investments: InvestmentWithPrice[] = rows.map((row, index) => {
+        const input = valuationInputs[index]
         // Native quote value remains readable before setup; no draft currency is asserted as target.
         const valuationTarget = targetCurrency ?? input.price?.quoteCurrency ?? input.costCurrency
         const valuation = valueHolding(input, valuationTarget, targetCurrency ? rates : [])
@@ -236,7 +244,7 @@ export const useInvestmentStore = create<InvestmentState>((set, get) => ({
       })
 
       if (requestId !== investmentFetchRequest) return
-      set({ investments, fetchError: null, error: null })
+      set({ investments, valuationInputs, fetchError: null, error: null })
     } catch (error) {
       if (requestId === investmentFetchRequest) set({ fetchError: getErrorMessage(error) })
       throw error

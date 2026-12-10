@@ -577,7 +577,7 @@ export function validateImportedTransactionSync(input: ImportedTransactionCreate
       `Account ${resolvedAccount.id} is snapshot-only and cannot be used for transaction ledger writes.`
     )
   }
-  const resolvedCategory = resolveCategoryId(input.category)
+  const resolvedCategory = resolveCategoryId(input.category, input.type)
   if (!resolvedCategory.success) throw new Error(resolvedCategory.message)
   const impact = getBalanceImpact({
     id: input.id ?? '(import)',
@@ -865,7 +865,7 @@ function prepareAddTransactionInTransaction(
   const resolvedCategory =
     type === 'transfer'
       ? { success: true as const, id: null, name: null }
-      : resolveCategoryId(category)
+      : resolveCategoryId(category, type)
   if (!resolvedCategory.success) {
     return { success: false as const, message: resolvedCategory.message }
   }

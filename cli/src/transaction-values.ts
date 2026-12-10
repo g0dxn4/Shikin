@@ -154,7 +154,10 @@ export function parseStoredTransactionTags(rawTags: string | null | undefined): 
   } catch {
     return []
   }
+  return transactionTagsFromUnknown(parsed)
+}
 
+export function transactionTagsFromUnknown(parsed: unknown): TransactionTag[] {
   const values = Array.isArray(parsed) ? parsed : [parsed]
   const tags: TransactionTag[] = []
   const seenKeys = new Set<string>()
@@ -167,6 +170,12 @@ export function parseStoredTransactionTags(rawTags: string | null | undefined): 
   }
 
   return tags
+}
+
+export function serializeTransactionTags(tags: readonly TransactionTag[]): string {
+  return JSON.stringify(
+    tags.map((tag) => (tag.key === normalizeTransactionTagKey(tag.label) ? tag.label : tag))
+  )
 }
 
 export function transactionAuditSnapshot(tx: TransactionRow) {

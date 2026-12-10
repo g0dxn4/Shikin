@@ -33,6 +33,7 @@ import {
   invalidAccountCurrencyMessage,
   unsupportedRecurringTransferFailure,
   resolveCategoryId,
+  CATEGORY_DIRECTION_MISMATCH,
   applyGateFields,
   applyGatePreview,
   resolveApplyGate,
@@ -332,7 +333,7 @@ function validateRecurringWrite(
     previousType?: RecurringRuleRow['type']
     nextDate: string
     endDate: string | null
-    categoryId: string | null
+    retainedCategoryId?: string | null
   },
   account: ResolvedRecurringAccount
 ): RecurringRuleActionFailure | null {
@@ -343,11 +344,11 @@ function validateRecurringWrite(
   if (failure) return { success: false, ...failure }
 
   try {
-    validateCategory(rule.categoryId, null, rule.type)
+    validateCategory(rule.retainedCategoryId, null, rule.type)
   } catch (error) {
     if (!(error instanceof Error)) throw error
-    if (error.message === 'Category direction must match the transaction direction.') {
-      return { success: false, message: 'Category direction must match the recurring rule type.' }
+    if (error.message === CATEGORY_DIRECTION_MISMATCH) {
+      return recurringCategoryFailure(error.message)
     }
     if (error.message === 'Category not found.' || error.message === 'Category cannot be blank.') {
       return { success: false, message: error.message }
@@ -355,6 +356,16 @@ function validateRecurringWrite(
     throw error
   }
   return null
+}
+
+function recurringCategoryFailure(message: string): RecurringRuleActionFailure {
+  return {
+    success: false,
+    message:
+      message === CATEGORY_DIRECTION_MISMATCH
+        ? 'Category direction must match the recurring rule type.'
+        : message,
+  }
 }
 
 function requireRecurringRuleId(
@@ -447,10 +458,8 @@ function planRecurringRuleCreation(
   }
   if (type === 'transfer') return unsupportedRecurringTransferFailure()
 
-  const resolvedCategory = resolveCategoryId(category ?? undefined)
-  if (!resolvedCategory.success) {
-    return { success: false, message: resolvedCategory.message }
-  }
+  const resolvedCategory = resolveCategoryId(category ?? undefined, type)
+  if (!resolvedCategory.success) return recurringCategoryFailure(resolvedCategory.message)
 
   const resolvedAccount = resolveAccountId(accountId)
   if (!resolvedAccount.success) {
@@ -458,7 +467,7 @@ function planRecurringRuleCreation(
   }
   const resolvedNextDate = nextDate ?? dayjs().format('YYYY-MM-DD')
   const failure = validateRecurringWrite(
-    { type, nextDate: resolvedNextDate, endDate: endDate ?? null, categoryId: resolvedCategory.id },
+    { type, nextDate: resolvedNextDate, endDate: endDate ?? null },
     resolvedAccount
   )
   if (failure) return failure
@@ -621,11 +630,8 @@ function appendRecurringRuleReferenceUpdates(
   sourceCurrency: string
 ): RecurringRuleActionFailure | null {
   if (input.category !== undefined) {
-    const resolvedCategory =
-      input.category === null || input.category === ''
-        ? { success: true as const, id: null }
-        : resolveCategoryId(input.category)
-    if (!resolvedCategory.success) return { success: false, message: resolvedCategory.message }
+    const resolvedCategory = resolveCategoryId(input.category ?? undefined, input.type ?? rule.type)
+    if (!resolvedCategory.success) return recurringCategoryFailure(resolvedCategory.message)
     addRecurringRuleUpdateClause(plan, 'category_id', resolvedCategory.id)
     plan.updatedCategoryId = resolvedCategory.id
     if (rule.subcategory_id && resolvedCategory.id !== rule.category_id) {
@@ -762,7 +768,14 @@ function updateRecurringRule(input: RecurringRuleActionInput) {
 
   const account = plan.resolvedAccount ?? resolveAccountId(updatedRule.accountId)
   if (!account.success) return account
-  const failure = validateRecurringWrite({ ...updatedRule, previousType: rule.type }, account)
+  const failure = validateRecurringWrite(
+    {
+      ...updatedRule,
+      previousType: rule.type,
+      retainedCategoryId: input.category === undefined ? rule.category_id : undefined,
+    },
+    account
+  )
   if (failure) return failure
   if (sourceCurrency !== normalizeCurrencyCode(account.currency)) {
     return {
@@ -895,7 +908,7 @@ function toggleRecurringRule(input: RecurringRuleActionInput) {
         type: rule.type,
         nextDate: rule.next_date,
         endDate: rule.end_date,
-        categoryId: rule.category_id,
+        retainedCategoryId: rule.category_id,
       },
       account
     )

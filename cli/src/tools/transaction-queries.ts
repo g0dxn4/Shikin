@@ -407,18 +407,32 @@ export const queryTransactions: ToolDefinition = {
         if (startDate) add((p) => `t.date >= ${p}`, startDate)
         if (endDate) add((p) => `t.date <= ${p}`, endDate)
         if (search) add((p) => `t.description LIKE ${p}`, `%${search}%`)
+        let tagMatchedCount: number | undefined
         if (tagKey) {
-          const first = params.length + 1
-          params.push(tagKey, tagKey, tagKey, tagKey, tagKey)
-          conditions.push(`json_valid(t.tags) AND EXISTS (
-            SELECT 1 FROM json_each(t.tags) AS tag_value
-            WHERE (tag_value.type = 'text' AND lower(trim(tag_value.value)) = $${first})
-               OR (tag_value.type = 'object' AND (
-                 lower(trim(COALESCE(json_extract(tag_value.value, '$.key'), ''))) = $${first + 1}
-                 OR lower(trim(COALESCE(json_extract(tag_value.value, '$.label'), ''))) = $${first + 2}
-                 OR lower(trim(COALESCE(json_extract(tag_value.value, '$.name'), ''))) = $${first + 3}
-                 OR lower(trim(COALESCE(json_extract(tag_value.value, '$.value'), ''))) = $${first + 4}
-               )))`)
+          const taggedConditions = [
+            ...conditions,
+            "t.tags IS NOT NULL AND t.tags NOT IN ('', '[]')",
+          ]
+          const candidates = query<{ id: string; tags: string }>(
+            `SELECT t.id, t.tags FROM transactions t WHERE ${taggedConditions.join(' AND ')}`,
+            params
+          )
+          const matches: string[] = []
+          for (const candidate of candidates) {
+            if (
+              parseStoredTransactionTags(candidate.tags).some(
+                ({ key, label }) => key === tagKey || normalizeTransactionTagKey(label) === tagKey
+              )
+            ) {
+              matches.push(candidate.id)
+            }
+          }
+          tagMatchedCount = matches.length
+          if (matches.length) {
+            add((p) => `t.id IN (SELECT value FROM json_each(${p}))`, JSON.stringify(matches))
+          } else {
+            conditions.push('0=1')
+          }
         }
         if (selection) {
           if (selection.transactionIds.length) {
@@ -427,12 +441,13 @@ export const queryTransactions: ToolDefinition = {
           } else conditions.push('0=1')
         }
         const baseWhere = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
-        const countParams = [...params]
         const totalMatched =
+          tagMatchedCount ??
           query<{ count: number }>(
             `SELECT COUNT(*) AS count FROM transactions t ${baseWhere}`,
-            countParams
-          )[0]?.count ?? 0
+            params
+          )[0]?.count ??
+          0
         if (decoded) {
           const first = params.length + 1
           params.push(

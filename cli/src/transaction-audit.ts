@@ -7,6 +7,11 @@ import type { CorrectionTransaction } from '@shikin/finance-core/corrections'
 import { guardTransactionEvidence } from './transaction-corrections.js'
 import { query, execute, fromCentavos } from './tools/shared.js'
 import {
+  serializeTransactionTags,
+  transactionTagsFromUnknown,
+  type TransactionTag,
+} from './transaction-values.js'
+import {
   type AuditLogRow,
   asString,
   asNumber,
@@ -33,6 +38,7 @@ export type UndoTransactionSnapshot = {
   note: string | null
   recurringRuleId: string | null
   tags: string[]
+  tagDetails?: TransactionTag[]
   isPlaceholder: boolean
   placeholderStatus: string | null
   resolvedAt: string | null
@@ -79,6 +85,9 @@ export function transactionSnapshotFromAudit(value: unknown): UndoTransactionSna
   ) {
     return null
   }
+  const tagDetails = Array.isArray(tx.tagDetails)
+    ? transactionTagsFromUnknown(tx.tagDetails)
+    : undefined
 
   return {
     id,
@@ -96,6 +105,7 @@ export function transactionSnapshotFromAudit(value: unknown): UndoTransactionSna
     note: asString(tx.note),
     recurringRuleId: asString(tx.recurringRuleId),
     tags: asStringArray(tx.tags),
+    ...(tagDetails ? { tagDetails } : {}),
     isPlaceholder: Boolean(tx.isPlaceholder),
     placeholderStatus: asString(tx.placeholderStatus),
     resolvedAt: asString(tx.resolvedAt),
@@ -277,7 +287,10 @@ export function protectedUndoSemanticsFailure(entry: AuditLogRow) {
   return null
 }
 
-export function transactionSnapshotPublic(tx: UndoTransactionSnapshot) {
+export function transactionSnapshotPublic({
+  tagDetails: _tagDetails,
+  ...tx
+}: UndoTransactionSnapshot) {
   return {
     ...tx,
     amount: fromCentavos(tx.amountCentavos),
@@ -317,7 +330,7 @@ export function transactionBalanceImpacts(tx: UndoTransactionSnapshot): Map<stri
 }
 
 function serializedUndoTags(tx: UndoTransactionSnapshot) {
-  return JSON.stringify(tx.tags ?? [])
+  return tx.tagDetails ? serializeTransactionTags(tx.tagDetails) : JSON.stringify(tx.tags)
 }
 
 /** Audits from before subcategory capture keep today's statements, so undo never guesses one. */
@@ -430,13 +443,15 @@ export function deleteUndoTransaction(transactionId: string) {
     throw new Error(`Transaction ${transactionId} could not be deleted safely.`)
 }
 
-function currentTransactionMatchesAudit(
-  current: Record<string, unknown>,
-  expected: UndoTransactionSnapshot
-) {
-  let tags: string[] = []
+function currentTagsMatchAudit(rawTags: unknown, expected: UndoTransactionSnapshot) {
   try {
-    const parsed = JSON.parse(asString(current.tags) ?? '[]') as unknown
+    const parsed = JSON.parse(asString(rawTags) ?? '[]') as unknown
+    if (expected.tagDetails) {
+      return (
+        JSON.stringify(transactionTagsFromUnknown(parsed)) === JSON.stringify(expected.tagDetails)
+      )
+    }
+    let tags: string[] = []
     if (Array.isArray(parsed)) {
       tags = parsed
         .map((tag) =>
@@ -448,10 +463,16 @@ function currentTransactionMatchesAudit(
         )
         .filter((tag): tag is string => Boolean(tag))
     }
+    return JSON.stringify(tags) === JSON.stringify(expected.tags)
   } catch {
     return false
   }
+}
 
+function currentTransactionMatchesAudit(
+  current: Record<string, unknown>,
+  expected: UndoTransactionSnapshot
+) {
   return (
     current.account_id === expected.accountId &&
     (current.category_id ?? null) === expected.categoryId &&
@@ -466,7 +487,7 @@ function currentTransactionMatchesAudit(
     (current.source ?? null) === expected.source &&
     (current.note ?? null) === expected.note &&
     (current.recurring_rule_id ?? null) === expected.recurringRuleId &&
-    JSON.stringify(tags) === JSON.stringify(expected.tags) &&
+    currentTagsMatchAudit(current.tags, expected) &&
     Boolean(current.is_placeholder) === expected.isPlaceholder &&
     (current.placeholder_status ?? null) === expected.placeholderStatus &&
     (current.resolved_at ?? null) === expected.resolvedAt &&

@@ -457,47 +457,47 @@ function archivedAccountFailure(account: string) {
   }
 }
 
+function findAccountById(id: string) {
+  return query<ResolvedAccountRow>(
+    'SELECT id, currency, is_archived, account_mode FROM accounts WHERE id = $1 LIMIT 1',
+    [id]
+  )?.[0]
+}
+
+function resolveAccountRow(row: ResolvedAccountRow, reference: string) {
+  return isAccountWriteEligible(row) ? resolvedAccount(row) : archivedAccountFailure(reference)
+}
+
 function resolveAccountAlias(account: string) {
   const normalizedAlias = normalizeAccountAlias(account)
   const aliases = getAccountAliases()
   const aliasedAccountId = aliases[normalizedAlias]
   if (!aliasedAccountId) return null
 
-  const accounts =
-    query<ResolvedAccountRow>(
-      'SELECT id, currency, is_archived, account_mode FROM accounts WHERE id = $1 LIMIT 1',
-      [aliasedAccountId]
-    ) ?? []
-
-  if (accounts.length === 0) {
+  const row = findAccountById(aliasedAccountId)
+  if (!row) {
     return {
       success: false as const,
       message: `Account alias "${normalizedAlias}" points to missing account ${aliasedAccountId}.`,
     }
   }
 
-  if (!isAccountWriteEligible(accounts[0])) {
-    return archivedAccountFailure(`alias "${normalizedAlias}"`)
-  }
-
-  return resolvedAccount(accounts[0])
+  return resolveAccountRow(row, `alias "${normalizedAlias}"`)
 }
 
 function resolveAccountReference(account: string) {
+  const byId = findAccountById(account)
+  if (byId) return resolveAccountRow(byId, account)
+
   const aliasMatch = resolveAccountAlias(account)
   if (aliasMatch) return aliasMatch
 
-  const accounts =
+  const activeAccounts =
     query<ResolvedAccountRow>(
-      `SELECT id, name, currency, is_archived, account_mode
-     FROM accounts
-     WHERE id = $1 OR LOWER(name) = LOWER($2)
-     ORDER BY name ASC, id ASC
-     LIMIT 2`,
-      [account, account]
+      `SELECT id, currency, is_archived, account_mode FROM accounts
+       WHERE LOWER(name) = LOWER($1) AND is_archived = 0 LIMIT 2`,
+      [account]
     ) ?? []
-
-  const activeAccounts = accounts.filter(isAccountWriteEligible)
 
   if (activeAccounts.length === 1) {
     return resolvedAccount(activeAccounts[0])
@@ -510,9 +510,11 @@ function resolveAccountReference(account: string) {
     }
   }
 
-  if (accounts.length > 0) {
-    return archivedAccountFailure(`"${account}"`)
-  }
+  const archived = query<{ id: string }>(
+    'SELECT id FROM accounts WHERE LOWER(name) = LOWER($1) AND is_archived IS NOT 0 LIMIT 1',
+    [account]
+  )?.[0]
+  if (archived) return archivedAccountFailure(`"${account}"`)
 
   return {
     success: false as const,
@@ -522,21 +524,9 @@ function resolveAccountReference(account: string) {
 
 export function resolveAccountId(accountId?: string, account?: string) {
   if (accountId) {
-    const accounts =
-      query<ResolvedAccountRow>(
-        'SELECT id, currency, is_archived, account_mode FROM accounts WHERE id = $1 LIMIT 1',
-        [accountId]
-      ) ?? []
-
-    if (accounts.length === 0) {
-      return { success: false as const, message: `Account ${accountId} not found.` }
-    }
-
-    if (!isAccountWriteEligible(accounts[0])) {
-      return archivedAccountFailure(accountId)
-    }
-
-    return resolvedAccount(accounts[0])
+    const row = findAccountById(accountId)
+    if (!row) return { success: false as const, message: `Account ${accountId} not found.` }
+    return resolveAccountRow(row, accountId)
   }
 
   if (account) {
@@ -656,15 +646,35 @@ export function hasMissingCurrency(rows: Array<{ currency: string | null | undef
   return rows.some((row) => !row.currency)
 }
 
-export function resolveCategoryId(category?: string) {
+export const CATEGORY_DIRECTION_MISMATCH =
+  'Category direction must match the transaction direction.'
+
+export function resolveCategoryId(
+  category?: string,
+  direction?: 'expense' | 'income' | 'transfer'
+) {
   if (!category) {
     return { success: true as const, id: null, name: null }
   }
 
+  const wrongDirection = { success: false as const, message: CATEGORY_DIRECTION_MISMATCH }
+  const byId = query<{ id: string; name: string; type: string }>(
+    'SELECT id, name, type FROM categories WHERE id = $1',
+    [category]
+  )?.[0]
+  if (byId) {
+    return direction && byId.type !== direction
+      ? wrongDirection
+      : { success: true as const, id: byId.id, name: byId.name }
+  }
+
+  const eligible = direction ? ' AND type = $2' : ''
+  const exactParams = direction ? [category, direction] : [category]
+
   const exactMatches =
     query<{ id: string; name: string }>(
-      'SELECT id, name FROM categories WHERE LOWER(name) = LOWER($1) ORDER BY name ASC LIMIT 2',
-      [category]
+      `SELECT id, name FROM categories WHERE LOWER(name) = LOWER($1)${eligible} LIMIT 2`,
+      exactParams
     ) ?? []
 
   if (exactMatches.length === 1) {
@@ -682,10 +692,19 @@ export function resolveCategoryId(category?: string) {
     }
   }
 
+  if (
+    direction &&
+    query('SELECT id FROM categories WHERE LOWER(name) = LOWER($1) LIMIT 1', [category])?.length
+  ) {
+    return wrongDirection
+  }
+
+  const partial = `%${category}%`
+
   const partialMatches =
     query<{ id: string; name: string }>(
-      'SELECT id, name FROM categories WHERE LOWER(name) LIKE LOWER($1) ORDER BY name ASC LIMIT 3',
-      [`%${category}%`]
+      `SELECT id, name FROM categories WHERE LOWER(name) LIKE LOWER($1)${eligible} ORDER BY name ASC LIMIT 3`,
+      direction ? [partial, direction] : [partial]
     ) ?? []
 
   if (partialMatches.length === 1) {
@@ -703,6 +722,13 @@ export function resolveCategoryId(category?: string) {
         .map((match) => match.name)
         .join(', ')}). Use a more specific existing category name.`,
     }
+  }
+
+  if (
+    direction &&
+    query('SELECT id FROM categories WHERE LOWER(name) LIKE LOWER($1) LIMIT 1', [partial])?.length
+  ) {
+    return wrongDirection
   }
 
   return {

@@ -1099,7 +1099,7 @@ const recordCardPayment: ToolDefinition = {
             'category is required for cleanup-expense mode so the cleanup spend is explicit.',
         }
       }
-      const resolvedCategory = resolveCategoryId(category)
+      const resolvedCategory = resolveCategoryId(category, 'expense')
       if (!resolvedCategory.success) return resolvedCategory
       categoryId = resolvedCategory.id
     }

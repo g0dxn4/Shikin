@@ -68,9 +68,9 @@ import {
   normalizeTransactionTagKey,
   transactionTagFromUnknown,
   parseStoredTransactionTags,
+  serializeTransactionTags,
   transactionAuditSnapshot,
   type TransactionRow,
-  type TransactionTag,
   type TransactionFxEvidenceRow,
 } from '../transaction-values.js'
 import type { UndoSplitSnapshot } from '../transaction-audit.js'
@@ -207,10 +207,6 @@ function publicTransactionSnapshot(tx: TransactionRow) {
   }
 }
 
-function serializeTransactionTags(tags: TransactionTag[]): string {
-  return JSON.stringify(tags.map((tag) => tag.label))
-}
-
 function addTransactionTag(rawTags: string | null | undefined, label: string) {
   const tag = transactionTagFromUnknown(label)
   if (!tag) return { changed: false as const, tags: parseStoredTransactionTags(rawTags) }
@@ -228,12 +224,6 @@ function removeTransactionTag(rawTags: string | null | undefined, label: string)
   const tags = parseStoredTransactionTags(rawTags)
   const nextTags = tags.filter((tag) => tag.key !== key)
   return { changed: nextTags.length !== tags.length, tags: nextTags }
-}
-
-function resolvePlaceholderCategory(category: string | undefined) {
-  const resolved = resolveCategoryId(category)
-  if (!resolved.success) return resolved
-  return { success: true as const, categoryId: resolved.id }
 }
 
 function placeholderFailure(reason: string, message: string) {
@@ -709,7 +699,7 @@ export const updateTransaction: ToolDefinition = {
         note === undefined &&
         tx.type !== 'transfer'
       ) {
-        const resolved = category === undefined ? undefined : resolveCategoryId(category)
+        const resolved = category === undefined ? undefined : resolveCategoryId(category, tx.type)
         if (resolved && !resolved.success) return resolved
         const categoryId = resolved?.success ? resolved.id : undefined
         return correctMetadataMutation({
@@ -862,7 +852,7 @@ export const updateTransaction: ToolDefinition = {
       if (newType === 'transfer') {
         newCategoryId = null
       } else if (category !== undefined) {
-        const resolvedCategory = resolveCategoryId(category)
+        const resolvedCategory = resolveCategoryId(category, newType)
         if (!resolvedCategory.success) {
           return { success: false, message: resolvedCategory.message }
         }
@@ -1595,7 +1585,9 @@ export const unmatchTransferTransactions: ToolDefinition = {
         if (
           Object.entries(expected).some(
             ([key, value]) =>
-              key !== 'updated_at' && (actual as unknown as Record<string, unknown>)[key] !== value
+              key !== 'updated_at' &&
+              key !== 'tags' &&
+              (actual as unknown as Record<string, unknown>)[key] !== value
           )
         )
           return {
@@ -1604,6 +1596,9 @@ export const unmatchTransferTransactions: ToolDefinition = {
             message: 'Matched evidence has changed; unmatch cannot restore it safely.',
           }
       }
+      // Tags are labels, not matched statement evidence. Retain edits to either leg.
+      restoredSource.tags = sourceTransaction.tags
+      restoredMirror.tags = mirrorTransaction.tags
       const deltas = new Map<string, number>()
       for (const [row, multiplier] of [
         [sourceTransaction, -1],
@@ -1929,7 +1924,7 @@ export const createPlaceholderTransaction: ToolDefinition = {
         message: `Account ${resolvedAccountId} is snapshot-only and cannot be used for transaction ledger writes.`,
       }
     }
-    const categoryResult = resolvePlaceholderCategory(category)
+    const categoryResult = resolveCategoryId(category, type)
     if (!categoryResult.success) return categoryResult
 
     const amountCentavos = toCentavos(amount)
@@ -1937,7 +1932,7 @@ export const createPlaceholderTransaction: ToolDefinition = {
     const tx: TransactionRow = {
       id: generateId(),
       account_id: resolvedAccountId,
-      category_id: categoryResult.categoryId,
+      category_id: categoryResult.id,
       transfer_to_account_id: null,
       type,
       amount: amountCentavos,
@@ -2073,15 +2068,32 @@ export const resolvePlaceholderTransaction: ToolDefinition = {
       guardTransactionEvidence(before, null)
       const unresolvedError = assertUnresolvedPlaceholder(before)
       if (unresolvedError) return unresolvedError
-      const categoryResult = resolvePlaceholderCategory(category)
-      if (!categoryResult.success) return categoryResult
+      const finalType = type ?? before.type
+      let categoryId = before.category_id
+      let subcategoryId = before.subcategory_id ?? null
+      if (category !== undefined) {
+        const result = resolveCategoryId(category, finalType)
+        if (!result.success) return result
+        categoryId = result.id
+        if (categoryId !== before.category_id) subcategoryId = null
+      } else {
+        try {
+          validateCategory(categoryId, subcategoryId, finalType)
+        } catch (error) {
+          return placeholderFailure(
+            'invalid_category',
+            error instanceof Error ? error.message : String(error)
+          )
+        }
+      }
 
       const after: TransactionRow = {
         ...before,
         amount: amount !== undefined ? toCentavos(amount) : before.amount,
-        type: type ?? before.type,
+        type: finalType,
         description: description ?? before.description,
-        category_id: category !== undefined ? categoryResult.categoryId : before.category_id,
+        category_id: categoryId,
+        subcategory_id: subcategoryId,
         date: date ?? before.date,
         notes: notes !== undefined ? (notes === '' ? null : notes) : before.notes,
         source: source !== undefined ? (source === '' ? null : source) : (before.source ?? null),
@@ -2129,8 +2141,9 @@ export const resolvePlaceholderTransaction: ToolDefinition = {
         `UPDATE transactions
          SET amount = $1, type = $2, description = $3, category_id = $4, date = $5, notes = $6, source = $7, note = $8,
              placeholder_status = 'resolved', resolved_at = $9, resolved_by_transaction_id = $10,
+             subcategory_id = $11,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE id = $11 AND is_placeholder = 1 AND COALESCE(placeholder_status, 'unresolved') = 'unresolved'`,
+         WHERE id = $12 AND is_placeholder = 1 AND COALESCE(placeholder_status, 'unresolved') = 'unresolved'`,
         [
           after.amount,
           after.type,
@@ -2142,6 +2155,7 @@ export const resolvePlaceholderTransaction: ToolDefinition = {
           after.note,
           after.resolved_at,
           after.resolved_by_transaction_id,
+          subcategoryId,
           transactionId,
         ]
       )
@@ -2216,12 +2230,13 @@ export const splitPlaceholderTransaction: ToolDefinition = {
 
       const childTransactions: TransactionRow[] = []
       for (const [index, split] of splits.entries()) {
-        const categoryResult = resolvePlaceholderCategory(split.category)
+        const categoryResult = resolveCategoryId(split.category, before.type)
         if (!categoryResult.success) return categoryResult
         childTransactions.push({
           ...before,
           id: generateId(),
-          category_id: categoryResult.categoryId,
+          category_id: categoryResult.id,
+          subcategory_id: null,
           amount: splitCentavos[index],
           description: split.description ?? `${before.description} (${index + 1})`,
           notes: split.notes ?? null,

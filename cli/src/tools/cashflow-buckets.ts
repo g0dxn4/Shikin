@@ -4,6 +4,7 @@ import {
   safeBucketSum,
   validateBucketIncomeSource,
   planBucketAllocation,
+  planBucketSourceFunding,
   planBucketPatch,
   type BucketPolicySnapshot,
 } from '@shikin/finance-core/cashflow-buckets'
@@ -302,6 +303,25 @@ function sourceOverallocatedFailure(
     message: `Source transaction ${transactionId} has ${fromCentavos(Math.max(remainingCentavos, 0)).toFixed(2)} ${currency} remaining to allocate.`,
     remainingAmount: fromCentavos(Math.max(remainingCentavos, 0)),
   }
+}
+
+function checkSourceFunding(
+  source: SourceIncomeTransactionRow,
+  amountCentavos: number,
+  currency: string
+): Failure | null {
+  const alreadyAllocated = sourceAllocatedTotal(source.id)
+  if (typeof alreadyAllocated !== 'number') return alreadyAllocated
+  const funding = planBucketSourceFunding(
+    source.id,
+    source.amount,
+    alreadyAllocated,
+    amountCentavos
+  )
+  if (typeof funding === 'number') return null
+  return funding.remainingCentavos === undefined
+    ? funding
+    : sourceOverallocatedFailure(source.id, funding.remainingCentavos, currency)
 }
 
 function getSourceIncomeTransaction(transactionId: string) {
@@ -817,21 +837,8 @@ const allocateIncome: ToolDefinition = {
     }
 
     if (sourceTx?.success) {
-      const alreadyAllocated = sourceAllocatedTotal(sourceTx.transaction.id)
-      if (typeof alreadyAllocated !== 'number') return alreadyAllocated
-      const nextAllocated = requireSafeSum(
-        alreadyAllocated,
-        amountCentavos,
-        `Source transaction ${sourceTx.transaction.id} allocated total exceeds the safe integer range.`
-      )
-      if (typeof nextAllocated !== 'number') return nextAllocated
-      if (nextAllocated > sourceTx.transaction.amount) {
-        return sourceOverallocatedFailure(
-          sourceTx.transaction.id,
-          sourceTx.transaction.amount - alreadyAllocated,
-          allocationCurrency
-        )
-      }
+      const failure = checkSourceFunding(sourceTx.transaction, amountCentavos, allocationCurrency)
+      if (failure) return failure
     }
 
     const allocation: CashflowAllocationRow = {
@@ -925,21 +932,12 @@ const allocateIncome: ToolDefinition = {
           )
         }
 
-        const alreadyAllocated = sourceAllocatedTotal(currentSourceTx.transaction.id)
-        if (typeof alreadyAllocated !== 'number') return alreadyAllocated
-        const nextAllocated = requireSafeSum(
-          alreadyAllocated,
+        const failure = checkSourceFunding(
+          currentSourceTx.transaction,
           amountCentavos,
-          `Source transaction ${currentSourceTx.transaction.id} allocated total exceeds the safe integer range.`
+          allocation.currency
         )
-        if (typeof nextAllocated !== 'number') return nextAllocated
-        if (nextAllocated > currentSourceTx.transaction.amount) {
-          return sourceOverallocatedFailure(
-            currentSourceTx.transaction.id,
-            currentSourceTx.transaction.amount - alreadyAllocated,
-            allocationCurrency
-          )
-        }
+        if (failure) return failure
       }
 
       const afterBucket: CashflowBucketRow = {

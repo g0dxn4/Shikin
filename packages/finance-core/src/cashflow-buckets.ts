@@ -242,6 +242,30 @@ export function planBucketPatch(
   }
 }
 
+/** Test capacity against the validated source and its net allocation total. */
+export function planBucketSourceFunding(
+  transactionId: string,
+  sourceAmountCentavos: number,
+  allocatedCentavos: number,
+  amountCentavos: number
+): number | CashflowBucketPolicyFailure {
+  const nextAllocated = safeBucketSum(
+    allocatedCentavos,
+    amountCentavos,
+    `Source transaction ${transactionId} allocated total exceeds the safe integer range.`
+  )
+  if (typeof nextAllocated !== 'number') return nextAllocated
+  if (nextAllocated > sourceAmountCentavos) {
+    return {
+      success: false,
+      reason: 'source_transaction_overallocated',
+      message: `Source transaction ${transactionId} does not have enough remaining funding.`,
+      remainingCentavos: Math.max(sourceAmountCentavos - allocatedCentavos, 0),
+    }
+  }
+  return nextAllocated
+}
+
 export function planBucketAllocation(input: {
   bucket: BucketPolicySnapshot
   amountCentavos: number
@@ -320,20 +344,13 @@ export function planBucketAllocation(input: {
       `Source transaction ${input.sourceTransactionId} allocated total exceeds the safe integer range.`
     )
     if (typeof afterUnwind !== 'number') return afterUnwind
-    const nextAllocated = safeBucketSum(
+    const nextAllocated = planBucketSourceFunding(
+      input.sourceTransactionId,
+      sourceAmount,
       afterUnwind,
-      amount,
-      `Source transaction ${input.sourceTransactionId} allocated total exceeds the safe integer range.`
+      amount
     )
     if (typeof nextAllocated !== 'number') return nextAllocated
-    if (nextAllocated > sourceAmount) {
-      return {
-        success: false,
-        reason: 'source_transaction_overallocated',
-        message: `Source transaction ${input.sourceTransactionId} does not have enough remaining funding.`,
-        remainingCentavos: Math.max(sourceAmount - afterUnwind, 0),
-      }
-    }
     nextSourceAllocatedCentavos = nextAllocated
   }
 

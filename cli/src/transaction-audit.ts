@@ -40,6 +40,8 @@ export type UndoTransactionSnapshot = {
   placeholderReason: string | null
   placeholderParentTransactionId: string | null
   date: string
+  /** Absent if the audit did not capture the original creation time. */
+  createdAt?: string
 }
 
 /** A stored split part exactly as `transaction_splits` holds it; delete audits carry these. */
@@ -66,6 +68,7 @@ export function transactionSnapshotFromAudit(value: unknown): UndoTransactionSna
   const amountCentavos = asNumber(tx.amountCentavos)
   const description = asString(tx.description)
   const date = asString(tx.date)
+  const createdAt = asString(tx.createdAt)
   if (
     !id ||
     !accountId ||
@@ -100,6 +103,7 @@ export function transactionSnapshotFromAudit(value: unknown): UndoTransactionSna
     placeholderReason: asString(tx.placeholderReason),
     placeholderParentTransactionId: asString(tx.placeholderParentTransactionId),
     date,
+    ...(createdAt ? { createdAt } : {}),
   }
 }
 
@@ -191,9 +195,10 @@ export function undoRecreateConflict(
 
 export function protectedUndoSemanticsFailure(entry: AuditLogRow) {
   if (entry.entity !== 'transaction') return null
+  const snapshots = [parseAuditJson(entry.before_json), parseAuditJson(entry.after_json)]
   const transactionIds = new Set<string>()
   if (entry.entity_id) transactionIds.add(entry.entity_id)
-  for (const value of [parseAuditJson(entry.before_json), parseAuditJson(entry.after_json)]) {
+  for (const value of snapshots) {
     const snapshot = transactionSnapshotFromAudit(value)
     if (snapshot) transactionIds.add(snapshot.id)
   }
@@ -215,9 +220,17 @@ export function protectedUndoSemanticsFailure(entry: AuditLogRow) {
       )
     }
   }
-  for (const value of [parseAuditJson(entry.before_json), parseAuditJson(entry.after_json)]) {
+  for (const value of snapshots) {
     const tx = nestedSnapshot(value, 'transaction')
     if (!tx) continue
+    // The split workflow also records a parent update. Its inverse would repost
+    // the parent without reversing any of the replacement children.
+    if (tx.isPlaceholder && tx.placeholderStatus === 'split') {
+      return failure(
+        'dedicated_financial_undo_required',
+        'A placeholder split cannot be undone by restoring the parent alone.'
+      )
+    }
     if (
       (tx.ledgerTreatment !== undefined && tx.ledgerTreatment !== 'normal') ||
       (tx.reportingTreatment !== undefined && tx.reportingTreatment !== 'normal') ||
@@ -316,9 +329,17 @@ function knowsSubcategory(tx: UndoTransactionSnapshot): tx is UndoTransactionSna
 
 export function insertUndoTransaction(tx: UndoTransactionSnapshot) {
   const subcategory = knowsSubcategory(tx)
+  const columns = [subcategory ? 'subcategory_id' : null, tx.createdAt ? 'created_at' : null]
+    .filter(Boolean)
+    .map((column) => `, ${column}`)
+    .join('')
+  const optionalValues = [
+    ...(subcategory ? [tx.subcategoryId] : []),
+    ...(tx.createdAt ? [tx.createdAt] : []),
+  ]
   execute(
-    `INSERT INTO transactions (id, account_id, category_id, transfer_to_account_id, type, amount, currency, description, notes, status, source, note, recurring_rule_id, tags, is_placeholder, placeholder_status, resolved_at, resolved_by_transaction_id, placeholder_reason, placeholder_parent_transaction_id, date${subcategory ? ', subcategory_id' : ''})
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21${subcategory ? ', $22' : ''})`,
+    `INSERT INTO transactions (id, account_id, category_id, transfer_to_account_id, type, amount, currency, description, notes, status, source, note, recurring_rule_id, tags, is_placeholder, placeholder_status, resolved_at, resolved_by_transaction_id, placeholder_reason, placeholder_parent_transaction_id, date${columns})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21${optionalValues.map((_, i) => `, $${22 + i}`).join('')})`,
     [
       tx.id,
       tx.accountId,
@@ -341,7 +362,7 @@ export function insertUndoTransaction(tx: UndoTransactionSnapshot) {
       tx.placeholderReason,
       tx.placeholderParentTransactionId,
       tx.date,
-      ...(subcategory ? [tx.subcategoryId] : []),
+      ...optionalValues,
     ]
   )
 }

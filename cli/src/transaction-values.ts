@@ -40,6 +40,7 @@ export type TransactionRow = {
   placeholder_reason?: string | null
   placeholder_parent_transaction_id?: string | null
   date: string
+  created_at?: string | null
 }
 
 export type TransactionTag = {

@@ -145,6 +145,27 @@ function archivedBalanceMutationFailure(balanceDeltas: ReadonlyMap<string, numbe
   return archivedBalanceMutationRefusal(balanceDeltas, loaded.accounts)
 }
 
+function transactionEditPolicyFailure(
+  before: TransactionRow,
+  after: TransactionRow,
+  enteredAmount: number | undefined,
+  balanceDeltas: ReadonlyMap<string, number>
+) {
+  const loadedAccounts = balanceMutationAccounts(balanceDeltas)
+  if (!loadedAccounts.success) return loadedAccounts
+  return checkCliTransactionWrite({
+    before,
+    after,
+    enteredAmount,
+    hasSplits:
+      query('SELECT id FROM transaction_splits WHERE transaction_id = $1 LIMIT 1', [before.id])
+        .length > 0,
+    recurringRule: readRecurringRule(after.recurring_rule_id),
+    balanceDeltas,
+    accounts: loadedAccounts.accounts,
+  })
+}
+
 function publicTransactionSnapshot(tx: TransactionRow) {
   const tagDetails = parseStoredTransactionTags(tx.tags)
   return {
@@ -906,12 +927,8 @@ export const updateTransaction: ToolDefinition = {
           return { success: false, message: error instanceof Error ? error.message : String(error) }
         }
       }
-      const recurringRule = readRecurringRule(updatedTx.recurring_rule_id)
 
       guardTransactionEvidence(tx, updatedTx)
-      const hasSplits =
-        query('SELECT id FROM transaction_splits WHERE transaction_id = $1 LIMIT 1', [tx.id])
-          .length > 0
       const oldImpact = getBalanceImpact(tx, true)
       if (!oldImpact.success) {
         return { success: false, message: oldImpact.message }
@@ -921,17 +938,7 @@ export const updateTransaction: ToolDefinition = {
         return { success: false, message: newImpact.message }
       }
       const balanceDeltas = diffBalanceImpacts(oldImpact.impacts, newImpact.impacts)
-      const loadedAccounts = balanceMutationAccounts(balanceDeltas)
-      if (!loadedAccounts.success) return loadedAccounts
-      const policyRefusal = checkCliTransactionWrite({
-        before: tx,
-        after: updatedTx,
-        enteredAmount: amount,
-        hasSplits,
-        recurringRule,
-        balanceDeltas,
-        accounts: loadedAccounts.accounts,
-      })
+      const policyRefusal = transactionEditPolicyFailure(tx, updatedTx, amount, balanceDeltas)
       if (policyRefusal) return policyRefusal
       const referencedFinancialFailure = protectedFinancialTransactionFailure(tx, 'update')
       if (referencedFinancialFailure) return referencedFinancialFailure
@@ -1115,17 +1122,20 @@ export const deleteTransaction: ToolDefinition = {
         'SELECT * FROM transaction_splits WHERE transaction_id = $1 ORDER BY id',
         [transactionId]
       )
-      const accountNames = gate.apply ? new Map() : readAccountNames([...balanceDeltas.keys()])
+      const auditPreview = buildTransactionBalanceAuditPreview({
+        action: 'delete',
+        before: tx,
+        after: null,
+        balanceDeltas,
+        balancesBefore,
+        beforeFxEvidence: latestFxEvidence,
+        beforeSplits: splits,
+      })
+      const deletedSnapshot = Object.assign(auditPreview.before!.transaction, {
+        createdAt: tx.created_at ?? null,
+      })
       if (!gate.apply) {
-        const auditPreview = buildTransactionBalanceAuditPreview({
-          action: 'delete',
-          before: tx,
-          after: null,
-          balanceDeltas,
-          balancesBefore,
-          beforeFxEvidence: latestFxEvidence,
-          beforeSplits: splits,
-        })
+        const accountNames = readAccountNames([...balanceDeltas.keys()])
 
         return {
           success: true,
@@ -1136,7 +1146,7 @@ export const deleteTransaction: ToolDefinition = {
           balanceImpact: formatBalanceImpactPreview(auditPreview.balanceChanges, accountNames),
           wouldDelete: {
             transactionId,
-            transaction: transactionAuditSnapshot(tx),
+            transaction: deletedSnapshot,
             balanceImpact: formatBalanceImpactPreview(auditPreview.balanceChanges, accountNames),
             balanceDeltas: auditPreview.balanceChanges,
             auditPreview,
@@ -1147,15 +1157,7 @@ export const deleteTransaction: ToolDefinition = {
 
       const deleted = execute('DELETE FROM transactions WHERE id = $1', [transactionId])
       assertSingleRowUpdated(deleted, `Transaction ${transactionId} could not be deleted safely.`)
-      writeTransactionBalanceAudit({
-        action: 'delete',
-        before: tx,
-        after: null,
-        balanceDeltas,
-        balancesBefore,
-        beforeFxEvidence: latestFxEvidence,
-        beforeSplits: splits,
-      })
+      writeAuditLog(auditPreview)
 
       return {
         success: true,
@@ -2093,8 +2095,8 @@ export const resolvePlaceholderTransaction: ToolDefinition = {
       const newImpact = getBalanceImpact(after)
       if (!newImpact.success) return { success: false, message: newImpact.message }
       const balanceDeltas = diffBalanceImpacts(oldImpact.impacts, newImpact.impacts)
-      const archivedMutationFailure = archivedBalanceMutationFailure(balanceDeltas)
-      if (archivedMutationFailure) return archivedMutationFailure
+      const policyRefusal = transactionEditPolicyFailure(before, after, amount, balanceDeltas)
+      if (policyRefusal) return policyRefusal
       const balancesBefore = readAccountBalances([...balanceDeltas.keys()])
       const auditPreview = buildTransactionBalanceAuditPreview({
         action: 'update',
@@ -2299,8 +2301,8 @@ export const splitPlaceholderTransaction: ToolDefinition = {
       applyBalanceDeltas(balanceDeltas)
       for (const child of childTransactions) {
         execute(
-          `INSERT INTO transactions (id, account_id, category_id, transfer_to_account_id, type, amount, currency, description, notes, status, source, note, recurring_rule_id, is_placeholder, placeholder_status, resolved_at, resolved_by_transaction_id, placeholder_reason, placeholder_parent_transaction_id, date)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+          `INSERT INTO transactions (id, account_id, category_id, transfer_to_account_id, type, amount, currency, description, notes, status, source, note, recurring_rule_id, is_placeholder, placeholder_status, resolved_at, resolved_by_transaction_id, placeholder_reason, placeholder_parent_transaction_id, date, ledger_treatment, reporting_treatment, staging_batch_id, tags)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
           [
             child.id,
             child.account_id,
@@ -2322,6 +2324,10 @@ export const splitPlaceholderTransaction: ToolDefinition = {
             child.placeholder_reason,
             child.placeholder_parent_transaction_id,
             child.date,
+            normalizeLedgerTreatment(child.ledger_treatment),
+            normalizeReportingTreatment(child.reporting_treatment),
+            child.staging_batch_id ?? null,
+            child.tags ?? '[]',
           ]
         )
       }

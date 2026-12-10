@@ -5746,7 +5746,7 @@ describe('CLI tool validation regressions', () => {
     mockQuery.mockImplementation((sql: string) => {
       if (sql.startsWith('SELECT id, currency, account_mode FROM accounts'))
         return [{ id: 'acct-1', currency: 'USD' }]
-      if (sql.includes('FROM audit_log') && sql.includes('created_at >')) return []
+      if (sql.includes('FROM audit_log') && sql.includes('rowid >')) return []
       if (sql.includes('FROM audit_log')) return [auditRow]
       if (sql.includes('FROM transactions') && sql.includes('WHERE id = $1'))
         return [
@@ -5858,7 +5858,7 @@ describe('CLI tool validation regressions', () => {
     mockQuery.mockImplementation((sql: string) => {
       if (sql.startsWith('SELECT id, currency, account_mode FROM accounts'))
         return [{ id: 'acct-1', currency: 'USD' }]
-      if (sql.includes('FROM audit_log') && sql.includes('created_at >')) return []
+      if (sql.includes('FROM audit_log') && sql.includes('rowid >')) return []
       if (sql.includes('FROM audit_log')) return [auditRow]
       if (sql.includes('FROM transactions') && sql.includes('WHERE id = $1'))
         return [
@@ -5977,7 +5977,7 @@ describe('CLI tool validation regressions', () => {
     mockQuery.mockImplementation((sql: string) => {
       if (sql.startsWith('SELECT id, currency, account_mode FROM accounts'))
         return [{ id: 'acct-1', currency: 'USD' }]
-      if (sql.includes('FROM audit_log') && sql.includes('created_at >')) return []
+      if (sql.includes('FROM audit_log') && sql.includes('rowid >')) return []
       if (sql.includes('FROM audit_log')) return [auditRow]
       if (sql.includes('FROM transactions') && sql.includes('WHERE id = $1'))
         return [
@@ -6024,7 +6024,7 @@ describe('CLI tool validation regressions', () => {
 
     const candidateQuery = mockQuery.mock.calls.find(
       ([sql]) =>
-        typeof sql === 'string' && sql.includes('FROM audit_log') && !sql.includes('created_at >')
+        typeof sql === 'string' && sql.includes('FROM audit_log') && !sql.includes('rowid >')
     )
     expect(candidateQuery?.[0]).toContain('source = $1')
     expect(candidateQuery?.[0]).toContain('action = $2')
@@ -6082,7 +6082,7 @@ describe('CLI tool validation regressions', () => {
     mockQuery.mockImplementation((sql: string) => {
       if (sql.startsWith('SELECT id, currency, account_mode FROM accounts'))
         return [{ id: 'acct-1', currency: 'USD' }]
-      if (sql.includes('FROM audit_log') && sql.includes('created_at >')) return [dependentRow]
+      if (sql.includes('FROM audit_log') && sql.includes('rowid >')) return [dependentRow]
       if (sql.includes('FROM audit_log')) return [auditRow]
       if (sql.includes('FROM transactions') && sql.includes('WHERE id = $1'))
         return [
@@ -6174,8 +6174,12 @@ describe('CLI tool validation regressions', () => {
       created_at: '2026-05-18T10:00:00.000Z',
     }
     mockQuery.mockImplementation((sql: string) => {
-      if (sql.includes('FROM audit_log') && sql.includes('created_at >')) return []
+      if (sql.includes('FROM audit_log') && sql.includes('rowid >')) return []
       if (sql.includes('FROM audit_log')) return [auditRow]
+      if (sql.includes('FROM accounts'))
+        return [
+          { currency: 'USD', type: 'credit_card', is_archived: 0, account_mode: 'transactional' },
+        ]
       if (sql.includes('FROM credit_card_statements') && sql.includes('WHERE id = $1')) {
         return [
           {

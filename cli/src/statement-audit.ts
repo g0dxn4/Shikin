@@ -6,6 +6,7 @@ import {
   asNumber,
   nestedSnapshot,
   parseAuditJson,
+  failure,
 } from './audit-read.js'
 
 export type CreditCardStatementRow = {
@@ -167,6 +168,39 @@ export function statementSnapshotPublic(statement: UndoStatementSnapshot) {
     minimumPayment: fromCentavos(statement.minimumPaymentCentavos),
     paidAmount: fromCentavos(statement.paidAmountCentavos),
   }
+}
+
+export function statementUndoTargetFailure(statement: UndoStatementSnapshot) {
+  const { accountId, currency } = statement
+  const account = query<{
+    currency: string
+    type: string
+    is_archived: number
+    account_mode: string | null
+  }>('SELECT currency, type, is_archived, account_mode FROM accounts WHERE id = $1 LIMIT 1', [
+    accountId,
+  ])[0]
+  if (!account) return failure('account_not_found', `Account ${accountId} not found.`)
+  if (!isAccountWriteEligible(account))
+    return failure(
+      'account_archived',
+      `Account ${accountId} is archived. Unarchive it before restoring statement history.`
+    )
+  if (account.type !== 'credit_card')
+    return failure('not_credit_card', `Account ${accountId} is not a credit card account.`)
+  if (account.account_mode === 'snapshot_only')
+    return failure('snapshot_only_account', `Account ${accountId} is snapshot-only.`)
+
+  const statementCurrency = normalizeCurrencyCode(currency)
+  const accountCurrency = normalizeCurrencyCode(account.currency)
+  if (!statementCurrency || !accountCurrency)
+    return failure('statement_currency_invalid', 'Credit card statements require a valid currency.')
+  if (statementCurrency !== accountCurrency)
+    return failure(
+      'statement_currency_mismatch',
+      `Statement currency ${statementCurrency} does not match credit card account currency ${accountCurrency}.`
+    )
+  return null
 }
 
 export function insertUndoStatement(statement: UndoStatementSnapshot) {

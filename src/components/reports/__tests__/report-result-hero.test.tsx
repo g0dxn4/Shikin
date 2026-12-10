@@ -99,7 +99,7 @@ describe('ReportResultHero', () => {
 
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
     expect(screen.getByText('Separate estimate sources')).toBeInTheDocument()
-    expect(screen.queryByText(formatMoney(30000, 'MXN'))).not.toBeInTheDocument()
+    expect(screen.queryByText(formatMoney(30000, 'MXN', 'en'))).not.toBeInTheDocument()
     fireEvent.click(screen.getByText('Details'))
     expect(screen.getAllByText(/Definition equivalents/).length).toBeGreaterThan(0)
     expect(screen.getByText(/not added together/)).toBeInTheDocument()
@@ -164,7 +164,7 @@ describe('ReportResultHero', () => {
       })
       expect(
         screen.getByRole('table', { name: 'Complete groups for the active measure' })
-      ).toHaveTextContent(formatMoney(25000, 'MXN'))
+      ).toHaveTextContent(formatMoney(25000, 'MXN', 'en'))
     } finally {
       size.mockRestore()
       height.mockRestore()

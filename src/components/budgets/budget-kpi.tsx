@@ -5,6 +5,7 @@ import type { KpiFigure, KpiSeries } from '@/components/charts/kpi-chart-model'
 import type { BudgetKpiModel, BudgetKpiValue } from '@/components/budgets/budget-kpi-model'
 import { formatMoney } from '@/lib/money'
 import { formatBudgetDateRange } from '@/components/budgets/budget-table-model'
+import { formatLocale } from '@/lib/format-locale'
 
 const DAY_MS = 86_400_000
 
@@ -16,7 +17,7 @@ export function BudgetKpi({
   mainCurrency: string | null
 }) {
   const { t, i18n } = useTranslation('budgets')
-  const locale = i18n.language || 'en'
+  const locale = formatLocale(i18n)
 
   const figure = (value: BudgetKpiValue): KpiFigure =>
     value.status === 'amounts'
@@ -50,7 +51,9 @@ export function BudgetKpi({
   const range = window ? formatBudgetDateRange(window.start, window.end, locale) : null
   const single = model.limits?.length === 1 ? model.limits[0] : null
   const spentDetail = [
-    single ? t('kpi.ofBudgeted', { amount: formatMoney(single.centavos, single.currency) }) : null,
+    single
+      ? t('kpi.ofBudgeted', { amount: formatMoney(single.centavos, single.currency, locale) })
+      : null,
     range,
   ]
     .filter(Boolean)
@@ -74,7 +77,7 @@ export function BudgetKpi({
             ...over.plans.slice(0, 2).map((plan) =>
               t('kpi.overItem', {
                 name: plan.name,
-                amount: formatMoney(Math.abs(plan.remaining!), plan.currency),
+                amount: formatMoney(Math.abs(plan.remaining!), plan.currency, locale),
               })
             ),
             over.n > 2 ? t('kpi.more', { count: over.n - 2 }) : null,

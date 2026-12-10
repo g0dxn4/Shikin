@@ -255,14 +255,14 @@ describe('AccountHoldings', () => {
 
     const pane = screen.getByRole('region', { name: 'holdings.title' })
     expect(pane.querySelector('[data-holdings-total]')?.parentElement).toHaveTextContent(
-      /^100,00US\$$/
+      /^100\.00USD$/
     )
-    expect(pane.querySelector('[data-holdings-gain]')).toHaveTextContent('+20,00 US$(+25,00 %)')
+    expect(pane.querySelector('[data-holdings-gain]')).toHaveTextContent('+20.00 USD(+25.00%)')
     const row = screen.getByTestId('holding-row')
     expect(row.querySelector('[data-holding-value]')?.parentElement).toHaveTextContent(
-      /^100,00US\$$/
+      /^100\.00USD$/
     )
-    expect(row.querySelector('[data-holding-gain]')).toHaveTextContent('+20,00 US$ (+25,00 %)')
+    expect(row.querySelector('[data-holding-gain]')).toHaveTextContent('+20.00 USD (+25.00%)')
   })
 
   it('reads the Spanish allocation table with each amount’s currency once', () => {
@@ -278,8 +278,8 @@ describe('AccountHoldings', () => {
       within(table)
         .getAllByRole('row')
         .map((row) => row.querySelector('td')?.textContent)
-    ).toEqual(['100,00\u00a0US$', '2500,00\u00a0US$'])
-    expect(table).not.toHaveTextContent(/US\$\s+USD/)
+    ).toEqual(['100.00\u00a0USD', '2,500.00\u00a0USD'])
+    expect(table).not.toHaveTextContent(/USD\s+USD/)
   })
 
   it('shows a row gain in the quote currency when the cost shares it', () => {

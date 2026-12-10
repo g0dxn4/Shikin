@@ -35,6 +35,7 @@ import { formatMoney } from '@/lib/money'
 import { axisLabelWidth, readAxisFontSize } from '@/lib/type-scale'
 import { cn } from '@/lib/utils'
 import { useUIStore } from '@/stores/ui-store'
+import { dateTimeFormat, formatLocale } from '@/lib/format-locale'
 
 const CHIP = 'inline-flex items-center rounded-md px-1.5 text-xs font-medium whitespace-nowrap'
 const WARNING_CHIP = cn(CHIP, 'bg-warning/10 text-warning')
@@ -56,7 +57,7 @@ function niceCeiling(value: number): number {
 }
 
 function monthLabel(month: string, locale: string, withYear = false): string {
-  return new Intl.DateTimeFormat(locale, {
+  return dateTimeFormat(locale, {
     month: 'short',
     ...(withYear ? { year: 'numeric' } : {}),
     timeZone: 'UTC',
@@ -71,7 +72,7 @@ function BudgetMonthlyChart({
   data: BudgetMonthlySpendingRead
 }) {
   const { t, i18n } = useTranslation('budgets')
-  const locale = i18n.language || 'en'
+  const locale = formatLocale(i18n)
   const tableId = useId()
   const currency = data.currency
   // A monthly plan's limit applies to every calendar month; other periods have no monthly line.
@@ -91,7 +92,9 @@ function BudgetMonthlyChart({
   const top = niceCeiling(Math.max(...known, limit ?? 0))
   const ticks = [0, top / 2, top]
   const tickLabels = ticks.map((tick) => formatCompactChartMoney(tick, currency, locale))
-  const summary = rows.map((row) => `${row.label}: ${budgetMoney(row.value, currency)}`).join(', ')
+  const summary = rows
+    .map((row) => `${row.label}: ${budgetMoney(row.value, currency, locale)}`)
+    .join(', ')
 
   return (
     <>
@@ -129,7 +132,10 @@ function BudgetMonthlyChart({
               contentStyle={CHART_TOOLTIP_STYLE}
               labelStyle={CHART_LABEL_STYLE}
               itemStyle={CHART_ITEM_STYLE}
-              formatter={(value) => [budgetMoney(Number(value), currency), t('table.spent')]}
+              formatter={(value) => [
+                budgetMoney(Number(value), currency, locale),
+                t('table.spent'),
+              ]}
             />
             {limit !== null ? (
               <ReferenceLine
@@ -162,7 +168,7 @@ function BudgetMonthlyChart({
         columns={[t('pane.month'), t('table.spent')]}
         rows={rows.map((row) => ({
           key: row.key,
-          cells: [monthLabel(row.key, locale, true), budgetMoney(row.value, currency)],
+          cells: [monthLabel(row.key, locale, true), budgetMoney(row.value, currency, locale)],
         }))}
       />
       {known.length < rows.length ? (
@@ -208,7 +214,7 @@ export function BudgetPane({
 }) {
   const { t, i18n } = useTranslation('budgets')
   const { t: tCommon } = useTranslation('common')
-  const locale = i18n.language || 'en'
+  const locale = formatLocale(i18n)
   const openTransactionDialog = useUIStore((state) => state.openTransactionDialog)
   const paneId = useId()
   const visual = budgetUsageVisual(budget)
@@ -237,13 +243,13 @@ export function BudgetPane({
   const hero =
     comparable && typeof remaining === 'number'
       ? {
-          value: formatMoney(Math.abs(remaining), currency),
+          value: formatMoney(Math.abs(remaining), currency, locale),
           suffix: t(over ? 'pane.overOf' : 'pane.leftOf', {
-            amount: formatMoney(budget.limitCentavos!, currency),
+            amount: formatMoney(budget.limitCentavos!, currency, locale),
           }),
         }
       : typeof budget.spent === 'number'
-        ? { value: formatMoney(budget.spent, currency), suffix: t('pane.spentOnly') }
+        ? { value: formatMoney(budget.spent, currency, locale), suffix: t('pane.spentOnly') }
         : { value: '—', suffix: t('visual.unavailable') }
 
   const spent = typeof budget.spent === 'number' ? budget.spent : null
@@ -255,7 +261,7 @@ export function BudgetPane({
       : null
   const abovePace =
     !over && spent !== null && pace !== null && visual.filled && spent > pace.paceCentavos
-  const usageLabel = budgetUsageLabel(t, budget)
+  const usageLabel = budgetUsageLabel(t, budget, locale)
   const progress = visual.filled
     ? {
         role: 'progressbar' as const,
@@ -305,7 +311,9 @@ export function BudgetPane({
           <span className="flex flex-wrap gap-1.5">
             {over && visual.filled ? (
               <span className={WARNING_CHIP}>
-                {t('visual.overAmount', { amount: formatMoney(Math.abs(remaining!), currency) })}
+                {t('visual.overAmount', {
+                  amount: formatMoney(Math.abs(remaining!), currency, locale),
+                })}
               </span>
             ) : null}
             {abovePace ? <span className={WARNING_CHIP}>{t('pane.abovePace')}</span> : null}
@@ -333,18 +341,24 @@ export function BudgetPane({
           data-budget-amounts=""
           className="border-border mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-4"
         >
-          <Fact label={t('table.spent')} value={budgetMoney(budget.spent, currency)} />
-          <Fact label={t('table.limit')} value={budgetMoney(budget.limitCentavos, currency)} />
+          <Fact label={t('table.spent')} value={budgetMoney(budget.spent, currency, locale)} />
+          <Fact
+            label={t('table.limit')}
+            value={budgetMoney(budget.limitCentavos, currency, locale)}
+          />
           <Fact
             label={t('table.left')}
             value={
               over
-                ? t('table.over', { amount: formatMoney(Math.abs(remaining!), currency) })
-                : budgetMoney(remaining, currency)
+                ? t('table.over', { amount: formatMoney(Math.abs(remaining!), currency, locale) })
+                : budgetMoney(remaining, currency, locale)
             }
             tone={over ? 'warning' : undefined}
           />
-          <Fact label={t('pane.dailyAverage')} value={budgetMoney(dailyAverage, currency)} />
+          <Fact
+            label={t('pane.dailyAverage')}
+            value={budgetMoney(dailyAverage, currency, locale)}
+          />
           {projected !== null && budget.comparison?.planPeriodEnd ? (
             <Fact
               label={t('pane.projected', {
@@ -354,7 +368,7 @@ export function BudgetPane({
                   locale
                 ),
               })}
-              value={formatMoney(projected, currency)}
+              value={formatMoney(projected, currency, locale)}
               tone={
                 budget.limitCentavos !== null && projected > budget.limitCentavos
                   ? 'warning'
@@ -385,7 +399,7 @@ export function BudgetPane({
             </h3>
             {budget.period === 'monthly' ? (
               <span className="text-muted-foreground text-xs">
-                {t('pane.monthlyLimit', { amount: budgetMoney(budget.amount, currency) })}
+                {t('pane.monthlyLimit', { amount: budgetMoney(budget.amount, currency, locale) })}
               </span>
             ) : null}
           </div>
@@ -440,7 +454,7 @@ export function BudgetPane({
                       ) : null}
                     </span>
                     <span className="text-sm font-medium whitespace-nowrap tabular-nums">
-                      {formatMoney(row.centavos, currency)}
+                      {formatMoney(row.centavos, currency, locale)}
                     </span>
                   </button>
                 </li>

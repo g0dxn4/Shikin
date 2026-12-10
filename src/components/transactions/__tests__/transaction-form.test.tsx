@@ -293,7 +293,7 @@ describe('TransactionForm', () => {
     render(<TransactionForm transaction={transaction} onSubmit={vi.fn()} />)
 
     expect(screen.getByLabelText('form.description')).toHaveValue('Freelance work')
-    expect(screen.getByLabelText('form.amount')).toHaveValue(50)
+    expect(screen.getByLabelText('form.amount')).toHaveValue('50.00')
     expect(screen.getByLabelText('form.date')).toHaveValue('2024-06-15')
     expect(screen.getByLabelText('form.notes')).toHaveValue('Some notes')
   })
@@ -448,6 +448,32 @@ describe('TransactionForm', () => {
         })
       )
     })
+  })
+
+  it('saves a pre-filled amount unchanged, reads thousands commas, and refuses a decimal comma', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    render(<TransactionForm transaction={{ ...editable, amount: 940960 }} onSubmit={onSubmit} />)
+    const amount = screen.getByLabelText('form.amount')
+    expect(amount).toHaveValue('9,409.60')
+
+    await user.click(screen.getByRole('button', { name: 'actions.save' }))
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ amount: 9409.6 }))
+    )
+
+    await user.clear(amount)
+    await user.type(amount, '12,5')
+    await user.click(screen.getByRole('button', { name: 'actions.save' }))
+    expect(await screen.findByText('amountInput.format')).toBeInTheDocument()
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+
+    await user.clear(amount)
+    await user.type(amount, '1,250')
+    await user.click(screen.getByRole('button', { name: 'actions.save' }))
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ amount: 1250 }))
+    )
   })
 
   it('requires and submits the exact foreign-input preview guard while disabling splits', async () => {

@@ -27,6 +27,7 @@ import { formatAmountText } from '@/components/accounts/amount-label'
 import { CHART_TOOLTIP_STYLE } from '@/lib/constants'
 import { axisLabelWidth, readAxisFontSize } from '@/lib/type-scale'
 import { cn } from '@/lib/utils'
+import { dateTimeFormat } from '@/lib/format-locale'
 
 const CHART_BOX_PX = 300
 const AXIS_BAND_PX = 36
@@ -54,7 +55,7 @@ function formatUtcLong(isoDate: string, locale: string): string {
   const month = Number(match[2])
   const day = Number(match[3])
   try {
-    return new Intl.DateTimeFormat(locale, {
+    return dateTimeFormat(locale, {
       timeZone: 'UTC',
       year: 'numeric',
       month: 'short',

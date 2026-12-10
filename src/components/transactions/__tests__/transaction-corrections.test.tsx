@@ -151,8 +151,8 @@ describe('native metadata and split editor parity', () => {
     mocks.get.mockResolvedValue({ ...base, has_splits: 1 })
     render(<TransactionDialog />)
     const description = await screen.findByLabelText('form.description')
-    expect(screen.getByLabelText('form.amount 1')).toHaveValue(4)
-    expect(screen.getByLabelText('form.amount 2')).toHaveValue(6)
+    expect(screen.getByLabelText('form.amount 1')).toHaveValue('4.00')
+    expect(screen.getByLabelText('form.amount 2')).toHaveValue('6.00')
     fireEvent.change(description, { target: { value: 'Only metadata' } })
     fireEvent.click(screen.getByRole('button', { name: 'actions.save' }))
     await waitFor(() =>

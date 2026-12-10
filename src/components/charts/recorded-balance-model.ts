@@ -1,3 +1,5 @@
+import { currencyFormat, dateTimeFormat, type CurrencyFormat } from '@/lib/format-locale'
+
 /**
  * Axis geometry for recorded balances. View math only.
  *
@@ -10,7 +12,7 @@
  * const model = buildRecordedBalanceModel(rows, 'USD', {
  *   maxDateTicks: 2, // 2 at 320px, 3 at 375px, 5 on desktop
  *   includeZero: false,
- *   locale: 'es',
+ *   locale: 'es-MX',
  * })
  * if (model.status === 'series') {
  *   model.xDomain // observed UTC extent, not a 1970 query bound
@@ -199,7 +201,7 @@ export function formatRecordedAxisDate(
 ): string {
   if (!Number.isFinite(utcTimestamp)) return ''
   try {
-    return new Intl.DateTimeFormat(locale, {
+    return dateTimeFormat(locale, {
       timeZone: 'UTC',
       month: 'short',
       day: 'numeric',
@@ -235,7 +237,7 @@ function acceptedLocale(locale: string): boolean {
 function acceptedCurrency(currency: string, locale: string): boolean {
   if (!/^[A-Z]{3}$/.test(currency)) return false
   try {
-    const format = new Intl.NumberFormat(locale, { style: 'currency', currency })
+    const format = currencyFormat(locale, currency)
     format.format(0)
     format.format(-1)
     return true
@@ -363,7 +365,7 @@ function labelDateTicks(
   return { ticks: chosen, labels, withYear }
 }
 
-function keepsSign(format: Intl.NumberFormat, tick: number): boolean {
+function keepsSign(format: CurrencyFormat, tick: number): boolean {
   if (tick >= 0) return true
   return format.formatToParts(tick / CENTAVOS_PER_UNIT).some((part) => {
     return (
@@ -381,11 +383,7 @@ function axisFormatter(
   locale: string
 ): (centavos: number) => string {
   if (ticks.length <= 1) {
-    const exact = new Intl.NumberFormat(locale, {
-      style: 'currency',
-      currency,
-      currencyDisplay: 'narrowSymbol',
-    })
+    const exact = currencyFormat(locale, currency, { currencyDisplay: 'narrowSymbol' })
     return (centavos: number) =>
       Number.isSafeInteger(centavos) ? exact.format(centavos / CENTAVOS_PER_UNIT) : ''
   }
@@ -410,9 +408,7 @@ function axisFormatter(
       const unit = 10 ** (2 - digits)
       if (ticks.some((tick) => tick % unit !== 0)) continue
     }
-    const format = new Intl.NumberFormat(locale, {
-      style: 'currency',
-      currency,
+    const format = currencyFormat(locale, currency, {
       currencyDisplay: 'narrowSymbol',
       ...candidate,
     })
@@ -422,17 +418,13 @@ function axisFormatter(
     return (centavos: number) =>
       Number.isSafeInteger(centavos) ? format.format(centavos / CENTAVOS_PER_UNIT) : ''
   }
-  const exact = new Intl.NumberFormat(locale, {
-    style: 'currency',
-    currency,
-    currencyDisplay: 'narrowSymbol',
-  })
+  const exact = currencyFormat(locale, currency, { currencyDisplay: 'narrowSymbol' })
   return (centavos: number) =>
     Number.isSafeInteger(centavos) ? exact.format(centavos / CENTAVOS_PER_UNIT) : ''
 }
 
 function exactFormatter(currency: string, locale: string): (centavos: number) => string {
-  const format = new Intl.NumberFormat(locale, { style: 'currency', currency })
+  const format = currencyFormat(locale, currency)
   return (centavos: number) =>
     Number.isSafeInteger(centavos) ? format.format(centavos / CENTAVOS_PER_UNIT) : ''
 }

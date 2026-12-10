@@ -22,20 +22,22 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { useAccountStore } from '@/stores/account-store'
 import type { ImportReviewDecision } from '@shikin/finance-core/imports'
 import { cn } from '@/lib/utils'
-import { formatMoney, toCentavos } from '@/lib/money'
+import { formatMoney } from '@/lib/money'
 import { useStatementImportSession } from './use-statement-import-session'
+import { formatLocale } from '@/lib/format-locale'
 
 interface StatementImportDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
 }
 
-function signedMoney(type: string, centavos: number, currency: string): string {
-  return `${type === 'income' ? '+' : '-'}${formatMoney(centavos, currency)}`
+function signedMoney(type: string, centavos: number, currency: string, locale: string): string {
+  return `${type === 'income' ? '+' : '-'}${formatMoney(centavos, currency, locale)}`
 }
 
 export function StatementImportDialog({ open, onOpenChange }: StatementImportDialogProps) {
-  const { t } = useTranslation('transactions')
+  const { t, i18n } = useTranslation('transactions')
+  const locale = formatLocale(i18n)
   const { accounts, fetch, fetchError } = useAccountStore()
 
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -269,7 +271,7 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                 {denomination ? (
                   <p className="text-muted-foreground text-xs">
                     {t('import.balanceImpact', {
-                      amount: formatMoney(balanceImpactCentavos, denomination),
+                      amount: formatMoney(balanceImpactCentavos, denomination, locale),
                     })}
                   </p>
                 ) : (
@@ -350,7 +352,8 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                               {signedMoney(
                                 details.incoming.type,
                                 details.incoming.amountCentavos,
-                                details.incoming.currency
+                                details.incoming.currency,
+                                locale
                               )}
                             </p>
                           </div>
@@ -375,7 +378,8 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                               {signedMoney(
                                 details.existing.type,
                                 details.existing.amountCentavos,
-                                details.existing.currency
+                                details.existing.currency,
+                                locale
                               )}
                             </p>
                           </div>
@@ -433,7 +437,7 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                         )}
                       >
                         {denomination
-                          ? signedMoney(tx.type, toCentavos(tx.amount), denomination)
+                          ? signedMoney(tx.type, tx.amountCentavos, denomination, locale)
                           : t('import.amountUnavailable')}
                       </span>
                       <Badge

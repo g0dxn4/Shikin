@@ -1452,6 +1452,6 @@ describe('StatementImportDialog', () => {
     expect(await screen.findByText('Euro grocery')).toBeVisible()
     expect(screen.getByText(/FORMATTED:EUR:1250/)).toBeVisible()
     expect(screen.queryByText('$12.50')).not.toBeInTheDocument()
-    expect(mockFormatMoney).toHaveBeenCalledWith(1250, 'EUR')
+    expect(mockFormatMoney).toHaveBeenCalledWith(1250, 'EUR', expect.any(String))
   })
 })

@@ -173,11 +173,11 @@ describe('goal presentation', () => {
   })
 
   it('does not format a goal amount as USD when its currency is missing or invalid', () => {
-    expect(formatGoalAmount(5_000, null)).toBeNull()
-    expect(formatGoalAmount(5_000, '   ')).toBeNull()
-    expect(formatGoalAmount(5_000, 'NOT_A_CURRENCY')).toBeNull()
-    expect(formatGoalAmount(Number.NaN, 'USD')).toBeNull()
-    expect(displayGoalAmount(5_000, undefined)).toBe('—')
-    expect(formatGoalAmount(5_000, 'MXN')).toBe('MX$50.00')
+    expect(formatGoalAmount(5_000, null, 'en-US')).toBeNull()
+    expect(formatGoalAmount(5_000, '   ', 'en-US')).toBeNull()
+    expect(formatGoalAmount(5_000, 'NOT_A_CURRENCY', 'en-US')).toBeNull()
+    expect(formatGoalAmount(Number.NaN, 'USD', 'en-US')).toBeNull()
+    expect(displayGoalAmount(5_000, undefined, 'en-US')).toBe('—')
+    expect(formatGoalAmount(5_000, 'MXN', 'en-US')).toBe('MX$50.00')
   })
 })

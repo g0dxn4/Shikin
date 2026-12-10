@@ -191,7 +191,7 @@ describe('stored rows with values the app no longer accepts', () => {
 
   it('opens an impossible date and over-limit amount and saves an unrelated correction', async () => {
     const save = await openEditor(badRow)
-    expect(screen.getByLabelText('form.amount')).toHaveValue(2_000_000_000)
+    expect(screen.getByLabelText('form.amount')).toHaveValue('2,000,000,000.00')
     expect(screen.getByText('writeRefusal.storedInvalidDate')).toBeInTheDocument()
     const description = screen.getByLabelText('form.description')
     const user = userEvent.setup()

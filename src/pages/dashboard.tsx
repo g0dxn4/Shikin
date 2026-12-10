@@ -38,6 +38,9 @@ import { OverviewUpcoming } from '@/components/dashboard/overview-upcoming'
 import { upcomingPreviewEnd } from '@/components/dashboard/upcoming-preview'
 import { SummarySupportGrid } from '@/components/dashboard/summary-support'
 import { GoalIcon } from '@/components/goals/goal-icon'
+import { formatLocale } from '@/lib/format-locale'
+import { formatCivilMonthDay } from '@/components/reports/civil-date'
+import { storedTransactionDate } from '@/lib/transaction-dates'
 
 function describeIncompleteNetWorth(reasons: Array<string | false | undefined>, fallback: string) {
   const parts = reasons.filter((reason): reason is string => Boolean(reason))
@@ -123,7 +126,7 @@ export function Dashboard() {
     error: string | null
   }>({ authorityKey: null, accounts: null, investments: null, error: null })
   const now = useMemo(() => dayjs(), [])
-  const locale = i18n.resolvedLanguage ?? i18n.language
+  const locale = formatLocale(i18n)
   const valuationDate = now.toDate().toLocaleDateString(locale, {
     month: 'short',
     day: 'numeric',
@@ -493,7 +496,7 @@ export function Dashboard() {
               className="divide-border refresh-hold min-h-0 divide-y"
             >
               {recentTransactions.map((tx) => (
-                <RecentTransactionRow key={tx.id} transaction={tx} compact />
+                <RecentTransactionRow key={tx.id} transaction={tx} locale={locale} compact />
               ))}
             </div>
           )}
@@ -562,11 +565,11 @@ export function Dashboard() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-foreground text-sm font-medium break-all tabular-nums">
-                        {formatMoney(goal.current_amount, goal.currency)}
+                        {formatMoney(goal.current_amount, goal.currency, locale)}
                       </p>
                       <p className="text-muted-foreground text-xs break-all tabular-nums">
                         {t('goals.of', { defaultValue: 'of' })}{' '}
-                        {formatMoney(goal.target_amount, goal.currency)}
+                        {formatMoney(goal.target_amount, goal.currency, locale)}
                       </p>
                     </div>
                   </div>
@@ -600,9 +603,11 @@ function DashboardSkeleton() {
 
 function RecentTransactionRow({
   transaction: tx,
+  locale,
   compact = false,
 }: {
   transaction: TransactionWithDetails
+  locale: string
   compact?: boolean
 }) {
   return (
@@ -636,10 +641,10 @@ function RecentTransactionRow({
           )}
         >
           {tx.type === 'income' ? '+' : '-'}
-          {formatMoney(tx.amount, tx.currency)}
+          {formatMoney(tx.amount, tx.currency, locale)}
         </span>
         <p className="text-muted-foreground text-xs tabular-nums">
-          {dayjs(tx.date).format('MMM D')}
+          {formatCivilMonthDay(storedTransactionDate(tx.date), locale)}
         </p>
       </div>
     </div>

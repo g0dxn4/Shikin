@@ -62,20 +62,35 @@ describe('money utilities', () => {
       const result = formatMoney(1250, 'EUR', 'en-US')
       expect(result).toContain('12.50')
     })
+
+    it('writes Spanish amounts Mexican style with the ISO code after the figure', () => {
+      for (const spanish of ['es', 'es-ES', 'es-MX']) {
+        expect(formatMoney(940960, 'USD', spanish)).toBe('9,409.60\u00a0USD')
+        expect(formatMoney(15846918, 'MXN', spanish)).toBe('158,469.18\u00a0MXN')
+        expect(formatMoney(-1697605, 'MXN', spanish)).toBe('-16,976.05\u00a0MXN')
+      }
+    })
+
+    it('keeps English amounts as they were', () => {
+      expect(formatMoney(940960, 'USD', 'en')).toBe('$9,409.60')
+      expect(formatMoney(15846918, 'MXN', 'en')).toBe('MX$158,469.18')
+    })
   })
 
   describe('formatNativeMoney', () => {
     it('keeps standard formatting and only adds precision when currency defaults lose cents', () => {
-      expect(formatNativeMoney(1200, 'JPY')).toBe('¥12')
-      expect(formatNativeMoney(1201, 'JPY')).toBe('¥12.01')
-      expect(formatNativeMoney(1201, 'KWD')).toBe(formatMoney(1201, 'KWD'))
-      expect(formatNativeMoney(1201, 'EUR', 'es-ES')).toBe(formatMoney(1201, 'EUR', 'es-ES'))
+      expect(formatNativeMoney(1200, 'JPY', 'en-US')).toBe('¥12')
+      expect(formatNativeMoney(1201, 'JPY', 'en-US')).toBe('¥12.01')
+      expect(formatNativeMoney(1201, 'KWD', 'en-US')).toBe(formatMoney(1201, 'KWD', 'en-US'))
+      expect(formatNativeMoney(1201, 'EUR', 'es-MX')).toBe(formatMoney(1201, 'EUR', 'es-MX'))
     })
 
     it('preserves asset codes and exact safe-integer centavos', () => {
-      expect(formatNativeMoney(-1201, 'USDT')).toBe('-12.01 USDT')
-      expect(formatNativeMoney(1201, 'USDT', 'es-ES')).toBe('12,01 USDT')
-      expect(formatNativeMoney(Number.MAX_SAFE_INTEGER, 'USDT')).toBe('90,071,992,547,409.91 USDT')
+      expect(formatNativeMoney(-1201, 'USDT', 'en-US')).toBe('-12.01 USDT')
+      expect(formatNativeMoney(1201, 'USDT', 'es-ES')).toBe('12.01 USDT')
+      expect(formatNativeMoney(Number.MAX_SAFE_INTEGER, 'USDT', 'en-US')).toBe(
+        '90,071,992,547,409.91 USDT'
+      )
     })
   })
 

@@ -1,4 +1,5 @@
 import { isRealCalendarDate } from '@shikin/finance-core'
+import { dateTimeFormat } from '@/lib/format-locale'
 
 /** The stored civil day of a date or timestamp; text without one is returned as stored. */
 export function storedTransactionDate(date: string): string {
@@ -20,9 +21,7 @@ export function formatTransactionDate(
 ): string {
   const day = storedTransactionDate(date)
   if (!isRealCalendarDate(day)) return date
-  return new Intl.DateTimeFormat(locale, { dateStyle: style, timeZone: 'UTC' }).format(
-    civilDay(day)
-  )
+  return dateTimeFormat(locale, { dateStyle: style, timeZone: 'UTC' }).format(civilDay(day))
 }
 
 /** A day heading in the UI language: Today, Yesterday, else weekday and long date. */
@@ -41,7 +40,7 @@ export function transactionDayHeading(
     yesterday.setUTCDate(yesterday.getUTCDate() - 1)
     if (day === yesterday.toISOString().slice(0, 10)) return labels.yesterday
   }
-  return new Intl.DateTimeFormat(locale, {
+  return dateTimeFormat(locale, {
     weekday: 'long',
     year: 'numeric',
     month: 'long',

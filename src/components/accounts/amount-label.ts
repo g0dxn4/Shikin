@@ -2,7 +2,7 @@ import { formatNativeMoney } from '@/lib/money'
 
 /**
  * A native amount and the currency label shown beside it. A currency name the locale writes as a
- * separate word ("168.150,00 MXN", "4628,01 US$", "BTC 123.45") becomes the label, so the code is
+ * separate word ("168,150.00 MXN", "4,628.01 USD", "BTC 123.45") becomes the label, so the code is
  * never repeated; amounts with an attached symbol ("MX$168,150.00") take the ISO code as label.
  * `named` says whether the label came from the locale's own formatting.
  */

@@ -9,8 +9,3 @@ export function overviewDateTickBudget(width: number): 2 | 3 | 5 {
   if (width < 768) return 3
   return 5
 }
-
-export function overviewChartLocale(language: string | undefined): string {
-  const value = language?.trim()
-  return value && value.length > 0 ? value : 'en'
-}

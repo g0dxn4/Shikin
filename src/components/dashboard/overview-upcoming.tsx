@@ -5,6 +5,7 @@ import { formatScheduleDate } from '@/components/transactions/upcoming-date'
 import type { UpcomingScheduleState } from '@/hooks/use-upcoming-schedule'
 import { SummaryPanelLoading, SummarySupportPanel } from './summary-support'
 import { UPCOMING_PREVIEW_DAYS } from './upcoming-preview'
+import { formatLocale } from '@/lib/format-locale'
 
 const PREVIEW_COUNT = 4
 
@@ -23,7 +24,7 @@ export function OverviewUpcoming({
   const { data, loading, refreshing, error, retry } = schedule
   const due = data?.items.filter((item) => !item.settled && item.date >= today) ?? []
   const overdue = data?.items.filter((item) => !item.settled && item.date < today).length ?? 0
-  const locale = i18n.resolvedLanguage ?? i18n.language
+  const locale = formatLocale(i18n)
 
   return (
     <SummarySupportPanel

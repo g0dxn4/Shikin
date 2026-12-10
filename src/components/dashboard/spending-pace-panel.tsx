@@ -12,6 +12,7 @@ import {
 import type { PaceResult } from '@/lib/dashboard-analytics'
 import { SafeChart } from '@/components/ui/safe-chart'
 import { compactMoneyAxisWidth, formatCompactChartMoney } from './chart-money'
+import { formatLocale } from '@/lib/format-locale'
 
 interface SpendingPacePanelProps {
   pace: PaceResult
@@ -21,7 +22,7 @@ interface SpendingPacePanelProps {
 
 export function SpendingPacePanel({ pace, displayCurrency, notice }: SpendingPacePanelProps) {
   const { t, i18n } = useTranslation('dashboard')
-  const locale = i18n?.resolvedLanguage ?? i18n?.language
+  const locale = formatLocale(i18n)
 
   const data = pace.points.map((point) => ({
     day: point.day,

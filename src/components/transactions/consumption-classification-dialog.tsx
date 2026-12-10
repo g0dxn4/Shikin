@@ -20,6 +20,7 @@ import {
 } from '@/lib/consumption-service'
 import { getErrorMessage } from '@/lib/errors'
 import { formatNativeMoney } from '@/lib/money'
+import { formatLocale } from '@/lib/format-locale'
 
 interface DraftClassification {
   selection: string
@@ -80,7 +81,8 @@ export function ConsumptionClassificationDialog({
   onOpenChange,
   onChanged,
 }: ConsumptionClassificationDialogProps) {
-  const { t } = useTranslation('consumption')
+  const { t, i18n } = useTranslation('consumption')
+  const locale = formatLocale(i18n)
   const [context, setContext] = useState<ConsumptionClassificationContext | null>(null)
   const [drafts, setDrafts] = useState<Record<string, DraftClassification>>({})
   const [loading, setLoading] = useState(false)
@@ -219,7 +221,11 @@ export function ConsumptionClassificationDialog({
             <div className="text-muted-foreground flex min-w-0 flex-col gap-1 text-xs sm:flex-row sm:items-start sm:justify-between sm:gap-4">
               <span className="min-w-0 break-words">{context.transaction.description}</span>
               <span className="shrink-0 font-semibold tabular-nums">
-                {formatNativeMoney(context.transaction.amount, context.transaction.currency)}
+                {formatNativeMoney(
+                  context.transaction.amount,
+                  context.transaction.currency,
+                  locale
+                )}
               </span>
             </div>
             {context.allocations.map((allocation, index) => {
@@ -259,7 +265,11 @@ export function ConsumptionClassificationDialog({
                       </p>
                     </div>
                     <span className="shrink-0 text-sm font-semibold tabular-nums">
-                      {formatNativeMoney(allocation.amountCentavos, context.transaction.currency)}
+                      {formatNativeMoney(
+                        allocation.amountCentavos,
+                        context.transaction.currency,
+                        locale
+                      )}
                     </span>
                   </div>
 
@@ -341,7 +351,7 @@ export function ConsumptionClassificationDialog({
                           {options.map((option) => (
                             <option key={option.classificationId} value={option.classificationId}>
                               {option.date} · {option.description} ·{' '}
-                              {formatNativeMoney(option.amountCentavos, option.currency)}
+                              {formatNativeMoney(option.amountCentavos, option.currency, locale)}
                             </option>
                           ))}
                         </select>

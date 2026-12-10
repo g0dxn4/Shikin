@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -12,6 +12,8 @@ import { useTranslation } from 'react-i18next'
 import dayjs from 'dayjs'
 import { Check, ChevronDown, X, Split, Plus } from 'lucide-react'
 import { Input } from '@/components/ui/input'
+import { AmountInput } from '@/components/ui/amount-input'
+import { useAmountInputMessages } from '@/components/ui/use-amount-input-messages'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
@@ -25,7 +27,13 @@ import {
 import { useAccountStore } from '@/stores/account-store'
 import { useCategoryStore } from '@/stores/category-store'
 import { useCategorizationStore } from '@/stores/categorization-store'
-import { formatNativeMoney, fromCentavos, toCentavos } from '@/lib/money'
+import {
+  amountField,
+  formatAmountInput,
+  parseAmountInput,
+  type AmountInputMessages,
+} from '@/lib/amount-input'
+import { formatNativeMoney, toCentavos } from '@/lib/money'
 import {
   readTransactionSubcategories,
   type TransactionSubcategoryOption,
@@ -38,29 +46,35 @@ import {
 import type { TransactionFxEvidence } from '@/types/database'
 import type { CategorySuggestion } from '@/lib/auto-categorize'
 import type { TransactionWithDetails } from '@/stores/transaction-store'
+import { formatLocale, numberFormat } from '@/lib/format-locale'
 
 const TRANSACTION_TYPES = ['expense', 'income', 'transfer'] as const
 
-const transactionFields = z.object({
-  amount: z.number().positive(),
-  inputCurrency: z.string().min(1),
-  fxAcceptanceGuard: z.custom<TransactionFxAcceptanceGuard>().nullable().optional(),
-  fxFinancialEdit: z.boolean().optional(),
-  type: z.enum(TRANSACTION_TYPES),
-  description: z.string().min(1),
-  categoryId: z.string().nullable(),
-  subcategoryId: z.string().nullable().optional(),
-  reportingTreatment: z.enum(['normal', 'exclude_from_cashflow']).optional(),
-  accountId: z.string().min(1),
-  transferToAccountId: z.string().nullable(),
-  currency: z.string().min(1),
-  date: z.string().min(1),
-  notes: z.string().nullable(),
-})
+const transactionFields = (amountMessages: AmountInputMessages) =>
+  z.object({
+    amount: amountField(amountMessages),
+    inputCurrency: z.string().min(1),
+    fxAcceptanceGuard: z.custom<TransactionFxAcceptanceGuard>().nullable().optional(),
+    fxFinancialEdit: z.boolean().optional(),
+    type: z.enum(TRANSACTION_TYPES),
+    description: z.string().min(1),
+    categoryId: z.string().nullable(),
+    subcategoryId: z.string().nullable().optional(),
+    reportingTreatment: z.enum(['normal', 'exclude_from_cashflow']).optional(),
+    accountId: z.string().min(1),
+    transferToAccountId: z.string().nullable(),
+    currency: z.string().min(1),
+    date: z.string().min(1),
+    notes: z.string().nullable(),
+  })
 
 /** Stored over-limit amounts stay editable in other fields; only a newly entered amount is capped. */
-const transactionSchema = (isStoredAmount: (amount: number) => boolean, amountTooLarge: string) =>
-  transactionFields.superRefine((data, ctx) => {
+const transactionSchema = (
+  isStoredAmount: (amount: number) => boolean,
+  amountTooLarge: string,
+  amountMessages: AmountInputMessages
+) =>
+  transactionFields(amountMessages).superRefine((data, ctx) => {
     if (data.amount > MAX_TRANSACTION_AMOUNT && !isStoredAmount(data.amount)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['amount'], message: amountTooLarge })
     }
@@ -82,7 +96,8 @@ const transactionSchema = (isStoredAmount: (amount: number) => boolean, amountTo
     }
   })
 
-export type TransactionFormValues = z.infer<typeof transactionFields>
+type TransactionFormFields = z.input<ReturnType<typeof transactionFields>>
+export type TransactionFormValues = z.output<ReturnType<typeof transactionFields>>
 
 export interface SplitRowData {
   categoryId: string
@@ -117,8 +132,10 @@ export function TransactionForm({
   onCancel,
   trailing,
 }: TransactionFormProps) {
-  const { t } = useTranslation('transactions')
+  const { t, i18n } = useTranslation('transactions')
   const { t: tCommon } = useTranslation('common')
+  const locale = formatLocale(i18n)
+  const amountMessages = useAmountInputMessages()
   const {
     accounts,
     isLoading: accountsLoading,
@@ -143,13 +160,16 @@ export function TransactionForm({
   const [isFxPreviewLoading, setIsFxPreviewLoading] = useState(false)
   // Amounts already stored above the ceiling may be kept; the store re-checks only a changed amount.
   const storedInputAmountCentavos = useRef<number | null>(null)
-  const [schema] = useState(() =>
-    transactionSchema(
-      (amount) =>
-        !!transaction &&
-        [transaction.amount, storedInputAmountCentavos.current].includes(toCentavos(amount)),
-      t('writeRefusal.amount_out_of_range')
-    )
+  const schema = useMemo(
+    () =>
+      transactionSchema(
+        (amount) =>
+          !!transaction &&
+          [transaction.amount, storedInputAmountCentavos.current].includes(toCentavos(amount)),
+        t('writeRefusal.amount_out_of_range'),
+        amountMessages
+      ),
+    [amountMessages, t, transaction]
   )
 
   const [isSplitMode, setIsSplitMode] = useState(!!initialSplits?.length)
@@ -176,10 +196,10 @@ export function TransactionForm({
     setValue,
     watch,
     formState: { errors, isDirty },
-  } = useForm<TransactionFormValues>({
+  } = useForm<TransactionFormFields, unknown, TransactionFormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
-      amount: transaction ? fromCentavos(transaction.amount) : undefined,
+      amount: transaction ? formatAmountInput(transaction.amount) : '',
       inputCurrency: transaction?.currency ?? '',
       fxAcceptanceGuard: null,
       fxFinancialEdit: false,
@@ -209,7 +229,8 @@ export function TransactionForm({
     failed: boolean
   }>({ categoryId: null, options: [], failed: false })
   const descriptionValue = watch('description')
-  const amountValue = watch('amount')
+  const typedAmount = parseAmountInput(watch('amount') ?? '')
+  const amountCentavos = typedAmount.ok ? typedAmount.centavos : null
   const inputCurrencyValue = watch('inputCurrency')
   const dateValue = watch('date')
   // A stored impossible date stays as-is until the user picks a real one.
@@ -270,7 +291,7 @@ export function TransactionForm({
         setAcceptedFxEvidence(evidence)
         storedInputAmountCentavos.current = evidence?.input_amount_centavos ?? null
         if (evidence) {
-          setValue('amount', fromCentavos(evidence.input_amount_centavos), {
+          setValue('amount', formatAmountInput(evidence.input_amount_centavos), {
             shouldDirty: false,
           })
           setValue('inputCurrency', evidence.input_currency, { shouldDirty: false })
@@ -287,7 +308,7 @@ export function TransactionForm({
   const fxFinancialEdit = Boolean(
     transaction &&
     acceptedFxEvidence &&
-    (toCentavos(amountValue || 0) !== acceptedFxEvidence.input_amount_centavos ||
+    (amountCentavos !== acceptedFxEvidence.input_amount_centavos ||
       inputCurrencyValue !== acceptedFxEvidence.input_currency ||
       accountIdValue !== transaction.account_id ||
       typeValue !== transaction.type ||
@@ -303,14 +324,14 @@ export function TransactionForm({
     const sequence = ++fxPreviewSequence.current
     setFxPreview(null)
     setFxPreviewError(null)
-    if (!requiresFxPreview || !selectedAccountId || !amountValue || amountValue <= 0) {
+    if (!requiresFxPreview || !selectedAccountId || amountCentavos === null) {
       setIsFxPreviewLoading(false)
       return
     }
     setIsFxPreviewLoading(true)
     const timer = setTimeout(() => {
       void previewTransactionFxInput({
-        inputAmountCentavos: toCentavos(amountValue),
+        inputAmountCentavos: amountCentavos,
         inputCurrency: inputCurrencyValue,
         accountId: selectedAccountId,
         transactionDate: dateValue,
@@ -334,7 +355,7 @@ export function TransactionForm({
     }, 150)
     return () => clearTimeout(timer)
   }, [
-    amountValue,
+    amountCentavos,
     dateValue,
     inputCurrencyValue,
     requiresFxPreview,
@@ -397,17 +418,23 @@ export function TransactionForm({
   }
 
   // Split calculations
-  const totalCentavos = amountValue ? toCentavos(amountValue) : 0
-  const splitTotalCentavos = splitRows.reduce((sum, row) => {
-    const val = parseFloat(row.amount)
-    return sum + (isNaN(val) ? 0 : toCentavos(val))
-  }, 0)
+  const totalCentavos = amountCentavos ?? 0
+  // A part left empty counts as nothing; a part typed in another style is refused, never guessed.
+  const splitEntries = splitRows.map((row) =>
+    row.amount.trim() ? parseAmountInput(row.amount) : null
+  )
+  const splitTotalCentavos = splitEntries.reduce(
+    (sum, entry) => sum + (entry?.ok ? entry.centavos : 0),
+    0
+  )
+  const rejectedSplitIndex = splitEntries.findIndex((entry) => entry !== null && !entry.ok)
+  const rejectedSplit = splitEntries[rejectedSplitIndex]
   const remainingCentavos = totalCentavos - splitTotalCentavos
   // In the entered currency; before one is known, the bare amount, never a borrowed `$`.
   const remainingFigure = inputCurrencyValue?.trim()
-    ? formatNativeMoney(Math.abs(remainingCentavos), inputCurrencyValue)
-    : new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
-        fromCentavos(Math.abs(remainingCentavos))
+    ? formatNativeMoney(Math.abs(remainingCentavos), inputCurrencyValue, locale)
+    : numberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
+        Math.abs(remainingCentavos) / 100
       )
 
   const updateSplitRow = useCallback((index: number, field: keyof SplitRowData, value: string) => {
@@ -444,7 +471,14 @@ export function TransactionForm({
     if (isSplitMode) {
       // Foreign original input must first become one account-denominated parent.
       if (requiresFxPreview) return
-      const validSplits = splitRows.filter((r) => r.categoryId && r.amount)
+      if (rejectedSplitIndex !== -1) return
+      // Parts leave in one written form, so an unchanged part compares equal to the recorded one.
+      const validSplits = splitRows.flatMap((row, index) => {
+        const entry = splitEntries[index]
+        return row.categoryId && entry?.ok
+          ? [{ ...row, amount: formatAmountInput(entry.centavos) }]
+          : []
+      })
       if (validSplits.length < 2) return
       if (remainingCentavos !== 0) return
       onSubmit(acceptedData, validSplits)
@@ -456,6 +490,7 @@ export function TransactionForm({
   const splitsValid =
     !isSplitMode ||
     (!requiresFxPreview &&
+      rejectedSplitIndex === -1 &&
       splitRows.filter((r) => r.categoryId && r.amount).length >= 2 &&
       remainingCentavos === 0)
   const isSubmitDisabled =
@@ -549,19 +584,15 @@ export function TransactionForm({
 
       <div className="space-y-1.5">
         <Label htmlFor="tx-amount">{t('form.amount')}</Label>
-        <Input
+        <AmountInput
           id="tx-amount"
           readOnly={metadataOnly}
-          type="number"
-          step="0.01"
-          min="0.01"
-          max={MAX_TRANSACTION_AMOUNT}
           placeholder={t('form.amountPlaceholder')}
           className="font-heading text-2xl font-semibold"
           autoFocus
           aria-invalid={!!errors.amount}
           aria-describedby={errors.amount ? 'tx-amount-error' : undefined}
-          {...register('amount', { valueAsNumber: true })}
+          {...register('amount')}
         />
         {errors.amount && (
           <p id="tx-amount-error" className="text-destructive text-xs" role="alert">
@@ -580,9 +611,14 @@ export function TransactionForm({
             <div className="space-y-1">
               <p className="font-medium">{t('fx.previewTitle')}</p>
               <p>
-                {formatNativeMoney(fxPreview.inputAmountCentavos, fxPreview.inputCurrency)} →{' '}
+                {formatNativeMoney(fxPreview.inputAmountCentavos, fxPreview.inputCurrency, locale)}{' '}
+                →{' '}
                 <strong>
-                  {formatNativeMoney(fxPreview.accountAmountCentavos, fxPreview.accountCurrency)}
+                  {formatNativeMoney(
+                    fxPreview.accountAmountCentavos,
+                    fxPreview.accountCurrency,
+                    locale
+                  )}
                 </strong>
               </p>
               <p className="text-muted-foreground text-xs">
@@ -607,11 +643,13 @@ export function TransactionForm({
           {t('fx.acceptedEvidence', {
             input: formatNativeMoney(
               acceptedFxEvidence.input_amount_centavos,
-              acceptedFxEvidence.input_currency
+              acceptedFxEvidence.input_currency,
+              locale
             ),
             account: formatNativeMoney(
               acceptedFxEvidence.account_amount_centavos,
-              acceptedFxEvidence.account_currency
+              acceptedFxEvidence.account_currency,
+              locale
             ),
             rate: acceptedFxEvidence.rate_decimal,
             date: acceptedFxEvidence.transaction_date,
@@ -951,14 +989,15 @@ export function TransactionForm({
               <Label htmlFor={`tx-split-amount-${index}`} className="sr-only">
                 {t('form.amount')} {index + 1}
               </Label>
-              <Input
+              <AmountInput
                 id={`tx-split-amount-${index}`}
-                type="number"
-                step="0.01"
-                min="0.01"
                 placeholder="0.00"
                 value={row.amount}
                 onChange={(e) => updateSplitRow(index, 'amount', e.target.value)}
+                aria-invalid={index === rejectedSplitIndex}
+                aria-describedby={
+                  index === rejectedSplitIndex ? 'tx-split-amount-error' : undefined
+                }
                 className="h-8 w-24 font-mono text-xs"
               />
               {splitRows.length > 2 && (
@@ -975,6 +1014,12 @@ export function TransactionForm({
               )}
             </div>
           ))}
+
+          {rejectedSplit && !rejectedSplit.ok ? (
+            <p id="tx-split-amount-error" className="text-destructive text-xs" role="alert">
+              {t('form.amount')} {rejectedSplitIndex + 1}: {amountMessages[rejectedSplit.problem]}
+            </p>
+          ) : null}
 
           <Button
             type="button"

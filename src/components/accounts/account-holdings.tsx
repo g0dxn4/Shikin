@@ -34,6 +34,7 @@ import { formatAmountText, formatAmountWithLabel } from '@/components/accounts/a
 import { getErrorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import type { Account } from '@/types/database'
+import { dateTimeFormat, numberFormat, formatLocale } from '@/lib/format-locale'
 
 /** One account's list is usually short; longer ones show this many at a time. */
 const HOLDINGS_PAGE_SIZE = 24
@@ -396,12 +397,13 @@ function OwnershipNote({
 
 function SummaryFacts({ summary }: { summary: HoldingsSummary }) {
   const { t, i18n } = useTranslation('investments')
+  const locale = formatLocale(i18n)
   const main = summary.mainCurrency
-  const money = (amount: number) => formatNativeMoney(amount, main, i18n.language, 'separate')
+  const money = (amount: number) => formatNativeMoney(amount, main, locale, 'separate')
   const gain = summary.totalGainLoss
   const total =
     summary.totalMarketValue !== null && main
-      ? formatAmountWithLabel(summary.totalMarketValue, main, i18n.language)
+      ? formatAmountWithLabel(summary.totalMarketValue, main, locale)
       : null
   // The converted total alone is enough when every holding is already in the main currency.
   const showNative =
@@ -442,7 +444,7 @@ function SummaryFacts({ summary }: { summary: HoldingsSummary }) {
               const native =
                 entry.marketValue === null
                   ? { amount: '—', label: entry.currency }
-                  : formatAmountWithLabel(entry.marketValue, entry.currency, i18n.language)
+                  : formatAmountWithLabel(entry.marketValue, entry.currency, locale)
               return (
                 <li
                   key={entry.currency}
@@ -479,7 +481,7 @@ function SummaryFacts({ summary }: { summary: HoldingsSummary }) {
                 </span>
                 {summary.totalGainLossPercent !== null ? (
                   <span className="ms-1.5 text-sm font-normal whitespace-nowrap">
-                    ({formatPercentChange(summary.totalGainLossPercent, i18n.language)})
+                    ({formatPercentChange(summary.totalGainLossPercent, locale)})
                   </span>
                 ) : null}
               </>
@@ -499,6 +501,7 @@ function SummaryFacts({ summary }: { summary: HoldingsSummary }) {
 
 function Allocation({ summary }: { summary: HoldingsSummary }) {
   const { t, i18n } = useTranslation('investments')
+  const locale = formatLocale(i18n)
   const tableId = useId()
   const allocation = useMemo(
     () =>
@@ -512,7 +515,7 @@ function Allocation({ summary }: { summary: HoldingsSummary }) {
   )
   if (!allocation || allocation.segments.length < 2) return null
   const money = (amount: number) =>
-    formatNativeMoney(amount, allocation.currency, i18n.language, 'separate')
+    formatNativeMoney(amount, allocation.currency, locale, 'separate')
 
   return (
     <div className="mt-4 flex min-w-0 items-center gap-4" data-testid="allocation-panel">
@@ -546,9 +549,7 @@ function Allocation({ summary }: { summary: HoldingsSummary }) {
           {allocation.segments.map((segment) => (
             <tr key={segment.type}>
               <th scope="row">{t(`types.${segment.type}` as 'types.stock')}</th>
-              <td>
-                {formatAmountText(segment.amountCentavos, allocation.currency, i18n.language)}
-              </td>
+              <td>{formatAmountText(segment.amountCentavos, allocation.currency, locale)}</td>
             </tr>
           ))}
         </tbody>
@@ -629,6 +630,7 @@ function HoldingRow({
   onDelete: () => void
 }) {
   const { t, i18n } = useTranslation('investments')
+  const locale = formatLocale(i18n)
   const id = useId()
   const valueCurrency = holding.currentPriceCurrency
   // Prefer the gain in the value's own currency; unlike currencies are compared in the main one.
@@ -668,17 +670,15 @@ function HoldingRow({
   const statusDetail = refreshFailure ?? (holding.valuationReasons.join(', ') || undefined)
   const quoteDate =
     holding.lastPriceDate && /^\d{4}-\d{2}-\d{2}$/.test(holding.lastPriceDate)
-      ? new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeZone: 'UTC' }).format(
+      ? dateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(
           new Date(`${holding.lastPriceDate}T00:00:00Z`)
         )
       : null
   const value =
     holding.marketValue !== null && valueCurrency
-      ? formatAmountWithLabel(holding.marketValue, valueCurrency, i18n.language)
+      ? formatAmountWithLabel(holding.marketValue, valueCurrency, locale)
       : null
-  const gain = rowGain
-    ? formatAmountWithLabel(rowGain.amount, rowGain.currency, i18n.language)
-    : null
+  const gain = rowGain ? formatAmountWithLabel(rowGain.amount, rowGain.currency, locale) : null
   const gainInMainReason =
     gainInMain && mainCurrency
       ? t('holdings.gainInMain', {
@@ -751,7 +751,7 @@ function HoldingRow({
               <>
                 {' '}
                 <span className="text-xs whitespace-nowrap">
-                  ({formatPercentChange(rowGain.percent, i18n.language)})
+                  ({formatPercentChange(rowGain.percent, locale)})
                 </span>
               </>
             ) : null}
@@ -775,9 +775,9 @@ function HoldingRow({
   )
 }
 
-/** A signed change as a locale percentage, e.g. "+5.09%" in English and "+5,09 %" in Spanish. */
+/** A signed change as a locale percentage, e.g. "+5.09%" (Spanish writes it the same way). */
 function formatPercentChange(percent: number, locale: string) {
-  return new Intl.NumberFormat(locale, {
+  return numberFormat(locale, {
     style: 'percent',
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,

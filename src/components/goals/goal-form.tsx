@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useTranslation } from 'react-i18next'
 import { Input } from '@/components/ui/input'
+import { AmountInput } from '@/components/ui/amount-input'
+import { useAmountInputMessages } from '@/components/ui/use-amount-input-messages'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
@@ -17,7 +19,7 @@ import {
 import { useAccountStore } from '@/stores/account-store'
 import { useCurrencyStore } from '@/stores/currency-store'
 import type { GoalWithProgress } from '@/stores/goal-store'
-import { fromCentavos } from '@/lib/money'
+import { amountField, formatAmountInput, type AmountInputMessages } from '@/lib/amount-input'
 import { GoalIcon } from './goal-icon'
 import { DEFAULT_GOAL_ICON, GOAL_ICON_LABEL_KEYS, GOAL_ICONS } from './goal-icons'
 
@@ -32,19 +34,21 @@ const GOAL_COLORS = [
   '#8b5cf6',
 ] as const
 
-const goalSchema = z.object({
-  name: z.string().min(1),
-  targetAmount: z.number().positive(),
-  currentAmount: z.number().min(0),
-  deadline: z.string().optional().or(z.literal('')),
-  accountId: z.string().optional().or(z.literal('')),
-  icon: z.string().min(1),
-  color: z.string().min(1),
-  notes: z.string().optional().or(z.literal('')),
-  currency: z.string().min(1),
-})
+const goalSchema = (amountMessages: AmountInputMessages) =>
+  z.object({
+    name: z.string().min(1),
+    targetAmount: amountField(amountMessages),
+    currentAmount: amountField(amountMessages, 'nonNegative'),
+    deadline: z.string().optional().or(z.literal('')),
+    accountId: z.string().optional().or(z.literal('')),
+    icon: z.string().min(1),
+    color: z.string().min(1),
+    notes: z.string().optional().or(z.literal('')),
+    currency: z.string().min(1),
+  })
 
-export type GoalFormValues = z.infer<typeof goalSchema>
+type GoalFormFields = z.input<ReturnType<typeof goalSchema>>
+export type GoalFormValues = z.output<ReturnType<typeof goalSchema>>
 
 interface GoalFormProps {
   goal?: GoalWithProgress
@@ -56,6 +60,8 @@ interface GoalFormProps {
 export function GoalForm({ goal, onSubmit, isLoading, onDirtyChange }: GoalFormProps) {
   const { t } = useTranslation('goals')
   const { t: tCommon } = useTranslation('common')
+  const amountMessages = useAmountInputMessages()
+  const schema = useMemo(() => goalSchema(amountMessages), [amountMessages])
   const mainCurrency = useCurrencyStore((state) => state.mainCurrency)
   const [denomination] = useState(() => goal?.currency ?? useCurrencyStore.getState().mainCurrency)
   const denominationMismatch = !goal && denomination !== mainCurrency
@@ -76,12 +82,12 @@ export function GoalForm({ goal, onSubmit, isLoading, onDirtyChange }: GoalFormP
     setValue,
     watch,
     formState: { errors, isDirty },
-  } = useForm<GoalFormValues>({
-    resolver: zodResolver(goalSchema),
+  } = useForm<GoalFormFields, unknown, GoalFormValues>({
+    resolver: zodResolver(schema),
     defaultValues: {
       name: goal?.name ?? '',
-      targetAmount: goal ? fromCentavos(goal.target_amount) : 0,
-      currentAmount: goal ? fromCentavos(goal.current_amount) : 0,
+      targetAmount: goal ? formatAmountInput(goal.target_amount) : '',
+      currentAmount: goal ? formatAmountInput(goal.current_amount) : '0.00',
       deadline: goal?.deadline ?? '',
       accountId: goal?.account_id ?? '',
       icon: goal?.icon ?? DEFAULT_GOAL_ICON,
@@ -180,13 +186,11 @@ export function GoalForm({ goal, onSubmit, isLoading, onDirtyChange }: GoalFormP
           <Label htmlFor="goal-target-amount">
             {t('form.targetAmountWithCurrency', { currency: denomination ?? '—' })}
           </Label>
-          <Input
+          <AmountInput
             id="goal-target-amount"
-            type="number"
-            step="0.01"
             aria-invalid={!!errors.targetAmount}
             aria-describedby={errors.targetAmount ? 'goal-target-error' : undefined}
-            {...register('targetAmount', { valueAsNumber: true })}
+            {...register('targetAmount')}
           />
           {errors.targetAmount && (
             <p id="goal-target-error" className="text-destructive text-xs" role="alert">
@@ -199,13 +203,11 @@ export function GoalForm({ goal, onSubmit, isLoading, onDirtyChange }: GoalFormP
           <Label htmlFor="goal-current-amount">
             {t('form.currentAmountWithCurrency', { currency: denomination ?? '—' })}
           </Label>
-          <Input
+          <AmountInput
             id="goal-current-amount"
-            type="number"
-            step="0.01"
             aria-invalid={!!errors.currentAmount}
             aria-describedby={errors.currentAmount ? 'goal-current-error' : undefined}
-            {...register('currentAmount', { valueAsNumber: true })}
+            {...register('currentAmount')}
           />
           {errors.currentAmount && (
             <p id="goal-current-error" className="text-destructive text-xs" role="alert">

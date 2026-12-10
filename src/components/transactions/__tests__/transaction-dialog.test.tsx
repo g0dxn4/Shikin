@@ -789,7 +789,7 @@ describe('TransactionDialog', () => {
     rerender(<TransactionDialog />)
     await waitFor(() => expect(screen.getByText('addTransaction')).toBeInTheDocument())
     expect(screen.getByLabelText('form.description')).toHaveValue('')
-    expect(screen.getByLabelText('form.amount')).toHaveValue(null)
+    expect(screen.getByLabelText('form.amount')).toHaveValue('')
   })
 
   it('starts a clean create form after confirming a dirty edit-to-new switch', async () => {
@@ -806,7 +806,7 @@ describe('TransactionDialog', () => {
     rerender(<TransactionDialog />)
     await waitFor(() => expect(screen.getByText('addTransaction')).toBeInTheDocument())
     expect(screen.getByLabelText('form.description')).toHaveValue('')
-    expect(screen.getByLabelText('form.amount')).toHaveValue(null)
+    expect(screen.getByLabelText('form.amount')).toHaveValue('')
     expect(mockOpenTransactionDialog).toHaveBeenCalledWith(undefined)
   })
 

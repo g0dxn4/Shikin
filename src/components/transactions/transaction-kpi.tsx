@@ -20,6 +20,7 @@ import type {
   TransactionPageResult,
 } from '@/lib/transaction-query'
 import { useCurrencyStore } from '@/stores/currency-store'
+import { dateTimeFormat, formatLocale } from '@/lib/format-locale'
 
 type MoneySeries = TransactionDailyTotals['spending']
 /** What the series read exposes to this module. */
@@ -94,7 +95,7 @@ function formatPeriod(from: string, to: string, locale: string): string {
   const start = dayjs(from).toDate()
   const end = dayjs(to).toDate()
   const sameYear = start.getFullYear() === end.getFullYear()
-  const format = new Intl.DateTimeFormat(locale, {
+  const format = dateTimeFormat(locale, {
     month: 'short',
     day: 'numeric',
     year: sameYear && start.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
@@ -122,7 +123,7 @@ export function TransactionKpi({
   pending,
 }: TransactionKpiProps) {
   const { t, i18n } = useTranslation('transactions')
-  const locale = i18n.language || 'en'
+  const locale = formatLocale(i18n)
   const mainCurrency = useCurrencyStore((store) => store.mainCurrency)
   const today = dayjs().format('YYYY-MM-DD')
 

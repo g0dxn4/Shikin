@@ -251,8 +251,8 @@ describe('Net worth tab', () => {
       screen.getByRole('table', { name: 'netWorth.chartTableCaption' }).parentElement
     ).not.toHaveClass('sr-only')
     const axisLabel = axisLabels[axisLabels.length - 1]
-    expect(axisLabel).toBe(formatCompactChartMoney(150000, 'USD'))
-    expect(axisLabel).not.toBe(formatMoney(150000, 'USD'))
+    expect(axisLabel).toBe(formatCompactChartMoney(150000, 'USD', 'en'))
+    expect(axisLabel).not.toBe(formatMoney(150000, 'USD', 'en'))
     expect(lineProps).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -817,8 +817,8 @@ describe('Net worth tab', () => {
     expect(mockRefresh).toHaveBeenCalledTimes(1)
     expect(last(charts)).toEqual({ type: 'bar', data: history })
     expect(screen.getByTestId('net-worth-recorded-plot')).toHaveAttribute('data-currency', 'EUR')
-    expect(last(axisLabels)).toBe(formatCompactChartMoney(150000, 'EUR'))
-    expect(last(axisLabels)).not.toBe(formatCompactChartMoney(150000, 'USD'))
+    expect(last(axisLabels)).toBe(formatCompactChartMoney(150000, 'EUR', 'en'))
+    expect(last(axisLabels)).not.toBe(formatCompactChartMoney(150000, 'USD', 'en'))
     expect(document.querySelector('p.text-3xl')).toHaveTextContent('€1,500.00')
     const tooltip = last(tooltipContents)
     const tooltipView = render(

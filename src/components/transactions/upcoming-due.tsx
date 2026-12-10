@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils'
 import type { RecurringRuleWithDetails } from '@/stores/recurring-store'
 import { UpcomingAmount } from './upcoming-amount'
 import { formatScheduleDate } from './upcoming-date'
+import { formatLocale, numberFormat } from '@/lib/format-locale'
 
 const PAGE_SIZE = 10
 
@@ -166,7 +167,7 @@ export function UpcomingDue({
   rulesById: ReadonlyMap<string, RecurringRuleWithDetails>
 }) {
   const { t, i18n } = useTranslation('upcoming')
-  const locale = i18n.resolvedLanguage ?? i18n.language
+  const locale = formatLocale(i18n)
   const headingId = useId()
   const overdueHeadingId = useId()
   const [visible, setVisible] = useState(PAGE_SIZE)
@@ -247,7 +248,7 @@ export function UpcomingDue({
                     count.warn && 'text-warning'
                   )}
                 >
-                  {count.items.length.toLocaleString(locale)}
+                  {numberFormat(locale).format(count.items.length)}
                 </dd>
                 <CounterTotals items={count.items} locale={locale} />
               </div>

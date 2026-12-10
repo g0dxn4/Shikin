@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { accountHistoryMaxDateTicks } from '@/components/accounts/account-history-batch'
-import {
-  overviewChartLocale,
-  overviewDateTickBudget,
-} from '@/components/dashboard/overview-chart-policy'
+import { overviewDateTickBudget } from '@/components/dashboard/overview-chart-policy'
 
 describe('overviewDateTickBudget', () => {
   it('uses two labels at 320, three at 375, and five on desktop', () => {
@@ -30,19 +27,5 @@ describe('overviewDateTickBudget', () => {
   it('keeps the distinct account-history plot thresholds', () => {
     expect([Number.NaN, 320, 500].map(overviewDateTickBudget)).toEqual([5, 2, 3])
     expect([Number.NaN, 320, 500].map(accountHistoryMaxDateTicks)).toEqual([2, 3, 5])
-  })
-})
-
-describe('overviewChartLocale', () => {
-  it.each([
-    [undefined, 'en'],
-    ['', 'en'],
-    ['  ', 'en'],
-    ['\t\n', 'en'],
-    ['en', 'en'],
-    [' es-MX ', 'es-MX'],
-    ['invalid!', 'invalid!'],
-  ])('keeps locale %s as %s without validating the tag', (language, expected) => {
-    expect(overviewChartLocale(language)).toBe(expected)
   })
 })

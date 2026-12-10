@@ -14,7 +14,6 @@ import { TransactionForm, type TransactionFormValues, type SplitRowData } from '
 import { useUIStore } from '@/stores/ui-store'
 import { useTransactionStore } from '@/stores/transaction-store'
 import { getSplits } from '@/lib/split-service'
-import { toCentavos } from '@/lib/money'
 import { getErrorMessage } from '@/lib/errors'
 import { getTransactionById, type TransactionPageRow } from '@/lib/transaction-query'
 import { invalidateTransactionPage } from '@/lib/transaction-query-events'
@@ -22,7 +21,7 @@ import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { ConsumptionClassificationDialog } from './consumption-classification-dialog'
 import { TransactionInspection } from './transaction-inspection'
 import { transactionErrorMessage } from './transaction-error-message'
-import { saveTransactionEdit, toSplitRows } from './transaction-edit'
+import { saveTransactionEdit, splitCentavos, toSplitRows } from './transaction-edit'
 import {
   isSplitDateEditable,
   isTransactionMetadataOnly,
@@ -202,7 +201,7 @@ export function TransactionDialog() {
           data,
           splits.map((split) => ({
             categoryId: split.categoryId,
-            amount: toCentavos(parseFloat(split.amount)),
+            amount: splitCentavos(split),
             notes: split.notes || null,
           }))
         )

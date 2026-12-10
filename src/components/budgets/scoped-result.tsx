@@ -11,6 +11,7 @@ import { formatMoney } from '@/lib/money'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useUIStore } from '@/stores/ui-store'
+import { formatLocale } from '@/lib/format-locale'
 
 /** A hairline disclosure row: a top rule, a 44px summary with a turning chevron, no box. */
 export function Disclosure({
@@ -53,14 +54,15 @@ function Amounts({
   currency: string
   basis: ScopedReportResult['basis']
 }) {
-  const { t } = useTranslation('budgets')
+  const { t, i18n } = useTranslation('budgets')
+  const locale = formatLocale(i18n)
   return (
     <dl className="grid min-w-0 gap-2 text-sm">
       {(basis === 'gross_cashflow' ? grossFields : netFields).map((field) => (
         <div key={field} className="flex flex-wrap justify-between gap-2">
           <dt className="text-muted-foreground">{t(`scoped.${field}`)}</dt>
           <dd className="max-w-full overflow-x-auto font-semibold whitespace-nowrap tabular-nums">
-            {values[field] === null ? '—' : formatMoney(values[field], currency)}
+            {values[field] === null ? '—' : formatMoney(values[field], currency, locale)}
           </dd>
         </div>
       ))}
@@ -114,7 +116,8 @@ export function ScopedActualResult({
   categories,
   compact = false,
 }: ScopedReferences & { result: ScopedReportResult; compact?: boolean }) {
-  const { t } = useTranslation('budgets')
+  const { t, i18n } = useTranslation('budgets')
+  const locale = formatLocale(i18n)
   const categoryLabels = useCategoryLabels()
   const openTransactionDialog = useUIStore((state) => state.openTransactionDialog)
   const [visible, setVisible] = useState(20)
@@ -166,12 +169,20 @@ export function ScopedActualResult({
                   <td className="p-2 whitespace-nowrap tabular-nums">
                     {group.totals[result.budgetUsage.measure] === null
                       ? '—'
-                      : formatMoney(group.totals[result.budgetUsage.measure]!, result.currency)}
+                      : formatMoney(
+                          group.totals[result.budgetUsage.measure]!,
+                          result.currency,
+                          locale
+                        )}
                   </td>
                   <td className="p-2 whitespace-nowrap tabular-nums">
                     {group.known[result.budgetUsage.measure] === null
                       ? '—'
-                      : formatMoney(group.known[result.budgetUsage.measure]!, result.currency)}
+                      : formatMoney(
+                          group.known[result.budgetUsage.measure]!,
+                          result.currency,
+                          locale
+                        )}
                   </td>
                 </tr>
               ))}
@@ -254,7 +265,7 @@ export function ScopedActualResult({
                   {parent?.nativeParentAmountCentavos !== null &&
                   parent?.nativeParentAmountCentavos !== undefined &&
                   parent.currency
-                    ? formatMoney(parent.nativeParentAmountCentavos, parent.currency)
+                    ? formatMoney(parent.nativeParentAmountCentavos, parent.currency, locale)
                     : '—'}
                 </p>
                 {result.allocations
@@ -270,9 +281,9 @@ export function ScopedActualResult({
                       </p>
                       <Amounts values={a.amounts} currency={result.currency} basis={result.basis} />
                       <p>
-                        {t('scoped.native')}: {formatMoney(a.nativeAmountCentavos, a.currency)} ·{' '}
-                        {a.role} · {a.classificationId} · {a.typeRevisionId} ·{' '}
-                        {a.referencedPurchaseId}
+                        {t('scoped.native')}:{' '}
+                        {formatMoney(a.nativeAmountCentavos, a.currency, locale)} · {a.role} ·{' '}
+                        {a.classificationId} · {a.typeRevisionId} · {a.referencedPurchaseId}
                       </p>
                     </div>
                   ))}
@@ -299,10 +310,11 @@ export function ScopedEstimateResult({
   accounts,
   categories,
 }: ScopedReferences & { result: ScopedRecurringEstimateResult }) {
-  const { t } = useTranslation('budgets')
+  const { t, i18n } = useTranslation('budgets')
+  const locale = formatLocale(i18n)
   const categoryLabels = useCategoryLabels()
   const money = (amount: number | null) =>
-    amount === null ? '—' : formatMoney(amount, result.currency)
+    amount === null ? '—' : formatMoney(amount, result.currency, locale)
   return (
     <div className="min-w-0 space-y-3">
       <p className="text-sm">{t('scoped.estimateHelp')}</p>
@@ -376,8 +388,8 @@ export function ScopedEstimateResult({
               </p>
               {source.nativeTotals.map((row) => (
                 <p key={row.currency} className="text-xs">
-                  {t('scoped.native')}: {formatMoney(row.monthlyCentavos, row.currency)} /{' '}
-                  {formatMoney(row.yearlyCentavos, row.currency)}
+                  {t('scoped.native')}: {formatMoney(row.monthlyCentavos, row.currency, locale)} /{' '}
+                  {formatMoney(row.yearlyCentavos, row.currency, locale)}
                 </p>
               ))}
               <ul className="mt-2 space-y-2 text-xs [overflow-wrap:anywhere]">

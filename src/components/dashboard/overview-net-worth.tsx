@@ -35,10 +35,7 @@ import type {
   NetWorthPeriod,
 } from '@/components/dashboard/overview-account-comparison-helpers'
 import { OverviewAccountComparison } from '@/components/dashboard/overview-account-comparison'
-import {
-  overviewChartLocale,
-  overviewDateTickBudget,
-} from '@/components/dashboard/overview-chart-policy'
+import { overviewDateTickBudget } from '@/components/dashboard/overview-chart-policy'
 import {
   SUMMARY_RANGES,
   cashFlowFigure,
@@ -53,6 +50,7 @@ import {
   type SummaryComposition,
   type SummaryCompositionAccount,
 } from '@/components/dashboard/overview-summary-visual'
+import { formatLocale } from '@/lib/format-locale'
 
 type OverviewView = 'summary' | 'history' | 'comparison'
 
@@ -178,7 +176,7 @@ export function OverviewNetWorth({
   summarySupport,
 }: OverviewNetWorthProps) {
   const { t, i18n } = useTranslation('dashboard')
-  const locale = overviewChartLocale(i18n?.resolvedLanguage ?? i18n?.language)
+  const locale = formatLocale(i18n)
   const [view, setView] = useState<OverviewView>('summary')
   const [comparisonSelection, setComparisonSelection] = useState<[string, string]>(['', ''])
   const [comparisonPeriod, setComparisonPeriod] = useState<NetWorthPeriod>('6m')
@@ -439,13 +437,13 @@ export function OverviewNetWorth({
           <div className="mt-4 flex flex-wrap items-baseline gap-x-5 gap-y-1">
             {hasHistory && history.length > 0 ? (
               <strong className="text-panel-figure tabular-nums">
-                {formatMoney(history[history.length - 1].netWorth, historyCurrency)}
+                {formatMoney(history[history.length - 1].netWorth, historyCurrency, locale)}
               </strong>
             ) : null}
             {hasChange ? (
               <span className="text-foreground text-sm font-semibold tabular-nums">
                 {t('overview.changeOverPeriod', {
-                  delta: `${changeAmount >= 0 ? '+' : '-'}${formatMoney(Math.abs(changeAmount), historyCurrency)}`,
+                  delta: `${changeAmount >= 0 ? '+' : '-'}${formatMoney(Math.abs(changeAmount), historyCurrency, locale)}`,
                   period: historyPeriodLabel,
                 })}
               </span>

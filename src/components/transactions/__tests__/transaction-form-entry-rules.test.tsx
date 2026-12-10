@@ -103,7 +103,6 @@ describe('TransactionForm entry rules', () => {
     const user = userEvent.setup()
     render(<TransactionForm onSubmit={onSubmit} />)
     const amount = screen.getByLabelText('form.amount')
-    expect(amount).toHaveAttribute('max', '1000000000')
 
     await user.type(amount, '1000000000.01')
     await user.type(screen.getByLabelText('form.description'), 'Too much')

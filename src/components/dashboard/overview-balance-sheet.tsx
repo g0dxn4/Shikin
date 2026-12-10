@@ -11,6 +11,7 @@ import {
 import { formatMoney } from '@/lib/money'
 import type { SummaryComposition, SummaryCompositionSegment } from './overview-summary-visual'
 import { SummaryPanelLoading, SummarySupportPanel } from './summary-support'
+import { formatLocale } from '@/lib/format-locale'
 
 const ASSET_GROUPS = [
   'cashAndBank',
@@ -31,7 +32,7 @@ export function OverviewBalanceSheet({
   unavailableMessage?: string
 }) {
   const { t, i18n } = useTranslation('dashboard')
-  const locale = i18n.resolvedLanguage ?? i18n.language
+  const locale = formatLocale(i18n)
   const asOf = t('overview.asOf', { date })
 
   return (

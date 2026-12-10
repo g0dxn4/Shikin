@@ -47,6 +47,7 @@ import { cn } from '@/lib/utils'
 import { applyWebServerSettings, getWebServerStatus } from '@/lib/web-server'
 import type { AvailableUpdate } from '@/lib/updater'
 import type { WebServerStatus } from '@/lib/web-server'
+import { dateTimeFormat, formatLocale } from '@/lib/format-locale'
 
 const CLOSE_TO_TRAY_KEY = 'close_to_tray_enabled'
 const DEFAULT_CLOSE_TO_TRAY_ENABLED = true
@@ -590,7 +591,10 @@ export function SettingsPage() {
                       {updateCheckedAt && (
                         <dd className="text-muted-foreground mt-0.5 text-xs">
                           {t('updates.lastChecked', {
-                            timestamp: new Date(updateCheckedAt).toLocaleString(),
+                            timestamp: dateTimeFormat(formatLocale(i18n), {
+                              dateStyle: 'medium',
+                              timeStyle: 'short',
+                            }).format(new Date(updateCheckedAt)),
                           })}
                         </dd>
                       )}

@@ -72,7 +72,7 @@ describe('KPI figures', () => {
 
   it('shows the currency once, adding the code only when the symbol does not identify it', () => {
     const context = { mainCurrency: 'USD', locale: 'es', tone: 'plain' } as const
-    // Spanish spells USD as "US$": never "US$ USD".
+    // Spanish writes the code after the figure: never "USD USD".
     expect(
       buildKpiFigureView(
         { status: 'amounts', amounts: [{ currency: 'USD', centavos: 251_793 }] },
@@ -80,7 +80,7 @@ describe('KPI figures', () => {
       )
     ).toEqual({
       kind: 'figure',
-      primary: { key: 'USD', text: '2517,93\u00a0US$', unit: '' },
+      primary: { key: 'USD', text: '2,517.93\u00a0USD', unit: '' },
       others: [],
     })
     // Two currencies drawn with the same symbol ("FCFA") are told apart by their codes.
@@ -185,7 +185,7 @@ describe('KPI figures', () => {
       )
     ).toEqual({
       kind: 'figure',
-      primary: { key: 'count', text: '1204', unit: 'movimientos' },
+      primary: { key: 'count', text: '1,204', unit: 'movimientos' },
       others: [],
     })
   })

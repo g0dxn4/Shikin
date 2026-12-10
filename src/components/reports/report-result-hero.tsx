@@ -25,6 +25,7 @@ import type { ScopedReferences } from '@/lib/scoped-report-read'
 import { axisLabelWidth, readAxisFontSize } from '@/lib/type-scale'
 import { cn } from '@/lib/utils'
 import { reportKpiTabs } from './report-kpi'
+import { formatLocale } from '@/lib/format-locale'
 
 type ActualField = keyof ScopedReportAmounts
 
@@ -53,8 +54,10 @@ interface ChartRow {
   amount: number
 }
 
-function moneyOrDash(amount: number | null, currency: string) {
-  return amount === null || !Number.isSafeInteger(amount) ? '—' : formatMoney(amount, currency)
+function moneyOrDash(amount: number | null, currency: string, locale: string) {
+  return amount === null || !Number.isSafeInteger(amount)
+    ? '—'
+    : formatMoney(amount, currency, locale)
 }
 
 const AXIS_LABEL_CHARS = 14
@@ -143,6 +146,8 @@ function MeasureBars({
   groupLabel: string
   fill: string
 }) {
+  const { i18n } = useTranslation()
+  const locale = formatLocale(i18n)
   const describedBy = useId()
   const height = horizontal ? Math.min(420, Math.max(168, rows.length * 36 + 24)) : 224
   return (
@@ -182,7 +187,7 @@ function MeasureBars({
                 axisLine={false}
                 tickLine={false}
                 tick={{ fill: CHART_AXIS_COLOR }}
-                tickFormatter={(value) => formatCompactChartMoney(Number(value), currency)}
+                tickFormatter={(value) => formatCompactChartMoney(Number(value), currency, locale)}
               />
             ) : (
               <XAxis
@@ -208,9 +213,13 @@ function MeasureBars({
               <YAxis
                 axisLine={false}
                 tickLine={false}
-                width={compactMoneyAxisWidth([0, ...rows.map((row) => row.amount)], currency)}
+                width={compactMoneyAxisWidth(
+                  [0, ...rows.map((row) => row.amount)],
+                  currency,
+                  locale
+                )}
                 tick={{ fill: CHART_AXIS_COLOR }}
-                tickFormatter={(value) => formatCompactChartMoney(Number(value), currency)}
+                tickFormatter={(value) => formatCompactChartMoney(Number(value), currency, locale)}
               />
             )}
             <Tooltip
@@ -218,7 +227,7 @@ function MeasureBars({
               itemStyle={CHART_ITEM_STYLE}
               labelStyle={CHART_LABEL_STYLE}
               cursor={{ fill: 'var(--color-muted)', fillOpacity: 0.35 }}
-              formatter={(value) => [formatMoney(Number(value), currency), amountLabel]}
+              formatter={(value) => [formatMoney(Number(value), currency, locale), amountLabel]}
             />
             <Bar
               dataKey="amount"
@@ -236,7 +245,7 @@ function MeasureBars({
         columns={[groupLabel, amountLabel]}
         rows={rows.map((row) => ({
           key: row.key,
-          cells: [row.label, formatMoney(row.amount, currency)],
+          cells: [row.label, formatMoney(row.amount, currency, locale)],
         }))}
       />
     </div>
@@ -254,13 +263,15 @@ function AmountList({
   currency: string
   labelFor: (field: ActualField) => string
 }) {
+  const { i18n } = useTranslation()
+  const locale = formatLocale(i18n)
   return (
     <dl className="grid min-w-0 gap-2 sm:grid-cols-2">
       {fields.map((field) => (
         <div key={field} className="flex min-w-0 items-baseline justify-between gap-3">
           <dt className="text-muted-foreground text-xs">{labelFor(field)}</dt>
           <dd className="max-w-full overflow-x-auto text-sm font-medium whitespace-nowrap tabular-nums">
-            {moneyOrDash(values[field], currency)}
+            {moneyOrDash(values[field], currency, locale)}
           </dd>
         </div>
       ))}
@@ -432,7 +443,8 @@ function EstimateSourcePanel({
   categories: ScopedReferences['categories']
   fill: string
 }) {
-  const { t } = useTranslation('analytics')
+  const { t, i18n } = useTranslation('analytics')
+  const locale = formatLocale(i18n)
   const labels = {
     uncategorized: t('reportHero.uncategorized'),
     deletedCategory: t('reportHero.deletedCategory'),
@@ -466,13 +478,13 @@ function EstimateSourcePanel({
         </Chip>
       </div>
       <p className="text-panel-figure mt-3 max-w-full overflow-x-auto whitespace-nowrap tabular-nums">
-        {moneyOrDash(source.monthlyCentavos, currency)}
+        {moneyOrDash(source.monthlyCentavos, currency, locale)}
       </p>
       <p className="text-muted-foreground text-xs">{t('reportHero.monthly')}</p>
       <p className="text-muted-foreground mt-2 flex min-w-0 items-baseline justify-between gap-3 text-xs">
         <span>{t('reportHero.yearly')}</span>
         <span className="text-foreground overflow-x-auto font-medium whitespace-nowrap tabular-nums">
-          {moneyOrDash(source.yearlyCentavos, currency)}
+          {moneyOrDash(source.yearlyCentavos, currency, locale)}
         </span>
       </p>
       {chartRows ? (
@@ -506,7 +518,9 @@ function EstimateSourcePanel({
                   axisLine={false}
                   tickLine={false}
                   tick={{ fill: CHART_AXIS_COLOR }}
-                  tickFormatter={(value) => formatCompactChartMoney(Number(value), currency)}
+                  tickFormatter={(value) =>
+                    formatCompactChartMoney(Number(value), currency, locale)
+                  }
                 />
                 <YAxis
                   type="category"
@@ -523,7 +537,7 @@ function EstimateSourcePanel({
                   itemStyle={CHART_ITEM_STYLE}
                   labelStyle={CHART_LABEL_STYLE}
                   formatter={(value) => [
-                    formatMoney(Number(value), currency),
+                    formatMoney(Number(value), currency, locale),
                     t('reportHero.monthly'),
                   ]}
                 />
@@ -545,8 +559,8 @@ function EstimateSourcePanel({
               key: group.key ?? '__none',
               cells: [
                 groupName(groupBy, group.key, accounts, categories, labels),
-                moneyOrDash(group.monthlyCentavos, currency),
-                moneyOrDash(group.yearlyCentavos, currency),
+                moneyOrDash(group.monthlyCentavos, currency, locale),
+                moneyOrDash(group.yearlyCentavos, currency, locale),
               ],
             }))}
           />

@@ -285,11 +285,11 @@ describe('scoped Reports UI', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByRole('table', { name: 'Recurring rules monthly equivalents' })
-    ).toHaveTextContent(formatMoney(10000, 'MXN'))
+    ).toHaveTextContent(formatMoney(10000, 'MXN', 'en'))
     expect(
       screen.getByRole('table', { name: 'Subscriptions monthly equivalents' })
-    ).toHaveTextContent(formatMoney(20000, 'MXN'))
-    expect(screen.queryByText(formatMoney(30000, 'MXN'))).not.toBeInTheDocument()
+    ).toHaveTextContent(formatMoney(20000, 'MXN', 'en'))
+    expect(screen.queryByText(formatMoney(30000, 'MXN', 'en'))).not.toBeInTheDocument()
     await user.click(screen.getByText('Advanced scope · accounts, categories & tags'))
     await user.type(screen.getByLabelText('Include tags'), 'business')
     await screen.findByText(/Subscriptions do not support tag filtering/)
@@ -302,7 +302,7 @@ describe('scoped Reports UI', () => {
     expect(
       screen.getByRole('img', { name: 'Recurring rules monthly equivalents' })
     ).toBeInTheDocument()
-    expect(screen.queryByText(formatMoney(30000, 'MXN'))).not.toBeInTheDocument()
+    expect(screen.queryByText(formatMoney(30000, 'MXN', 'en'))).not.toBeInTheDocument()
   })
 
   it('charts complete category groups with exact money and withholds the chart when net is incomplete', async () => {
@@ -313,7 +313,7 @@ describe('scoped Reports UI', () => {
     expect(chart).toHaveAttribute('aria-describedby')
     const table = screen.getByRole('table', { name: 'Complete groups for the active measure' })
     expect(table).toHaveTextContent('Food')
-    expect(table).toHaveTextContent(formatMoney(25000, 'MXN'))
+    expect(table).toHaveTextContent(formatMoney(25000, 'MXN', 'en'))
     expect(screen.getAllByText(/2026-01-01/).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/UTC/).length).toBeGreaterThan(0)
 
@@ -352,7 +352,7 @@ describe('scoped Reports UI', () => {
       name: 'Complete groups for the active measure',
     })
     expect(table).toHaveTextContent('2026-01')
-    expect(table).toHaveTextContent(formatMoney(25000, 'MXN'))
+    expect(table).toHaveTextContent(formatMoney(25000, 'MXN', 'en'))
     expect(table).not.toHaveTextContent('2026-02')
     expect(table).not.toHaveTextContent('2025-12')
   })

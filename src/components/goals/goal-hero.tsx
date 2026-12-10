@@ -14,6 +14,7 @@ import {
   type GoalStatus,
 } from './goal-presentation'
 import { GoalProgressRing } from './goal-progress-ring'
+import { dateTimeFormat, formatLocale } from '@/lib/format-locale'
 
 /** Exceptions get a chip in their role colour on a tint of itself; ordinary states stay plain text. */
 const STATUS_CHIP = {
@@ -33,7 +34,7 @@ const STATUS_DETAIL = {
 function formatGoalDeadline(deadline: string, language: string): string {
   const parsed = dayjs(deadline)
   if (!parsed.isValid()) return deadline
-  return new Intl.DateTimeFormat(language || 'en', {
+  return dateTimeFormat(language || 'en', {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
@@ -67,21 +68,23 @@ const WIDE_QUERY = '(min-width: 1280px)'
 
 export function GoalHero({ goal, onEdit }: GoalHeroProps) {
   const { t, i18n } = useTranslation('goals')
+  const locale = formatLocale(i18n)
   const status = goalStatus(goal)
   const statusLabel = goalStatusLabel(status, t)
   const currency = goal.currency?.trim() || null
-  const currentText = displayGoalAmount(goal.current_amount, currency)
-  const targetText = displayGoalAmount(goal.target_amount, currency)
+  const currentText = displayGoalAmount(goal.current_amount, currency, locale)
+  const targetText = displayGoalAmount(goal.target_amount, currency, locale)
   const monthlyText =
     goal.monthlyNeeded > 0
-      ? displayGoalAmount(goal.monthlyNeeded, currency)
+      ? displayGoalAmount(goal.monthlyNeeded, currency, locale)
       : t('hero.noMonthlyPace')
   const remainingText = displayGoalAmount(
     Math.max(0, goal.target_amount - goal.current_amount),
-    currency
+    currency,
+    locale
   )
   const deadlineText = goal.deadline
-    ? formatGoalDeadline(goal.deadline, i18n.language)
+    ? formatGoalDeadline(goal.deadline, locale)
     : t('card.noDeadline')
   const accountName = goal.accountName?.trim() || null
   const identity = goalIdentityColor(goal.color)
@@ -197,7 +200,7 @@ export function GoalHero({ goal, onEdit }: GoalHeroProps) {
           <p>
             {goal.monthlyNeeded > 0
               ? t('automation.monthlyMove', {
-                  amount: displayGoalAmount(goal.monthlyNeeded, currency),
+                  amount: displayGoalAmount(goal.monthlyNeeded, currency, locale),
                   goal: goal.name,
                 })
               : t('automation.keepPace', { goal: goal.name })}

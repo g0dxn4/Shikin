@@ -27,6 +27,7 @@ import {
   type TransactionSortDirection,
 } from '@/lib/transaction-query'
 import { transactionProtection } from './transaction-inspection-eligibility'
+import { formatLocale } from '@/lib/format-locale'
 
 /** The docking breakpoint is a CSS-pixel width, deliberately not a Tailwind screen. */
 export const TRANSACTION_DOCK_QUERY = '(min-width: 1920px)'
@@ -34,7 +35,7 @@ export const TRANSACTION_DOCK_QUERY = '(min-width: 1920px)'
 /** The UI language drives separators; the denomination stays the record's own code. */
 function useMoneyLocale(): string {
   const { i18n } = useTranslation()
-  return i18n.language || 'en'
+  return formatLocale(i18n)
 }
 
 /**
@@ -405,7 +406,7 @@ export function TransactionList({
   onPageSize,
 }: TransactionListProps) {
   const { t, i18n } = useTranslation('transactions')
-  const locale = i18n.language || 'en'
+  const locale = formatLocale(i18n)
   const today = dayjs().format('YYYY-MM-DD')
   const headingId = useId()
   const sectionRef = useRef<HTMLElement>(null)
@@ -641,6 +642,7 @@ function TransactionListRow({
   onEdit: (id: string) => void
 }) {
   const { t, i18n } = useTranslation('transactions')
+  const locale = formatLocale(i18n)
   const metaId = useId()
   const accountLabel = transactionAccountLabel(transaction)
   const categoryLabel =
@@ -685,7 +687,7 @@ function TransactionListRow({
         >
           {showDate ? (
             <span className="shrink-0 tabular-nums">
-              {formatTransactionDate(transaction.date, i18n.language || 'en', 'medium')}
+              {formatTransactionDate(transaction.date, locale, 'medium')}
             </span>
           ) : null}
           {/* Narrow: one line that ellipsizes; the detail shows the full account and category. */}

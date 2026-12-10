@@ -23,6 +23,14 @@
     "planning": "Planning",
     "preferences": "Preferences"
   },
+  "amountInput": {
+    "empty": "Enter an amount.",
+    "format": "Write the amount like 9,409.60: a point before the cents, commas only between thousands.",
+    "precision": "Use at most two decimals, like 9,409.60.",
+    "negative": "Enter the amount without a minus sign.",
+    "zero": "Enter an amount greater than zero.",
+    "range": "This amount is too large."
+  },
   "actions": {
     "save": "Save",
     "saving": "Saving...",

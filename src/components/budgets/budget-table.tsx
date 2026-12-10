@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatMoney } from '@/lib/money'
 import { cn } from '@/lib/utils'
+import { formatLocale } from '@/lib/format-locale'
 
 /** Usage track: the fill caps at 100% (warning when over); the mark shows even pace for the dates. */
 export function BudgetUsageBar({
@@ -74,7 +75,8 @@ function BudgetRow({
   selected: boolean
   onSelect: (id: string) => void
 }) {
-  const { t } = useTranslation('budgets')
+  const { t, i18n } = useTranslation('budgets')
+  const locale = formatLocale(i18n)
   const visual = budgetUsageVisual(budget)
   const currency = budget.currency
   const category = budget.categoryName || t('scoped.allCategories')
@@ -87,7 +89,7 @@ function BudgetRow({
         data-budget-row={budget.id}
         data-budget-status={visual.status}
         aria-current={selected ? 'true' : undefined}
-        aria-label={budgetUsageLabel(t, budget)}
+        aria-label={budgetUsageLabel(t, budget, locale)}
         onClick={() => onSelect(budget.id)}
       >
         <span className="flex min-w-0 items-center gap-2.5">
@@ -116,10 +118,10 @@ function BudgetRow({
           </span>
         </span>
         <span className="hidden text-right text-sm font-medium whitespace-nowrap tabular-nums @2xl:block">
-          {budgetMoney(budget.spent, currency)}
+          {budgetMoney(budget.spent, currency, locale)}
         </span>
         <span className="text-muted-foreground hidden text-right text-sm whitespace-nowrap tabular-nums @4xl:block">
-          {budgetMoney(budget.limitCentavos, currency)}
+          {budgetMoney(budget.limitCentavos, currency, locale)}
         </span>
         <span
           className={cn(
@@ -128,8 +130,10 @@ function BudgetRow({
           )}
         >
           {over
-            ? t('table.over', { amount: formatMoney(Math.abs(budget.remaining!), currency) })
-            : budgetMoney(budget.remaining, currency)}
+            ? t('table.over', {
+                amount: formatMoney(Math.abs(budget.remaining!), currency, locale),
+              })
+            : budgetMoney(budget.remaining, currency, locale)}
         </span>
       </button>
     </li>
@@ -145,7 +149,8 @@ function BudgetSection({
   selectedId: string | null
   onSelect: (id: string) => void
 }) {
-  const { t } = useTranslation('budgets')
+  const { t, i18n } = useTranslation('budgets')
+  const locale = formatLocale(i18n)
   const { group, plans } = section
   const headingId = useId()
   const single = group.plans.length === 1 ? group.plans[0] : null
@@ -153,9 +158,13 @@ function BudgetSection({
     group.spentCentavos === null
       ? t('table.groupUnknown')
       : [
-          t('table.groupSpent', { amount: formatMoney(group.spentCentavos, group.currency) }),
+          t('table.groupSpent', {
+            amount: formatMoney(group.spentCentavos, group.currency, locale),
+          }),
           single?.limitCentavos !== null && single?.limitCentavos !== undefined
-            ? t('table.groupOf', { amount: formatMoney(single.limitCentavos, group.currency) })
+            ? t('table.groupOf', {
+                amount: formatMoney(single.limitCentavos, group.currency, locale),
+              })
             : null,
         ]
           .filter(Boolean)

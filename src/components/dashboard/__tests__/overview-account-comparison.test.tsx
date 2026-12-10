@@ -350,8 +350,8 @@ describe('OverviewAccountComparison', () => {
     [undefined, '', 'Jan 1, 2026'],
     [undefined, '  ', 'Jan 1, 2026'],
     [undefined, ' es-MX ', '1 ene 2026'],
-    ['', 'es', 'Jan 1, 2026'],
-    ['  ', 'es', 'Jan 1, 2026'],
+    ['', 'es', '1 ene 2026'],
+    ['  ', 'es', '1 ene 2026'],
     [' es-MX ', 'en', '1 ene 2026'],
   ] as const)(
     'keeps comparison locale for resolved %s and language %s',
@@ -361,7 +361,7 @@ describe('OverviewAccountComparison', () => {
       try {
         render(<ComparisonHarness accounts={accounts} preferredCurrency="USD" />)
         const table = document.getElementById('overview-comparison-recorded-snapshots')
-        expect(table?.querySelector('time[datetime="2026-01-01"]')).toHaveTextContent('Jan 1, 2026')
+        expect(table?.querySelector('time[datetime="2026-01-01"]')).toHaveTextContent(date)
         expect(
           screen
             .getByTestId('overview-comparison-plot')

@@ -119,7 +119,7 @@ describe('account ownership and observed-date form wiring', () => {
         onSubmit={submit}
       />
     )
-    expect(screen.getByLabelText('form.creditLimit')).toHaveValue(0)
+    expect(screen.getByLabelText('form.creditLimit')).toHaveValue('0.00')
     for (const label of [
       'form.creditLimit',
       'form.statementClosingDay',

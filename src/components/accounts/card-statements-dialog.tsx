@@ -23,7 +23,11 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { formatMoney, fromCentavos, toCentavos } from '@/lib/money'
+import { AmountInput } from '@/components/ui/amount-input'
+import { useAmountInputMessages } from '@/components/ui/use-amount-input-messages'
+import { formatAmountInput, parseAmountInput } from '@/lib/amount-input'
+import { formatLocale } from '@/lib/format-locale'
+import { formatMoney } from '@/lib/money'
 import { getErrorMessage } from '@/lib/errors'
 import { invalidateTransactionPage } from '@/lib/transaction-query-events'
 import {
@@ -94,7 +98,9 @@ function StatementEditorDialog({
   statement,
   onCompleted,
 }: StatementEditorDialogProps) {
-  const { t } = useTranslation('cardPayments')
+  const { t, i18n } = useTranslation('cardPayments')
+  const locale = formatLocale(i18n)
+  const amountMessages = useAmountInputMessages()
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [dueDate, setDueDate] = useState('')
@@ -121,9 +127,9 @@ function StatementEditorDialog({
     setStartDate(statement?.statementStartDate ?? '')
     setEndDate(statement?.statementEndDate ?? '')
     setDueDate(statement?.dueDate ?? '')
-    setBalance(statement ? fromCentavos(statement.statementBalance).toFixed(2) : '')
-    setMinimum(statement ? fromCentavos(statement.minimumPayment).toFixed(2) : '0.00')
-    setPaid(statement ? fromCentavos(statement.paidAmount).toFixed(2) : '0.00')
+    setBalance(statement ? formatAmountInput(statement.statementBalance) : '')
+    setMinimum(statement ? formatAmountInput(statement.minimumPayment) : '0.00')
+    setPaid(statement ? formatAmountInput(statement.paidAmount) : '0.00')
     setNote(statement?.note ?? '')
     return () => {
       visibleRef.current = false
@@ -131,21 +137,38 @@ function StatementEditorDialog({
     }
   }, [account.id, open, statement])
 
-  const draft = (): StatementDraft => ({
-    statementStartDate: startDate || null,
-    statementEndDate: endDate,
-    dueDate,
-    statementBalance: toCentavos(Number(balance)),
-    minimumPayment: toCentavos(Number(minimum)),
-    paidAmount: toCentavos(Number(paid)),
-    source: 'frontend-card-statements',
-    note,
-  })
+  const balanceEntry = parseAmountInput(balance, 'nonNegative')
+  const minimumEntry = parseAmountInput(minimum, 'nonNegative')
+  const paidEntry = parseAmountInput(paid, 'nonNegative')
+  const draft = (): StatementDraft | null =>
+    balanceEntry.ok && minimumEntry.ok && paidEntry.ok
+      ? {
+          statementStartDate: startDate || null,
+          statementEndDate: endDate,
+          dueDate,
+          statementBalance: balanceEntry.centavos,
+          minimumPayment: minimumEntry.centavos,
+          paidAmount: paidEntry.centavos,
+          source: 'frontend-card-statements',
+          note,
+        }
+      : null
 
   const review = async (event: FormEvent) => {
     event.preventDefault()
-    const request = ++requestSequence.current
     const requestedDraft = draft()
+    if (!requestedDraft) {
+      const rejected = [
+        { label: t('fields.balance'), entry: balanceEntry },
+        { label: t('fields.minimum'), entry: minimumEntry },
+        { label: t('fields.paid'), entry: paidEntry },
+      ].find(({ entry }) => !entry.ok)
+      if (rejected && !rejected.entry.ok) {
+        setError(`${rejected.label}: ${amountMessages[rejected.entry.problem]}`)
+      }
+      return
+    }
+    const request = ++requestSequence.current
     setError(null)
     setLoading(true)
     try {
@@ -161,9 +184,9 @@ function StatementEditorDialog({
   }
 
   const apply = async () => {
-    if (!preview) return
-    const request = ++requestSequence.current
     const requestedDraft = draft()
+    if (!preview || !requestedDraft) return
+    const request = ++requestSequence.current
     const token = preview.token
     setError(null)
     setLoading(true)
@@ -253,12 +276,9 @@ function StatementEditorDialog({
             </div>
             <div className="space-y-2">
               <Label htmlFor="statement-balance">{t('fields.balance')}</Label>
-              <Input
+              <AmountInput
                 className="h-11"
                 id="statement-balance"
-                type="number"
-                min="0"
-                step="0.01"
                 value={balance}
                 onChange={(event) => invalidate(setBalance)(event.target.value)}
                 required
@@ -267,12 +287,9 @@ function StatementEditorDialog({
             </div>
             <div className="space-y-2">
               <Label htmlFor="statement-minimum">{t('fields.minimum')}</Label>
-              <Input
+              <AmountInput
                 className="h-11"
                 id="statement-minimum"
-                type="number"
-                min="0"
-                step="0.01"
                 value={minimum}
                 onChange={(event) => invalidate(setMinimum)(event.target.value)}
                 required
@@ -280,12 +297,9 @@ function StatementEditorDialog({
             </div>
             <div className="space-y-2">
               <Label htmlFor="statement-paid">{t('fields.paid')}</Label>
-              <Input
+              <AmountInput
                 className="h-11"
                 id="statement-paid"
-                type="number"
-                min="0"
-                step="0.01"
                 value={paid}
                 onChange={(event) => invalidate(setPaid)(event.target.value)}
                 required
@@ -293,7 +307,7 @@ function StatementEditorDialog({
               <p className="text-muted-foreground text-xs">
                 {statement?.linkedPaidAmount
                   ? t('editor.linkFloor', {
-                      amount: formatMoney(statement.linkedPaidAmount, statement.currency),
+                      amount: formatMoney(statement.linkedPaidAmount, statement.currency, locale),
                     })
                   : t('editor.baselineHelp')}
               </p>
@@ -318,11 +332,11 @@ function StatementEditorDialog({
               <div className="mt-2 grid grid-cols-2 gap-3 text-sm">
                 <span className="text-muted-foreground">{t('fields.balance')}</span>
                 <span className="text-right font-medium tabular-nums">
-                  {formatMoney(preview.after.statementBalance, preview.after.currency)}
+                  {formatMoney(preview.after.statementBalance, preview.after.currency, locale)}
                 </span>
                 <span className="text-muted-foreground">{t('fields.paid')}</span>
                 <span className="text-right font-medium tabular-nums">
-                  {formatMoney(preview.after.paidAmount, preview.after.currency)}
+                  {formatMoney(preview.after.paidAmount, preview.after.currency, locale)}
                 </span>
               </div>
               {preview.after.legacyOverpaid ? (
@@ -366,7 +380,8 @@ export function CardStatementsDialog({
   account,
   onChanged,
 }: CardStatementsDialogProps) {
-  const { t } = useTranslation('cardPayments')
+  const { t, i18n } = useTranslation('cardPayments')
+  const locale = formatLocale(i18n)
   const [statements, setStatements] = useState<CardStatement[]>([])
   const [history, setHistory] = useState<Record<string, CardPaymentLink[]>>({})
   const [loading, setLoading] = useState(false)
@@ -647,25 +662,29 @@ export function CardStatementsDialog({
                       <div>
                         <p className="text-muted-foreground text-xs">{t('fields.balance')}</p>
                         <p className="mt-1 font-semibold tabular-nums">
-                          {formatMoney(statement.statementBalance, statement.currency)}
+                          {formatMoney(statement.statementBalance, statement.currency, locale)}
                         </p>
                       </div>
                       <div>
                         <p className="text-muted-foreground text-xs">{t('fields.paid')}</p>
                         <p className="mt-1 font-semibold tabular-nums">
-                          {formatMoney(statement.paidAmount, statement.currency)}
+                          {formatMoney(statement.paidAmount, statement.currency, locale)}
                         </p>
                       </div>
                       <div>
                         <p className="text-muted-foreground text-xs">{t('baseline')}</p>
                         <p className="mt-1 font-medium tabular-nums">
-                          {formatMoney(statement.unattributedPaidAmount, statement.currency)}
+                          {formatMoney(
+                            statement.unattributedPaidAmount,
+                            statement.currency,
+                            locale
+                          )}
                         </p>
                       </div>
                       <div>
                         <p className="text-muted-foreground text-xs">{t('linked')}</p>
                         <p className="mt-1 font-medium tabular-nums">
-                          {formatMoney(statement.linkedPaidAmount, statement.currency)}
+                          {formatMoney(statement.linkedPaidAmount, statement.currency, locale)}
                         </p>
                       </div>
                     </div>
@@ -694,7 +713,7 @@ export function CardStatementsDialog({
                             </div>
                             <div className="flex shrink-0 items-center gap-2">
                               <span className="font-semibold tabular-nums">
-                                {formatMoney(link.amount, statement.currency)}
+                                {formatMoney(link.amount, statement.currency, locale)}
                               </span>
                               <Button
                                 size="icon"
@@ -723,7 +742,8 @@ export function CardStatementsDialog({
                             >
                               <span>{link.originalTransactionId}</span>
                               <span className="tabular-nums">
-                                {formatMoney(link.amount, statement.currency)} · {t('voided')}
+                                {formatMoney(link.amount, statement.currency, locale)} ·{' '}
+                                {t('voided')}
                               </span>
                             </p>
                           ))}
@@ -784,7 +804,7 @@ export function CardStatementsDialog({
           </DialogHeader>
           {confirm?.kind === 'unlink' ? (
             <p className="bg-muted/40 rounded-lg p-3 text-sm tabular-nums">
-              {formatMoney(confirm.link.amount, confirm.statement.currency)} ·{' '}
+              {formatMoney(confirm.link.amount, confirm.statement.currency, locale)} ·{' '}
               {t(modeTranslationKey[confirm.link.mode])}
             </p>
           ) : null}

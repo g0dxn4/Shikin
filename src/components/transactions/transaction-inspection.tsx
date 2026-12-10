@@ -14,6 +14,7 @@ import {
   isEligibleLegacyImportIdentityRow,
   transactionProtection,
 } from './transaction-inspection-eligibility'
+import { formatLocale } from '@/lib/format-locale'
 
 /** One recorded fact: the label sits directly above its value in a compact grid cell. */
 function DetailItem({
@@ -56,7 +57,7 @@ export function TransactionFacts({
   splits?: TransactionSplitWithCategory[]
 }) {
   const { t, i18n } = useTranslation('transactions')
-  const locale = i18n.language || 'en'
+  const locale = formatLocale(i18n)
   const status = transaction.status?.trim()
   const notes = (transaction.notes ?? transaction.note ?? '').trim()
   const tags = recordedTags(transaction.tags)
@@ -137,6 +138,7 @@ export function TransactionInspection({
 }) {
   const { t, i18n } = useTranslation('transactions')
   const { t: tConsumption } = useTranslation('consumption')
+  const locale = formatLocale(i18n)
   const protection = transactionProtection(transaction)
   const content = (
     <>
@@ -146,7 +148,7 @@ export function TransactionInspection({
       <p className="mt-3 mb-3 font-semibold tabular-nums">
         {transaction.amount < 0
           ? '—'
-          : formatNativeMoney(transaction.amount, transaction.currency, i18n.language || 'en')}
+          : formatNativeMoney(transaction.amount, transaction.currency, locale)}
       </p>
       <TransactionFacts transaction={transaction} />
       <TransactionFxEvidenceDetails transactionId={transaction.id} />

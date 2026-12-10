@@ -5,6 +5,7 @@ import { formatMoney } from '@/lib/money'
 import type { BudgetRangePreset } from '@/lib/budget-actual-range'
 import { Disclosure, ScopedActualResult } from './scoped-result'
 import { useBudgetRangeSpending } from './use-budget-range-spending'
+import { formatLocale } from '@/lib/format-locale'
 
 const presets: BudgetRangePreset[] = ['this-month', '3-months', '6-months', 'this-year', 'all-time']
 
@@ -16,7 +17,8 @@ interface Category {
 
 export function CategorySpendingPanel({ categories }: { categories: readonly Category[] }) {
   const { t } = useTranslation('budgets')
-  const { t: tCommon } = useTranslation('common')
+  const { t: tCommon, i18n } = useTranslation('common')
+  const locale = formatLocale(i18n)
   const [preset, setPreset] = useState<BudgetRangePreset>('this-month')
   const unique = useMemo(
     () =>
@@ -95,7 +97,7 @@ export function CategorySpendingPanel({ categories }: { categories: readonly Cat
               const spending = byId.get(category.categoryId)
               const amount = mainCurrency && spending?.complete ? spending.totalCentavos : null
               const native = spending?.nativeTotals
-                .map((item) => formatMoney(item.amountCentavos, item.currency))
+                .map((item) => formatMoney(item.amountCentavos, item.currency, locale))
                 .join(' · ')
               return (
                 <li
@@ -108,7 +110,7 @@ export function CategorySpendingPanel({ categories }: { categories: readonly Cat
                     </span>
                     <span className="font-semibold tabular-nums">
                       {amount !== null && amount !== undefined && mainCurrency
-                        ? formatMoney(amount, mainCurrency)
+                        ? formatMoney(amount, mainCurrency, locale)
                         : t('actual.unavailable')}
                     </span>
                   </div>

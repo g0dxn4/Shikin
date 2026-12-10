@@ -33,7 +33,7 @@ test.describe('Budgets', () => {
       .click()
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByRole('textbox', { name: 'Budget Name' })).toBeVisible()
-    await expect(dialog.getByRole('spinbutton', { name: 'Budget Amount (USD)' })).toBeVisible()
+    await expect(dialog.getByRole('textbox', { name: 'Budget Amount (USD)' })).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'Save' })).toBeVisible()
   })
 

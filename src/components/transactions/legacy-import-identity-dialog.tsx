@@ -24,6 +24,7 @@ import {
   type LegacyImportIdentityTransaction,
 } from '@/lib/import-identity-service'
 import { bindLegacyImportIdentity } from '@/lib/import-identity-actions'
+import { formatLocale } from '@/lib/format-locale'
 
 // A parent whose reload can remove this dialog can own its refresh notice.
 type IdentityCompletionNotice = { refreshWarningHandled: true }
@@ -88,6 +89,7 @@ function LegacyImportIdentityDialog({
 }) {
   const { t, i18n } = useTranslation('accountHistory')
   const { t: tCommon } = useTranslation('common')
+  const locale = formatLocale(i18n)
   const requestRef = useRef(0)
   const contextRef = useRef({ open, transactionId })
   contextRef.current = { open, transactionId }
@@ -263,7 +265,7 @@ function LegacyImportIdentityDialog({
                     {formatNativeMoney(
                       transaction.amount,
                       transaction.currency,
-                      i18n.language,
+                      locale,
                       'separate'
                     )}
                   </p>

@@ -371,14 +371,14 @@ describe('account recorded history', () => {
       plotWidth: 800,
     })
     const latest = document.querySelector('[data-history-latest]')
-    expect(latest).toHaveTextContent(/· 18\.200,00 MXN$/)
+    expect(latest).toHaveTextContent(/· 18,200\.00 MXN$/)
     const cells = within(screen.getByRole('table'))
       .getAllByRole('row')
       .slice(1)
       .map((row) => row.lastElementChild?.textContent)
-    expect(cells).toEqual(['16.690,00\u00a0MXN', '17.350,00\u00a0MXN', '18.200,00\u00a0MXN'])
+    expect(cells).toEqual(['16,690.00\u00a0MXN', '17,350.00\u00a0MXN', '18,200.00\u00a0MXN'])
     expect(screen.getByRole('img').querySelector('.sr-only')).toHaveTextContent(
-      '2026-04-30: 16.690,00 MXN; 2026-07-31: 17.350,00 MXN; 2026-10-18: 18.200,00 MXN'
+      '2026-04-30: 16,690.00 MXN; 2026-07-31: 17,350.00 MXN; 2026-10-18: 18,200.00 MXN'
     )
 
     rerender(
@@ -394,7 +394,7 @@ describe('account recorded history', () => {
       />
     )
     expect(screen.getByText(/One recorded balance on 2026-02-28/)).toHaveTextContent(
-      /: 21\.429,80 MXN\. Not a trend\.$/
+      /: 21,429\.80 MXN\. Not a trend\.$/
     )
     expect(document.body).not.toHaveTextContent(/MXN\s+MXN/)
   })

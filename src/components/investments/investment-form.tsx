@@ -1,9 +1,17 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useTranslation } from 'react-i18next'
 import { Input } from '@/components/ui/input'
+import { AmountInput } from '@/components/ui/amount-input'
+import { useAmountInputMessages } from '@/components/ui/use-amount-input-messages'
+import {
+  decimalField,
+  formatDecimalInput,
+  parseDecimalInput,
+  type AmountInputMessages,
+} from '@/lib/amount-input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -29,68 +37,79 @@ const INVESTMENT_TYPES = [
   'other',
 ] as const
 const PRICE_PROVIDERS = ['manual', 'alpha_vantage', 'finnhub', 'coingecko'] as const
-const NON_NEGATIVE_DECIMAL = /^\d+(?:\.\d+)?$/
+const investmentSchema = (amountMessages: AmountInputMessages) =>
+  z
+    .object({
+      symbol: z
+        .string()
+        .min(1)
+        .transform((value) => value.toUpperCase()),
+      name: z.string().min(1),
+      type: z.enum(INVESTMENT_TYPES),
+      quantityDecimal: decimalField(amountMessages),
+      costBasisKnown: z.boolean(),
+      avgCostDecimal: z.string().trim(),
+      currency: z.string().min(1),
+      accountId: z.string().optional(),
+      notes: z.string().optional(),
+      priceProvider: z.enum(PRICE_PROVIDERS).optional(),
+      instrumentId: z.string().trim().optional(),
+      exchange: z.string().trim().optional(),
+      quoteCurrency: z.string().optional(),
+      manualPriceDecimal: z.string().trim().optional(),
+    })
+    .superRefine((value, context) => {
+      const avgCost = parseDecimalInput(value.avgCostDecimal)
+      if (value.costBasisKnown && !avgCost.ok) {
+        context.addIssue({
+          code: 'custom',
+          path: ['avgCostDecimal'],
+          message: amountMessages[avgCost.problem],
+        })
+      }
+      if (value.priceProvider && !value.instrumentId?.trim()) {
+        context.addIssue({
+          code: 'custom',
+          path: ['instrumentId'],
+          message: 'Instrument ID is required',
+        })
+      }
+      const manualPrice = parseDecimalInput(value.manualPriceDecimal ?? '')
+      if (value.priceProvider === 'manual' && !manualPrice.ok) {
+        context.addIssue({
+          code: 'custom',
+          path: ['manualPriceDecimal'],
+          message: amountMessages[manualPrice.problem],
+        })
+      }
+      if (
+        value.priceProvider &&
+        value.priceProvider !== 'manual' &&
+        !value.exchange?.trim() &&
+        value.priceProvider !== 'coingecko'
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['exchange'],
+          message: 'Exchange or region is required',
+        })
+      }
+    })
+    // Typed decimals leave as plain decimals: "1,234.5" is stored as "1234.5".
+    .transform((value) => ({
+      ...value,
+      avgCostDecimal: plainDecimal(value.avgCostDecimal),
+      manualPriceDecimal:
+        value.manualPriceDecimal === undefined ? undefined : plainDecimal(value.manualPriceDecimal),
+    }))
 
-const investmentSchema = z
-  .object({
-    symbol: z
-      .string()
-      .min(1)
-      .transform((value) => value.toUpperCase()),
-    name: z.string().min(1),
-    type: z.enum(INVESTMENT_TYPES),
-    quantityDecimal: z.string().trim().regex(NON_NEGATIVE_DECIMAL),
-    costBasisKnown: z.boolean(),
-    avgCostDecimal: z.string().trim(),
-    currency: z.string().min(1),
-    accountId: z.string().optional(),
-    notes: z.string().optional(),
-    priceProvider: z.enum(PRICE_PROVIDERS).optional(),
-    instrumentId: z.string().trim().optional(),
-    exchange: z.string().trim().optional(),
-    quoteCurrency: z.string().optional(),
-    manualPriceDecimal: z.string().trim().optional(),
-  })
-  .superRefine((value, context) => {
-    if (value.costBasisKnown && !NON_NEGATIVE_DECIMAL.test(value.avgCostDecimal)) {
-      context.addIssue({
-        code: 'custom',
-        path: ['avgCostDecimal'],
-        message: 'Enter a non-negative decimal',
-      })
-    }
-    if (value.priceProvider && !value.instrumentId?.trim()) {
-      context.addIssue({
-        code: 'custom',
-        path: ['instrumentId'],
-        message: 'Instrument ID is required',
-      })
-    }
-    if (
-      value.priceProvider === 'manual' &&
-      !NON_NEGATIVE_DECIMAL.test(value.manualPriceDecimal ?? '')
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['manualPriceDecimal'],
-        message: 'Enter a verified non-negative price',
-      })
-    }
-    if (
-      value.priceProvider &&
-      value.priceProvider !== 'manual' &&
-      !value.exchange?.trim() &&
-      value.priceProvider !== 'coingecko'
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['exchange'],
-        message: 'Exchange or region is required',
-      })
-    }
-  })
+function plainDecimal(text: string): string {
+  const parsed = parseDecimalInput(text)
+  return parsed.ok ? parsed.decimal : text.trim()
+}
 
-export type InvestmentFormValues = z.infer<typeof investmentSchema>
+type InvestmentFormFields = z.input<ReturnType<typeof investmentSchema>>
+export type InvestmentFormValues = z.output<ReturnType<typeof investmentSchema>>
 
 interface InvestmentFormProps {
   investment?: InvestmentWithPrice
@@ -113,6 +132,8 @@ export function InvestmentForm({
 }: InvestmentFormProps) {
   const { t } = useTranslation('investments')
   const { t: tCommon } = useTranslation('common')
+  const amountMessages = useAmountInputMessages()
+  const schema = useMemo(() => investmentSchema(amountMessages), [amountMessages])
   const {
     accounts,
     archivedAccounts,
@@ -127,15 +148,15 @@ export function InvestmentForm({
     setValue,
     watch,
     formState: { errors, isDirty },
-  } = useForm<InvestmentFormValues>({
-    resolver: zodResolver(investmentSchema),
+  } = useForm<InvestmentFormFields, unknown, InvestmentFormValues>({
+    resolver: zodResolver(schema),
     defaultValues: {
       symbol: investment?.symbol ?? '',
       name: investment?.name ?? '',
       type: investment?.type ?? 'stock',
-      quantityDecimal: investment?.quantityDecimal ?? '0',
+      quantityDecimal: formatDecimalInput(investment?.quantityDecimal ?? '0'),
       costBasisKnown: investment?.costBasisKnown ?? false,
-      avgCostDecimal: investment?.avgCostBasisDecimal ?? '0',
+      avgCostDecimal: formatDecimalInput(investment?.avgCostBasisDecimal ?? '0'),
       currency: initialCurrency,
       accountId: initialAccountId,
       notes: investment?.notes ?? '',
@@ -144,7 +165,9 @@ export function InvestmentForm({
       exchange: investment?.priceExchange ?? '',
       quoteCurrency: investment?.currentPriceCurrency ?? initialCurrency,
       manualPriceDecimal:
-        investment?.priceProvider === 'manual' ? (investment.currentPriceDecimal ?? '') : '',
+        investment?.priceProvider === 'manual'
+          ? formatDecimalInput(investment.currentPriceDecimal ?? '')
+          : '',
     },
   })
   // eslint-disable-next-line react-hooks/incompatible-library -- react-hook-form watch
@@ -210,9 +233,8 @@ export function InvestmentForm({
 
       <div className="grid grid-cols-2 gap-4">
         <Field label={t('form.shares')} error={errors.quantityDecimal?.message} id="inv-shares">
-          <Input
+          <AmountInput
             id="inv-shares"
-            inputMode="decimal"
             aria-invalid={!!errors.quantityDecimal}
             aria-describedby={errors.quantityDecimal ? 'inv-shares-error' : undefined}
             {...register('quantityDecimal')}
@@ -252,9 +274,8 @@ export function InvestmentForm({
         {t('form.costBasisKnown')}
       </label>
       <Field label={t('form.avgCost')} error={errors.avgCostDecimal?.message} id="inv-avg-cost">
-        <Input
+        <AmountInput
           id="inv-avg-cost"
-          inputMode="decimal"
           disabled={!costBasisKnown}
           aria-invalid={!!errors.avgCostDecimal}
           aria-describedby={errors.avgCostDecimal ? 'inv-avg-cost-error' : undefined}
@@ -355,11 +376,7 @@ export function InvestmentForm({
                 error={errors.manualPriceDecimal?.message}
                 id="inv-manual-price"
               >
-                <Input
-                  id="inv-manual-price"
-                  inputMode="decimal"
-                  {...register('manualPriceDecimal')}
-                />
+                <AmountInput id="inv-manual-price" {...register('manualPriceDecimal')} />
               </Field>
             ) : null}
           </>

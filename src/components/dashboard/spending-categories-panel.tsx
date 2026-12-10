@@ -12,6 +12,7 @@ import {
 import type { CategoriesResult } from '@/lib/dashboard-analytics'
 import { SafeChart } from '@/components/ui/safe-chart'
 import { compactMoneyAxisWidth, formatCompactChartMoney } from './chart-money'
+import { formatLocale } from '@/lib/format-locale'
 
 interface SpendingCategoriesPanelProps {
   categories: CategoriesResult
@@ -25,7 +26,7 @@ export function SpendingCategoriesPanel({
   notice,
 }: SpendingCategoriesPanelProps) {
   const { t, i18n } = useTranslation('dashboard')
-  const locale = i18n?.resolvedLanguage ?? i18n?.language
+  const locale = formatLocale(i18n)
 
   const orderedCategoryIds = [
     ...categories.topCategoryIds,

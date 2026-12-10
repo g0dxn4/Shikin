@@ -27,6 +27,7 @@ import { formatMoney } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import { formatTransactionDate } from '@/lib/transaction-dates'
 import { formatCivilMonthDay } from '@/components/reports/civil-date'
+import { formatLocale } from '@/lib/format-locale'
 
 const PERIODS = ['month', '3m', '6m', 'ytd', '1y', 'all'] as const
 
@@ -48,7 +49,7 @@ function formatNativeSnapshotEvidence(
 ) {
   const currency = snapshot.currency.trim().toUpperCase()
   const amount = (FX_CURRENCIES as readonly string[]).includes(currency)
-    ? formatMoney(snapshot.amountCentavos, currency)
+    ? formatMoney(snapshot.amountCentavos, currency, locale)
     : '—'
   return `${formatTransactionDate(snapshot.date, locale, 'medium')}: ${amount}`
 }
@@ -116,7 +117,7 @@ function ChartStyleTabs({
  */
 export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null }) {
   const { t, i18n } = useTranslation('analytics')
-  const locale = i18n.language
+  const locale = formatLocale(i18n)
   const historyTableId = useId()
   const liveContextId = useId()
   const chartPanelId = useId()
@@ -202,15 +203,15 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
   const totalLiabilitiesAbs = Math.abs(totalLiabilities ?? 0)
   const currentValue =
     totalsComplete && netWorth !== null && preferredCurrency
-      ? formatMoney(netWorth, preferredCurrency)
+      ? formatMoney(netWorth, preferredCurrency, locale)
       : '—'
   const assetTotal =
     totalsComplete && totalAssets !== null && preferredCurrency
-      ? formatMoney(totalAssets, preferredCurrency)
+      ? formatMoney(totalAssets, preferredCurrency, locale)
       : '—'
   const liabilityTotal =
     totalsComplete && totalLiabilities !== null && preferredCurrency
-      ? formatMoney(totalLiabilities, preferredCurrency)
+      ? formatMoney(totalLiabilities, preferredCurrency, locale)
       : '—'
 
   const periodControls = (
@@ -257,12 +258,12 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
         <span className="text-foreground font-semibold">{t('netWorth.recorded')}</span>
         <span className="min-w-0 overflow-x-auto whitespace-nowrap">
           {formatCivilMonthDay(firstPoint.date, locale)} ·{' '}
-          {formatMoney(firstPoint.netWorth, historyDisplayCurrency)}
+          {formatMoney(firstPoint.netWorth, historyDisplayCurrency, locale)}
         </span>
         <span aria-hidden="true" className="bg-border h-px min-w-4 flex-1" />
         <span className="min-w-0 overflow-x-auto whitespace-nowrap">
           {formatCivilMonthDay(lastPoint.date, locale)} ·{' '}
-          {formatMoney(lastPoint.netWorth, historyDisplayCurrency)}
+          {formatMoney(lastPoint.netWorth, historyDisplayCurrency, locale)}
         </span>
         <span
           className={cn(
@@ -280,7 +281,7 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
             <TrendingDown size={12} className="mr-1 inline" aria-hidden="true" />
           ) : null}
           {isPositiveChange ? '+' : ''}
-          {formatMoney(Math.round(changeAmount), historyDisplayCurrency)} · {changePercent}%
+          {formatMoney(Math.round(changeAmount), historyDisplayCurrency, locale)} · {changePercent}%
         </span>
       </div>
       <RecordedSeriesLegend chartStyle={chartStyle} compare={compareRecorded} />
@@ -307,9 +308,9 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
           key: point.date,
           cells: [
             formatTransactionDate(point.date, locale, 'medium'),
-            formatMoney(point.netWorth, historyDisplayCurrency),
-            formatMoney(point.assets, historyDisplayCurrency),
-            formatMoney(point.liabilities, historyDisplayCurrency),
+            formatMoney(point.netWorth, historyDisplayCurrency, locale),
+            formatMoney(point.assets, historyDisplayCurrency, locale),
+            formatMoney(point.liabilities, historyDisplayCurrency, locale),
           ],
         }))}
       />
@@ -356,7 +357,7 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
                   {formatTransactionDate(singleRecordedPoint.date, locale, 'medium')}
                   {' · '}
                   <span className="inline-block max-w-full overflow-x-auto align-bottom whitespace-nowrap">
-                    {formatMoney(singleRecordedPoint.netWorth, historyDisplayCurrency)}
+                    {formatMoney(singleRecordedPoint.netWorth, historyDisplayCurrency, locale)}
                   </span>
                 </p>
               ) : null}
@@ -548,7 +549,7 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
               preferredCurrency ? (
                 <div className="text-muted-foreground text-xs">
                   {t('netWorth.includesInvestments', {
-                    amount: formatMoney(totalInvestments, preferredCurrency),
+                    amount: formatMoney(totalInvestments, preferredCurrency, locale),
                   })}
                 </div>
               ) : null}
@@ -563,7 +564,7 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
                     <div key={asset.id} className="space-y-1">
                       <StatRow
                         label={asset.name}
-                        value={formatMoney(asset.balance, asset.currency)}
+                        value={formatMoney(asset.balance, asset.currency, locale)}
                         valueColor="text-success"
                       />
                       {showAllocation ? (
@@ -604,7 +605,11 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
                       <div key={liability.id} className="space-y-1">
                         <StatRow
                           label={liability.name}
-                          value={formatMoney(Math.abs(liability.balance), liability.currency)}
+                          value={formatMoney(
+                            Math.abs(liability.balance),
+                            liability.currency,
+                            locale
+                          )}
                           valueColor="text-destructive"
                         />
                         {showAllocation ? (

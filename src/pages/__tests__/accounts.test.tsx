@@ -992,15 +992,15 @@ describe('Accounts', () => {
 
     const card = await openAccount(user, 'Tarjeta MXN')
     expect(card.querySelector('p[data-account-balance]')?.parentElement).toHaveTextContent(
-      /^-1000,00MXN$/
+      /^-1,000\.00MXN$/
     )
     expect(within(card).getByText('credit.limit').nextElementSibling?.textContent).toBe(
-      '27.000,00\u00a0MXN'
+      '27,000.00\u00a0MXN'
     )
-    const total = screen.getByText('-1000,00 MXN', { selector: 'span.whitespace-nowrap' })
-    expect(total.parentElement).toHaveTextContent(/^-1000,00 MXN$/)
+    const total = screen.getByText('-1,000.00 MXN', { selector: 'span.whitespace-nowrap' })
+    expect(total.parentElement).toHaveTextContent(/^-1,000\.00 MXN$/)
     const row = document.querySelector('span[data-account-balance]')
-    expect(row?.parentElement).toHaveTextContent(/^-1000,00MXN$/)
+    expect(row?.parentElement).toHaveTextContent(/^-1,000\.00MXN$/)
     expect(document.body).not.toHaveTextContent(/MXN\s*MXN/)
   })
 

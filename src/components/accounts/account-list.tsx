@@ -12,6 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { formatAmountWithLabel } from '@/components/accounts/amount-label'
 import { cn } from '@/lib/utils'
 import type { Account } from '@/types/database'
+import { dateTimeFormat, formatLocale } from '@/lib/format-locale'
 
 /**
  * Account, type, last recorded and balance on wide containers; account and balance on phones,
@@ -99,9 +100,10 @@ function AccountGroupRows({
   historySettled: boolean
 }) {
   const { t, i18n } = useTranslation('accounts')
+  const locale = formatLocale(i18n)
   const titleId = `accounts-group-${group.key}`
   const figure = group.view?.figure
-  const dateFormat = new Intl.DateTimeFormat(i18n.language, {
+  const dateFormat = dateTimeFormat(locale, {
     dateStyle: 'medium',
     timeZone: 'UTC',
   })
@@ -129,7 +131,7 @@ function AccountGroupRows({
               const { amount, label } = formatAmountWithLabel(
                 total.centavos,
                 total.currency,
-                i18n.language
+                locale
               )
               // Each amount stays whole with its label; lines break only between totals.
               return (
@@ -157,7 +159,7 @@ function AccountGroupRows({
           const recordedId = `${id}-recorded`
           const balanceId = `${id}-balance`
           const recorded = lastRecorded.get(account.id)
-          const balance = formatAmountWithLabel(account.balance, account.currency, i18n.language)
+          const balance = formatAmountWithLabel(account.balance, account.currency, locale)
           const TypeIcon = ACCOUNT_TYPE_ICONS[account.type] ?? Landmark
           const iconStyle = accountIconAccentStyle(account.color)
           const recordedText = recorded ? (

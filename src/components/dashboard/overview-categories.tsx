@@ -12,6 +12,7 @@ import { formatMoney } from '@/lib/money'
 import { buildTransactionsHref, isRealCategoryId } from '@/lib/transaction-query-href'
 import type { CategoryBreakdownItem } from '@/lib/dashboard-analytics'
 import { SummaryPanelLoading, SummarySupportPanel } from './summary-support'
+import { numberFormat, formatLocale } from '@/lib/format-locale'
 
 const PREVIEW_COUNT = 4
 const REMAINING_COLOR = 'var(--color-muted-foreground)'
@@ -43,7 +44,7 @@ export function OverviewCategories({
   unavailableMessage,
 }: OverviewCategoriesProps) {
   const { t, i18n } = useTranslation('dashboard')
-  const locale = i18n.resolvedLanguage ?? i18n.language
+  const locale = formatLocale(i18n)
   const sorted = useMemo(() => [...items].sort((a, b) => b.amount - a.amount), [items])
   const hasMore = sorted.length > PREVIEW_COUNT
   const visible = hasMore ? sorted.slice(0, PREVIEW_COUNT - 1) : sorted
@@ -209,7 +210,7 @@ function CategoryLegend({
   children?: ReactNode
 }) {
   const percentage = showShare
-    ? new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 })
+    ? numberFormat(locale, { style: 'percent', maximumFractionDigits: 1 })
     : null
 
   return (

@@ -13,6 +13,7 @@ import {
   goalStatusLabel,
   type GoalSummary,
 } from './goal-presentation'
+import { formatLocale } from '@/lib/format-locale'
 
 interface GoalCollectionProps {
   goals: GoalWithProgress[]
@@ -38,7 +39,8 @@ export function GoalCollection({
   pageSize,
 }: GoalCollectionProps) {
   const { t } = useTranslation('goals')
-  const { t: tCommon } = useTranslation('common')
+  const { t: tCommon, i18n } = useTranslation('common')
+  const locale = formatLocale(i18n)
 
   return (
     <div className="min-w-0 xl:flex xl:min-h-0 xl:flex-col">
@@ -71,11 +73,11 @@ export function GoalCollection({
               <span className="text-foreground font-medium">{t('hero.aggregateProgress')}</span>
               {' · '}
               <span className="text-foreground font-medium tabular-nums">
-                {displayGoalAmount(summary.current, summary.currency)}
+                {displayGoalAmount(summary.current, summary.currency, locale)}
               </span>{' '}
               {t('card.of')}{' '}
               <span className="tabular-nums">
-                {displayGoalAmount(summary.target, summary.currency)}
+                {displayGoalAmount(summary.target, summary.currency, locale)}
               </span>
               {' · '}
               <span className="tabular-nums">{summary.progress}%</span>
@@ -186,10 +188,10 @@ export function GoalCollection({
                     className="mt-1 max-w-full overflow-x-auto text-sm whitespace-nowrap tabular-nums"
                   >
                     <span className="text-foreground font-medium">
-                      {displayGoalAmount(goal.current_amount, goal.currency)}
+                      {displayGoalAmount(goal.current_amount, goal.currency, locale)}
                     </span>{' '}
                     <span className="text-muted-foreground">
-                      {t('card.of')} {displayGoalAmount(goal.target_amount, goal.currency)}
+                      {t('card.of')} {displayGoalAmount(goal.target_amount, goal.currency, locale)}
                     </span>
                   </p>
                 </div>

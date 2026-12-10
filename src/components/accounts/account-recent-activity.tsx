@@ -13,6 +13,7 @@ import {
 import { TRANSACTION_PAGE_INVALIDATION_EVENT } from '@/lib/transaction-query-events'
 import { cn } from '@/lib/utils'
 import { useUIStore } from '@/stores/ui-store'
+import { dateTimeFormat, formatLocale } from '@/lib/format-locale'
 
 /** The pane shows the newest few; search, filters and paging live in the Transactions ledger. */
 const RECENT_LIMIT = 10
@@ -47,6 +48,7 @@ export function AccountRecentActivity({
   currency: string
 }) {
   const { t, i18n } = useTranslation('accounts')
+  const locale = formatLocale(i18n)
   const openTransactionDialog = useUIStore((state) => state.openTransactionDialog)
   const id = useId()
   const [revision, setRevision] = useState(0)
@@ -55,9 +57,8 @@ export function AccountRecentActivity({
   const loading = matchingResult?.revision !== revision
   const activity = matchingResult?.data
   const dateFormat = useMemo(
-    () =>
-      new Intl.DateTimeFormat(i18n.language, { month: 'short', day: 'numeric', timeZone: 'UTC' }),
-    [i18n.language]
+    () => dateTimeFormat(locale, { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+    [locale]
   )
 
   useEffect(() => {
@@ -131,7 +132,7 @@ export function AccountRecentActivity({
             const money =
               amount === null
                 ? null
-                : { signed: amount, ...formatAmountWithLabel(amount, currency, i18n.language) }
+                : { signed: amount, ...formatAmountWithLabel(amount, currency, locale) }
             const detail =
               row.type === 'transfer'
                 ? row.account_id === account

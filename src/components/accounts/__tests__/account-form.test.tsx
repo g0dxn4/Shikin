@@ -56,21 +56,21 @@ describe('AccountForm', () => {
     render(<AccountForm onSubmit={vi.fn()} />)
 
     expect(screen.getByLabelText('form.name')).toHaveValue('')
-    expect(screen.getByLabelText('form.balance')).toHaveValue(0)
+    expect(screen.getByLabelText('form.balance')).toHaveValue('0.00')
   })
 
   it('populates fields in edit mode with centavo conversion', () => {
     render(<AccountForm account={mockAccount} onSubmit={vi.fn()} />)
 
     expect(screen.getByLabelText('form.name')).toHaveValue('Savings')
-    // 150050 centavos → 1500.50
-    expect(screen.getByLabelText('form.balance')).toHaveValue(1500.5)
+    // 150050 centavos are pre-filled in the typed style and read back unchanged
+    expect(screen.getByLabelText('form.balance')).toHaveValue('1,500.50')
   })
 
   it('shows and populates credit card fields for credit card accounts', () => {
     render(<AccountForm account={mockCreditCard} onSubmit={vi.fn()} />)
 
-    expect(screen.getByLabelText('form.creditLimit')).toHaveValue(27000)
+    expect(screen.getByLabelText('form.creditLimit')).toHaveValue('27,000.00')
     expect(screen.getByLabelText('form.statementClosingDay')).toHaveValue(15)
     expect(screen.getByLabelText('form.paymentDueDay')).toHaveValue(5)
   })

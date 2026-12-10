@@ -44,6 +44,7 @@ import { transactionErrorMessage } from './transaction-error-message'
 import { saveTransactionEdit, toSplitRows } from './transaction-edit'
 import { TransactionForm, type SplitRowData, type TransactionFormValues } from './transaction-form'
 import { TransactionAmount, TransactionFlags } from './transaction-list'
+import { formatLocale } from '@/lib/format-locale'
 
 type DetailState =
   | { status: 'loading' }
@@ -689,7 +690,7 @@ function RelatedTransactions({
   fill?: boolean
 }) {
   const { t, i18n } = useTranslation('transactions')
-  const locale = i18n.language || 'en'
+  const locale = formatLocale(i18n)
   const headingId = useId()
   const [state, setState] = useState<RelatedState>({ status: 'loading' })
   const { id, account_id: accountId, description } = transaction

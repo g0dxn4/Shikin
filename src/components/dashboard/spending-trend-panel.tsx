@@ -13,6 +13,7 @@ import type { TrendResult } from '@/lib/dashboard-analytics'
 import { SafeChart } from '@/components/ui/safe-chart'
 import { cn } from '@/lib/utils'
 import { compactMoneyAxisWidth, formatCompactChartMoney } from './chart-money'
+import { formatLocale } from '@/lib/format-locale'
 
 interface SpendingTrendPanelProps {
   trend: TrendResult
@@ -22,7 +23,7 @@ interface SpendingTrendPanelProps {
 
 export function SpendingTrendPanel({ trend, displayCurrency, notice }: SpendingTrendPanelProps) {
   const { t, i18n } = useTranslation('dashboard')
-  const locale = i18n?.resolvedLanguage ?? i18n?.language
+  const locale = formatLocale(i18n)
 
   const data = trend.months.map((month) => ({
     key: month.key,

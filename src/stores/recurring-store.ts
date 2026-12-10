@@ -183,29 +183,29 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
       }
 
       await execute(
-        `INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, end_date, account_id, to_account_id, category_id, subcategory_id, tags, notes, active, anchor_kind, anchor_day, created_at, updated_at)
+          `INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, end_date, account_id, to_account_id, category_id, subcategory_id, tags, notes, active, anchor_kind, anchor_day, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
-        [
-          id,
-          data.description,
-          amountCentavos,
-          currency,
-          data.type,
-          data.frequency,
-          data.nextDate,
-          data.endDate,
-          data.accountId,
-          data.toAccountId,
-          data.categoryId,
-          data.subcategoryId,
-          data.tags || '',
-          data.notes,
-          anchor.anchor_kind,
-          anchor.anchor_day,
-          now,
-          now,
-        ]
-      )
+          [
+            id,
+            data.description,
+            amountCentavos,
+            currency,
+            data.type,
+            data.frequency,
+            data.nextDate,
+            data.endDate,
+            data.accountId,
+            data.toAccountId,
+            data.categoryId,
+            data.subcategoryId,
+            data.tags || '',
+            data.notes,
+            anchor.anchor_kind,
+            anchor.anchor_day,
+            now,
+            now,
+          ]
+        )
     } catch (error) {
       set({ error: getErrorMessage(error) })
       throw error
@@ -274,28 +274,28 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
           ? { anchor_kind: rule.anchor_kind, anchor_day: rule.anchor_day }
           : deriveRecurrenceAnchor(data.nextDate, data.frequency, anchorIntent)
       await execute(
-        `UPDATE recurring_rules SET description = ?, amount = ?, currency = ?, type = ?, frequency = ?, next_date = ?, end_date = ?, account_id = ?, to_account_id = ?, category_id = ?, subcategory_id = ?, tags = ?, notes = ?, anchor_kind = ?, anchor_day = ?, updated_at = ?
+          `UPDATE recurring_rules SET description = ?, amount = ?, currency = ?, type = ?, frequency = ?, next_date = ?, end_date = ?, account_id = ?, to_account_id = ?, category_id = ?, subcategory_id = ?, tags = ?, notes = ?, anchor_kind = ?, anchor_day = ?, updated_at = ?
          WHERE id = ?`,
-        [
-          data.description,
-          amountCentavos,
-          currency,
-          data.type,
-          data.frequency,
-          data.nextDate,
-          data.endDate,
-          data.accountId,
-          data.toAccountId,
-          data.categoryId,
-          data.subcategoryId,
-          data.tags || '',
-          data.notes,
-          anchor.anchor_kind,
-          anchor.anchor_day,
-          now,
-          id,
-        ]
-      )
+          [
+            data.description,
+            amountCentavos,
+            currency,
+            data.type,
+            data.frequency,
+            data.nextDate,
+            data.endDate,
+            data.accountId,
+            data.toAccountId,
+            data.categoryId,
+            data.subcategoryId,
+            data.tags || '',
+            data.notes,
+            anchor.anchor_kind,
+            anchor.anchor_day,
+            now,
+            id,
+          ]
+        )
     } catch (error) {
       set({ error: getErrorMessage(error) })
       throw error

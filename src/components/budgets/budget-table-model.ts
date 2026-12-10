@@ -3,6 +3,7 @@ import type { DisplayBudget } from '@/components/budgets/use-budget-display'
 import type { BudgetPeriodTotals } from '@/lib/budget-period-totals'
 import { budgetUsageVisual } from '@/components/budgets/budget-visual-model'
 import { formatMoney } from '@/lib/money'
+import { dateTimeFormat } from '@/lib/format-locale'
 
 export interface BudgetTableSection {
   group: BudgetPeriodTotals
@@ -23,9 +24,13 @@ export function budgetTableSections(
   }))
 }
 
-export function budgetMoney(value: number | null | undefined, currency: string): string {
+export function budgetMoney(
+  value: number | null | undefined,
+  currency: string,
+  locale: string
+): string {
   return typeof value === 'number' && Number.isSafeInteger(value)
-    ? formatMoney(value, currency)
+    ? formatMoney(value, currency, locale)
     : '—'
 }
 
@@ -37,15 +42,19 @@ export function categoryMarkColor(color: string | null | undefined): string {
 }
 
 /** The plan's full reading for assistive technology: usage, money and status in one sentence. */
-export function budgetUsageLabel(t: TFunction<'budgets'>, budget: DisplayBudget): string {
+export function budgetUsageLabel(
+  t: TFunction<'budgets'>,
+  budget: DisplayBudget,
+  locale: string
+): string {
   const visual = budgetUsageVisual(budget)
   const currency = budget.currency
   const values = {
     name: budget.name,
     category: budget.categoryName || t('scoped.allCategories'),
-    spent: budgetMoney(budget.spent, currency),
-    limit: budgetMoney(budget.limitCentavos, currency),
-    remaining: budgetMoney(budget.remaining, currency),
+    spent: budgetMoney(budget.spent, currency, locale),
+    limit: budgetMoney(budget.limitCentavos, currency, locale),
+    remaining: budgetMoney(budget.remaining, currency, locale),
   }
   if (!visual.filled) return t('visual.unfilledLabel', values)
   if (visual.status === 'overBudget') {
@@ -64,7 +73,7 @@ export function budgetUsageLabel(t: TFunction<'budgets'>, budget: DisplayBudget)
 
 /** `Nov 1 – 29` in the reader's language; plan dates are calendar dates, so read them as UTC. */
 export function formatBudgetDateRange(start: string, end: string, locale: string): string {
-  const format = new Intl.DateTimeFormat(locale, {
+  const format = dateTimeFormat(locale, {
     month: 'short',
     day: 'numeric',
     timeZone: 'UTC',

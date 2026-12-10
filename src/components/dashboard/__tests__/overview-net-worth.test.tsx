@@ -695,8 +695,8 @@ describe('Overview chart tick and locale contract', () => {
     [undefined, '', 'Jan 1, 2026'],
     [undefined, '  ', 'Jan 1, 2026'],
     [undefined, ' es-MX ', '1 ene 2026'],
-    ['', 'es', 'Jan 1, 2026'],
-    ['  ', 'es', 'Jan 1, 2026'],
+    ['', 'es', '1 ene 2026'],
+    ['  ', 'es', '1 ene 2026'],
     [' es-MX ', 'en', '1 ene 2026'],
   ] as const)(
     'keeps history locale for resolved %s and language %s',

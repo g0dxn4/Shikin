@@ -11,9 +11,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { formatMoney, fromCentavos, toCentavos } from '@/lib/money'
+import { AmountInput } from '@/components/ui/amount-input'
+import { useAmountInputMessages } from '@/components/ui/use-amount-input-messages'
+import { formatAmountInput, parseAmountInput } from '@/lib/amount-input'
+import { formatLocale } from '@/lib/format-locale'
+import { formatMoney } from '@/lib/money'
 import { getErrorMessage } from '@/lib/errors'
 import {
   linkCardPayment,
@@ -65,7 +68,9 @@ export function LinkCardPaymentDialog({
   statement,
   onCompleted,
 }: ControlledPaymentDialogProps) {
-  const { t } = useTranslation('cardPayments')
+  const { t, i18n } = useTranslation('cardPayments')
+  const locale = formatLocale(i18n)
+  const amountMessages = useAmountInputMessages()
   const [payments, setPayments] = useState<EligibleCardPayment[]>([])
   const [transactionId, setTransactionId] = useState('')
   const [amount, setAmount] = useState('')
@@ -95,12 +100,12 @@ export function LinkCardPaymentDialog({
         setTransactionId(rows[0]?.transactionId ?? '')
         setAmount(
           rows[0]
-            ? fromCentavos(
+            ? formatAmountInput(
                 Math.min(
                   rows[0].remainingCapacity,
                   statement.statementBalance - statement.linkedPaidAmount
                 )
-              ).toFixed(2)
+              )
             : ''
         )
       })
@@ -121,10 +126,11 @@ export function LinkCardPaymentDialog({
     [payments, transactionId]
   )
 
-  const input = (): LinkPaymentInput => ({
+  const amountEntry = parseAmountInput(amount)
+  const input = (amountCentavos: number): LinkPaymentInput => ({
     statementId: statement.id,
     transactionId,
-    amount: toCentavos(Number(amount)),
+    amount: amountCentavos,
     mode,
     explicitRepaymentConfirmation: confirmed,
     source: 'frontend-card-statements',
@@ -139,8 +145,12 @@ export function LinkCardPaymentDialog({
 
   const review = async (event: FormEvent) => {
     event.preventDefault()
+    if (!amountEntry.ok) {
+      setError(amountMessages[amountEntry.problem])
+      return
+    }
     const request = ++requestSequence.current
-    const requestedInput = input()
+    const requestedInput = input(amountEntry.centavos)
     setError(null)
     setLoading(true)
     try {
@@ -154,9 +164,9 @@ export function LinkCardPaymentDialog({
   }
 
   const apply = async () => {
-    if (!preview) return
+    if (!preview || !amountEntry.ok) return
     const request = ++requestSequence.current
-    const requestedInput = input()
+    const requestedInput = input(amountEntry.centavos)
     const token = preview.token
     setError(null)
     setLoading(true)
@@ -223,7 +233,7 @@ export function LinkCardPaymentDialog({
                 {payments.map((payment) => (
                   <option key={payment.transactionId} value={payment.transactionId}>
                     {payment.date} · {payment.description} ·{' '}
-                    {formatMoney(payment.remainingCapacity, payment.currency)}
+                    {formatMoney(payment.remainingCapacity, payment.currency, locale)}
                   </option>
                 ))}
               </select>
@@ -237,7 +247,7 @@ export function LinkCardPaymentDialog({
                 <div>
                   <p className="text-muted-foreground text-xs">{t('link.available')}</p>
                   <p className="font-medium tabular-nums">
-                    {formatMoney(selected.remainingCapacity, selected.currency)}
+                    {formatMoney(selected.remainingCapacity, selected.currency, locale)}
                   </p>
                 </div>
               </div>
@@ -245,12 +255,9 @@ export function LinkCardPaymentDialog({
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="link-payment-amount">{t('fields.amount')}</Label>
-                <Input
+                <AmountInput
                   id="link-payment-amount"
                   className="h-11"
-                  type="number"
-                  min="0.01"
-                  step="0.01"
                   value={amount}
                   onChange={(event) => {
                     setAmount(event.target.value)
@@ -297,10 +304,10 @@ export function LinkCardPaymentDialog({
               >
                 <p className="text-sm font-semibold">{t('review.title')}</p>
                 <div className="mt-3 flex items-center justify-between gap-3 text-sm tabular-nums">
-                  <span>{formatMoney(statement.paidAmount, statement.currency)}</span>
+                  <span>{formatMoney(statement.paidAmount, statement.currency, locale)}</span>
                   <ArrowRight className="text-muted-foreground size-4" />
                   <span className="font-semibold">
-                    {formatMoney(preview.after.paidAmount, statement.currency)}
+                    {formatMoney(preview.after.paidAmount, statement.currency, locale)}
                   </span>
                 </div>
                 <p className="text-muted-foreground mt-2 text-xs">{t('review.noBalanceImpact')}</p>
@@ -344,7 +351,9 @@ export function RecordCardPaymentDialog({
   statement,
   onCompleted,
 }: ControlledPaymentDialogProps) {
-  const { t } = useTranslation('cardPayments')
+  const { t, i18n } = useTranslation('cardPayments')
+  const locale = formatLocale(i18n)
+  const amountMessages = useAmountInputMessages()
   const [sources, setSources] = useState<CardPaymentSource[]>([])
   const [sourceId, setSourceId] = useState('')
   const [amount, setAmount] = useState('')
@@ -372,7 +381,7 @@ export function RecordCardPaymentDialog({
         setSources(rows)
         setSourceId(rows[0]?.id ?? '')
         const unpaid = Math.max(statement.statementBalance - statement.paidAmount, 0)
-        setAmount(unpaid ? fromCentavos(unpaid).toFixed(2) : '')
+        setAmount(unpaid ? formatAmountInput(unpaid) : '')
       })
       .catch((reason) => {
         if (request === requestSequence.current) setError(getErrorMessage(reason))
@@ -386,11 +395,12 @@ export function RecordCardPaymentDialog({
     }
   }, [account.id, open, statement.id, statement.paidAmount, statement.statementBalance])
 
-  const input = (): RecordCardPaymentInput => ({
+  const amountEntry = parseAmountInput(amount)
+  const input = (amountCentavos: number): RecordCardPaymentInput => ({
     cardAccountId: account.id,
     fromAccountId: statementOnly ? undefined : sourceId,
     statementId: statement.id,
-    amount: toCentavos(Number(amount)),
+    amount: amountCentavos,
     source: 'frontend-card-statements',
     note: statementOnly ? t('audit.baselineNote') : t('audit.paymentNote'),
     statementOnly,
@@ -404,8 +414,12 @@ export function RecordCardPaymentDialog({
 
   const review = async (event: FormEvent) => {
     event.preventDefault()
+    if (!amountEntry.ok) {
+      setError(amountMessages[amountEntry.problem])
+      return
+    }
     const request = ++requestSequence.current
-    const requestedInput = input()
+    const requestedInput = input(amountEntry.centavos)
     setError(null)
     setLoading(true)
     try {
@@ -419,9 +433,9 @@ export function RecordCardPaymentDialog({
   }
 
   const apply = async () => {
-    if (!preview) return
+    if (!preview || !amountEntry.ok) return
     const request = ++requestSequence.current
-    const requestedInput = input()
+    const requestedInput = input(amountEntry.centavos)
     const token = preview.token
     setError(null)
     setLoading(true)
@@ -501,7 +515,7 @@ export function RecordCardPaymentDialog({
                 <option value="">{t('payment.selectSource')}</option>
                 {sources.map((source) => (
                   <option key={source.id} value={source.id}>
-                    {source.name} · {formatMoney(source.balance, source.currency)}
+                    {source.name} · {formatMoney(source.balance, source.currency, locale)}
                   </option>
                 ))}
               </select>
@@ -509,12 +523,9 @@ export function RecordCardPaymentDialog({
           ) : null}
           <div className="space-y-2">
             <Label htmlFor="record-payment-amount">{t('fields.amount')}</Label>
-            <Input
+            <AmountInput
               id="record-payment-amount"
               className="h-11"
-              type="number"
-              min="0.01"
-              step="0.01"
               value={amount}
               onChange={(event) => {
                 setAmount(event.target.value)
@@ -540,11 +551,11 @@ export function RecordCardPaymentDialog({
                 <div className="mt-3 grid grid-cols-2 gap-2 text-sm tabular-nums">
                   <span className="text-muted-foreground">{t('review.resultingSource')}</span>
                   <span className="text-right font-semibold">
-                    {formatMoney(preview.after.sourceBalance, preview.after.currency)}
+                    {formatMoney(preview.after.sourceBalance, preview.after.currency, locale)}
                   </span>
                   <span className="text-muted-foreground">{t('review.resultingCard')}</span>
                   <span className="text-right font-semibold">
-                    {formatMoney(preview.after.cardBalance, preview.after.currency)}
+                    {formatMoney(preview.after.cardBalance, preview.after.currency, locale)}
                   </span>
                 </div>
               ) : null}

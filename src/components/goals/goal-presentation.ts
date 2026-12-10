@@ -192,18 +192,23 @@ export function summarizeGoalAuthority(
 /** Format a stored centavo amount in its own currency. Never invent a USD fallback. */
 export function formatGoalAmount(
   amount: number,
-  currency: string | null | undefined
+  currency: string | null | undefined,
+  locale: string
 ): string | null {
   if (!Number.isFinite(amount)) return null
   const code = currency?.trim()
   if (!code) return null
   try {
-    return formatMoney(amount, code)
+    return formatMoney(amount, code, locale)
   } catch {
     return null
   }
 }
 
-export function displayGoalAmount(amount: number, currency: string | null | undefined): string {
-  return formatGoalAmount(amount, currency) ?? '—'
+export function displayGoalAmount(
+  amount: number,
+  currency: string | null | undefined,
+  locale: string
+): string {
+  return formatGoalAmount(amount, currency, locale) ?? '—'
 }

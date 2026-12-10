@@ -14,7 +14,11 @@ import {
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { formatMoney, toCentavos } from '@/lib/money'
+import { AmountInput } from '@/components/ui/amount-input'
+import { useAmountInputMessages } from '@/components/ui/use-amount-input-messages'
+import { parseAmountInput } from '@/lib/amount-input'
+import { formatLocale } from '@/lib/format-locale'
+import { formatMoney } from '@/lib/money'
 import { getErrorMessage } from '@/lib/errors'
 import { invalidateTransactionPage } from '@/lib/transaction-query-events'
 import { LegacyImportIdentityAction } from '@/components/transactions/legacy-import-identity-dialog'
@@ -57,6 +61,8 @@ export function AccountMaintenanceDialog({
 }) {
   const { t, i18n } = useTranslation('accountHistory')
   const { t: tCommon } = useTranslation('common')
+  const locale = formatLocale(i18n)
+  const amountMessages = useAmountInputMessages()
   const [history, setHistory] = useState<AccountMaintenanceHistory | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -273,9 +279,12 @@ export function AccountMaintenanceDialog({
   }
 
   const finalizationInput = (): FinalizationInput => {
-    const numericBalance = Number(observedBalance)
-    if (!observedBalance.trim() || !Number.isFinite(numericBalance))
-      throw new Error(t('errors.balance'))
+    const observed = parseAmountInput(observedBalance, 'any')
+    if (!observed.ok) {
+      throw new Error(
+        observed.problem === 'empty' ? t('errors.balance') : amountMessages[observed.problem]
+      )
+    }
     return {
       accountId: account.id,
       transactionIds: selectedFinalizable.map((row) => row.id),
@@ -284,7 +293,7 @@ export function AccountMaintenanceDialog({
       provisionalProvenance: provisionalProvenance || undefined,
       statementStartDate: periodStart,
       statementEndDate: periodEnd,
-      actualBalanceCentavos: toCentavos(numericBalance),
+      actualBalanceCentavos: observed.centavos,
     }
   }
 
@@ -370,7 +379,7 @@ export function AccountMaintenanceDialog({
                           {observation.reconciliation_date}
                         </time>
                         <span className="tabular-nums">
-                          {formatMoney(observation.actual_balance, account.currency, i18n.language)}
+                          {formatMoney(observation.actual_balance, account.currency, locale)}
                         </span>
                         {bridge ? (
                           <Badge variant={bridge.is_archived ? 'outline' : 'secondary'}>
@@ -378,7 +387,7 @@ export function AccountMaintenanceDialog({
                             {formatMoney(
                               signedAmount(bridge.type, bridge.amount),
                               account.currency,
-                              i18n.language
+                              locale
                             )}
                           </Badge>
                         ) : (
@@ -597,7 +606,7 @@ export function AccountMaintenanceDialog({
                           {formatMoney(
                             signedAmount(row.type, row.amount),
                             account.currency,
-                            i18n.language
+                            locale
                           )}
                         </span>
                         <Badge variant={row.status === 'pending' ? 'outline' : 'secondary'}>
@@ -681,9 +690,8 @@ export function AccountMaintenanceDialog({
                   <Label htmlFor="observed-balance">
                     {t('finalize.balance', { currency: account.currency })}
                   </Label>
-                  <Input
+                  <AmountInput
                     id="observed-balance"
-                    inputMode="decimal"
                     value={observedBalance}
                     onChange={(event) => {
                       setObservedBalance(event.target.value)
@@ -768,14 +776,14 @@ export function AccountMaintenanceDialog({
                       {formatMoney(
                         finalizationPreview.stagedBalanceEffect,
                         account.currency,
-                        i18n.language
+                        locale
                       )}
                     </strong>
                   </span>
                   <span>
                     {t('finalize.bridge')}{' '}
                     <strong className="tabular-nums">
-                      {formatMoney(finalizationPreview.adjustment, account.currency, i18n.language)}
+                      {formatMoney(finalizationPreview.adjustment, account.currency, locale)}
                     </strong>
                   </span>
                 </div>
@@ -807,7 +815,7 @@ export function AccountMaintenanceDialog({
                     {formatMoney(
                       signedAmount(bridge.type, bridge.amount),
                       account.currency,
-                      i18n.language
+                      locale
                     )}
                   </option>
                 ))}
@@ -860,7 +868,7 @@ export function AccountMaintenanceDialog({
                         {formatMoney(
                           supersessionPreview.originalSignedBridge,
                           account.currency,
-                          i18n.language
+                          locale
                         )}
                       </strong>
                     </span>
@@ -870,7 +878,7 @@ export function AccountMaintenanceDialog({
                         {formatMoney(
                           supersessionPreview.replacementEffect,
                           account.currency,
-                          i18n.language
+                          locale
                         )}
                       </strong>
                     </span>
@@ -880,7 +888,7 @@ export function AccountMaintenanceDialog({
                         {formatMoney(
                           supersessionPreview.successorSignedBridge,
                           account.currency,
-                          i18n.language
+                          locale
                         )}
                       </strong>
                     </span>
@@ -890,12 +898,12 @@ export function AccountMaintenanceDialog({
                       stored: formatMoney(
                         supersessionPreview.currentStored,
                         account.currency,
-                        i18n.language
+                        locale
                       ),
                       effective: formatMoney(
                         supersessionPreview.currentEffective,
                         account.currency,
-                        i18n.language
+                        locale
                       ),
                     })}
                   </p>

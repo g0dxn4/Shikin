@@ -23,6 +23,14 @@
     "planning": "Planificación",
     "preferences": "Preferencias"
   },
+  "amountInput": {
+    "empty": "Escribe un monto.",
+    "format": "Escribe el monto así: 9,409.60. Punto antes de los centavos y comas solo entre miles.",
+    "precision": "Usa como máximo dos decimales, por ejemplo 9,409.60.",
+    "negative": "Escribe el monto sin signo de menos.",
+    "zero": "Escribe un monto mayor que cero.",
+    "range": "Este monto es demasiado grande."
+  },
   "actions": {
     "save": "Guardar",
     "saving": "Guardando...",

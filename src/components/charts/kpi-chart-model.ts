@@ -16,11 +16,12 @@
  *
  * @example
  * const currency = chooseKpiCurrency(kpiSeriesCurrencies(tab.series), preferredCurrency)
- * const plot = buildKpiPlotModel(tab.series, currency, { locale: 'es', maxDateTicks: 5 })
+ * const plot = buildKpiPlotModel(tab.series, currency, { locale: 'es-MX', maxDateTicks: 5 })
  * if (plot.status === 'series' || plot.status === 'single') plot.rows // Recharts rows
  */
 import { buildRecordedBalanceModel, formatRecordedAxisDate } from './recorded-balance-model'
 import { formatNativeMoney } from '@/lib/money'
+import { dateTimeFormat, numberFormat } from '@/lib/format-locale'
 
 const DAY_MS = 86_400_000
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
@@ -167,7 +168,7 @@ export function buildKpiFigureView(
         kind: 'figure',
         primary: {
           key: 'count',
-          text: new Intl.NumberFormat(options.locale).format(figure.n),
+          text: numberFormat(options.locale).format(figure.n),
           unit: figure.text,
         },
         others: [],
@@ -457,7 +458,7 @@ function spansYears(start: number, end: number): boolean {
 }
 
 function monthFormatter(locale: string, withYear: boolean): Intl.DateTimeFormat {
-  return new Intl.DateTimeFormat(locale, {
+  return dateTimeFormat(locale, {
     timeZone: 'UTC',
     month: 'short',
     ...(withYear ? { year: 'numeric' } : {}),
@@ -492,7 +493,7 @@ function formatRange(
           day: 'numeric',
           ...(spansYears(start, end) ? { year: 'numeric' } : {}),
         }
-  const format = new Intl.DateTimeFormat(locale, options)
+  const format = dateTimeFormat(locale, options)
   return start === end ? format.format(start) : format.formatRange(start, end)
 }
 
@@ -500,7 +501,7 @@ function longDateFormatter(
   granularity: 'day' | 'month',
   locale: string
 ): (utcTimestamp: number) => string {
-  const format = new Intl.DateTimeFormat(locale, {
+  const format = dateTimeFormat(locale, {
     timeZone: 'UTC',
     month: 'short',
     year: 'numeric',
@@ -581,7 +582,7 @@ function countYAxis(values: readonly number[], includeZero: boolean, locale: str
   }
   const yDomain = withSpan([low, high], 1)
   const yTicks = countTicks(yDomain[0], yDomain[1])
-  const format = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 })
+  const format = numberFormat(locale, { maximumFractionDigits: 0 })
   const yTickLabels = yTicks.map((tick) => format.format(tick))
   const longest = yTickLabels.reduce((max, label) => Math.max(max, label.length), 0)
   return {

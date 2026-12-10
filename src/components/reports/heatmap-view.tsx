@@ -25,6 +25,7 @@ import {
 import { useCurrencyStore } from '@/stores/currency-store'
 import { cn } from '@/lib/utils'
 import dayjs from 'dayjs'
+import { formatLocale } from '@/lib/format-locale'
 
 const TIME_OPTION_VALUES = ['month', '3months', '6months', 'year'] as const
 
@@ -58,7 +59,7 @@ function getDateRange(period: string): { start: string; end: string } {
  */
 export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }) {
   const { t, i18n } = useTranslation('analytics')
-  const locale = i18n.language
+  const locale = formatLocale(i18n)
   const [timeRange, setTimeRange] = useState('3months')
   const [ledgerRows, setLedgerRows] = useState<HeatmapLedgerRow[] | null>(null)
   const [isLoading, setIsLoading] = useState(true)
@@ -335,7 +336,8 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
                       ? '—'
                       : formatMoney(
                           aggregation.evidence.knownTotalCentavos,
-                          aggregation.evidence.currency
+                          aggregation.evidence.currency,
+                          locale
                         ),
                 })}
               </p>
@@ -344,7 +346,7 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
               {t('reportingFx.native', {
                 amounts:
                   aggregation?.evidence.nativeTotals
-                    .map((row) => formatMoney(row.amountCentavos, row.currency))
+                    .map((row) => formatMoney(row.amountCentavos, row.currency, locale))
                     .join(' · ') || '—',
               })}
             </p>
@@ -429,13 +431,13 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
                                 style={heatmapCellStyle(value, maxSpend)}
                                 title={
                                   value !== null
-                                    ? `${formatCivilMonthDay(dateLabel, locale)}: ${formatMoney(value, displayCurrency)}`
+                                    ? `${formatCivilMonthDay(dateLabel, locale)}: ${formatMoney(value, displayCurrency, locale)}`
                                     : ''
                                 }
                                 role="gridcell"
                                 aria-label={
                                   value !== null
-                                    ? `${dayLabels[r]}, ${dateLabel}: ${formatMoney(value, displayCurrency)}`
+                                    ? `${dayLabels[r]}, ${dateLabel}: ${formatMoney(value, displayCurrency, locale)}`
                                     : `${dayLabels[r]}: ${t('spendingHeatmap.noData')}`
                                 }
                               />
@@ -469,7 +471,7 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
                             'focus-visible:ring-ring flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-2 text-left text-sm focus-visible:ring-2 focus-visible:outline-none',
                             selectedDate === day.date && 'bg-muted'
                           )}
-                          aria-label={`${t('spendingHeatmap.dayList')} ${day.date}: ${formatMoney(day.amount, displayCurrency)}`}
+                          aria-label={`${t('spendingHeatmap.dayList')} ${day.date}: ${formatMoney(day.amount, displayCurrency, locale)}`}
                         >
                           <span className="flex min-w-0 items-center gap-2">
                             <span
@@ -480,7 +482,7 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
                             <span className="truncate tabular-nums">{day.date}</span>
                           </span>
                           <span className="shrink-0 overflow-x-auto whitespace-nowrap tabular-nums">
-                            {formatMoney(day.amount, displayCurrency)}
+                            {formatMoney(day.amount, displayCurrency, locale)}
                           </span>
                         </button>
                       </li>
@@ -524,7 +526,7 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
                           </p>
                         </div>
                         <span className="shrink-0 tabular-nums">
-                          {formatMoney(tx.convertedAmount, displayCurrency)}
+                          {formatMoney(tx.convertedAmount, displayCurrency, locale)}
                         </span>
                       </li>
                     ))}
@@ -550,7 +552,9 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
         <MetricItem
           label={t('spendingHeatmap.totalSpending')}
           value={
-            totalsUnavailable ? '—' : formatMoney(aggregation?.totalSpent ?? 0, displayCurrency)
+            totalsUnavailable
+              ? '—'
+              : formatMoney(aggregation?.totalSpent ?? 0, displayCurrency, locale)
           }
         />
         <MetricItem
@@ -568,7 +572,7 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
           detail={
             totalsUnavailable || !stats
               ? undefined
-              : formatMoney(stats.highestAmount, displayCurrency)
+              : formatMoney(stats.highestAmount, displayCurrency, locale)
           }
         />
         <MetricItem
@@ -576,7 +580,7 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
           value={
             totalsUnavailable || !stats
               ? '—'
-              : formatMoney(Math.round(stats.avgDaily), displayCurrency)
+              : formatMoney(Math.round(stats.avgDaily), displayCurrency, locale)
           }
           detail={t('spendingHeatmap.lastNDays', { n: dayjs(end).diff(dayjs(start), 'day') })}
         />
@@ -616,7 +620,7 @@ export function HeatmapView({ actionsSlot }: { actionsSlot: HTMLElement | null }
                       </span>
                     </div>
                     <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
-                      {formatMoney(cat.total, displayCurrency)}
+                      {formatMoney(cat.total, displayCurrency, locale)}
                     </span>
                   </div>
                   <div

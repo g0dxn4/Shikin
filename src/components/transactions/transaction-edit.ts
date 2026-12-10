@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next'
 import type { MetadataCorrection } from '@shikin/finance-core/corrections'
+import { formatAmountInput, parseAmountInput } from '@/lib/amount-input'
 import { toCentavos } from '@/lib/money'
 import type { SplitInput } from '@/lib/split-service'
 import type { TransactionPageRow } from '@/lib/transaction-query'
@@ -21,9 +22,16 @@ export function toSplitRows(splits: TransactionSplitWithCategory[]): SplitRowDat
   return splits.map((split) => ({
     categoryId: split.category_id ?? '',
     subcategoryId: split.subcategory_id,
-    amount: (split.amount / 100).toFixed(2),
+    amount: formatAmountInput(split.amount),
     notes: split.notes ?? '',
   }))
+}
+
+/** A submitted split part's centavos. The editor submits only parts whose amounts it accepted. */
+export function splitCentavos(split: SplitRowData): number {
+  const parsed = parseAmountInput(split.amount)
+  if (!parsed.ok) throw new Error(`Split amount "${split.amount}" was not accepted by the editor`)
+  return parsed.centavos
 }
 
 /**
@@ -80,7 +88,7 @@ export async function saveTransactionEdit(
       ? splits.map((split) => ({
           categoryId: split.categoryId,
           subcategoryId: split.subcategoryId,
-          amount: toCentavos(Number(split.amount)),
+          amount: splitCentavos(split),
           notes: split.notes || null,
         }))
       : undefined

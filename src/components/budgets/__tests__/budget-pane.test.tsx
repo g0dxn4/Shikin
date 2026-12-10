@@ -140,8 +140,10 @@ describe('budget pane', () => {
       '100%'
     )
     expect(screen.getByText('140% used')).toBeInTheDocument()
-    expect(screen.getByText(formatMoney(4000, 'EUR'), { selector: '.text-hero' })).toBeVisible()
-    expect(screen.getByText(`over a ${formatMoney(10000, 'EUR')} budget`)).toHaveClass(
+    expect(
+      screen.getByText(formatMoney(4000, 'EUR', 'en'), { selector: '.text-hero' })
+    ).toBeVisible()
+    expect(screen.getByText(`over a ${formatMoney(10000, 'EUR', 'en')} budget`)).toHaveClass(
       'text-warning'
     )
     expect(screen.getByText('Over €40.00')).toHaveClass('text-warning')
@@ -223,14 +225,16 @@ describe('budget pane', () => {
     })
     expect(await screen.findByText('Corner market')).toBeInTheDocument()
     const table = screen.getByRole('table', { name: 'Spent per month' })
-    expect(table).toHaveTextContent(`Sep 2025${formatMoney(120000, 'USD')}`)
-    expect(table).toHaveTextContent(`Jan 2026${formatMoney(25000, 'USD')}`)
-    expect(screen.getByText(`Dashed line = ${formatMoney(100000, 'USD')} budget`)).toBeVisible()
+    expect(table).toHaveTextContent(`Sep 2025${formatMoney(120000, 'USD', 'en')}`)
+    expect(table).toHaveTextContent(`Jan 2026${formatMoney(25000, 'USD', 'en')}`)
+    expect(
+      screen.getByText(`Dashed line = ${formatMoney(100000, 'USD', 'en')} budget`)
+    ).toBeVisible()
 
     const largest = screen.getAllByRole('button', { name: /Corner market|Untitled transaction/ })
     expect(largest.map((button) => button.textContent)).toEqual([
-      `Corner marketJan 10${formatMoney(25000, 'USD')}`,
-      `Untitled transactionJan 12${formatMoney(900, 'USD')}`,
+      `Corner marketJan 10${formatMoney(25000, 'USD', 'en')}`,
+      `Untitled transactionJan 12${formatMoney(900, 'USD', 'en')}`,
     ])
     await user.click(largest[0])
     expect(open).toHaveBeenCalledWith('expense')
@@ -244,14 +248,14 @@ describe('budget pane', () => {
     )
     const list = screen.getByRole('heading', { name: 'Largest in this period' }).nextElementSibling
     expect(list).toHaveAttribute('aria-busy', 'true')
-    expect(list).toHaveTextContent(`Jan 10${formatMoney(25000, 'USD')}`)
+    expect(list).toHaveTextContent(`Jan 10${formatMoney(25000, 'USD', 'en')}`)
     expect(screen.queryByText('Untitled transaction')).not.toBeInTheDocument()
 
     await act(async () =>
       resolve({ currency: 'USD', months: months([0, 0, 0, 0, 0, 25000]), descriptions: {} })
     )
     expect(list).not.toHaveAttribute('aria-busy')
-    expect(list).toHaveTextContent(`Untitled transactionJan 10${formatMoney(25000, 'USD')}`)
+    expect(list).toHaveTextContent(`Untitled transactionJan 10${formatMoney(25000, 'USD', 'en')}`)
   })
 
   it('keeps unknown months unknown, never zero', async () => {

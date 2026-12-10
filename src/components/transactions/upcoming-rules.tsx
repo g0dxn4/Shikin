@@ -12,6 +12,7 @@ import { useRecurringStore, type RecurringRuleWithDetails } from '@/stores/recur
 import { useUIStore } from '@/stores/ui-store'
 import { UpcomingAmount } from './upcoming-amount'
 import { formatScheduleDate } from './upcoming-date'
+import { formatLocale, numberFormat } from '@/lib/format-locale'
 
 const PAGE_SIZE = 10
 
@@ -258,7 +259,7 @@ export function UpcomingRules({
   headingId: string
 }) {
   const { t, i18n } = useTranslation('upcoming')
-  const locale = i18n.resolvedLanguage ?? i18n.language
+  const locale = formatLocale(i18n)
   const openRecurringDialog = useUIStore((state) => state.openRecurringDialog)
   const toggleActive = useRecurringStore((state) => state.toggleActive)
   const [visible, setVisible] = useState(PAGE_SIZE)
@@ -290,8 +291,8 @@ export function UpcomingRules({
           {!loading && !error ? (
             <p className="text-muted-foreground text-xs tabular-nums">
               {t('rules.summary', {
-                active: activeCount.toLocaleString(locale),
-                paused: (rules.length - activeCount).toLocaleString(locale),
+                active: numberFormat(locale).format(activeCount),
+                paused: numberFormat(locale).format(rules.length - activeCount),
               })}
             </p>
           ) : null}

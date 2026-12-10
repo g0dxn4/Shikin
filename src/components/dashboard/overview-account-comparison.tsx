@@ -1,5 +1,4 @@
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import dayjs from 'dayjs'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle } from 'lucide-react'
 import { CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis } from 'recharts'
@@ -36,11 +35,10 @@ import {
   type PreparedAccountComparison,
 } from '@/components/dashboard/overview-account-comparison-helpers'
 import { useOverviewAccountComparison } from '@/components/dashboard/use-overview-account-comparison'
-import {
-  overviewChartLocale,
-  overviewDateTickBudget,
-} from '@/components/dashboard/overview-chart-policy'
+import { overviewDateTickBudget } from '@/components/dashboard/overview-chart-policy'
 import { useCurrencyStore } from '@/stores/currency-store'
+import { formatLocale } from '@/lib/format-locale'
+import { formatTransactionDate } from '@/lib/transaction-dates'
 
 interface OverviewAccountComparisonProps {
   accounts: Account[]
@@ -180,7 +178,7 @@ export function OverviewAccountComparison({
   onModeChange,
 }: OverviewAccountComparisonProps) {
   const { t, i18n } = useTranslation('dashboard')
-  const locale = overviewChartLocale(i18n?.resolvedLanguage ?? i18n?.language)
+  const locale = formatLocale(i18n)
   const mainCurrency = useCurrencyStore((state) => state.mainCurrency)
   const setupDraft = useCurrencyStore((state) => state.preferredCurrency)
   const manualRates = useCurrencyStore((state) => state.manualRates)
@@ -322,9 +320,9 @@ export function OverviewAccountComparison({
         <p className="text-muted-foreground mt-1 text-xs">
           {t('overview.comparison.baseline', {
             first: firstAccount.name,
-            firstDate: formatSnapshotDate(comparison.firstStartDate),
+            firstDate: formatSnapshotDate(comparison.firstStartDate, locale),
             second: secondAccount.name,
-            secondDate: formatSnapshotDate(comparison.secondStartDate),
+            secondDate: formatSnapshotDate(comparison.secondStartDate, locale),
           })}
         </p>
       ) : null}
@@ -372,6 +370,7 @@ export function OverviewAccountComparison({
               value={firstLatest?.value ?? null}
               recordedAt={firstLatest?.date ?? null}
               currency={preferredCurrency}
+              locale={locale}
               isDebt={
                 mode === 'balance' &&
                 firstAccount.type === 'credit_card' &&
@@ -382,7 +381,7 @@ export function OverviewAccountComparison({
               lastRecordedLabel={
                 firstLatest
                   ? t('overview.comparison.lastRecorded', {
-                      date: formatSnapshotDate(firstLatest.date),
+                      date: formatSnapshotDate(firstLatest.date, locale),
                     })
                   : null
               }
@@ -392,6 +391,7 @@ export function OverviewAccountComparison({
               value={secondLatest?.value ?? null}
               recordedAt={secondLatest?.date ?? null}
               currency={preferredCurrency}
+              locale={locale}
               isDebt={
                 mode === 'balance' &&
                 secondAccount.type === 'credit_card' &&
@@ -402,7 +402,7 @@ export function OverviewAccountComparison({
               lastRecordedLabel={
                 secondLatest
                   ? t('overview.comparison.lastRecorded', {
-                      date: formatSnapshotDate(secondLatest.date),
+                      date: formatSnapshotDate(secondLatest.date, locale),
                     })
                   : null
               }
@@ -459,13 +459,15 @@ export function OverviewAccountComparison({
                   {comparison.points.map((point) => (
                     <tr key={point.date}>
                       <th scope="row" className="py-1 pr-4 text-left font-normal">
-                        <time dateTime={point.date}>{dayjs(point.date).format('MMM D, YYYY')}</time>
+                        <time dateTime={point.date}>
+                          {formatTransactionDate(point.date, locale, 'medium')}
+                        </time>
                       </th>
                       <td className="py-1 pr-4 tabular-nums">
-                        {formatOptionalMoney(point.first, preferredCurrency)}
+                        {formatOptionalMoney(point.first, preferredCurrency, locale)}
                       </td>
                       <td className="py-1 tabular-nums">
-                        {formatOptionalMoney(point.second, preferredCurrency)}
+                        {formatOptionalMoney(point.second, preferredCurrency, locale)}
                       </td>
                     </tr>
                   ))}
@@ -612,6 +614,7 @@ function ComparisonValue({
   isDebt,
   debtLabel,
   lastRecordedLabel,
+  locale,
 }: {
   name: string
   value: number | null
@@ -620,13 +623,14 @@ function ComparisonValue({
   isDebt: boolean
   debtLabel: string
   lastRecordedLabel: string | null
+  locale: string
 }) {
   return (
     <div className="native-inset min-w-0 px-3 py-2">
       <dt className="text-muted-foreground text-xs break-words">{name}</dt>
       <dd className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="min-w-0 font-semibold break-all tabular-nums">
-          {formatOptionalMoney(value, currency)}
+          {formatOptionalMoney(value, currency, locale)}
         </span>
         {recordedAt && lastRecordedLabel ? (
           <span className="text-muted-foreground text-xs font-normal">{lastRecordedLabel}</span>
@@ -650,12 +654,12 @@ function findLatestRecord(
   return null
 }
 
-function formatOptionalMoney(value: number | null, currency: string) {
-  return value === null ? '—' : formatMoney(value, currency)
+function formatOptionalMoney(value: number | null, currency: string, locale: string) {
+  return value === null ? '—' : formatMoney(value, currency, locale)
 }
 
-function formatSnapshotDate(date: string | null) {
-  return date ? dayjs(date).format('MMM D, YYYY') : '—'
+function formatSnapshotDate(date: string | null, locale: string) {
+  return date ? formatTransactionDate(date, locale, 'medium') : '—'
 }
 
 function ComparisonSeriesChart({

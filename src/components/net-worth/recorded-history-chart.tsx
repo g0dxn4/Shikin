@@ -35,6 +35,7 @@ import {
   type RecordedSeriesKey,
   type RecordedSeriesVisual,
 } from '@/components/net-worth/recorded-series'
+import { formatLocale } from '@/lib/format-locale'
 
 /** Line and area plots: fixed height on narrower windows, the panel's spare height from xl. */
 const PLOT_BOX = 'relative h-64 min-w-0 sm:h-72 xl:h-auto xl:min-h-72 xl:flex-1'
@@ -66,10 +67,10 @@ function formatExactDate(value: unknown, locale: string): string {
   return formatTransactionDate(value, locale, 'medium')
 }
 
-function formatExactMoney(value: unknown, currency: string): string {
+function formatExactMoney(value: unknown, currency: string, locale: string): string {
   if (typeof value !== 'number' || !Number.isSafeInteger(value)) return '—'
   if (!(FX_CURRENCIES as readonly string[]).includes(currency)) return '—'
-  return formatMoney(value, currency)
+  return formatMoney(value, currency, locale)
 }
 
 function endpointDot(lastIndex: number, fill: string) {
@@ -124,7 +125,11 @@ function RecordedTooltip({
     return [
       {
         key,
-        amount: formatExactMoney(typeof item.value === 'number' ? item.value : field, currency),
+        amount: formatExactMoney(
+          typeof item.value === 'number' ? item.value : field,
+          currency,
+          locale
+        ),
       },
     ]
   })
@@ -182,7 +187,8 @@ function RecordedAxes({
                   0,
                   ...points.flatMap((point) => [point.netWorth, point.assets, point.liabilities]),
                 ],
-                currency
+                currency,
+                locale
               )
             : 8
         }
@@ -191,7 +197,7 @@ function RecordedAxes({
           if (!(FX_CURRENCIES as readonly string[]).includes(currency)) return ''
           const amount = typeof value === 'number' ? value : Number(value)
           if (!Number.isFinite(amount)) return ''
-          return formatCompactChartMoney(amount, currency)
+          return formatCompactChartMoney(amount, currency, locale)
         }}
       />
       {tooltip}
@@ -238,6 +244,7 @@ export function RecordedNetWorthChart({
   describedBy: string
 }) {
   const { t, i18n } = useTranslation('analytics')
+  const locale = formatLocale(i18n)
   if (points.length < 2 || points.some((point) => !isSafeRecordedPoint(point))) return null
 
   const labels: Record<RecordedSeriesKey, string> = {
@@ -254,7 +261,7 @@ export function RecordedNetWorthChart({
           payload={props.payload}
           currency={currency}
           labels={labels}
-          locale={i18n.language}
+          locale={locale}
         />
       )}
       contentStyle={CHART_TOOLTIP_STYLE}
@@ -296,7 +303,7 @@ export function RecordedNetWorthChart({
                 currency={currency}
                 dense
                 tooltip={tooltip}
-                locale={i18n.language}
+                locale={locale}
               />
               {SERIES_KEYS.map((key) => {
                 const visual = recordedSeriesVisual(key, compare)
@@ -329,7 +336,7 @@ export function RecordedNetWorthChart({
                 currency={currency}
                 dense={false}
                 tooltip={tooltip}
-                locale={i18n.language}
+                locale={locale}
               />
               <Area
                 type="linear"
@@ -361,7 +368,7 @@ export function RecordedNetWorthChart({
                 currency={currency}
                 dense={false}
                 tooltip={tooltip}
-                locale={i18n.language}
+                locale={locale}
               />
               <ComparisonLines compare={compare} />
               <Line

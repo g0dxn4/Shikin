@@ -3,6 +3,7 @@ import { NativePanel } from '@/components/ui/native-layout'
 import { formatMoney } from '@/lib/money'
 import type { TrendMonth } from '@/lib/dashboard-analytics'
 import { cn } from '@/lib/utils'
+import { formatLocale } from '@/lib/format-locale'
 
 interface OverviewCashFlowProps {
   months: TrendMonth[]
@@ -20,7 +21,7 @@ export function OverviewCashFlow({
   embedded = false,
 }: OverviewCashFlowProps) {
   const { t, i18n } = useTranslation('dashboard')
-  const locale = i18n?.resolvedLanguage ?? i18n?.language
+  const locale = formatLocale(i18n)
   const maxValue = Math.max(1, ...months.flatMap((month) => [month.income, month.expenses]))
 
   const body = (

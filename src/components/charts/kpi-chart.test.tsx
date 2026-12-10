@@ -512,13 +512,13 @@ describe('KpiChart narrow layout', () => {
 })
 
 describe('KpiChart in Spanish', () => {
-  it('uses Spanish labels and number formats', async () => {
+  it('uses Spanish labels and Mexican number formats with each code once', async () => {
     await i18n.changeLanguage('es')
     renderChart()
     expect(screen.getByRole('button', { name: 'Mostrar gráfico' })).toBeInTheDocument()
     expect(screen.getByRole('group', { name: 'Moneda del gráfico' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAccessibleDescription(
-      /^-21\.408,95\sMXN -61,97\sUS\$ (?!USD)/
+      /^-21,408\.95\sMXN -61\.97\sUSD (?!USD)/
     )
   })
 
@@ -527,7 +527,7 @@ describe('KpiChart in Spanish', () => {
     i18n.language = 'en'
     const { unmount } = renderChart()
     expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAccessibleDescription(
-      /^-\$21,408\.95 -USD\s61\.97 /
+      /^-21,408\.95\sMXN -61\.97\sUSD /
     )
     unmount()
 
@@ -535,7 +535,7 @@ describe('KpiChart in Spanish', () => {
     i18n.language = ' es '
     renderChart()
     expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAccessibleDescription(
-      /^-21\.408,95\sMXN /
+      /^-21,408\.95\sMXN /
     )
   })
 

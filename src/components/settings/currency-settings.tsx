@@ -6,8 +6,11 @@ import { FX_CURRENCIES, type DatedExchangeRate } from '@shikin/finance-core/fx'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { AmountInput } from '@/components/ui/amount-input'
+import { useAmountInputMessages } from '@/components/ui/use-amount-input-messages'
 import { Label } from '@/components/ui/label'
 import { SettingsDisclosureRow, SettingsRow } from '@/components/settings/settings-rows'
+import { formatDecimalInput, parseDecimalInput } from '@/lib/amount-input'
 import { getErrorMessage } from '@/lib/errors'
 import { useCurrencyStore } from '@/stores/currency-store'
 
@@ -27,6 +30,7 @@ export function CurrencySettings({
 }: CurrencySettingsProps = {}) {
   const { t } = useTranslation('settings')
   const { t: tCommon } = useTranslation('common')
+  const amountMessages = useAmountInputMessages()
   const {
     mainCurrency,
     preferredCurrency,
@@ -93,7 +97,7 @@ export function CurrencySettings({
     setCorrection(rate)
     setFromCurrency(rate.fromCurrency)
     setToCurrency(rate.toCurrency)
-    setRateDecimal(rate.rateDecimal)
+    setRateDecimal(formatDecimalInput(rate.rateDecimal))
     setEffectiveFrom(rate.effectiveFrom)
     setSourceNote(rate.sourceNote ?? '')
     setAuditNote('')
@@ -117,12 +121,17 @@ export function CurrencySettings({
 
   const saveRate = async (event: React.FormEvent) => {
     event.preventDefault()
+    const rate = parseDecimalInput(rateDecimal, { sign: 'positive' })
+    if (!rate.ok) {
+      toast.error(amountMessages[rate.problem])
+      return
+    }
     setIsSavingRate(true)
     try {
       await saveExchangeRate({
         fromCurrency,
         toCurrency,
-        rateDecimal,
+        rateDecimal: rate.decimal,
         effectiveFrom,
         replacesRateId: correction?.id ?? null,
         sourceNote: sourceNote.trim() || null,
@@ -295,13 +304,11 @@ export function CurrencySettings({
             </div>
             <div className="min-w-0 space-y-1.5">
               <Label htmlFor="fx-rate">{t('currency.rateDecimal')}</Label>
-              <Input
+              <AmountInput
                 id="fx-rate"
                 value={rateDecimal}
                 onChange={(event) => setRateDecimal(event.target.value)}
-                inputMode="decimal"
                 placeholder="17.25"
-                autoComplete="off"
                 aria-describedby="fx-rate-meaning"
                 required
               />

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -9,6 +9,8 @@ import {
   type NormalizedReportScope,
 } from '@shikin/finance-core'
 import { Input } from '@/components/ui/input'
+import { AmountInput } from '@/components/ui/amount-input'
+import { useAmountInputMessages } from '@/components/ui/use-amount-input-messages'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { CurrencyControl, ScopeControls, scopedSelectClass } from './scoped-controls'
@@ -20,18 +22,21 @@ import {
 } from '@/lib/scoped-report-read'
 import { useCurrencyStore } from '@/stores/currency-store'
 import type { BudgetWithStatus, BudgetFormData } from '@/stores/budget-store'
+import { amountField, formatAmountInput, type AmountInputMessages } from '@/lib/amount-input'
 import { fromCentavos } from '@/lib/money'
 import { getErrorMessage } from '@/lib/errors'
 
-const budgetSchema = z.object({
-  name: z.string().trim().min(1),
-  amount: z.number().positive(),
-  period: z.enum(['weekly', 'monthly', 'yearly']),
-  currency: z.string().min(1),
-  basis: z.enum(['gross_cashflow', 'net_consumption']),
-  isActive: z.boolean(),
-})
-type Fields = z.infer<typeof budgetSchema>
+const budgetSchema = (amountMessages: AmountInputMessages) =>
+  z.object({
+    name: z.string().trim().min(1),
+    amount: amountField(amountMessages),
+    period: z.enum(['weekly', 'monthly', 'yearly']),
+    currency: z.string().min(1),
+    basis: z.enum(['gross_cashflow', 'net_consumption']),
+    isActive: z.boolean(),
+  })
+type Fields = z.input<ReturnType<typeof budgetSchema>>
+type Values = z.output<ReturnType<typeof budgetSchema>>
 export type BudgetFormValues = Partial<BudgetFormData>
 interface BudgetFormProps {
   budget?: BudgetWithStatus
@@ -42,6 +47,16 @@ interface BudgetFormProps {
 export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: BudgetFormProps) {
   const { t } = useTranslation('budgets')
   const { t: tCommon } = useTranslation('common')
+  const amountMessages = useAmountInputMessages()
+  const schema = useMemo(
+    () =>
+      budgetSchema({
+        ...amountMessages,
+        empty: t('scoped.amountRequired'),
+        zero: t('scoped.amountRequired'),
+      }),
+    [amountMessages, t]
+  )
   const authorityMain = useCurrencyStore((state) => state.mainCurrency)
   const [initialAuthority] = useState(authorityMain)
   const [snapshot, setSnapshot] = useState<ScopedSnapshot | null>(null)
@@ -63,11 +78,11 @@ export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: Budge
     setValue,
     watch,
     formState: { errors, isDirty },
-  } = useForm<Fields>({
-    resolver: zodResolver(budgetSchema),
+  } = useForm<Fields, unknown, Values>({
+    resolver: zodResolver(schema),
     defaultValues: {
       name: budget?.name ?? '',
-      amount: budget ? fromCentavos(budget.amount) : 0,
+      amount: budget ? formatAmountInput(budget.amount) : '',
       period: budget?.period ?? 'monthly',
       currency: budget?.currency ?? '',
       basis: budget?.basis ?? 'gross_cashflow',
@@ -230,20 +245,18 @@ export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: Budge
           <Label htmlFor="budget-amount">
             {t('form.amountWithCurrency', { currency: currency || '—' })}
           </Label>
-          <Input
+          <AmountInput
             id="budget-amount"
-            type="number"
-            step="0.01"
             aria-invalid={!!errors.amount}
             aria-describedby="budget-amount-help"
-            {...register('amount', { valueAsNumber: true })}
+            {...register('amount')}
           />
           <p id="budget-amount-help" className="text-muted-foreground text-xs">
             {t('scoped.currencyReentry')}
           </p>
           {errors.amount && (
             <p role="alert" className="text-destructive text-xs">
-              {t('scoped.amountRequired')}
+              {errors.amount.message}
             </p>
           )}
         </div>
@@ -272,7 +285,7 @@ export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: Budge
               setExplicitCurrency(true)
               if (value !== currency) {
                 setValue('currency', value, { shouldDirty: true })
-                setValue('amount', '' as unknown as number, { shouldDirty: true })
+                setValue('amount', '', { shouldDirty: true })
               }
             }}
           />

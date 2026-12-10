@@ -269,7 +269,7 @@ function params(): URLSearchParams {
 }
 
 const native = (centavos: number, currency: string) =>
-  formatNativeMoney(centavos, currency, undefined, 'separate')
+  formatNativeMoney(centavos, currency, 'en', 'separate')
 
 function matchScreens(...queries: string[]) {
   Object.defineProperty(window, 'matchMedia', {

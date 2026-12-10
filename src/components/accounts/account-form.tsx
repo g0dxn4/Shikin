@@ -1,9 +1,11 @@
-import { useEffect, type BaseSyntheticEvent } from 'react'
+import { useEffect, useMemo, type BaseSyntheticEvent } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useTranslation } from 'react-i18next'
 import { Input } from '@/components/ui/input'
+import { AmountInput } from '@/components/ui/amount-input'
+import { useAmountInputMessages } from '@/components/ui/use-amount-input-messages'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import {
@@ -17,7 +19,12 @@ import { SUPPORTED_CURRENCIES } from '@/lib/constants'
 import type { Account } from '@/types/database'
 import { accountValuationDeclaration } from '@shikin/finance-core/reconciliation'
 import dayjs from 'dayjs'
-import { fromCentavos } from '@/lib/money'
+import {
+  amountField,
+  formatAmountInput,
+  optionalAmountField,
+  type AmountInputMessages,
+} from '@/lib/amount-input'
 import { cn } from '@/lib/utils'
 import {
   ACCOUNT_COLOR_SWATCHES,
@@ -39,27 +46,29 @@ const ACCOUNT_TYPES = [
 const isAccountFormType = (type: Account['type']): type is (typeof ACCOUNT_TYPES)[number] =>
   ACCOUNT_TYPES.includes(type as (typeof ACCOUNT_TYPES)[number])
 
-const accountSchema = z
-  .object({
-    name: z.string().min(1),
-    type: z.enum(ACCOUNT_TYPES),
-    currency: z.string().min(1),
-    balance: z.number(),
-    accountMode: z.enum(['transactional', 'snapshot_only']).optional(),
-    valuationMode: z.enum(['cash_plus_holdings', 'portfolio_snapshot', 'unresolved']).optional(),
-    observedDate: z.string().optional(),
-    icon: z.string().nullable().optional(),
-    color: z.string().nullable().optional(),
-    creditLimit: z.number().min(0).nullable().optional(),
-    statementClosingDay: z.number().int().min(1).max(31).nullable().optional(),
-    paymentDueDay: z.number().int().min(1).max(31).nullable().optional(),
-  })
-  .refine(
-    (data) => !['investment', 'crypto'].includes(data.type) || data.valuationMode !== undefined,
-    { path: ['valuationMode'], message: 'Choose balance ownership explicitly.' }
-  )
+const accountSchema = (amountMessages: AmountInputMessages) =>
+  z
+    .object({
+      name: z.string().min(1),
+      type: z.enum(ACCOUNT_TYPES),
+      currency: z.string().min(1),
+      balance: amountField(amountMessages, 'any'),
+      accountMode: z.enum(['transactional', 'snapshot_only']).optional(),
+      valuationMode: z.enum(['cash_plus_holdings', 'portfolio_snapshot', 'unresolved']).optional(),
+      observedDate: z.string().optional(),
+      icon: z.string().nullable().optional(),
+      color: z.string().nullable().optional(),
+      creditLimit: optionalAmountField(amountMessages, 'nonNegative'),
+      statementClosingDay: z.number().int().min(1).max(31).nullable().optional(),
+      paymentDueDay: z.number().int().min(1).max(31).nullable().optional(),
+    })
+    .refine(
+      (data) => !['investment', 'crypto'].includes(data.type) || data.valuationMode !== undefined,
+      { path: ['valuationMode'], message: 'Choose balance ownership explicitly.' }
+    )
 
-export type AccountFormValues = z.infer<typeof accountSchema>
+type AccountFormFields = z.input<ReturnType<typeof accountSchema>>
+export type AccountFormValues = z.output<ReturnType<typeof accountSchema>>
 
 interface AccountFormProps {
   account?: Account
@@ -71,6 +80,8 @@ interface AccountFormProps {
 export function AccountForm({ account, onSubmit, isLoading, onDirtyChange }: AccountFormProps) {
   const { t } = useTranslation('accounts')
   const { t: tCommon } = useTranslation('common')
+  const amountMessages = useAmountInputMessages()
+  const schema = useMemo(() => accountSchema(amountMessages), [amountMessages])
 
   const {
     register,
@@ -78,13 +89,13 @@ export function AccountForm({ account, onSubmit, isLoading, onDirtyChange }: Acc
     setValue,
     watch,
     formState: { errors, isDirty, dirtyFields },
-  } = useForm<AccountFormValues>({
-    resolver: zodResolver(accountSchema),
+  } = useForm<AccountFormFields, unknown, AccountFormValues>({
+    resolver: zodResolver(schema),
     defaultValues: {
       name: account?.name ?? '',
       type: account && isAccountFormType(account.type) ? account.type : 'checking',
       currency: account?.currency ?? 'USD',
-      balance: account ? fromCentavos(account.balance) : 0,
+      balance: account ? formatAmountInput(account.balance) : '0.00',
       accountMode: account?.account_mode ?? 'transactional',
       valuationMode: account
         ? accountValuationDeclaration({
@@ -98,8 +109,8 @@ export function AccountForm({ account, onSubmit, isLoading, onDirtyChange }: Acc
       color: account?.color ?? null,
       creditLimit:
         account?.credit_limit !== null && account?.credit_limit !== undefined
-          ? fromCentavos(account.credit_limit)
-          : null,
+          ? formatAmountInput(account.credit_limit)
+          : '',
       statementClosingDay: account?.statement_closing_day ?? null,
       paymentDueDay: account?.payment_due_day ?? null,
     },
@@ -192,13 +203,11 @@ export function AccountForm({ account, onSubmit, isLoading, onDirtyChange }: Acc
 
         <div className="space-y-1.5">
           <Label htmlFor="balance">{t('form.balance')}</Label>
-          <Input
+          <AmountInput
             id="balance"
-            type="number"
-            step="0.01"
             aria-invalid={!!errors.balance}
             aria-describedby={errors.balance ? 'balance-error' : undefined}
-            {...register('balance', { valueAsNumber: true })}
+            {...register('balance')}
           />
           {errors.balance && (
             <p id="balance-error" className="text-destructive text-xs" role="alert">
@@ -368,16 +377,11 @@ export function AccountForm({ account, onSubmit, isLoading, onDirtyChange }: Acc
           <div className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="credit-limit">{t('form.creditLimit')}</Label>
-              <Input
+              <AmountInput
                 id="credit-limit"
-                type="number"
-                step="0.01"
-                min="0"
                 aria-invalid={!!errors.creditLimit}
                 aria-describedby={errors.creditLimit ? 'credit-limit-error' : undefined}
-                {...register('creditLimit', {
-                  setValueAs: (value) => (value === '' ? null : Number(value)),
-                })}
+                {...register('creditLimit')}
               />
               {errors.creditLimit && (
                 <p id="credit-limit-error" className="text-destructive text-xs" role="alert">

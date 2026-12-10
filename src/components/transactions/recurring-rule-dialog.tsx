@@ -14,6 +14,8 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { AmountInput } from '@/components/ui/amount-input'
+import { useAmountInputMessages } from '@/components/ui/use-amount-input-messages'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -26,28 +28,30 @@ import { useUIStore } from '@/stores/ui-store'
 import { useRecurringStore, type RecurringRuleFormData } from '@/stores/recurring-store'
 import { useAccountStore } from '@/stores/account-store'
 import { useCategoryStore } from '@/stores/category-store'
-import { fromCentavos } from '@/lib/money'
+import { amountField, formatAmountInput, type AmountInputMessages } from '@/lib/amount-input'
 import { getErrorMessage } from '@/lib/errors'
 import type { RecurringFrequency, TransactionType } from '@/types/common'
 
 const RECURRING_TYPES = ['expense', 'income'] as const
 const FREQUENCIES = ['daily', 'weekly', 'biweekly', 'monthly', 'quarterly', 'yearly'] as const
 
-const recurringRuleSchema = z.object({
-  type: z.enum(RECURRING_TYPES),
-  amount: z.number().positive(),
-  description: z.string().min(1),
-  accountId: z.string().min(1),
-  categoryId: z.string().nullable(),
-  frequency: z.enum(FREQUENCIES),
-  anchorKind: z.enum(['fixed_day', 'end_of_month']),
-  nextDate: z.string().min(1),
-  endDate: z.string(),
-  tags: z.string(),
-  notes: z.string(),
-})
+const recurringRuleSchema = (amountMessages: AmountInputMessages) =>
+  z.object({
+    type: z.enum(RECURRING_TYPES),
+    amount: amountField(amountMessages),
+    description: z.string().min(1),
+    accountId: z.string().min(1),
+    categoryId: z.string().nullable(),
+    frequency: z.enum(FREQUENCIES),
+    anchorKind: z.enum(['fixed_day', 'end_of_month']),
+    nextDate: z.string().min(1),
+    endDate: z.string(),
+    tags: z.string(),
+    notes: z.string(),
+  })
 
-type RecurringRuleValues = z.infer<typeof recurringRuleSchema>
+type RecurringRuleFields = z.input<ReturnType<typeof recurringRuleSchema>>
+type RecurringRuleValues = z.output<ReturnType<typeof recurringRuleSchema>>
 
 function emptyToNull(value: string): string | null {
   const trimmed = value.trim()
@@ -76,6 +80,8 @@ export function toRecurringRuleFormData(
 export function RecurringRuleDialog() {
   const { t } = useTranslation('transactions')
   const { t: tCommon } = useTranslation('common')
+  const amountMessages = useAmountInputMessages()
+  const schema = useMemo(() => recurringRuleSchema(amountMessages), [amountMessages])
   const { recurringDialogOpen, editingRecurringId, closeRecurringDialog } = useUIStore()
   // Openers list rules from this store already; re-reading them here gave `rule` a new identity.
   const { create, update, getById } = useRecurringStore()
@@ -93,11 +99,11 @@ export function RecurringRuleDialog() {
     setValue,
     watch,
     formState: { errors },
-  } = useForm<RecurringRuleValues>({
-    resolver: zodResolver(recurringRuleSchema),
+  } = useForm<RecurringRuleFields, unknown, RecurringRuleValues>({
+    resolver: zodResolver(schema),
     defaultValues: {
       type: 'expense',
-      amount: undefined,
+      amount: '',
       description: '',
       accountId: '',
       categoryId: null,
@@ -142,7 +148,7 @@ export function RecurringRuleDialog() {
     reset({
       type:
         rule && rule.type !== 'transfer' ? (rule.type as TransactionType & 'expense') : 'expense',
-      amount: rule ? fromCentavos(rule.amount) : undefined,
+      amount: rule ? formatAmountInput(rule.amount) : '',
       description: rule?.description ?? '',
       accountId: rule?.account_id ?? '',
       categoryId: rule?.category_id ?? null,
@@ -206,13 +212,11 @@ export function RecurringRuleDialog() {
 
           <div className="space-y-1.5">
             <Label htmlFor="rec-amount">{t('recurring.form.amount')}</Label>
-            <Input
+            <AmountInput
               id="rec-amount"
-              type="number"
-              step="0.01"
               aria-invalid={!!errors.amount}
               aria-describedby={errors.amount ? 'rec-amount-error' : undefined}
-              {...register('amount', { valueAsNumber: true })}
+              {...register('amount')}
             />
             {errors.amount && (
               <p id="rec-amount-error" className="text-destructive text-xs" role="alert">

@@ -18,6 +18,7 @@ import { useAccountStore } from '@/stores/account-store'
 import { formatAmountText, formatAmountWithLabel } from '@/components/accounts/amount-label'
 import { cn } from '@/lib/utils'
 import type { Account } from '@/types/database'
+import { dateTimeFormat, formatLocale } from '@/lib/format-locale'
 
 const EMPTY_HISTORY: readonly AccountHistoryPoint[] = []
 
@@ -50,6 +51,7 @@ export function AccountDetail({
   const { t, i18n } = useTranslation('accounts')
   const { t: tHistory } = useTranslation('accountHistory')
   const { t: tStatements } = useTranslation('cardPayments')
+  const locale = formatLocale(i18n)
   const refreshAccounts = useAccountStore((state) => state.fetch)
   const [maintenanceOpen, setMaintenanceOpen] = useState(false)
   const [statementsOpen, setStatementsOpen] = useState(false)
@@ -67,7 +69,7 @@ export function AccountDetail({
     history.series.get(account.id) ?? EMPTY_HISTORY,
     history.windowStart
   )
-  const dateFormat = new Intl.DateTimeFormat(i18n.language, {
+  const dateFormat = dateTimeFormat(locale, {
     dateStyle: 'medium',
     timeZone: 'UTC',
   })
@@ -103,7 +105,7 @@ export function AccountDetail({
     { label: t(archived ? 'unarchiveAccount' : 'archiveAccount'), onSelect: onArchive },
     { label: t('actions.delete'), onSelect: onDelete, destructive: true }
   )
-  const balance = formatAmountWithLabel(account.balance, account.currency, i18n.language)
+  const balance = formatAmountWithLabel(account.balance, account.currency, locale)
 
   return (
     <article
@@ -149,7 +151,7 @@ export function AccountDetail({
           currency={account.currency}
           windowStart={history.windowStart}
           status={history.status}
-          locale={i18n.language}
+          locale={locale}
           showExact={showExact}
         />
 
@@ -228,17 +230,18 @@ function CreditFacts({
   expanded: boolean
 }) {
   const { t, i18n } = useTranslation('accounts')
+  const locale = formatLocale(i18n)
   const available = creditLimit - Math.abs(account.balance)
   return (
     <>
       <Fact label={t('credit.limit')}>
-        {formatAmountText(creditLimit, account.currency, i18n.language)}
+        {formatAmountText(creditLimit, account.currency, locale)}
       </Fact>
       <Fact
         label={t('credit.available')}
         className={available < 0 ? 'text-destructive' : undefined}
       >
-        {formatAmountText(available, account.currency, i18n.language)}
+        {formatAmountText(available, account.currency, locale)}
       </Fact>
       {expanded ? (
         <>

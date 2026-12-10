@@ -71,11 +71,11 @@ describe('budget table', () => {
 
     const usd = screen.getByRole('group', { name: 'USD · Monthly · Actual gross' })
     // The shared transaction counts once: 40000, not 65000; no combined limit.
-    expect(usd).toHaveTextContent(`Spent ${formatMoney(40000, 'USD')} · 2 independent plans`)
-    expect(usd).not.toHaveTextContent(`of ${formatMoney(150000, 'USD')}`)
+    expect(usd).toHaveTextContent(`Spent ${formatMoney(40000, 'USD', 'en')} · 2 independent plans`)
+    expect(usd).not.toHaveTextContent(`of ${formatMoney(150000, 'USD', 'en')}`)
     const eur = screen.getByRole('group', { name: 'EUR · Yearly · Actual gross' })
     expect(eur).toHaveTextContent(
-      `Spent ${formatMoney(90000, 'EUR')} of ${formatMoney(80000, 'EUR')}`
+      `Spent ${formatMoney(90000, 'EUR', 'en')} of ${formatMoney(80000, 'EUR', 'en')}`
     )
 
     // Most used first inside a group.
@@ -85,13 +85,13 @@ describe('budget table', () => {
     expect(rows).toEqual(['dining', 'food', 'rent'])
     const text = document.body.textContent ?? ''
     for (const summed of [150000, 65000, 85000, 115000, 180000]) {
-      expect(text).not.toContain(formatMoney(summed, 'USD'))
-      expect(text).not.toContain(formatMoney(summed, 'EUR'))
+      expect(text).not.toContain(formatMoney(summed, 'USD', 'en'))
+      expect(text).not.toContain(formatMoney(summed, 'EUR', 'en'))
     }
     for (const amount of [100000, 25000, 75000, 50000, 10000]) {
-      expect(screen.getAllByText(formatMoney(amount, 'USD')).length).toBeGreaterThan(0)
+      expect(screen.getAllByText(formatMoney(amount, 'USD', 'en')).length).toBeGreaterThan(0)
     }
-    expect(screen.getByText(`${formatMoney(10000, 'EUR')} over`)).toHaveClass('text-warning')
+    expect(screen.getByText(`${formatMoney(10000, 'EUR', 'en')} over`)).toHaveClass('text-warning')
   })
 
   it('reads each row as one sentence and draws the bar with an even-pace mark', async () => {

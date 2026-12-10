@@ -4,9 +4,11 @@ import { Badge } from '@/components/ui/badge'
 import { formatNativeMoney } from '@/lib/money'
 import { getLatestTransactionFxEvidence } from '@/lib/transaction-fx'
 import type { TransactionFxEvidence } from '@/types/database'
+import { formatLocale } from '@/lib/format-locale'
 
 export function TransactionFxEvidenceDetails({ transactionId }: { transactionId: string }) {
-  const { t } = useTranslation('transactions')
+  const { t, i18n } = useTranslation('transactions')
+  const locale = formatLocale(i18n)
   const [loaded, setLoaded] = useState<{
     transactionId: string
     evidence: TransactionFxEvidence | null
@@ -45,11 +47,15 @@ export function TransactionFxEvidenceDetails({ transactionId }: { transactionId:
       <dl className="divide-border mt-3 divide-y text-xs">
         <EvidenceItem
           label={t('fx.originalInput')}
-          value={formatNativeMoney(evidence.input_amount_centavos, evidence.input_currency)}
+          value={formatNativeMoney(evidence.input_amount_centavos, evidence.input_currency, locale)}
         />
         <EvidenceItem
           label={t('fx.accountMovement')}
-          value={formatNativeMoney(evidence.account_amount_centavos, evidence.account_currency)}
+          value={formatNativeMoney(
+            evidence.account_amount_centavos,
+            evidence.account_currency,
+            locale
+          )}
         />
         <EvidenceItem
           label={t('fx.acceptedRate')}
@@ -60,7 +66,8 @@ export function TransactionFxEvidenceDetails({ transactionId }: { transactionId:
           label={t('fx.balanceContribution')}
           value={formatNativeMoney(
             evidence.account_balance_delta_centavos,
-            evidence.account_currency
+            evidence.account_currency,
+            locale
           )}
         />
       </dl>

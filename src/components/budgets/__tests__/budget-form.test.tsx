@@ -51,7 +51,7 @@ describe('scoped budget form', () => {
     await screen.findByRole('option', { name: 'Food' })
     await user.click(screen.getByText('Currency, measure & active status'))
     await user.selectOptions(screen.getByLabelText('Currency'), 'EUR')
-    expect(screen.getByLabelText(/Amount.*EUR/)).toHaveValue(null)
+    expect(screen.getByLabelText(/Amount.*EUR/)).toHaveValue('')
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(submit).not.toHaveBeenCalled()
     await user.type(screen.getByLabelText(/Amount.*EUR/), '50')

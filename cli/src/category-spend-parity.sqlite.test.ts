@@ -1260,19 +1260,17 @@ const expectedOutputs: Record<string, unknown> = {
         { id: '<generated id 3>', transactionId: null, conversion: null },
         { id: '<generated id 4>', transactionId: null, conversion: null },
         { id: '<generated id 5>', transactionId: null, conversion: null },
-        { id: '<generated id 6>', transactionId: 'july-first', conversion: null },
       ],
     },
-    totalAnomalies: 5, largeTransactionThresholdCurrencyMode: 'per_transaction_currency',
-    bySeverity: { high: 2, medium: 3, low: 0 },
+    totalAnomalies: 4, largeTransactionThresholdCurrencyMode: 'per_transaction_currency',
+    bySeverity: { high: 2, medium: 2, low: 0 },
     anomalies: [
       { id: '<generated id 3>', type: 'spending_spike', severity: 'high', title: 'Food spending spike', description: 'Current pace projects MX$200.03 this month, about 1900% above the recent average.', amount: 120.02, detectedAt: '<ISO timestamp>' },
       { id: '<generated id 4>', type: 'spending_spike', severity: 'high', title: 'Transport spending spike', description: 'Current pace projects MX$83.35 this month, about 2401% above the recent average.', amount: 50.01, detectedAt: '<ISO timestamp>' },
       { id: '<generated id 2>', type: 'duplicate_charge', severity: 'medium', title: 'Possible duplicate: Coffee', description: 'Two charges of MX$120.01 at Coffee landed within 0 hours.', transactionId: 'Coffee', amount: 120.01, detectedAt: '<ISO timestamp>' },
       { id: '<generated id 5>', type: 'spending_spike', severity: 'medium', title: 'Food spending spike', description: 'Current pace projects $0.55 this month, about 63% above the recent average.', amount: 0.33, detectedAt: '<ISO timestamp>' },
-      { id: '<generated id 6>', type: 'large_transaction', severity: 'medium', title: 'Large transaction: july-first', description: 'MX$900.00 expense on Jul 1.', transactionId: 'july-first', amount: 900, detectedAt: '<ISO timestamp>' },
     ],
-    message: 'Detected 5 anomalyies. Large-transaction thresholds were evaluated independently within each currency.',
+    message: 'Detected 4 anomalyies. Large-transaction thresholds were evaluated independently within each currency.',
   },
   'sanity-today': {
     success: true, complete: true, asOf: '2026-06-18', daysAhead: 30, cutoffDate: '2026-07-18', redacted: false,
@@ -1757,7 +1755,7 @@ describe('C: current behavior, not desired behavior (open questions and known bu
     }).toStrictEqual({ converted: [ [ 'transport', true, 4500, 4500 ], [ 'food', false, null, 0 ] ], core: [ [ 'food', false, null, 0 ], [ 'transport', false, null, 4500 ] ] })
   })
 
-  it('F6: includes future rows in monthly native trends/recap, but not category spikes or default scoped actuals', async () => {
+  it('F6: includes future rows in monthly native trends/recap, but not anomalies or default scoped actuals', async () => {
     tx('may-other', 100, '2026-05-20', 'a-other')
     tx('other-now', 26000, today, 'a-other')
     tx('future-other', 60000, '2026-06-25', 'a-other')
@@ -1774,7 +1772,7 @@ describe('C: current behavior, not desired behavior (open questions and known bu
       trends: [ { category: 'Other', categoryKey: 'a-other', amount: 860 } ],
       recap: [ { category: 'Other', total: 860, count: 2 } ],
       spikes: [ { title: 'Other spending spike', amount: 260, description: 'Current pace projects MX$433.33 this month, about 129900% above the recent average.' } ],
-      large: [ 600 ], sanity: [ [ 'a-other', 26000 ] ], summary: 260, summaryEnd: 860,
+      large: [], sanity: [ [ 'a-other', 26000 ] ], summary: 260, summaryEnd: 860,
     })
   })
 
@@ -1793,17 +1791,15 @@ describe('C: current behavior, not desired behavior (open questions and known bu
     })
   })
 
-  it('bug 1: accepts a malformed March 10 allocation in native spike history', async () => {
+  it('refuses to score a spike against a malformed March 10 allocation', async () => {
     tx('historical-gap', 1000, '2026-03-10')
     split('gap-split', 'historical-gap', 'food', 300)
     tx('current', 1200)
-    const result = await anomalies()
-    expect({
-      success: result.success,
-      spikes: anomalySpikes(result),
-      mainComplete: result.mainConversion.complete,
-      mainReason: result.mainConversion.reason,
-    }).toStrictEqual({ success: true, spikes: [ { title: 'Food spending spike', amount: 12, description: 'Current pace projects MX$20.00 this month, about 1900% above the recent average.' } ], mainComplete: false, mainReason: 'invalid_category_allocations' })
+    expect(await anomalies()).toMatchObject({
+      success: false,
+      anomalies: [],
+      reason: 'invalid_category_allocations',
+    })
   })
 
   it('bugs 2 and 3: uses the largest parent category and flags split, pending, staged and excluded rows', async () => {
@@ -1828,7 +1824,7 @@ describe('C: current behavior, not desired behavior (open questions and known bu
     }).toStrictEqual({ biggestExpense: { description: 'split-parent', amount: 60.01, category: 'Uncategorized' }, top: [ { category: 'Food', total: 40.01, count: 1 }, { category: 'Transport', total: 20, count: 1 } ], missing: [ 'staged', 'split-parent', 'pending', 'excluded' ] })
   })
 
-  it('bug 4: ignores budget account scope in recap and health but not budget status', async () => {
+  it('applies the same budget account scope in recap, health and budget status', async () => {
     budget('food', '{"categoryIds":["food"],"accountIds":["mxn"]}')
     tx('included', 1000)
     tx('excluded-by-budget', 2000, today, 'food', 'archive')
@@ -1837,7 +1833,7 @@ describe('C: current behavior, not desired behavior (open questions and known bu
       recap: (await monthly()).budgetComparisons[0].spending.total,
       health: health.mainConversion.budgetComparisons[0].spending.total,
       budget: (await budgetStatus()).budgets[0].spentAmount,
-    }).toStrictEqual({ recap: 3000, health: 3000, budget: 10 })
+    }).toStrictEqual({ recap: 1000, health: 1000, budget: 10 })
   })
 
   it('bug 5: a literal uncategorized id overwrites the null-category spike baseline', async () => {
@@ -2060,7 +2056,7 @@ async function spendingFigures() {
   return {
     trends: (await trends()).months.at(-1).topCategories,
     recap: recap.totalsByCurrency[0].topCategories,
-    recapBudget: recap.budgetComparisons[0].spending.total,
+    recapBudget: recap.budgetComparisons[0].spending.total ?? null,
     spikes: anomalySpikes(await anomalies()),
     sanity: otherFindings(await sanity()),
     summary: scoped.byCategory,
@@ -2111,6 +2107,7 @@ describe('D: linked card payments and deleted categories', () => {
     link('link', 'statement', 'card-payment', 10000)
     expect(await spendingFigures()).toStrictEqual({
       ...excludedPaymentFigures,
+      recapBudget: null,
       summaryComplete: false,
       issues: [ [ 'ambiguous_repayment', 'card-payment' ] ],
       repayments: [ { transactionId: 'card-payment', linkIds: [ 'link' ], status: 'ambiguous' } ],
@@ -2154,6 +2151,7 @@ describe('D: linked card payments and deleted categories', () => {
     link('link', 'statement', 'card-payment', 20000)
     expect(await spendingFigures()).toStrictEqual({
       ...excludedPaymentFigures,
+      recapBudget: null,
       summaryComplete: false,
       issues: [ [ 'ambiguous_repayment', 'card-payment' ] ],
       repayments: [ { transactionId: 'card-payment', linkIds: [ 'link' ], status: 'ambiguous' } ],
@@ -2166,6 +2164,7 @@ describe('D: linked card payments and deleted categories', () => {
     link('link', 'usd-statement', 'card-payment', 30000)
     expect(await spendingFigures()).toStrictEqual({
       ...excludedPaymentFigures,
+      recapBudget: null,
       summaryComplete: false,
       issues: [ [ 'ambiguous_repayment', 'card-payment' ] ],
       repayments: [ { transactionId: 'card-payment', linkIds: [ 'link' ], status: 'ambiguous' } ],

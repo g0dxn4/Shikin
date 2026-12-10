@@ -1,7 +1,7 @@
 import {
   dayjs,
   query,
-  readInsightBudgetComparison,
+  readInsightBudgetComparisons,
   uniqueCurrencies,
   createSavingsRateSubscore,
   createBudgetAdherenceSubscore,
@@ -9,7 +9,6 @@ import {
   createEmergencyFundSubscore,
   createSpendingConsistencySubscore,
   summarizeHealthScores,
-  type BudgetScoreRow,
   type HealthTrend,
 } from './shared.js'
 import { readCurrentAmounts } from '../dated-read.js'
@@ -105,19 +104,8 @@ export async function calculateFinancialHealthScoreSummary() {
   )
   const calculatedAt = new Date().toISOString()
 
-  const activeBudgets = query<BudgetScoreRow>(
-    'SELECT id, amount, currency, category_id, period FROM budgets WHERE is_active = 1'
-  )
-  const budgetComparisons = activeBudgets.map((budget) => {
-    const start =
-      budget.period === 'weekly'
-        ? dayjs().subtract(6, 'day').format('YYYY-MM-DD')
-        : budget.period === 'yearly'
-          ? dayjs().startOf('year').format('YYYY-MM-DD')
-          : startOfMonth
-    return readInsightBudgetComparison(budget, start, today)
-  })
-  const budgetSubscore = createBudgetAdherenceSubscore(activeBudgets, today)
+  const budgetComparisons = readInsightBudgetComparisons(today)
+  const budgetSubscore = createBudgetAdherenceSubscore(budgetComparisons)
   const current = readConvertedCashFlow(startOfMonth, today)
   const target = current.success ? current.toCurrency : null
   const trailing = readConvertedCashFlow(

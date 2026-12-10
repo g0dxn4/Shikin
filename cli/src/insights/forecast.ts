@@ -18,6 +18,8 @@ import {
   readConvertedCashFlow,
 } from '../reporting-read.js'
 
+const HISTORY_DAYS = 90
+
 export async function generateCashFlowForecastSummary(days: number) {
   const boundedDays = Math.max(1, Math.min(90, Math.round(days)))
   const currentBalances = query<{ currency: string; total: number }>(
@@ -27,18 +29,19 @@ export async function generateCashFlowForecastSummary(days: number) {
      GROUP BY UPPER(TRIM(currency))`
   )
 
-  const ninetyDaysAgo = dayjs().subtract(90, 'day').format('YYYY-MM-DD')
-  const today = dayjs().format('YYYY-MM-DD')
-  const failure = reportingReadFailure(ninetyDaysAgo, today)
+  const now = dayjs()
+  const historyStart = now.subtract(HISTORY_DAYS - 1, 'day').format('YYYY-MM-DD')
+  const today = now.format('YYYY-MM-DD')
+  const failure = reportingReadFailure(historyStart, today)
   if (failure) return { ...failure, forecast: null, forecastsByCurrency: [] }
 
   const dailyAverages = query<{ currency: string; type: string; avg_daily: number }>(
     `SELECT UPPER(TRIM(t.currency)) AS currency, t.type,
-            CAST(SUM(t.amount) AS REAL) / 90.0 AS avg_daily
+            CAST(SUM(t.amount) AS REAL) / ${HISTORY_DAYS}.0 AS avg_daily
      FROM transactions t
      WHERE t.date >= $1 AND t.date <= $2 AND ${REPORTED_CASH_FLOW_SQL}
      GROUP BY UPPER(TRIM(t.currency)), t.type`,
-    [ninetyDaysAgo, today]
+    [historyStart, today]
   )
 
   const subscriptions = query<{
@@ -57,7 +60,7 @@ export async function generateCashFlowForecastSummary(days: number) {
      FROM accounts WHERE is_archived = 0 AND type IN ('checking', 'savings', 'cash')`
     )
   )
-  const realized = readConvertedCashFlow(ninetyDaysAgo, today, balances.toCurrency)
+  const realized = readConvertedCashFlow(historyStart, today, balances.toCurrency)
   const plannedSubscriptions = readSubscriptionEstimate(subscriptions)
   const mainComplete =
     balances.complete && realized.success && realized.complete && plannedSubscriptions.complete
@@ -75,8 +78,8 @@ export async function generateCashFlowForecastSummary(days: number) {
       mainComplete && realized.success
         ? buildCashFlowForecast(
             balances.totalCentavos!,
-            realized.incomeCentavos! / 90,
-            realized.expenseCentavos! / 90,
+            realized.incomeCentavos! / HISTORY_DAYS,
+            realized.expenseCentavos! / HISTORY_DAYS,
             plannedSubscriptions.dailyCostCentavos!,
             boundedDays
           )

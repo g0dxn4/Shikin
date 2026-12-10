@@ -1,11 +1,20 @@
 import {
+  budgetWindowComparability,
+  resolveReportWindow,
+  type ReportWindow,
+  type ScopedActualBasis,
+  type ScopedBudgetPeriod,
+  type ScopedReportDataset,
   recurringEquivalentCentavos,
   subscriptionDailyRateCentavos,
   totalSubscriptionEquivalents,
   type SubscriptionEstimateCycle,
 } from '@shikin/finance-core'
-import { readBudgetSpending, readConvertedCashFlow } from '../reporting-read.js'
-import { readCurrentAmounts, sumCentavos } from '../dated-read.js'
+import { readBudgetSpending } from '../reporting-read.js'
+import { readCurrentAmounts, readCurrentAmountsWithUnknown, sumCentavos } from '../dated-read.js'
+import { transaction } from '../database.js'
+import { getCurrencySettings } from '../fx-service.js'
+import { loadScopedDataset, scopedActual, storedBudgetScope } from '../scoped-report-read.js'
 import dayjs from 'dayjs'
 import weekOfYear from 'dayjs/plugin/weekOfYear.js'
 import { query } from '../database.js'
@@ -78,12 +87,15 @@ export type RecapRecord = {
   currencyScope: 'all'
 }
 
-export type BudgetScoreRow = {
+type BudgetScoreRow = {
   currency: string
+  name: string
   id: string
   amount: number
   category_id: string | null
-  period: string
+  period: ScopedBudgetPeriod
+  basis: ScopedActualBasis
+  scope_json: string | null
 }
 
 export type HealthSubscore = {
@@ -301,52 +313,161 @@ export function createSavingsRateSubscore(
   }
 }
 
-/** Compare in durable plan units first; main presentation is additive, never a relabel. */
-export function readInsightBudgetComparison(budget: BudgetScoreRow, start: string, end: string) {
-  const spending = readBudgetSpending(budget.category_id, start, end, budget.currency)
-  const plan = readCurrentAmounts([
-    { id: budget.id, amountCentavos: budget.amount, currency: budget.currency },
-  ])
-  const mainSpending = readConvertedCashFlow(start, end, plan.toCurrency, {
-    categoryId: budget.category_id,
-    expensesOnly: true,
-  })
-  const complete = plan.complete && mainSpending.success && mainSpending.complete
+const budgetPeriods = { weekly: 'week', monthly: 'month', yearly: 'year' } as const
+
+/** Compare in the durable plan currency; the optional main view never decides adherence. */
+function readInsightBudgetComparison(
+  budget: BudgetScoreRow,
+  window: ReportWindow,
+  dataset: ScopedReportDataset,
+  mainCurrency: string | null,
+  periodMismatch: boolean
+) {
+  const comparison = budgetWindowComparability(window, budget.period)
+  const incompatibleReason = periodMismatch ? 'plan_period_mismatch' : comparison.reason
+  let scope: unknown
+  try {
+    scope = storedBudgetScope(budget)
+  } catch {
+    scope = budget.scope_json
+  }
+  const native = incompatibleReason
+    ? null
+    : scopedActual({
+        dataset,
+        scope,
+        currency: budget.currency,
+        basis: budget.basis,
+        window,
+        groupBy: 'none',
+      })
+  const issue = native?.budgetUsage.issues[0]
+  const reason =
+    incompatibleReason ??
+    (issue?.code === 'fx' ? 'budget_currency_conversion_required' : issue?.code)
+  const total = native?.budgetUsage.amountCentavos ?? null
+  const plan = readCurrentAmounts(
+    [{ id: budget.id, amountCentavos: budget.amount, currency: budget.currency }],
+    mainCurrency
+  )
+
+  // Gross category-only plans already expose converted cash-flow provenance. Keep that
+  // presentation when it agrees with canonical scoped usage, not as a second decision rule.
+  const normalized = native?.scope
+  const legacyShape =
+    budget.basis === 'gross_cashflow' &&
+    normalized &&
+    normalized.categoryIds.length === (budget.category_id ? 1 : 0) &&
+    (!budget.category_id || normalized.categoryIds[0] === budget.category_id) &&
+    !normalized.excludeCategoryIds.length &&
+    !normalized.accountIds.length &&
+    !normalized.excludeAccountIds.length &&
+    !normalized.tags.length &&
+    !normalized.excludeTags.length
+  const evidence = (result: NonNullable<typeof native>) => {
+    if (legacyShape) {
+      const legacy = readBudgetSpending(
+        budget.category_id,
+        window.start,
+        window.end,
+        result.currency
+      )
+      if (
+        legacy.success
+          ? legacy.total === result.budgetUsage.amountCentavos
+          : result.budgetUsage.issues.every((item) => item.code === 'fx') &&
+            result.budgetUsage.issues.length > 0 &&
+            'report' in legacy
+      )
+        return legacy.report
+    }
+    return result
+  }
+  const report = native ? evidence(native) : null
+  const main =
+    !native || !mainCurrency
+      ? null
+      : mainCurrency === budget.currency
+        ? native
+        : scopedActual({
+            dataset,
+            scope,
+            currency: mainCurrency,
+            basis: budget.basis,
+            window,
+            groupBy: 'none',
+          })
+  const mainSpending = !main ? null : main === native ? report : evidence(main)
+  const mainTotal = main?.budgetUsage.amountCentavos ?? null
+  const complete = plan.totalCentavos !== null && mainTotal !== null
   return {
     id: budget.id,
     currency: budget.currency,
     budgetCentavos: budget.amount,
-    spending,
-    isOverBudget: spending.success ? spending.total > budget.amount : null,
+    spending:
+      total !== null
+        ? { success: true as const, currency: budget.currency, total, report }
+        : {
+            success: false as const,
+            complete: false as const,
+            basis: budget.basis,
+            reason,
+            currency: budget.currency,
+            report,
+            message: incompatibleReason
+              ? 'This recap window is not comparable with the plan period.'
+              : reason === 'budget_currency_conversion_required'
+                ? 'Budget spending is incomplete: direct dated rates into the original plan currency are required.'
+                : `Budget spending is incomplete: ${issue?.message}`,
+          },
+    isOverBudget: total === null ? null : total > budget.amount,
     mainComparison: {
       complete,
       toCurrency: plan.toCurrency,
       policy: 'current_plan_today_vs_transaction_date_spending' as const,
       plan,
       spending: mainSpending,
-      remainingCentavos:
-        complete && mainSpending.success
-          ? sumCentavos([plan.totalCentavos!, -mainSpending.expenseCentavos!])
-          : null,
+      remainingCentavos: complete ? sumCentavos([plan.totalCentavos!, -mainTotal!]) : null,
     },
   }
+}
+
+export function readInsightBudgetComparisons(asOf: string, recapWindow?: ReportWindow) {
+  return transaction(() => {
+    const budgets = query<BudgetScoreRow>(
+      'SELECT id, name, amount, currency, category_id, period, basis, scope_json FROM budgets WHERE is_active = 1'
+    )
+    if (!budgets.length) return []
+    const dataset = loadScopedDataset()
+    const { mainCurrency } = getCurrencySettings()
+    const currentWindows = new Map<ScopedBudgetPeriod, ReportWindow>()
+    return budgets.map((budget) => {
+      let window = recapWindow ?? currentWindows.get(budget.period)
+      if (!window) {
+        window = resolveReportWindow({ asOf, period: budgetPeriods[budget.period] })
+        currentWindows.set(budget.period, window)
+      }
+      const periodMismatch = recapWindow !== undefined && budget.period !== 'monthly'
+      return {
+        ...(recapWindow ? { name: budget.name } : {}),
+        ...readInsightBudgetComparison(budget, window, dataset, mainCurrency, periodMismatch),
+      }
+    })
+  })
 }
 
 /** Current subscription estimates convert each bill once, before cycle normalization. */
 export function readSubscriptionEstimate(
   rows: Pick<SubscriptionRow, 'id' | 'amount' | 'currency' | 'billing_cycle'>[]
 ) {
-  const conversion = readCurrentAmounts(
-    rows.map((row) => ({
-      id: row.id,
-      amountCentavos: row.amount,
-      currency: row.currency.trim().toUpperCase(),
-    }))
+  const conversion = readCurrentAmountsWithUnknown(
+    rows.map((row) => ({ id: row.id, amountCentavos: row.amount, currency: row.currency }))
   )
+  const convertedById = new Map(conversion.converted.map((item) => [item.id, item]))
   const known: SubscriptionCostRow[] = []
   const invalidSubscriptionIds: string[] = []
   const estimates = rows.map((row) => {
-    const converted = conversion.converted.find((item) => item.id === row.id)
+    const converted = convertedById.get(row.id)
     const amount = converted?.amountCentavos ?? null
     const equivalent =
       amount === null
@@ -390,10 +511,12 @@ export function readSubscriptionEstimate(
 }
 
 export function createBudgetAdherenceSubscore(
-  activeBudgets: BudgetScoreRow[],
-  today: string
+  comparisons: readonly {
+    isOverBudget: boolean | null
+    spending: { success: true } | { success: false; message: string }
+  }[]
 ): HealthSubscore {
-  if (activeBudgets.length === 0) {
+  if (comparisons.length === 0) {
     return {
       name: 'Budget Adherence',
       score: 50,
@@ -404,12 +527,7 @@ export function createBudgetAdherenceSubscore(
   }
 
   let withinCount = 0
-  for (const budget of activeBudgets) {
-    let start = dayjs().startOf('month').format('YYYY-MM-DD')
-    if (budget.period === 'weekly') start = dayjs().subtract(6, 'day').format('YYYY-MM-DD')
-    if (budget.period === 'yearly') start = dayjs().startOf('year').format('YYYY-MM-DD')
-
-    const spending = readBudgetSpending(budget.category_id, start, today, budget.currency)
+  for (const { spending, isOverBudget } of comparisons) {
     if (!spending.success) {
       return {
         name: 'Budget Adherence',
@@ -419,20 +537,20 @@ export function createBudgetAdherenceSubscore(
         tip: 'Resolve incomplete budget reporting before using this subscore.',
       }
     }
-    const spent = spending.total
-    if (spent <= budget.amount) withinCount += 1
+    if (isOverBudget === false) withinCount += 1
   }
 
-  const score = Math.round((withinCount / activeBudgets.length) * 100)
+  const overCount = comparisons.length - withinCount
+  const score = Math.round((withinCount / comparisons.length) * 100)
   return {
     name: 'Budget Adherence',
     score,
     weight: 0.2,
-    description: `${withinCount} of ${activeBudgets.length} budgets within limit`,
+    description: `${withinCount} of ${comparisons.length} budgets within limit`,
     tip:
       score === 100
         ? 'All budgets are on track.'
-        : `Focus on the ${activeBudgets.length - withinCount} over-budget categor${activeBudgets.length - withinCount === 1 ? 'y' : 'ies'}.`,
+        : `Focus on the ${overCount} over-budget categor${overCount === 1 ? 'y' : 'ies'}.`,
   }
 }
 

@@ -9,6 +9,7 @@ import {
   type ToolDefinition,
 } from './shared.js'
 import { DATABASE_BACKUP_SETTING_KEY } from '../database.js'
+import { getCurrencySettings } from '../fx-service.js'
 
 const BALANCE_SNAPSHOT_STALE_DAYS = 30
 const RECENT_BACKUP_DAYS = 7
@@ -94,6 +95,7 @@ const setupStatus: ToolDefinition = {
   execute: async () => {
     const accountCount = count('SELECT COUNT(*) as count FROM accounts WHERE is_archived = 0')
     const categoryCount = count('SELECT COUNT(*) as count FROM categories')
+    const { configured: mainCurrencyConfigured } = getCurrencySettings()
     const transactionCount = count('SELECT COUNT(*) as count FROM transactions')
     const hasBudgetSupport = tableHasColumns('budgets', [...BUDGET_SETUP_COLUMNS])
     const activeBudgetCount = hasBudgetSupport
@@ -212,6 +214,13 @@ const setupStatus: ToolDefinition = {
         required: true,
         count: categoryCount,
         hint: 'Open the Shikin app once to seed default categories if this is zero.',
+      },
+      {
+        key: 'main_currency',
+        ok: mainCurrencyConfigured,
+        required: true,
+        count: mainCurrencyConfigured ? 1 : 0,
+        hint: 'Run shikin set-main-currency --currency YOUR_CODE to enable default currency reports and writes. Reads of native amounts do not require it.',
       },
       {
         key: 'account_aliases',

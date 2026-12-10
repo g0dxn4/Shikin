@@ -19,9 +19,17 @@ import {
 
 export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: number) {
   const thresholdCentavos = Math.round(largeTransactionThreshold * 100)
-  const historyStart = dayjs().subtract(90, 'day').format('YYYY-MM-DD')
-  const today = dayjs().format('YYYY-MM-DD')
-  const failure = reportingReadFailure(historyStart, today)
+  const now = dayjs()
+  const today = now.format('YYYY-MM-DD')
+  const historyStart = now.subtract(90, 'day').format('YYYY-MM-DD')
+  const recentWindowStart = now.subtract(30, 'day').format('YYYY-MM-DD')
+  const weekStart = now.subtract(7, 'day').format('YYYY-MM-DD')
+  const currentMonthStart = now.startOf('month').format('YYYY-MM-DD')
+  const historicalStart = now.subtract(3, 'month').startOf('month').format('YYYY-MM-DD')
+  const historicalEnd = now.subtract(1, 'month').endOf('month').format('YYYY-MM-DD')
+  const validationStart = historicalStart < historyStart ? historicalStart : historyStart
+  const projectionFactor = now.daysInMonth() / now.date()
+  const failure = reportingReadFailure(validationStart, today)
   if (failure)
     return {
       ...failure,
@@ -34,7 +42,8 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
     `SELECT DISTINCT UPPER(TRIM(t.currency)) AS currency
      FROM transactions t
      WHERE t.type = 'expense' AND t.currency IS NOT NULL AND TRIM(t.currency) != ''
-       AND ${REPORTED_CASH_FLOW_SQL}`
+       AND t.date >= $1 AND t.date <= $2 AND ${REPORTED_CASH_FLOW_SQL}`,
+    [validationStart, today]
   )
   const hasMixedCurrencies = ledgerCurrencies.length > 1
   const anomalies: Array<{
@@ -53,14 +62,13 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
             ${CATEGORY_LABEL_SQL} AS category_name, t.type
      FROM transactions t
      LEFT JOIN categories c ON t.category_id = c.id
-     WHERE t.type = 'expense' AND t.date >= $1
+     WHERE t.type = 'expense' AND t.date >= $1 AND t.date <= $2
        AND ${REPORTED_CASH_FLOW_SQL}
      ORDER BY t.date DESC`,
-    [dayjs().subtract(30, 'day').format('YYYY-MM-DD')]
+    [recentWindowStart, today]
   )
 
   const checkedDescriptions = new Set<string>()
-  const recentWindowStart = dayjs().subtract(30, 'day').format('YYYY-MM-DD')
 
   for (const row of recentExpenseRows) {
     const descriptionKey = `${row.currency}:${row.description}`
@@ -102,10 +110,10 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
             ${CATEGORY_LABEL_SQL} AS category_name, t.type
      FROM transactions t
      LEFT JOIN categories c ON t.category_id = c.id
-     WHERE t.type = 'expense' AND t.date >= $1
+     WHERE t.type = 'expense' AND t.date >= $1 AND t.date <= $2
        AND ${REPORTED_CASH_FLOW_SQL}
      ORDER BY t.date DESC`,
-    [dayjs().subtract(7, 'day').format('YYYY-MM-DD')]
+    [weekStart, today]
   )
   const duplicateGroups = new Map<string, AnomalyTransactionRow[]>()
   for (const row of duplicateWindowRows) {
@@ -135,9 +143,6 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
     }
   }
 
-  const currentMonthStart = dayjs().startOf('month').format('YYYY-MM-DD')
-  const historicalStart = dayjs().subtract(3, 'month').startOf('month').format('YYYY-MM-DD')
-  const historicalEnd = dayjs().subtract(1, 'month').endOf('month').format('YYYY-MM-DD')
   const currentCategorySpend = readNativeCategorySpend(currentMonthStart, today, 'group_order')
   const historicalCategorySpend = readNativeCategorySpend(
     historicalStart,
@@ -148,7 +153,6 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
   for (const row of historicalCategorySpend) {
     averagesByCategory.set(`${row.currency}:${row.category_id ?? 'uncategorized'}`, row.total / 3)
   }
-  const projectionFactor = dayjs().daysInMonth() / dayjs().date()
   for (const row of currentCategorySpend) {
     const key = `${row.currency}:${row.category_id ?? 'uncategorized'}`
     const averageMonthly = averagesByCategory.get(key)
@@ -177,13 +181,13 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
      FROM (
        SELECT t.id, t.description, UPPER(TRIM(t.currency)) AS currency, t.amount, t.date
         FROM transactions t
-        WHERE t.type = 'expense' AND t.is_recurring = 1 AND t.date >= $1
+        WHERE t.type = 'expense' AND t.is_recurring = 1 AND t.date >= $1 AND t.date <= $2
           AND ${REPORTED_CASH_FLOW_SQL}
         ORDER BY date ASC
       )
      GROUP BY description, currency
      HAVING COUNT(*) >= 2`,
-    [dayjs().subtract(90, 'day').format('YYYY-MM-DD')]
+    [historyStart, today]
   )
   for (const row of recurringAmounts) {
     const amounts = row.amounts.split(',').map(Number)
@@ -209,10 +213,10 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
             ${CATEGORY_LABEL_SQL} AS category_name, t.type
      FROM transactions t
      LEFT JOIN categories c ON t.category_id = c.id
-     WHERE t.type = 'expense' AND t.amount >= $1 AND t.date >= $2
+     WHERE t.type = 'expense' AND t.amount >= $1 AND t.date >= $2 AND t.date <= $3
        AND ${REPORTED_CASH_FLOW_SQL}
      ORDER BY t.currency ASC, t.amount DESC`,
-    [thresholdCentavos, dayjs().subtract(7, 'day').format('YYYY-MM-DD')]
+    [thresholdCentavos, weekStart, today]
   )
   for (const row of largeTransactions) {
     anomalies.push({
@@ -229,11 +233,17 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
 
   const mainConversion = readMainAnomalies(
     thresholdCentavos,
-    historicalStart,
-    historicalEnd,
-    currentMonthStart,
-    recentWindowStart,
-    today,
+    {
+      today,
+      validationStart,
+      historyStart,
+      historicalStart,
+      historicalEnd,
+      currentMonthStart,
+      recentWindowStart,
+      weekStart,
+      projectionFactor,
+    },
     anomalies
   )
 
@@ -268,11 +278,17 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
  */
 function readMainAnomalies(
   thresholdCentavos: number,
-  historicalStart: string,
-  historicalEnd: string,
-  currentMonthStart: string,
-  recentWindowStart: string,
-  today: string,
+  window: {
+    today: string
+    validationStart: string
+    historyStart: string
+    historicalStart: string
+    historicalEnd: string
+    currentMonthStart: string
+    recentWindowStart: string
+    weekStart: string
+    projectionFactor: number
+  },
   nativeAnomalies: Array<{
     id: string
     transactionId?: string
@@ -280,13 +296,18 @@ function readMainAnomalies(
     severity: AnomalySeverity
   }>
 ) {
-  const historyStart = dayjs().subtract(90, 'day').format('YYYY-MM-DD')
-  const realized = readConvertedCashFlow(
-    historicalStart < historyStart ? historicalStart : historyStart,
+  const {
     today,
-    undefined,
-    { expensesOnly: true }
-  )
+    validationStart,
+    historyStart,
+    historicalStart,
+    historicalEnd,
+    currentMonthStart,
+    recentWindowStart,
+    weekStart,
+    projectionFactor,
+  } = window
+  const realized = readConvertedCashFlow(validationStart, today, undefined, { expensesOnly: true })
   const current = readConvertedCashFlow(currentMonthStart, today, undefined, { expensesOnly: true })
   const historical = readConvertedCashFlow(historicalStart, historicalEnd, undefined, {
     expensesOnly: true,
@@ -364,7 +385,7 @@ function readMainAnomalies(
         const previous = historical.categories.find((row) => row.categoryId === category.categoryId)
         if (!category.complete || !previous?.complete || !previous.expenseCentavos) continue
         const average = previous.expenseCentavos / 3
-        const projected = (category.expenseCentavos! * dayjs().daysInMonth()) / dayjs().date()
+        const projected = category.expenseCentavos! * projectionFactor
         const ratio = projected / average
         if (ratio <= 1.5) continue
         knownAnomalies.push({
@@ -376,7 +397,6 @@ function readMainAnomalies(
         })
       }
     }
-    const weekStart = dayjs().subtract(7, 'day').format('YYYY-MM-DD')
     for (const row of parentRows.filter(
       (row) => row.date >= weekStart && row.amount >= thresholdCentavos
     )) {

@@ -1,3 +1,4 @@
+import { resolveReportWindow } from '@shikin/finance-core'
 import { readNetConsumption } from '../consumption-read.js'
 import {
   REPORTING_CTE,
@@ -8,8 +9,7 @@ import {
 import {
   dayjs,
   query,
-  readInsightBudgetComparison,
-  type BudgetScoreRow,
+  readInsightBudgetComparisons,
   formatMoney,
   toDisplayAmount,
   uniqueCurrencies,
@@ -97,12 +97,7 @@ export async function generateSpendingRecapSummary(
   const previousMain = readConvertedCashFlow(previousStart, previousEnd)
   const budgetComparisons =
     type === 'monthly'
-      ? query<BudgetScoreRow & { name: string }>(
-          'SELECT id, name, amount, currency, category_id, period FROM budgets WHERE is_active = 1'
-        ).map((budget) => ({
-          name: budget.name,
-          ...readInsightBudgetComparison(budget, start, end),
-        }))
+      ? readInsightBudgetComparisons(end, resolveReportWindow({ period: 'month', asOf: end }))
       : []
   const mainConversion = {
     toCurrency: current.success ? current.toCurrency : null,
@@ -429,7 +424,7 @@ export async function generateSpendingRecapSummary(
     }
     if (budgetComparisons.some((budget) => !budget.spending.success)) {
       summaryParts.push(
-        'Budget comparison unavailable: direct dated rates into the original plan currencies are required.'
+        'Some budgets cannot be assessed for this month. See budgetComparisons for period, coverage, or conversion issues.'
       )
     }
     const overBudget = budgetComparisons.filter((budget) => budget.isOverBudget === true)

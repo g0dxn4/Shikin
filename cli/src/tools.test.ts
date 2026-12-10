@@ -6587,6 +6587,7 @@ describe('CLI tool validation regressions', () => {
 
     mockQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes('sqlite_master')) return [{ count: 1 }]
+      if (sql.includes("FROM settings WHERE key = 'main_currency'")) return [{ value: 'USD' }]
       if (sql.includes('PRAGMA table_info(budgets)')) {
         return [
           'id',

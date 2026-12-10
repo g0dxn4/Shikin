@@ -598,13 +598,16 @@ describe('insights summaries with a real temporary SQLite database', () => {
          VALUES ('acct', 'Checking', 'checking', 'USD', 100000, 0)`
       ).run()
       db.prepare(
+        `INSERT INTO categories (id, name, type) VALUES ('split-category', 'Split fixture', 'expense')`
+      ).run()
+      db.prepare(
         `INSERT INTO transactions
           (id, account_id, type, amount, currency, description, date)
          VALUES ('split', 'acct', 'expense', 1000, 'USD', 'Split expense', ?)`
       ).run(dayjs().format('YYYY-MM-DD'))
       db.prepare(
         `INSERT INTO transaction_splits (id, transaction_id, category_id, amount)
-         VALUES ('split-a', 'split', NULL, 400), ('split-b', 'split', NULL, 500)`
+         VALUES ('split-a', 'split', 'split-category', 400), ('split-b', 'split', 'split-category', 500)`
       ).run()
     })
 

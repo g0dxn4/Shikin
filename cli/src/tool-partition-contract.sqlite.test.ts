@@ -1455,6 +1455,13 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "required": true,
               },
               {
+                "count": 1,
+                "hint": "Run shikin set-main-currency --currency YOUR_CODE to enable default currency reports and writes. Reads of native amounts do not require it.",
+                "key": "main_currency",
+                "ok": true,
+                "required": true,
+              },
+              {
                 "count": 0,
                 "hint": "Run shikin set-account-alias --account-id ... --alias bbva-checking.",
                 "key": "account_aliases",

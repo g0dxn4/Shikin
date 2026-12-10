@@ -644,11 +644,11 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
             </section>
           </div>
         </NativePanel>
-      ) : (
+      ) : currentError === null ? (
         <NativePanel className="p-5">
           <p className="text-muted-foreground text-sm">{t('netWorth.addAccountsPrompt')}</p>
         </NativePanel>
-      )}
+      ) : null}
     </>
   )
 }

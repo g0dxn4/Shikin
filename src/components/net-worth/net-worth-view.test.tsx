@@ -44,6 +44,17 @@ globalThis.ResizeObserver = class {
 const mockReload = vi.fn().mockResolvedValue(undefined)
 const mockLoadHistory = vi.fn().mockResolvedValue(undefined)
 
+const defaultAssets = [
+  {
+    id: 'acc-1',
+    name: 'Checking',
+    type: 'checking',
+    currency: 'USD',
+    balance: 200000,
+    convertedBalance: 200000 as number | null,
+  },
+]
+
 let mockState = {
   loaded: true,
   currentError: null as string | null,
@@ -56,16 +67,7 @@ let mockState = {
   missingCurrencies: [] as string[],
   unresolvedAccountIds: [] as string[],
   incompleteHoldingIds: [] as string[],
-  assetBreakdown: [
-    {
-      id: 'acc-1',
-      name: 'Checking',
-      type: 'checking',
-      currency: 'USD',
-      balance: 200000,
-      convertedBalance: 200000,
-    },
-  ],
+  assetBreakdown: defaultAssets,
   liabilityBreakdown: [] as Array<{
     id: string
     name: string
@@ -210,6 +212,7 @@ describe('Net worth tab', () => {
     mockState = {
       ...mockState,
       currentError: null,
+      assetBreakdown: defaultAssets,
       totalsComplete: true,
       missingCurrencies: [],
       unresolvedAccountIds: [],
@@ -477,6 +480,8 @@ describe('Net worth tab', () => {
       netWorth: null,
       totalAssets: null,
       totalLiabilities: null,
+      assetBreakdown: [],
+      liabilityBreakdown: [],
       totalsComplete: false,
       currentError: 'no such table: instrument_prices',
     }
@@ -484,6 +489,7 @@ describe('Net worth tab', () => {
     render(<NetWorth />)
 
     expect(screen.queryByText('netWorth.live')).not.toBeInTheDocument()
+    expect(screen.queryByText('netWorth.addAccountsPrompt')).not.toBeInTheDocument()
     expect(
       screen.getByText(/netWorth\.unavailable · no such table: instrument_prices/)
     ).toBeInTheDocument()

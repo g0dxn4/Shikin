@@ -260,6 +260,8 @@ export const useNetWorthStore = create<NetWorthState>((set, get) => ({
           preferredCurrency: null,
           currentAuthorityKey: null,
           currentError: getErrorMessage(error),
+          assetBreakdown: [],
+          liabilityBreakdown: [],
           missingCurrencies: [],
           unresolvedAccountIds: [],
           incompleteHoldingIds: [],

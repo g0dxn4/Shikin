@@ -218,6 +218,34 @@ describe('net-worth root loading ownership', () => {
       ...valuation(targetCurrency),
       netWorthCentavos: 12_345,
       totalAssetsCentavos: 12_345,
+      accounts: [
+        {
+          id: 'a1',
+          name: 'Checking',
+          type: 'checking',
+          currency: 'USD',
+          rawBalanceCentavos: 12_345,
+          assetCentavos: 12_345,
+          liabilityCentavos: 0,
+          valuationMode: 'cash_plus_holdings' as const,
+          linkedHoldingIds: [],
+          included: true,
+          reason: null,
+        },
+        {
+          id: 'c1',
+          name: 'Card',
+          type: 'credit_card',
+          currency: 'USD',
+          rawBalanceCentavos: -500,
+          assetCentavos: 0,
+          liabilityCentavos: 500,
+          valuationMode: 'cash_plus_holdings' as const,
+          linkedHoldingIds: [],
+          included: true,
+          reason: null,
+        },
+      ],
     }))
     await useNetWorthStore.getState().reload('1y')
     expect(useNetWorthStore.getState()).toMatchObject({
@@ -225,6 +253,8 @@ describe('net-worth root loading ownership', () => {
       totalsComplete: true,
       currentError: null,
     })
+    expect(useNetWorthStore.getState().assetBreakdown).toHaveLength(1)
+    expect(useNetWorthStore.getState().liabilityBreakdown).toHaveLength(1)
 
     mockRead.mockRejectedValueOnce(new Error('no such table: instrument_prices'))
     await expect(useNetWorthStore.getState().reload('1y')).rejects.toThrow('instrument_prices')
@@ -232,6 +262,8 @@ describe('net-worth root loading ownership', () => {
       netWorth: null,
       totalsComplete: false,
       currentError: 'no such table: instrument_prices',
+      assetBreakdown: [],
+      liabilityBreakdown: [],
     })
 
     mockRead.mockImplementationOnce(async ({ targetCurrency }) => valuation(targetCurrency))

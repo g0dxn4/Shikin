@@ -317,8 +317,8 @@ describe('built-in Commander boundaries', () => {
     }
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     for (const [args, message] of [
-      [['--unknown', 'value'], 'Unknown option --unknown for forward-demo.'],
-      [['extra', 'argument'], 'Unexpected positional argument "extra". Use --option value pairs.'],
+      [['--unknown', 'value'], "error: unknown option '--unknown'"],
+      [['extra', 'argument'], 'error: too many arguments. Expected 0 arguments but got 2.'],
     ] as const) {
       await createProgram([tool]).parseAsync([
         'node',
@@ -898,7 +898,7 @@ describe('CLI command execution', () => {
     expect(JSON.parse(logSpy.mock.calls[1]?.[0] as string)).toMatchObject({
       success: false,
       code: 'COMMAND_ERROR',
-      message: 'Unknown option --active-only for validate-boolean-demo.',
+      message: "error: unknown option '--active-only=false'",
     })
     expect(close).toHaveBeenCalledTimes(2)
   })
@@ -1954,6 +1954,62 @@ describe('CLI argument parsing characterization', () => {
     return { stdout, stderr, thrown, exitCode: process.exitCode }
   }
 
+  it.each(['--active=tru', '--splits=[{"active":0}]'])(
+    'rejects invalid boolean %s before execution and during validation',
+    async (arg) => {
+      const fixture = createParseDemoTool()
+      const tool = {
+        ...fixture,
+        schema: fixture.schema.extend({
+          splits: z.array(z.object({ active: z.boolean() })).optional(),
+        }),
+      }
+      const executed = await runCli([tool as unknown as typeof fixture], ['parse-demo', arg])
+      const validated = await runCli(
+        [tool as unknown as typeof fixture],
+        ['validate', 'parse-demo', arg]
+      )
+
+      expect(executed.stdout).toEqual([
+        expect.objectContaining({ success: false, code: 'VALIDATION_ERROR' }),
+      ])
+      expect(validated.stdout).toEqual(executed.stdout)
+      expect(tool.execute).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['--dry-run=true', '--no-active-only=false'])(
+    'rejects inline values on presence-only flag %s in execute and validate',
+    async (arg) => {
+      const fixture = createParseDemoTool()
+      const tool = {
+        ...fixture,
+        schema: fixture.schema.extend({ activeOnly: z.boolean().default(true) }),
+      }
+      const toolList = [tool as unknown as typeof fixture]
+      const executed = await runCli(toolList, ['parse-demo', arg], {
+        captureCommanderErrors: true,
+      })
+      const validated = await runCli(toolList, ['validate', 'parse-demo', arg])
+
+      expect(executed.thrown).toMatchObject({ code: 'commander.unknownOption' })
+      expect(validated.stdout).toEqual([expect.objectContaining({ success: false })])
+      expect(tool.execute).not.toHaveBeenCalled()
+    }
+  )
+
+  it('keeps the option terminator and flag-shaped values when validating a target', async () => {
+    const tool = createParseDemoTool()
+    const terminated = await runCli([tool], ['validate', 'parse-demo', '--', '--active'])
+    const flagValue = await runCli([tool], ['validate', 'parse-demo', '--note', '--json'])
+
+    expect(terminated.stdout).toEqual([expect.objectContaining({ success: false })])
+    expect(flagValue.stdout).toEqual([
+      expect.objectContaining({ success: true, input: { note: '--json', dryRun: false } }),
+    ])
+    expect(tool.execute).not.toHaveBeenCalled()
+  })
+
   describe('validate argument parser', () => {
     const cases: Array<{
       label: string
@@ -2015,8 +2071,17 @@ describe('CLI argument parsing characterization', () => {
         args: ['--active', 'maybe'],
         outcome: {
           failure: {
-            code: 'COMMAND_ERROR',
-            message: 'Unexpected positional argument "maybe". Use --option value pairs.',
+            code: 'VALIDATION_ERROR',
+            message: 'Validation error',
+            issues: [
+              {
+                code: 'invalid_type',
+                expected: 'boolean',
+                received: 'string',
+                path: ['active'],
+                message: 'Expected boolean, received string',
+              },
+            ],
           },
         },
       },
@@ -2024,24 +2089,37 @@ describe('CLI argument parsing characterization', () => {
         label: 'negation of a non-boolean',
         args: ['--no-amount'],
         outcome: {
-          failure: { code: 'COMMAND_ERROR', message: 'Unknown option --no-amount for parse-demo.' },
+          failure: {
+            code: 'COMMAND_ERROR',
+            message: "error: unknown option '--no-amount'\n(Did you mean --amount?)",
+          },
         },
       },
       {
         label: 'missing value at the end',
         args: ['--amount'],
-        outcome: { failure: { code: 'COMMAND_ERROR', message: 'Missing value for --amount.' } },
+        outcome: {
+          failure: {
+            code: 'COMMAND_ERROR',
+            message: "error: option '--amount <value>' argument missing",
+          },
+        },
       },
       {
-        label: 'missing value before another option',
+        label: 'required value consumes the next token even if flag-shaped',
         args: ['--amount', '--type', 'x'],
-        outcome: { failure: { code: 'COMMAND_ERROR', message: 'Missing value for --amount.' } },
+        outcome: {
+          failure: {
+            code: 'COMMAND_ERROR',
+            message: 'error: too many arguments. Expected 0 arguments but got 1.',
+          },
+        },
       },
       {
         label: 'unknown inline option',
         args: ['--bogus=1'],
         outcome: {
-          failure: { code: 'COMMAND_ERROR', message: 'Unknown option --bogus for parse-demo.' },
+          failure: { code: 'COMMAND_ERROR', message: "error: unknown option '--bogus=1'" },
         },
       },
       {
@@ -2050,21 +2128,24 @@ describe('CLI argument parsing characterization', () => {
         outcome: {
           failure: {
             code: 'COMMAND_ERROR',
-            message: 'Unexpected positional argument "stray". Use --option value pairs.',
+            message: 'error: too many arguments. Expected 0 arguments but got 1.',
           },
         },
       },
       {
         label: 'double dash before options',
         args: ['--', '--amount', '5'],
-        outcome: { input: { amount: 5, dryRun: false } },
+        outcome: {
+          failure: {
+            code: 'COMMAND_ERROR',
+            message: 'error: too many arguments. Expected 0 arguments but got 2.',
+          },
+        },
       },
       {
         label: 'double dash after options',
         args: ['--amount', '5', '--'],
-        outcome: {
-          failure: { code: 'COMMAND_ERROR', message: 'Unknown option -- for parse-demo.' },
-        },
+        outcome: { input: { amount: 5, dryRun: false } },
       },
       {
         label: 'valid splits JSON',
@@ -2123,7 +2204,9 @@ describe('CLI argument parsing characterization', () => {
       {
         label: 'defaulted boolean inline value',
         args: ['--dry-run=false'],
-        outcome: { input: { dryRun: false } },
+        outcome: {
+          failure: { code: 'COMMAND_ERROR', message: "error: unknown option '--dry-run=false'" },
+        },
       },
     ]
 

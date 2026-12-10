@@ -55,7 +55,7 @@ export async function noteExists(relativePath: string): Promise<boolean> {
 }
 
 export async function listNotes(directory?: string): Promise<string[]> {
-  const targetPath = directory ? resolveNotebookPath(directory) : NOTEBOOK_DIR
+  const targetPath = resolveNotebookPath(directory ?? '')
   if (!existsSync(targetPath)) return []
   const entries = readdirSync(targetPath, { withFileTypes: true })
   const results: string[] = []

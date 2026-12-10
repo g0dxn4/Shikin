@@ -1,8 +1,19 @@
-import { CURRENT_SHIKIN_MIGRATIONS } from '@shikin/finance-core'
+import {
+  CURRENT_SHIKIN_MIGRATIONS,
+  getEffectiveLedgerStatus,
+  type LedgerEntry,
+} from '@shikin/finance-core'
 import { query } from './database.js'
 import type { ToolDefinition } from './tools.js'
 
 export const EXPECTED_MIGRATIONS = CURRENT_SHIKIN_MIGRATIONS
+
+type DiagnoseBalance = {
+  accountId: string
+  accountName: string
+  storedBalance: number
+  computedBalance: number
+}
 
 type DiagnoseSummary = {
   success: boolean
@@ -33,13 +44,7 @@ type DiagnoseSummary = {
       }
       balances: {
         ok: boolean
-        mismatches: Array<{
-          accountId: string
-          accountName: string
-          storedBalance: number
-          computedBalance: number
-          difference: number
-        }>
+        mismatches: Array<DiagnoseBalance & { difference: number }>
       }
       recurringRuleCurrency: {
         checked: boolean
@@ -67,7 +72,10 @@ function normalizeCurrency(value: string | null | undefined): string {
   return typeof value === 'string' ? value.trim().toUpperCase() : ''
 }
 
-export function getDiagnoseSummary(toolDefinitions: ToolDefinition[], deep: boolean): DiagnoseSummary {
+export function getDiagnoseSummary(
+  toolDefinitions: ToolDefinition[],
+  deep: boolean
+): DiagnoseSummary {
   const toolCount = toolDefinitions.length
   const migrations = query<{ name: string }>('SELECT name FROM _migrations ORDER BY id ASC')
   const accountCount =
@@ -123,16 +131,18 @@ export function getDiagnoseSummary(toolDefinitions: ToolDefinition[], deep: bool
   const unexpectedMigrations = appliedMigrationNames.filter(
     (migration) => !expectedMigrationSet.has(migration as (typeof EXPECTED_MIGRATIONS)[number])
   )
-  const balanceRows = query<{
-    accountId: string
-    accountName: string
-    storedBalance: number
-    computedBalance: number
-  }>(
+  const balanceRows = query<
+    DiagnoseBalance &
+      Pick<LedgerEntry, 'status' | 'ledgerTreatment' | 'transactionKind' | 'isArchived'>
+  >(
     `SELECT
        a.id AS accountId,
        a.name AS accountName,
        a.balance AS storedBalance,
+       t.status,
+       t.ledger_treatment AS ledgerTreatment,
+       t.transaction_kind AS transactionKind,
+       t.is_archived AS isArchived,
        COALESCE(
          SUM(
            CASE
@@ -147,16 +157,33 @@ export function getDiagnoseSummary(toolDefinitions: ToolDefinition[], deep: bool
        ) AS computedBalance
      FROM accounts a
      LEFT JOIN transactions t ON (t.account_id = a.id OR t.transfer_to_account_id = a.id)
-       AND COALESCE(NULLIF(TRIM(t.status), ''), 'posted') IN ('posted', 'cleared')
-     GROUP BY a.id, a.name, a.balance
+     WHERE COALESCE(a.account_mode, 'transactional') <> 'snapshot_only'
+     GROUP BY a.id, t.status, t.ledger_treatment, t.transaction_kind, t.is_archived
      ORDER BY a.name ASC, a.id ASC`
   )
-  const balanceMismatches = balanceRows
-    .filter((row) => row.storedBalance !== row.computedBalance)
-    .map((row) => ({
-      ...row,
-      difference: row.storedBalance - row.computedBalance,
-    }))
+  // Aggregate in SQLite, but let the ledger determine which groups affect balances.
+  const balancesByAccount = new Map<string, DiagnoseBalance>()
+  for (const row of balanceRows) {
+    let balance = balancesByAccount.get(row.accountId)
+    if (!balance) {
+      balance = {
+        accountId: row.accountId,
+        accountName: row.accountName,
+        storedBalance: row.storedBalance,
+        computedBalance: 0,
+      }
+      balancesByAccount.set(row.accountId, balance)
+    }
+    if (getEffectiveLedgerStatus(row).postsToLedger) {
+      balance.computedBalance += row.computedBalance
+    }
+  }
+  const balanceMismatches: Array<DiagnoseBalance & { difference: number }> = []
+  for (const row of balancesByAccount.values()) {
+    if (row.storedBalance !== row.computedBalance) {
+      balanceMismatches.push({ ...row, difference: row.storedBalance - row.computedBalance })
+    }
+  }
 
   const recurringRuleColumns = query<{ name: string }>('PRAGMA table_info(recurring_rules)')
   const hasRecurringRuleCurrency = recurringRuleColumns.some((column) => column.name === 'currency')

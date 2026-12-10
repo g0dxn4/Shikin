@@ -1,9 +1,20 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import type { Command } from 'commander'
 import { z } from 'zod'
-import { OUTPUT_OPTION_KEYS } from './cli-output.js'
+import { addOutputOptions, OUTPUT_OPTION_KEYS } from './cli-output.js'
 import { schemaDescription, unwrapSchema } from './tool-input.js'
 
-export type DescribedOption = ReturnType<typeof zodToOptions>[number] & {
+type ToolOption = {
+  flag: string
+  description: string
+  required: boolean
+  isArray: boolean
+  isBoolean: boolean
+  isStructured: boolean
+  defaultValue?: unknown
+}
+
+type DescribedOption = ToolOption & {
   name: string
   type: string
   enumValues?: string[]
@@ -58,7 +69,7 @@ function getEnumValues(schema: z.ZodType): string[] | undefined {
   return Array.isArray(options) ? [...options] : undefined
 }
 
-export function kebabToCamel(value: string): string {
+function kebabToCamel(value: string): string {
   return value.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())
 }
 
@@ -67,25 +78,9 @@ function camelToKebab(value: string): string {
 }
 
 // Convert a Zod schema to commander options
-export function zodToOptions(schema: z.ZodObject<any>): Array<{
-  flag: string
-  description: string
-  required: boolean
-  isArray: boolean
-  isBoolean: boolean
-  isStructured: boolean
-  defaultValue?: unknown
-}> {
+export function zodToOptions(schema: z.ZodObject<any>): ToolOption[] {
   const shape = schema.shape
-  const options: Array<{
-    flag: string
-    description: string
-    required: boolean
-    isArray: boolean
-    isBoolean: boolean
-    isStructured: boolean
-    defaultValue?: unknown
-  }> = []
+  const options: ToolOption[] = []
 
   for (const [key, zodType] of Object.entries(shape)) {
     const { required, defaultValue } = getOptionWrapperMetadata(zodType as z.ZodType)
@@ -122,6 +117,20 @@ export function zodToOptions(schema: z.ZodObject<any>): Array<{
   }
 
   return options
+}
+
+export function registerToolOptions(command: Command, schema: z.ZodObject<any>): void {
+  addOutputOptions(command)
+  for (const option of zodToOptions(schema)) {
+    if (OUTPUT_OPTION_KEYS.has(kebabToCamel(option.flag))) continue
+    command.option(getToolOptionFlag(option), option.description, option.defaultValue as string)
+  }
+}
+
+function getToolOptionFlag(option: ToolOption): string {
+  if (!option.isBoolean) return `--${option.flag} ${option.isStructured ? '<json>' : '<value>'}`
+  if (option.defaultValue === true) return `--no-${option.flag}`
+  return option.defaultValue === undefined ? `--${option.flag} [value]` : `--${option.flag}`
 }
 
 function getOptionWrapperMetadata(schema: z.ZodType): {
@@ -190,7 +199,7 @@ function coerceValue(value: unknown, schema: z.ZodType, optionName = 'value'): u
       if (normalized === 'true') return true
       if (normalized === 'false') return false
     }
-    return value === true || value === 'true'
+    return value
   }
 
   if (zodType instanceof z.ZodString) {

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -87,6 +87,26 @@ describe('notebook path security', () => {
       /NODE_MODULE_VERSION mismatch/
     )
     expect(existsSync(join(dataHome, 'com.asf.shikin'))).toBe(false)
+  })
+
+  it('rejects default listings through a symlinked notebook root', async () => {
+    const homeDir = mkdtempSync(join(tmpdir(), 'shikin-notebook-home-'))
+    tempDirs.add(homeDir)
+    vi.stubEnv('HOME', homeDir)
+    vi.stubEnv('XDG_DATA_HOME', homeDir)
+    vi.resetModules()
+
+    const [{ listNotes }, { NOTEBOOK_DIR }] = await Promise.all([
+      import('./notebook.js'),
+      import('./notebook-path.js'),
+    ])
+    const outsideDir = join(homeDir, 'outside-notebook')
+    mkdirSync(outsideDir)
+    writeFileSync(join(outsideDir, 'private.md'), '# Private')
+    mkdirSync(join(NOTEBOOK_DIR, '..'), { recursive: true })
+    symlinkSync(outsideDir, NOTEBOOK_DIR, 'dir')
+
+    await expect(listNotes()).rejects.toThrow('Notebook directory is not a safe directory')
   })
 
   it('rejects notebook writes through symlinks inside the notebook directory', async () => {

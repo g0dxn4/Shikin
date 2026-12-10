@@ -14,11 +14,10 @@ import {
   getOutputOptions,
   isFailureResult,
   normalizeResult,
-  OUTPUT_OPTION_KEYS,
   writeOutput,
 } from './cli-output.js'
 import { executeRecordCommand } from './record-command.js'
-import { coerceInput, kebabToCamel, zodToOptions } from './cli-options.js'
+import { coerceInput, registerToolOptions } from './cli-options.js'
 import { BUILT_IN_COMMANDS, getCommandCatalog, getToolAliases } from './command-catalog.js'
 import { validateToolInput } from './validate-command.js'
 import { getDiagnoseSummary } from './diagnose-command.js'
@@ -33,6 +32,8 @@ export function createProgram(toolDefinitions: ToolDefinition[] = tools): Comman
     .name('shikin')
     .description('Shikin — control your finances from the command line')
     .version(APPLICATION_VERSION)
+    // Forward a subcommand's tokens intact, including a target's `--` terminator.
+    .enablePositionalOptions()
 
   registerBuiltInCommands(program, toolDefinitions)
   registerToolCommands(program, toolDefinitions)
@@ -72,8 +73,7 @@ function registerBuiltInCommands(program: Command, toolDefinitions: ToolDefiniti
         break
       case 'validate':
         command
-          .allowUnknownOption(true)
-          .allowExcessArguments(true)
+          .passThroughOptions()
           .action((commandName: string, args: string[] = [], options: Record<string, unknown>) => {
             runValidateCommand(commandName, args, options, toolDefinitions)
           })
@@ -124,8 +124,8 @@ function runValidateCommand(
   options: Record<string, unknown>,
   toolDefinitions: ToolDefinition[]
 ): void {
-  const outputOptions = getOutputOptions(options)
-  const result = validateToolInput(commandName, args, toolDefinitions)
+  const { result, targetOptions } = validateToolInput(commandName, args, toolDefinitions)
+  const outputOptions = getOutputOptions({ ...options, ...targetOptions, redacted: false })
   writeOutput(result, outputOptions)
   if (isFailureResult(normalizeResult(result))) process.exitCode = 1
   close()
@@ -157,27 +157,9 @@ function registerToolCommands(program: Command, toolDefinitions: ToolDefinition[
 
 function registerToolCommand(program: Command, tool: ToolDefinition): void {
   const cmd = program.command(tool.name).description(tool.description)
-  addOutputOptions(cmd)
-
   for (const alias of getToolAliases(tool)) cmd.alias(alias)
-  registerToolOptions(cmd, tool)
+  registerToolOptions(cmd, tool.schema)
   cmd.action((opts: Record<string, unknown>) => runToolCommand(tool, opts))
-}
-
-function registerToolOptions(cmd: Command, tool: ToolDefinition): void {
-  const schemaShape = tool.schema.shape
-  if (!schemaShape || Object.keys(schemaShape).length === 0) return
-
-  for (const option of zodToOptions(tool.schema)) {
-    if (OUTPUT_OPTION_KEYS.has(kebabToCamel(option.flag))) continue
-    cmd.option(getToolOptionFlag(option), option.description, option.defaultValue as string)
-  }
-}
-
-function getToolOptionFlag(option: ReturnType<typeof zodToOptions>[number]): string {
-  if (!option.isBoolean) return `--${option.flag} ${option.isStructured ? '<json>' : '<value>'}`
-  if (option.defaultValue === true) return `--no-${option.flag}`
-  return option.defaultValue === undefined ? `--${option.flag} [value]` : `--${option.flag}`
 }
 
 async function runToolCommand(tool: ToolDefinition, opts: Record<string, unknown>): Promise<void> {

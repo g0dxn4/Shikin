@@ -245,7 +245,14 @@ function getDuplicateSanityFindings(input: { redacted: boolean; limit: number })
       windowDays: match.windowDays,
       similarityThreshold: match.similarityThreshold,
       duplicateSignals: match.signals,
-      provenance: match.provenance,
+      provenance: input.redacted
+        ? {
+            candidateSource: redactText(match.provenance.candidateSource, true),
+            existingSource: redactText(match.provenance.existingSource, true),
+            candidateExternalIds: match.provenance.candidateExternalIds.map(() => REDACTED_VALUE),
+            existingExternalIds: match.provenance.existingExternalIds.map(() => REDACTED_VALUE),
+          }
+        : match.provenance,
       message:
         match.kind === 'exact_duplicate'
           ? `Transactions ${transactionIds[0]} and ${transactionIds[1]} match on ${match.signals.join(', ')}.`

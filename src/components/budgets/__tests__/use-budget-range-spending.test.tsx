@@ -51,6 +51,38 @@ describe('canonical category actuals', () => {
       rows: [{ categoryId: 'food', spending: { totalCentavos: 25000 } }],
     })
   })
+  it('shows native evidence per category when there is no main currency', async () => {
+    const snapshot = scopedFixture()
+    const window = resolveReportWindow(fixtureWindow)
+    read.mockResolvedValue({
+      // The reader projects against an arbitrary supported code: native amounts remain, no main currency.
+      result: projectScopedReport({
+        dataset: snapshot.dataset,
+        scope: { categoryIds: ['food'] },
+        window,
+        currency: 'USD',
+        basis: 'gross_cashflow',
+      }),
+      window,
+      accounts: snapshot.accounts,
+      categories: snapshot.categories,
+      mainCurrency: null,
+    })
+    const { result } = renderHook(() => useBudgetRangeSpending(categories, 'this-month'))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(read.mock.calls[0][0]).toMatchObject({ nativeOnly: true })
+    expect(result.current.error).toBeNull()
+    expect(result.current.mainCurrency).toBeNull()
+    expect(result.current.result).toBeNull()
+    expect(result.current.rows[0].spending).toMatchObject({
+      complete: true,
+      currency: null,
+      totalCentavos: null,
+      knownTotalCentavos: null,
+      nativeTotals: [{ currency: 'MXN', amountCentavos: 25000 }],
+      unresolvedIds: [],
+    })
+  })
   it.each(['income', 'expense'] as const)(
     'uses expense completeness when a selected %s lacks FX',
     async (type) => {

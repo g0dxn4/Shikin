@@ -76,6 +76,44 @@ describe('budget pane', () => {
     })
   })
 
+  it('averages a custom window over the days it covers and does not project the period', () => {
+    renderPane(
+      budgetFixture({
+        window: { start: '2026-01-20', end: '2026-01-20' },
+        spent: 10000,
+        knownSpent: 10000,
+        remaining: 90000,
+        percentUsed: 10,
+        allocations: [{ id: 'expense', date: '2026-01-20', centavos: 10000 }],
+      })
+    )
+    const average = screen.getByText('Daily average').nextElementSibling
+    expect(average).toHaveTextContent('$100.00')
+    expect(screen.queryByText(/At this pace by/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Above even pace')).not.toBeInTheDocument()
+    expect(document.querySelector('[data-budget-pace-marker]')).toBeNull()
+  })
+
+  it('projects the period only from a window that starts with it', () => {
+    renderPane(budgetFixture({ spent: 10000, knownSpent: 10000, remaining: 90000 }))
+    expect(screen.getByText('Daily average').nextElementSibling).toHaveTextContent('$5.00')
+    expect(screen.getByText(/At this pace by/).nextElementSibling).toHaveTextContent('$155.00')
+  })
+
+  it('counts a plan one cent over as over budget though its percent rounds to 100', () => {
+    renderPane(
+      budgetFixture({
+        amount: 10000,
+        limitCentavos: 10000,
+        spent: 10001,
+        remaining: -1,
+        percentUsed: 100,
+      })
+    )
+    expect(screen.getByText('100% used')).toBeInTheDocument()
+    expect(document.querySelector('[data-budget-status="overBudget"]')).not.toBeNull()
+  })
+
   it('reads one plan: Left as the hero, a real progressbar and its meta outside details', async () => {
     renderPane(budgetFixture())
     expect(screen.getByRole('heading', { name: 'Food plan' })).toBeInTheDocument()

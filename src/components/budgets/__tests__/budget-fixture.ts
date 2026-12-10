@@ -29,10 +29,11 @@ export function budgetFixture(
     ...plan
   } = overrides
   const currency = plan.currency ?? 'USD'
+  const categoryId = plan.category_id === undefined ? 'food' : plan.category_id
   return {
     id: 'food',
     name: 'Food plan',
-    category_id: 'food',
+    category_id: categoryId,
     categoryName: 'Food',
     categoryColor: '#f97316',
     amount: 100000,
@@ -67,7 +68,14 @@ export function budgetFixture(
         periodStart: planPeriod.start,
         periodEnd: planPeriod.end,
       },
-      scope: {},
+      scope: {
+        accountIds: [],
+        excludeAccountIds: [],
+        categoryIds: categoryId ? [categoryId] : [],
+        excludeCategoryIds: [],
+        tags: [],
+        excludeTags: [],
+      },
       transactionIds: allocations.map((row) => row.id),
       allocations: allocations.map((row) => ({
         transactionId: row.id,

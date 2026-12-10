@@ -1,4 +1,5 @@
 import {
+  FX_CURRENCIES,
   FX_RATE_SELECT,
   resolveBudgetScope,
   resolveReportWindow,
@@ -121,16 +122,16 @@ export function projectBudget(
   })
   const comparison = budgetWindowComparability(window, budget.period)
   const spent = result.budgetUsage.amountCentavos
+  // The legacy single `category_id` is empty for several categories and for uncategorized only,
+  // so the plan's category comes from its normalized scope.
+  const categoryIds = result.scope?.categoryIds ?? []
+  const onlyCategoryId = categoryIds.length === 1 ? categoryIds[0] : null
+  const onlyCategory = snapshot.categories.find((c) => c.id === onlyCategoryId)
   return {
     ...budget,
     currency: budget.currency,
-    categoryName:
-      snapshot.categories.find((c) => c.id === budget.category_id)?.name ??
-      budget.category_id ??
-      '',
-    categoryColor:
-      snapshot.categories.find((c) => c.id === budget.category_id)?.color ??
-      'var(--muted-foreground)',
+    categoryName: onlyCategory?.name ?? onlyCategoryId ?? '',
+    categoryColor: onlyCategory?.color ?? 'var(--muted-foreground)',
     result,
     comparison,
     limitCentavos: comparison.limitComparable ? budget.amount : null,
@@ -153,11 +154,25 @@ export interface ScopedReadInput {
   basis: ScopedActualBasis | 'recurring_estimate'
   groupBy?: ScopedReportGroupBy
   window?: ReportWindowInput
+  /**
+   * Read native amounts even when there is no currency to convert to. The projection then has no
+   * target denomination: every converted figure stays unavailable and `mainCurrency` is null.
+   */
+  nativeOnly?: boolean
 }
+/**
+ * The projection needs some supported code even when nothing is to be converted. A native-only
+ * read never shows figures converted to it: callers use `nativeAmounts` and the main currency
+ * stays null.
+ */
+const NATIVE_ONLY_PROJECTION_CURRENCY = FX_CURRENCIES[0]
 export async function readScopedReport(input: ScopedReadInput) {
   return withTransaction(async (tx) => {
     const snapshot = await loadScopedSnapshot(tx)
-    const currency = input.currency || snapshot.mainCurrency
+    const currency =
+      input.currency ||
+      snapshot.mainCurrency ||
+      (input.nativeOnly && NATIVE_ONLY_PROJECTION_CURRENCY)
     if (!currency)
       throw new Error('Configure a database main currency or choose an explicit report currency.')
     const window = resolveReportWindow(input.window)

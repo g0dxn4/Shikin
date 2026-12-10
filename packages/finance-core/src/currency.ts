@@ -8,6 +8,24 @@ export interface CurrencyTotal {
   amountCentavos: number
 }
 
+/** ISO 4217 codes are three letters; any other stored code (USDT, BTC-like assets) is not a currency to Intl. */
+export function isIsoCurrencyCode(code: string): boolean {
+  return /^[A-Za-z]{3}$/.test(code)
+}
+
+/**
+ * Fraction digits to show for an amount stored as integer centavos in an ISO currency. The ledger
+ * keeps two decimals whatever the currency, so Intl's own default (0 for JPY) would hide stored
+ * value: ¥12.34 must not read ¥12. Whole amounts keep the currency's default; a non-zero
+ * remainder always shows at least two digits.
+ */
+export function moneyFractionDigits(centavos: number, currency: string): number {
+  const digits =
+    new Intl.NumberFormat('en-US', { style: 'currency', currency }).resolvedOptions()
+      .maximumFractionDigits ?? 2
+  return centavos % 100 !== 0 ? Math.max(digits, 2) : digits
+}
+
 /** Aggregate integer centavos before any exchange-rate conversion. */
 export function aggregateCentavosByCurrency(
   amounts: ReadonlyArray<CurrencyAmount>

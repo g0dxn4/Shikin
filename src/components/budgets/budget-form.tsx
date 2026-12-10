@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -63,6 +63,8 @@ export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: Budge
   const [loadError, setLoadError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
   const [explicitCurrency, setExplicitCurrency] = useState(Boolean(budget))
+  // The database default may arrive after the user chose a currency; it never replaces a choice.
+  const currencyChosen = useRef(Boolean(budget))
   const [scope, setScope] = useState<NormalizedReportScope | null>(() => {
     try {
       return normalizeReportScope(budget ? storedBudgetScope(budget) : undefined)
@@ -100,7 +102,7 @@ export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: Budge
         if (cancelled) return
         setSnapshot(data)
         setLoadError(null)
-        if (!budget) setValue('currency', data.mainCurrency ?? '')
+        if (!currencyChosen.current) setValue('currency', data.mainCurrency ?? '')
       })
       .catch((error) => {
         if (!cancelled) setLoadError(getErrorMessage(error))
@@ -282,6 +284,7 @@ export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: Budge
           <CurrencyControl
             value={currency}
             onChange={(value) => {
+              currencyChosen.current = true
               setExplicitCurrency(true)
               if (value !== currency) {
                 setValue('currency', value, { shouldDirty: true })

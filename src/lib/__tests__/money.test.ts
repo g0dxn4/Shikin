@@ -71,6 +71,20 @@ describe('money utilities', () => {
       }
     })
 
+    it('keeps stored fractions in zero-decimal currencies', () => {
+      expect(formatMoney(1234, 'JPY', 'en-US')).toBe('¥12.34')
+      expect(formatMoney(49, 'JPY', 'en-US')).toBe('¥0.49')
+      expect(formatMoney(-1234, 'JPY', 'en-US')).toBe('-¥12.34')
+      expect(formatMoney(123400, 'JPY', 'en-US')).toBe('¥1,234')
+      expect(formatMoney(1234, 'JPY', 'es-MX')).toBe('12.34\u00a0JPY')
+    })
+
+    it('renders asset codes without Intl currency style instead of throwing', () => {
+      expect(formatMoney(1201, 'USDT', 'en-US')).toBe('12.01 USDT')
+      expect(formatMoney(-1201, 'USDT', 'es-ES')).toBe('-12.01 USDT')
+      expect(formatMoney(1200, 'USDT', 'en-US')).toBe('12.00 USDT')
+    })
+
     it('keeps English amounts as they were', () => {
       expect(formatMoney(940960, 'USD', 'en')).toBe('$9,409.60')
       expect(formatMoney(15846918, 'MXN', 'en')).toBe('MX$158,469.18')

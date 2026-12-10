@@ -41,6 +41,24 @@ export function categoryMarkColor(color: string | null | undefined): string {
   return 'var(--color-muted-foreground)'
 }
 
+/**
+ * What the plan covers, from its normalized scope: no category filter, one category,
+ * uncategorized only, several categories, or everything except some.
+ */
+export function budgetCategoryLabel(t: TFunction<'budgets'>, budget: DisplayBudget): string {
+  const scope = budget.result?.scope
+  if (!scope) return budget.categoryName || t('scoped.allCategories')
+  const { categoryIds, excludeCategoryIds } = scope
+  if (categoryIds.length === 0) {
+    return excludeCategoryIds.length > 0
+      ? t('table.allCategoriesExcept', { count: excludeCategoryIds.length })
+      : t('scoped.allCategories')
+  }
+  if (categoryIds.length > 1) return t('table.categoryCount', { count: categoryIds.length })
+  const [only] = categoryIds
+  return only === null ? t('scoped.uncategorized') : budget.categoryName || only!
+}
+
 /** The plan's full reading for assistive technology: usage, money and status in one sentence. */
 export function budgetUsageLabel(
   t: TFunction<'budgets'>,
@@ -51,7 +69,7 @@ export function budgetUsageLabel(
   const currency = budget.currency
   const values = {
     name: budget.name,
-    category: budget.categoryName || t('scoped.allCategories'),
+    category: budgetCategoryLabel(t, budget),
     spent: budgetMoney(budget.spent, currency, locale),
     limit: budgetMoney(budget.limitCentavos, currency, locale),
     remaining: budgetMoney(budget.remaining, currency, locale),

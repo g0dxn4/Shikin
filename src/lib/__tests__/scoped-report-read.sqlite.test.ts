@@ -85,6 +85,36 @@ describe('scoped frontend adapter on disposable SQLite', () => {
     const snapshot = await readScopedSnapshot()
     expect(projectBudget(snapshot, snapshot.budgets[0], window).spent).toBe(25000)
   })
+  it('reads native category amounts without a main currency, never converting or defaulting', async () => {
+    state.db!.exec("DELETE FROM settings WHERE key='main_currency'")
+    await expect(report({ groupBy: 'category' })).rejects.toThrow(/main currency/)
+    const read = await report({ groupBy: 'category', nativeOnly: true })
+    expect(read.mainCurrency).toBeNull()
+    if (read.result.basis === 'recurring_estimate') throw new Error('expected an actual read')
+    expect(read.result.nativeTotals).toEqual([
+      expect.objectContaining({
+        currency: 'MXN',
+        known: expect.objectContaining({ expenseCentavos: 25000 }),
+      }),
+    ])
+    expect(read.result.allocations[0]).toMatchObject({
+      categoryId: 'food',
+      currency: 'MXN',
+      amounts: { expenseCentavos: null },
+      nativeAmounts: { expenseCentavos: 25000 },
+    })
+    expect(state.writes).toBe(0)
+  })
+  it('names a budget row from its normalized scope, not the legacy category column', async () => {
+    state.db!.exec(
+      `UPDATE budgets SET category_id = NULL, scope_json = '{"categoryIds":["food","other"]}' WHERE id='plan'`
+    )
+    let snapshot = await readScopedSnapshot()
+    expect(projectBudget(snapshot, snapshot.budgets[0], window).categoryName).toBe('')
+    state.db!.exec(`UPDATE budgets SET scope_json = '{"categoryIds":["other"]}' WHERE id='plan'`)
+    snapshot = await readScopedSnapshot()
+    expect(projectBudget(snapshot, snapshot.budgets[0], window).categoryName).toBe('Other')
+  })
   it('uses canonical split, tags and excludes without duplicate parents', async () => {
     state.db!.exec(
       "INSERT INTO transaction_splits (id,transaction_id,category_id,amount) VALUES ('s1','expense','food',15000),('s2','expense','other',10000)"

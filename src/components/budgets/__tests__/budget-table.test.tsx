@@ -94,6 +94,32 @@ describe('budget table', () => {
     expect(screen.getByText(`${formatMoney(10000, 'EUR', 'en')} over`)).toHaveClass('text-warning')
   })
 
+  it('labels each row from its normalized scope, not the legacy single category', () => {
+    const scoped = (id: string, name: string, scope: Record<string, unknown>) => {
+      const plan = budgetFixture({ id, name, category_id: null, categoryName: '' })
+      plan.result = {
+        ...plan.result!,
+        scope: { ...plan.result!.scope, ...scope },
+      } as DisplayBudget['result']
+      return plan
+    }
+    renderTable([
+      scoped('multi', 'Pets and food', { categoryIds: ['food', 'pets'] }),
+      scoped('none', 'Uncategorized only', { categoryIds: [null] }),
+      scoped('open', 'Everything', {}),
+      scoped('except', 'Not rent', { excludeCategoryIds: ['rent', 'tax'] }),
+    ])
+    const label = (id: string) =>
+      document.querySelector(`[data-budget-row="${id}"]`)!.getAttribute('aria-label')
+    expect(label('multi')).toMatch(/^Pets and food, 2 categories:/)
+    expect(label('none')).toMatch(/^Uncategorized only, Uncategorized:/)
+    expect(label('open')).toMatch(/^Everything, All categories:/)
+    expect(label('except')).toMatch(/^Not rent, All categories except 2:/)
+    expect(
+      document.querySelector('[data-budget-row="multi"] [data-budget-plan-name]')
+    ).toHaveAttribute('title', 'Pets and food · 2 categories')
+  })
+
   it('reads each row as one sentence and draws the bar with an even-pace mark', async () => {
     const onSelect = renderTable([food, rent], 'food')
     const row = screen.getByRole('button', { name: /^Food plan, Food: 25% used/ })

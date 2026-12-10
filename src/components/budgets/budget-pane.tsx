@@ -6,12 +6,15 @@ import type { ScopedReferences } from '@/lib/scoped-report-read'
 import type { DisplayBudget } from '@/components/budgets/use-budget-display'
 import { Disclosure, ScopedActualResult, ScopeSummary } from '@/components/budgets/scoped-result'
 import {
+  budgetDailyAverage,
   budgetPace,
+  budgetProjection,
   budgetUsageVisual,
   largestBudgetContributors,
 } from '@/components/budgets/budget-visual-model'
 import { BudgetUsageBar } from '@/components/budgets/budget-table'
 import {
+  budgetCategoryLabel,
   budgetMoney,
   budgetUsageLabel,
   formatBudgetDateRange,
@@ -43,10 +46,6 @@ const NEUTRAL_CHIP = cn(
   CHIP,
   'bg-surface-recessed text-muted-foreground ring-border ring-1 ring-inset'
 )
-
-function divideRounded(numerator: bigint, denominator: bigint): number {
-  return Number((numerator + denominator / 2n) / denominator)
-}
 
 /** A rounded top for the axis: 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8 × 10ⁿ. */
 function niceCeiling(value: number): number {
@@ -253,14 +252,16 @@ export function BudgetPane({
         : { value: '—', suffix: t('visual.unavailable') }
 
   const spent = typeof budget.spent === 'number' ? budget.spent : null
-  const dailyAverage =
-    spent !== null && pace ? divideRounded(BigInt(spent), BigInt(pace.elapsedDays)) : null
-  const projected =
-    spent !== null && pace && pace.daysLeft > 0
-      ? divideRounded(BigInt(spent) * BigInt(pace.totalDays), BigInt(pace.elapsedDays))
-      : null
+  const dailyAverage = spent !== null && pace ? budgetDailyAverage(spent, pace) : null
+  const projected = spent !== null && pace ? budgetProjection(spent, pace) : null
+  // Even pace is a period-to-date idea: a window that starts later has nothing to compare.
+  const periodPace = pace?.startsAtPlanStart ? pace : null
   const abovePace =
-    !over && spent !== null && pace !== null && visual.filled && spent > pace.paceCentavos
+    !over &&
+    spent !== null &&
+    periodPace !== null &&
+    visual.filled &&
+    spent > periodPace.paceCentavos
   const usageLabel = budgetUsageLabel(t, budget, locale)
   const progress = visual.filled
     ? {
@@ -300,7 +301,7 @@ export function BudgetPane({
           data-budget-usage-tone={visual.tone}
           className="mt-4"
         >
-          <BudgetUsageBar visual={visual} pace={pace} className="h-2" />
+          <BudgetUsageBar visual={visual} pace={periodPace} className="h-2" />
         </div>
         <div className="mt-2 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-xs">
           <span className="text-muted-foreground tabular-nums" data-budget-status={visual.status}>
@@ -386,7 +387,7 @@ export function BudgetPane({
                   categories={references.categories}
                 />
               ) : (
-                <span className="text-sm">{budget.categoryName || t('scoped.allCategories')}</span>
+                <span className="text-sm">{budgetCategoryLabel(t, budget)}</span>
               )}
             </dd>
           </div>

@@ -54,7 +54,30 @@ describe('currency aggregation', () => {
     ).toThrow(new RangeError('Centavo total for USD exceeds the safe integer range'))
   })
 
-  it('exports only currency aggregation, not the retired undated converter', () => {
-    expect(Object.keys(currency).sort()).toEqual(['aggregateCentavosByCurrency'])
+  it('exports only aggregation and display helpers, not the retired undated converter', () => {
+    expect(Object.keys(currency).sort()).toEqual([
+      'aggregateCentavosByCurrency',
+      'isIsoCurrencyCode',
+      'moneyFractionDigits',
+    ])
+  })
+})
+
+describe('money display digits', () => {
+  it('keeps the currency default for whole amounts and two digits whenever centavos carry value', () => {
+    expect(currency.moneyFractionDigits(1200, 'JPY')).toBe(0)
+    expect(currency.moneyFractionDigits(1234, 'JPY')).toBe(2)
+    expect(currency.moneyFractionDigits(49, 'JPY')).toBe(2)
+    expect(currency.moneyFractionDigits(-1234, 'JPY')).toBe(2)
+    expect(currency.moneyFractionDigits(1250, 'USD')).toBe(2)
+    expect(currency.moneyFractionDigits(1200, 'KWD')).toBe(3)
+    expect(currency.moneyFractionDigits(1201, 'KWD')).toBe(3)
+  })
+
+  it('treats only three-letter codes as ISO currencies', () => {
+    expect(currency.isIsoCurrencyCode('USD')).toBe(true)
+    expect(currency.isIsoCurrencyCode('usd')).toBe(true)
+    expect(currency.isIsoCurrencyCode('USDT')).toBe(false)
+    expect(currency.isIsoCurrencyCode('')).toBe(false)
   })
 })

@@ -3,13 +3,14 @@ import { useId, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DisplayBudget } from '@/components/budgets/use-budget-display'
 import {
-  budgetPace,
+  periodToDatePace,
   budgetUsageStatusCounts,
   budgetUsageVisual,
   type BudgetPace,
   type BudgetUsageVisual,
 } from '@/components/budgets/budget-visual-model'
 import {
+  budgetCategoryLabel,
   budgetMoney,
   budgetUsageLabel,
   categoryMarkColor,
@@ -79,7 +80,7 @@ function BudgetRow({
   const locale = formatLocale(i18n)
   const visual = budgetUsageVisual(budget)
   const currency = budget.currency
-  const category = budget.categoryName || t('scoped.allCategories')
+  const category = budgetCategoryLabel(t, budget)
   const over = typeof budget.remaining === 'number' && budget.remaining < 0
   return (
     <li data-budget-plan={budget.id}>
@@ -112,7 +113,7 @@ function BudgetRow({
           ) : null}
         </span>
         <span className="order-last col-span-2 flex min-w-0 items-center gap-3 @2xl:order-none @2xl:col-span-1">
-          <BudgetUsageBar visual={visual} pace={budgetPace(budget)} className="flex-1" />
+          <BudgetUsageBar visual={visual} pace={periodToDatePace(budget)} className="flex-1" />
           <span className="text-muted-foreground w-12 shrink-0 text-right text-xs tabular-nums">
             {visual.filled && visual.percent !== null ? `${visual.percent}%` : '—'}
           </span>

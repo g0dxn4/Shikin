@@ -61,6 +61,33 @@ function ErrorMessage({ message }: { message: string | null }) {
   ) : null
 }
 
+type LinkMode = 'apply_to_unpaid' | 'attribute_existing'
+type StatementAmounts = Pick<
+  CardStatement,
+  'statementBalance' | 'paidAmount' | 'unattributedPaidAmount' | 'linkedPaidAmount'
+>
+
+/**
+ * The most the payment planner accepts for one link, as an amount to pre-fill: bounded by the
+ * evidence's remaining capacity and by the room the chosen mode has. Applying fills what is
+ * still unpaid (the unattributed baseline already counts as paid); attributing moves part of
+ * that baseline onto the evidence.
+ */
+function suggestedLinkAmount(
+  statement: StatementAmounts,
+  payment: EligibleCardPayment | undefined,
+  mode: LinkMode
+): string {
+  if (!payment) return ''
+  const modeRoom =
+    mode === 'apply_to_unpaid'
+      ? statement.statementBalance - statement.paidAmount
+      : statement.unattributedPaidAmount
+  const linkRoom = statement.statementBalance - statement.linkedPaidAmount
+  const suggested = Math.min(payment.remainingCapacity, modeRoom, linkRoom)
+  return suggested > 0 ? formatAmountInput(suggested) : ''
+}
+
 export function LinkCardPaymentDialog({
   open,
   onOpenChange,
@@ -74,19 +101,25 @@ export function LinkCardPaymentDialog({
   const [payments, setPayments] = useState<EligibleCardPayment[]>([])
   const [transactionId, setTransactionId] = useState('')
   const [amount, setAmount] = useState('')
-  const [mode, setMode] = useState<'apply_to_unpaid' | 'attribute_existing'>('apply_to_unpaid')
+  const [mode, setMode] = useState<LinkMode>('apply_to_unpaid')
   const [confirmed, setConfirmed] = useState(false)
   const [preview, setPreview] = useState<MutationPreview<CardStatement> | null>(null)
   const [loading, setLoading] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const requestSequence = useRef(0)
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  // Once the person types an amount, picking other evidence or a mode leaves it alone.
+  const amountEdited = useRef(false)
   const visibleRef = useRef(open)
   visibleRef.current = open
+  const { statementBalance, paidAmount, unattributedPaidAmount, linkedPaidAmount } = statement
 
   useEffect(() => {
     visibleRef.current = open
     const request = ++requestSequence.current
+    amountEdited.current = false
     setPreview(null)
     setSaved(false)
     setError(null)
@@ -99,14 +132,11 @@ export function LinkCardPaymentDialog({
         setPayments(rows)
         setTransactionId(rows[0]?.transactionId ?? '')
         setAmount(
-          rows[0]
-            ? formatAmountInput(
-                Math.min(
-                  rows[0].remainingCapacity,
-                  statement.statementBalance - statement.linkedPaidAmount
-                )
-              )
-            : ''
+          suggestedLinkAmount(
+            { statementBalance, paidAmount, unattributedPaidAmount, linkedPaidAmount },
+            rows[0],
+            modeRef.current
+          )
         )
       })
       .catch((reason) => {
@@ -119,7 +149,15 @@ export function LinkCardPaymentDialog({
       visibleRef.current = false
       requestSequence.current += 1
     }
-  }, [account.id, open, statement.id, statement.linkedPaidAmount, statement.statementBalance])
+  }, [
+    account.id,
+    open,
+    statement.id,
+    statementBalance,
+    paidAmount,
+    unattributedPaidAmount,
+    linkedPaidAmount,
+  ])
 
   const selected = useMemo(
     () => payments.find((payment) => payment.transactionId === transactionId) ?? null,
@@ -227,6 +265,14 @@ export function LinkCardPaymentDialog({
                 onChange={(event) => {
                   setTransactionId(event.target.value)
                   setConfirmed(false)
+                  if (!amountEdited.current)
+                    setAmount(
+                      suggestedLinkAmount(
+                        statement,
+                        payments.find((payment) => payment.transactionId === event.target.value),
+                        mode
+                      )
+                    )
                   invalidateReview()
                 }}
               >
@@ -260,6 +306,7 @@ export function LinkCardPaymentDialog({
                   className="h-11"
                   value={amount}
                   onChange={(event) => {
+                    amountEdited.current = true
                     setAmount(event.target.value)
                     invalidateReview()
                   }}
@@ -274,7 +321,10 @@ export function LinkCardPaymentDialog({
                   className="border-input bg-surface h-11 w-full rounded-lg border px-3 text-sm"
                   value={mode}
                   onChange={(event) => {
-                    setMode(event.target.value as typeof mode)
+                    const next = event.target.value as LinkMode
+                    setMode(next)
+                    if (!amountEdited.current)
+                      setAmount(suggestedLinkAmount(statement, selected ?? undefined, next))
                     invalidateReview()
                   }}
                 >

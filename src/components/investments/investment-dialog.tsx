@@ -9,7 +9,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { InvestmentForm, type InvestmentFormValues } from './investment-form'
-import { useInvestmentStore, type InvestmentWithPrice } from '@/stores/investment-store'
+import {
+  useInvestmentStore,
+  type InvestmentWithPrice,
+  type QuoteIntent,
+} from '@/stores/investment-store'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { getErrorMessage } from '@/lib/errors'
 
@@ -41,11 +45,11 @@ export function InvestmentDialog({
     onOpenChange(false)
   }
 
-  const handleSubmit = async (data: InvestmentFormValues) => {
+  const handleSubmit = async (data: InvestmentFormValues, quoteIntent: QuoteIntent) => {
     setIsLoading(true)
     try {
       if (investment) {
-        await update(investment.id, data)
+        await update(investment.id, data, quoteIntent)
         toast.success(t('toast.updated'))
       } else {
         await add(data)

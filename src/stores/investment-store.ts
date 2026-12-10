@@ -43,6 +43,13 @@ interface InvestmentFormData {
   manualPriceDecimal?: string
 }
 
+/**
+ * What an edit does to a holding's price binding. Keep leaves the binding and writes no quote
+ * (an unrelated edit is not a price observation). Clear unbinds the holding but keeps every
+ * historical quote row. Replace verifies and dates the identity and price in the form.
+ */
+export type QuoteIntent = 'keep' | 'clear' | 'replace'
+
 export interface InvestmentWithPrice extends Investment {
   quantityDecimal: string
   quantityPrecision: 'exact_decimal' | 'legacy_number'
@@ -82,7 +89,7 @@ interface InvestmentState {
 
   fetch: () => Promise<void>
   add: (data: InvestmentFormData) => Promise<void>
-  update: (id: string, data: InvestmentFormData) => Promise<void>
+  update: (id: string, data: InvestmentFormData, quoteIntent: QuoteIntent) => Promise<void>
   remove: (id: string) => Promise<void>
   getById: (id: string) => InvestmentWithPrice | undefined
   setRefreshFailures: (failures: Record<string, string>) => void
@@ -301,7 +308,7 @@ export const useInvestmentStore = create<InvestmentState>((set, get) => ({
     }
   },
 
-  update: async (id, data) => {
+  update: async (id, data, quoteIntent) => {
     set({ error: null })
     try {
       const existing = get().getById(id)
@@ -325,8 +332,13 @@ export const useInvestmentStore = create<InvestmentState>((set, get) => ({
         updated_at: now,
       }
       // A failed provider refresh throws before this UPDATE, preserving the accepted binding/quote.
-      const quote = await resolvedQuote(data, candidate, dayjs(updated).format('YYYY-MM-DD'))
-      const nextInstrumentKey = quote?.instrumentKey ?? existing.instrument_key ?? null
+      let quote: VerifiedInstrumentPrice | null = null
+      if (quoteIntent === 'replace') {
+        if (!data.priceProvider) throw new Error('A replacement price needs a price source')
+        quote = await resolvedQuote(data, candidate, dayjs(updated).format('YYYY-MM-DD'))
+      }
+      const nextInstrumentKey =
+        quoteIntent === 'clear' ? null : (quote?.instrumentKey ?? existing.instrument_key ?? null)
       await withTransaction(async (tx) => {
         if (quote) await upsertInstrumentPrice(quote, tx.execute)
         const result = await tx.execute(

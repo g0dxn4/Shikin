@@ -124,7 +124,9 @@ describe('app investment quote consistency', () => {
       .investments.find((holding) => holding.name === 'Removed')!
     db.prepare('DELETE FROM investments WHERE id = ?').run(removed.id)
 
-    await expect(app.update(removed.id, { ...manual, manualPriceDecimal: '50' })).rejects.toThrow()
+    await expect(
+      app.update(removed.id, { ...manual, manualPriceDecimal: '50' }, 'replace')
+    ).rejects.toThrow()
     await app.fetch()
 
     expect(useInvestmentStore.getState().investments).toMatchObject([{ currentPriceDecimal: '10' }])
@@ -139,7 +141,7 @@ describe('app investment quote consistency', () => {
       unitPriceDecimal: '9',
       quoteDate: '2026-10-07',
     }
-    await app.update('holding', manual)
+    await app.update('holding', manual, 'replace')
 
     await savePricesToDB(new Map([['holding', pendingQuote]]))
     await app.fetch()

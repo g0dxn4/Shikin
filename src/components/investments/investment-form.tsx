@@ -25,7 +25,7 @@ import {
 } from '@/components/ui/select'
 import { SUPPORTED_CURRENCIES } from '@/lib/constants'
 import { useAccountStore } from '@/stores/account-store'
-import type { InvestmentWithPrice } from '@/stores/investment-store'
+import type { InvestmentWithPrice, QuoteIntent } from '@/stores/investment-store'
 
 const INVESTMENT_TYPES = [
   'stock',
@@ -37,6 +37,14 @@ const INVESTMENT_TYPES = [
   'other',
 ] as const
 const PRICE_PROVIDERS = ['manual', 'alpha_vantage', 'finnhub', 'coingecko'] as const
+/** The fields that describe a holding's price binding. Untouched, an edit keeps the binding. */
+const QUOTE_FIELDS = [
+  'priceProvider',
+  'instrumentId',
+  'exchange',
+  'quoteCurrency',
+  'manualPriceDecimal',
+] as const
 const investmentSchema = (amountMessages: AmountInputMessages) =>
   z
     .object({
@@ -117,7 +125,8 @@ interface InvestmentFormProps {
   defaultAccountId?: string
   /** A new holding's cost currency. Without one the field starts empty; there is no fallback. */
   defaultCurrency?: string
-  onSubmit: (data: InvestmentFormValues) => void
+  /** `quoteIntent` says what saving does to the holding's price: keep, clear or replace it. */
+  onSubmit: (data: InvestmentFormValues, quoteIntent: QuoteIntent) => void
   isLoading?: boolean
   onDirtyChange?: (isDirty: boolean) => void
 }
@@ -147,7 +156,7 @@ export function InvestmentForm({
     handleSubmit,
     setValue,
     watch,
-    formState: { errors, isDirty },
+    formState: { errors, isDirty, dirtyFields },
   } = useForm<InvestmentFormFields, unknown, InvestmentFormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -189,7 +198,13 @@ export function InvestmentForm({
   if (archivedChoice) accountOptions.push(archivedChoice)
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+    <form
+      onSubmit={handleSubmit((values) => {
+        const touched = QUOTE_FIELDS.some((field) => dirtyFields[field])
+        onSubmit(values, !touched ? 'keep' : values.priceProvider ? 'replace' : 'clear')
+      })}
+      className="space-y-5"
+    >
       <div className="grid grid-cols-2 gap-4">
         <Field label={t('form.symbol')} error={errors.symbol?.message} id="inv-symbol">
           <Input

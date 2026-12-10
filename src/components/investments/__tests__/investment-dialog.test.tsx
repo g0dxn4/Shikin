@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { InvestmentDialog } from '../investment-dialog'
 
 vi.mock('react-i18next', () => ({
@@ -49,6 +49,30 @@ vi.mock('@/stores/account-store', () => ({
     fetchError: null,
   }),
 }))
+
+// Radix Select needs pointer-capture and scroll stubs that jsdom lacks.
+HTMLElement.prototype.hasPointerCapture ??= () => false
+HTMLElement.prototype.setPointerCapture ??= () => {}
+HTMLElement.prototype.releasePointerCapture ??= () => {}
+HTMLElement.prototype.scrollIntoView ??= () => {}
+
+const pricedHolding = {
+  id: 'inv-2',
+  account_id: 'acc-1',
+  symbol: 'VOO',
+  name: 'Vanguard S&P 500',
+  type: 'etf',
+  currency: 'USD',
+  notes: null,
+  quantityDecimal: '3',
+  costBasisKnown: false,
+  avgCostBasisDecimal: null,
+  priceProvider: 'manual',
+  priceInstrumentId: 'VOO',
+  priceExchange: null,
+  currentPriceCurrency: 'USD',
+  currentPriceDecimal: '400',
+} as never
 
 function renderAddDialog() {
   return render(
@@ -180,10 +204,49 @@ describe('InvestmentDialog', () => {
     await waitFor(() => {
       expect(mockUpdate).toHaveBeenCalledWith(
         'inv-1',
-        expect.objectContaining({ symbol: 'VOO', accountId: 'acc-1', currency: 'USD' })
+        expect.objectContaining({ symbol: 'VOO', accountId: 'acc-1', currency: 'USD' }),
+        'keep'
       )
     })
     expect(mockAdd).not.toHaveBeenCalled()
+  })
+
+  describe('what saving does to the price of an edited holding', () => {
+    async function saveEdit(change: (user: UserEvent) => Promise<void>) {
+      mockUpdate.mockResolvedValueOnce(undefined)
+      const user = userEvent.setup()
+      render(<InvestmentDialog open onOpenChange={mockOnOpenChange} investment={pricedHolding} />)
+      await change(user)
+      await user.click(screen.getByRole('button', { name: 'actions.save' }))
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalledOnce())
+      return mockUpdate.mock.calls[0]!
+    }
+
+    it('keeps the price when only the notes change', async () => {
+      const [, data, intent] = await saveEdit(async (user) => {
+        await user.type(screen.getByLabelText('form.notes'), 'Long term')
+      })
+      expect(intent).toBe('keep')
+      expect(data).toMatchObject({ notes: 'Long term', priceProvider: 'manual' })
+    })
+
+    it('clears the price when "No verified price yet" is chosen', async () => {
+      const [, data, intent] = await saveEdit(async (user) => {
+        await user.click(screen.getByLabelText('form.priceProvider'))
+        await user.click(await screen.findByRole('option', { name: 'form.noPrice' }))
+      })
+      expect(intent).toBe('clear')
+      expect(data.priceProvider).toBeUndefined()
+    })
+
+    it('replaces the price when a new manual price is typed', async () => {
+      const [, data, intent] = await saveEdit(async (user) => {
+        await user.clear(screen.getByLabelText('form.manualPrice'))
+        await user.type(screen.getByLabelText('form.manualPrice'), '410')
+      })
+      expect(intent).toBe('replace')
+      expect(data).toMatchObject({ priceProvider: 'manual', manualPriceDecimal: '410' })
+    })
   })
 
   it('shows specific error toast when mutation throws', async () => {

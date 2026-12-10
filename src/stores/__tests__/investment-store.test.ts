@@ -285,7 +285,7 @@ describe('precise investment store', () => {
       useZoneAt()
       useInvestmentStore.setState({ investments: [row()] as never })
 
-      await useInvestmentStore.getState().update('inv-1', manualForm)
+      await useInvestmentStore.getState().update('inv-1', manualForm, 'replace')
 
       expect(persistedQuoteDate()).toBe(quoteDate)
       expect(mockExecute).toHaveBeenCalledWith(
@@ -324,18 +324,22 @@ describe('precise investment store', () => {
     })
     mockFetchPrice.mockRejectedValue(new Error('provider unavailable'))
     await expect(
-      useInvestmentStore.getState().update('inv-1', {
-        symbol: 'AAPL',
-        name: 'Apple',
-        type: 'stock',
-        quantityDecimal: '1',
-        costBasisKnown: false,
-        currency: 'USD',
-        priceProvider: 'finnhub',
-        instrumentId: 'AAPL',
-        exchange: 'US',
-        quoteCurrency: 'USD',
-      })
+      useInvestmentStore.getState().update(
+        'inv-1',
+        {
+          symbol: 'AAPL',
+          name: 'Apple',
+          type: 'stock',
+          quantityDecimal: '1',
+          costBasisKnown: false,
+          currency: 'USD',
+          priceProvider: 'finnhub',
+          instrumentId: 'AAPL',
+          exchange: 'US',
+          quoteCurrency: 'USD',
+        },
+        'replace'
+      )
     ).rejects.toThrow('provider unavailable')
     expect(mockExecute).not.toHaveBeenCalled()
     expect(useInvestmentStore.getState().investments[0]?.instrument_key).toBe(key)
@@ -382,7 +386,7 @@ describe('precise investment store', () => {
     }
 
     expect(useInvestmentStore.getState().getById('inv-1')?.id).toBe('inv-1')
-    await useInvestmentStore.getState().update('inv-1', { ...base, notes: '   ' })
+    await useInvestmentStore.getState().update('inv-1', { ...base, notes: '   ' }, 'keep')
     const whitespaceCall = mockExecute.mock.calls.find((call) =>
       String(call[0]).includes('UPDATE investments')
     )
@@ -405,7 +409,7 @@ describe('precise investment store', () => {
 
     mockExecute.mockClear()
     seed()
-    await useInvestmentStore.getState().update('inv-1', base)
+    await useInvestmentStore.getState().update('inv-1', base, 'keep')
     const omittedCall = mockExecute.mock.calls.find((call) =>
       String(call[0]).includes('UPDATE investments')
     )

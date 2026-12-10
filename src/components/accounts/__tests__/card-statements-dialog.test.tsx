@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { CardStatementsDialog } from '../card-statements-dialog'
 import type { Account } from '@/types/database'
-import type { CardStatement } from '@/lib/card-payment-service'
+import type { CardStatement, EligibleCardPayment } from '@/lib/card-payment-service'
 import { toast } from 'sonner'
 vi.mock('sonner', () => ({ toast: { warning: vi.fn() } }))
 
@@ -543,4 +543,64 @@ describe('CardStatementsDialog', () => {
       expect(mutation).toHaveBeenCalledOnce()
     }
   )
+})
+
+describe('suggested amount when linking a payment to a statement', () => {
+  const evidence = (transactionId: string, remainingCapacity: number): EligibleCardPayment => ({
+    transactionId,
+    canonicalTransactionId: transactionId,
+    description: transactionId,
+    date: '2026-02-01',
+    amount: 1000,
+    currency: 'USD',
+    shape: 'ordinary_bank_expense',
+    requiresExplicitConfirmation: false,
+    eligibleCapacity: 1000,
+    activeLinkedAmount: 0,
+    remainingCapacity,
+  })
+
+  async function openLinkDialog(rows: EligibleCardPayment[]) {
+    service.listEligibleCardPayments.mockResolvedValue(rows)
+    const user = userEvent.setup()
+    render(<CardStatementsDialog open onOpenChange={vi.fn()} account={account} />)
+    await user.click(await screen.findByRole('button', { name: /link.action/ }))
+    const dialog = screen.getByRole('dialog', { name: 'link.title' })
+    await within(dialog).findByLabelText('link.source')
+    return { user, dialog }
+  }
+
+  it('leaves out the baseline already counted as paid when applying', async () => {
+    // Balance 10.00, 2.00 already paid as baseline: applying more than 8.00 would overpay.
+    const { dialog } = await openLinkDialog([evidence('big', 1000)])
+    expect(within(dialog).getByLabelText('fields.amount')).toHaveValue('8.00')
+  })
+
+  it('follows the chosen evidence and mode until an amount is typed', async () => {
+    const { user, dialog } = await openLinkDialog([evidence('big', 1000), evidence('small', 300)])
+    const amount = within(dialog).getByLabelText('fields.amount')
+
+    await user.selectOptions(within(dialog).getByLabelText('link.source'), 'small')
+    expect(amount).toHaveValue('3.00')
+
+    await user.selectOptions(within(dialog).getByLabelText('link.source'), 'big')
+    await user.selectOptions(within(dialog).getByLabelText('link.mode'), 'attribute_existing')
+    expect(amount).toHaveValue('2.00')
+
+    await user.clear(amount)
+    await user.type(amount, '1.50')
+    await user.selectOptions(within(dialog).getByLabelText('link.mode'), 'apply_to_unpaid')
+    expect(amount).toHaveValue('1.50')
+  })
+
+  it('suggests nothing when the mode has no room', async () => {
+    service.listCardStatements.mockResolvedValue([
+      { ...statement, paidAmount: 0, unattributedPaidAmount: 0 },
+    ])
+    const { user, dialog } = await openLinkDialog([evidence('big', 1000)])
+    expect(within(dialog).getByLabelText('fields.amount')).toHaveValue('10.00')
+
+    await user.selectOptions(within(dialog).getByLabelText('link.mode'), 'attribute_existing')
+    expect(within(dialog).getByLabelText('fields.amount')).toHaveValue('')
+  })
 })

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/database', () => ({
   query: vi.fn(),
@@ -12,6 +12,11 @@ vi.mock('@/lib/ulid', () => ({ generateId: vi.fn(() => 'goal-test-id') }))
 
 import { execute, query } from '@/lib/database'
 import { useCurrencyStore } from '../currency-store'
+import {
+  goalStatus,
+  orderGoalCollection,
+  selectFeaturedGoal,
+} from '@/components/goals/goal-presentation'
 import { useGoalStore } from '../goal-store'
 
 const mockQuery = vi.mocked(query)
@@ -196,5 +201,55 @@ describe('goal-store durable denomination', () => {
 
     expect(useGoalStore.getState().goals.every((goal) => !goal.mainConversion.complete)).toBe(true)
     expect(useGoalStore.getState().goals.map((goal) => goal.currency)).toEqual(['USD', 'EUR'])
+  })
+
+  it('keeps an unfinished goal below 100 and completes it only at the target', async () => {
+    mockQuery.mockResolvedValueOnce([
+      row({ id: 'near', target_amount: 10_000, current_amount: 9_950 }),
+      row({ id: 'exact', target_amount: 10_000, current_amount: 10_000 }),
+      row({ id: 'over', target_amount: 10_000, current_amount: 12_000 }),
+    ])
+    await useGoalStore.getState().fetch()
+
+    const byId = new Map(useGoalStore.getState().goals.map((goal) => [goal.id, goal.progress]))
+    expect(byId.get('near')).toBeLessThan(100)
+    expect(byId.get('near')).toBeGreaterThan(90)
+    expect(byId.get('exact')).toBe(100)
+    expect(byId.get('over')).toBe(100)
+
+    const goals = useGoalStore.getState().goals
+    const near = goals.find((goal) => goal.id === 'near')!
+    expect(goalStatus(near).key).not.toBe('completed')
+    expect(goalStatus(goals.find((goal) => goal.id === 'exact')!).key).toBe('completed')
+    expect(selectFeaturedGoal(goals)?.id).toBe('near')
+    expect(orderGoalCollection(goals)[0].id).toBe('near')
+  })
+
+  describe('deadline in local calendar days', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    async function daysFor(now: Date, deadline: string) {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(now)
+      mockQuery.mockResolvedValueOnce([row({ deadline })])
+      await useGoalStore.getState().fetch()
+      return useGoalStore.getState().goals[0].daysRemaining
+    }
+
+    it('counts tomorrow as one day from midday and from just before midnight', async () => {
+      expect(await daysFor(new Date(2026, 11, 10, 12, 0), '2026-12-11')).toBe(1)
+      expect(await daysFor(new Date(2026, 11, 10, 23, 59), '2026-12-11')).toBe(1)
+    })
+
+    it('counts today as zero all day and yesterday as overdue by one', async () => {
+      expect(await daysFor(new Date(2026, 11, 10, 18, 30), '2026-12-10')).toBe(0)
+      expect(await daysFor(new Date(2026, 11, 10, 0, 5), '2026-12-09')).toBe(-1)
+    })
+
+    it('counts whole days across a month and year boundary', async () => {
+      expect(await daysFor(new Date(2026, 11, 31, 9, 0), '2027-01-02')).toBe(2)
+    })
   })
 })

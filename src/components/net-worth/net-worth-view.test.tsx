@@ -41,14 +41,16 @@ globalThis.ResizeObserver = class {
   disconnect() {}
 } as unknown as typeof ResizeObserver
 
-const mockRefresh = vi.fn().mockResolvedValue(undefined)
+const mockReload = vi.fn().mockResolvedValue(undefined)
+const mockLoadHistory = vi.fn().mockResolvedValue(undefined)
 
 let mockState = {
   loaded: true,
-  totalAssets: 200000,
-  totalLiabilities: 50000,
+  currentError: null as string | null,
+  totalAssets: 200000 as number | null,
+  totalLiabilities: 50000 as number | null,
   totalInvestments: 0,
-  netWorth: 150000,
+  netWorth: 150000 as number | null,
   preferredCurrency: 'USD' as string | null,
   totalsComplete: true,
   missingCurrencies: [] as string[],
@@ -109,7 +111,8 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/stores/net-worth-store', () => ({
   useNetWorthStore: () => ({
     ...mockState,
-    refresh: mockRefresh,
+    reload: mockReload,
+    loadHistory: mockLoadHistory,
   }),
 }))
 
@@ -206,6 +209,7 @@ describe('Net worth tab', () => {
     mockCurrency = { mainCurrency: 'USD', manualRates: [] }
     mockState = {
       ...mockState,
+      currentError: null,
       totalsComplete: true,
       missingCurrencies: [],
       unresolvedAccountIds: [],
@@ -238,7 +242,7 @@ describe('Net worth tab', () => {
     expect(screen.getAllByText('$2,000.00').length).toBeGreaterThan(0)
     expect(screen.getAllByText('$500.00').length).toBeGreaterThan(0)
     expect(screen.getByText('Checking')).toBeInTheDocument()
-    expect(mockRefresh).toHaveBeenCalledWith('1y')
+    expect(mockReload).toHaveBeenCalledWith('1y')
     expect(screen.getByRole('button', { name: 'netWorth.periods.1y' })).toHaveClass('min-h-11')
     expect(screen.getByRole('img', { name: 'netWorth.chartTitle' })).toBeInTheDocument()
     const historyTable = screen.getByRole('table', { name: 'netWorth.chartTableCaption' })
@@ -266,7 +270,8 @@ describe('Net worth tab', () => {
     expect(document.querySelector('linearGradient')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'netWorth.periods.3m' }))
-    expect(mockRefresh).toHaveBeenCalledWith('3m')
+    expect(mockLoadHistory).toHaveBeenCalledWith('3m')
+    expect(mockReload).toHaveBeenCalledTimes(1)
   })
 
   it('omits scalar totals when rates are missing', () => {
@@ -444,6 +449,46 @@ describe('Net worth tab', () => {
     expect(screen.queryByText('$1,000.00')).not.toBeInTheDocument()
   })
 
+  it('shows only the amount when the recorded series starts at zero', () => {
+    mockState = {
+      ...mockState,
+      history: [
+        { date: '2024-01-01', netWorth: 0, assets: 0, liabilities: 0 },
+        { date: '2024-06-01', netWorth: 10000, assets: 10000, liabilities: 0 },
+      ],
+    }
+
+    render(<NetWorth />)
+
+    const change = screen.getByLabelText('netWorth.recordedChange')
+    expect(change).toHaveTextContent('+$100.00')
+    expect(change).not.toHaveTextContent('%')
+  })
+
+  it('shows the relative change when the recorded series starts above zero', () => {
+    render(<NetWorth />)
+
+    expect(screen.getByLabelText('netWorth.recordedChange')).toHaveTextContent('+$500.00 · 50.0%')
+  })
+
+  it('does not label a failed current valuation as live', () => {
+    mockState = {
+      ...mockState,
+      netWorth: null,
+      totalAssets: null,
+      totalLiabilities: null,
+      totalsComplete: false,
+      currentError: 'no such table: instrument_prices',
+    }
+
+    render(<NetWorth />)
+
+    expect(screen.queryByText('netWorth.live')).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/netWorth\.unavailable · no such table: instrument_prices/)
+    ).toBeInTheDocument()
+  })
+
   it('does not chart a single snapshot or invent another date', () => {
     mockState = {
       ...mockState,
@@ -480,8 +525,8 @@ describe('Net worth tab', () => {
     const live = document.querySelector('p.text-3xl')
     expect(live).toHaveTextContent('$1,500.00')
     expect(live).toHaveClass('overflow-x-auto', 'text-3xl')
-    expect(mockRefresh).toHaveBeenCalledTimes(1)
-    expect(mockRefresh).toHaveBeenCalledWith('1y')
+    expect(mockReload).toHaveBeenCalledTimes(1)
+    expect(mockReload).toHaveBeenCalledWith('1y')
     expect(screen.getByRole('tab', { name: 'netWorth.styles.line' })).toHaveAttribute(
       'aria-selected',
       'true'
@@ -513,7 +558,7 @@ describe('Net worth tab', () => {
     )
 
     await user.click(screen.getByRole('tab', { name: 'netWorth.styles.area' }))
-    expect(mockRefresh).toHaveBeenCalledTimes(1)
+    expect(mockReload).toHaveBeenCalledTimes(1)
     expect(document.querySelector('p.text-3xl')).toHaveTextContent('$1,500.00')
     expect(last(charts)).toEqual({ type: 'area', data: history })
     expect(last(areaProps)).toEqual(
@@ -600,7 +645,7 @@ describe('Net worth tab', () => {
     const user = userEvent.setup()
     render(<NetWorth />)
     const before = document.querySelector('p.text-3xl')?.textContent
-    const calls = mockRefresh.mock.calls.length
+    const calls = mockReload.mock.calls.length
 
     await user.click(screen.getByRole('button', { name: 'netWorth.compareRecorded' }))
 
@@ -610,7 +655,7 @@ describe('Net worth tab', () => {
     )
     expect(screen.getByRole('button', { name: 'netWorth.compareRecorded' })).toHaveClass('min-h-11')
     expect(document.querySelector('p.text-3xl')?.textContent).toBe(before)
-    expect(mockRefresh).toHaveBeenCalledTimes(calls)
+    expect(mockReload).toHaveBeenCalledTimes(calls)
     expect(screen.getByText('Checking')).toBeInTheDocument()
     expect(screen.getAllByText('$2,000.00').length).toBeGreaterThan(0)
     expect(last(lineProps)).toEqual(expect.objectContaining({ dataKey: 'netWorth' }))
@@ -627,14 +672,14 @@ describe('Net worth tab', () => {
     expect(last(charts)?.data).toBe(mockState.history)
   })
 
-  it('requests month-to-date, year-to-date, and all through the existing refresh handler', async () => {
+  it('requests month-to-date, year-to-date, and all as read-only history reads', async () => {
     const user = userEvent.setup()
     render(<NetWorth />)
     const live = document.querySelector('p.text-3xl')?.textContent
 
     await user.click(screen.getByRole('button', { name: 'netWorth.periods.month' }))
-    expect(mockRefresh).toHaveBeenCalledWith('month')
-    expect(mockRefresh).not.toHaveBeenCalledWith('1m')
+    expect(mockLoadHistory).toHaveBeenCalledWith('month')
+    expect(mockLoadHistory).not.toHaveBeenCalledWith('1m')
     expect(screen.getByRole('button', { name: 'netWorth.periods.month' })).toHaveClass('min-h-11')
     expect(screen.queryByRole('img', { name: 'netWorth.chartTitle' })).not.toBeInTheDocument()
     expect(screen.queryByText('$1,000.00')).not.toBeInTheDocument()
@@ -642,9 +687,10 @@ describe('Net worth tab', () => {
     expect(screen.getByRole('tab', { name: 'netWorth.styles.line' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'netWorth.periods.ytd' }))
-    expect(mockRefresh).toHaveBeenCalledWith('ytd')
+    expect(mockLoadHistory).toHaveBeenCalledWith('ytd')
     await user.click(screen.getByRole('button', { name: 'netWorth.periods.all' }))
-    expect(mockRefresh).toHaveBeenCalledWith('all')
+    expect(mockLoadHistory).toHaveBeenCalledWith('all')
+    expect(mockReload).toHaveBeenCalledTimes(1)
     expect(screen.queryByText('$0.00')).not.toBeInTheDocument()
   })
 
@@ -814,7 +860,7 @@ describe('Net worth tab', () => {
     expect(document.querySelector('p.text-3xl')).toHaveTextContent('€1,500.00')
 
     await user.click(screen.getByRole('tab', { name: 'netWorth.styles.bars' }))
-    expect(mockRefresh).toHaveBeenCalledTimes(1)
+    expect(mockReload).toHaveBeenCalledTimes(1)
     expect(last(charts)).toEqual({ type: 'bar', data: history })
     expect(screen.getByTestId('net-worth-recorded-plot')).toHaveAttribute('data-currency', 'EUR')
     expect(last(axisLabels)).toBe(formatCompactChartMoney(150000, 'EUR', 'en'))

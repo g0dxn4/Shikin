@@ -27,7 +27,7 @@ import { formatMoney } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import { formatTransactionDate } from '@/lib/transaction-dates'
 import { formatCivilMonthDay } from '@/components/reports/civil-date'
-import { formatLocale } from '@/lib/format-locale'
+import { formatLocale, numberFormat } from '@/lib/format-locale'
 
 const PERIODS = ['month', '3m', '6m', 'ytd', '1y', 'all'] as const
 
@@ -149,16 +149,23 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
     historyError = null,
     historyMissingCurrencies = [],
     historyNativeSnapshots = [],
+    currentError,
     isLoading,
     loaded,
-    refresh,
+    reload,
+    loadHistory,
   } = useNetWorthStore()
   const { mainCurrency, manualRates } = useCurrencyStore()
   const currentAuthorityKey = currencyAuthorityKey({ mainCurrency, manualRates })
 
+  // Opening the tab reads the current valuation and history; a range change only re-reads history.
+  // Neither writes a snapshot: recording today's row belongs to app startup.
+  const currentReadStarted = useRef(false)
   useEffect(() => {
-    void refresh(period).catch(() => {})
-  }, [period, refresh])
+    const read = currentReadStarted.current ? loadHistory(period) : reload(period)
+    currentReadStarted.current = true
+    void read.catch(() => {})
+  }, [period, reload, loadHistory])
 
   const historyDisplayable =
     historyComplete &&
@@ -194,10 +201,13 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
   const firstPoint = recordedSeriesReady ? displayableHistory[0] : null
   const lastPoint = recordedSeriesReady ? displayableHistory[displayableHistory.length - 1] : null
   const changeAmount = lastPoint && firstPoint ? lastPoint.netWorth - firstPoint.netWorth : 0
+  // A change from zero has no relative size; show the amount alone.
   const changePercent =
     firstPoint && firstPoint.netWorth !== 0
-      ? ((changeAmount / Math.abs(firstPoint.netWorth)) * 100).toFixed(1)
-      : '0'
+      ? numberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(
+          (changeAmount / Math.abs(firstPoint.netWorth)) * 100
+        )
+      : null
   const isPositiveChange = changeAmount >= 0
   const totalAssetsAbs = Math.abs(totalAssets ?? 0)
   const totalLiabilitiesAbs = Math.abs(totalLiabilities ?? 0)
@@ -281,7 +291,8 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
             <TrendingDown size={12} className="mr-1 inline" aria-hidden="true" />
           ) : null}
           {isPositiveChange ? '+' : ''}
-          {formatMoney(Math.round(changeAmount), historyDisplayCurrency, locale)} · {changePercent}%
+          {formatMoney(Math.round(changeAmount), historyDisplayCurrency, locale)}
+          {changePercent !== null ? ` · ${changePercent}%` : null}
         </span>
       </div>
       <RecordedSeriesLegend chartStyle={chartStyle} compare={compareRecorded} />
@@ -333,9 +344,11 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
             <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
               <div className="min-w-0" aria-describedby={liveContextId}>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="border-border text-foreground inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold tracking-wide uppercase">
-                    {t('netWorth.live')}
-                  </span>
+                  {currentError === null ? (
+                    <span className="border-border text-foreground inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold tracking-wide uppercase">
+                      {t('netWorth.live')}
+                    </span>
+                  ) : null}
                   <span className="sr-only">{t('netWorth.currentNetWorth')}</span>
                   {totalsComplete && preferredCurrency ? (
                     <span className="border-border text-muted-foreground inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold tracking-wide">
@@ -380,6 +393,7 @@ export function NetWorthView({ actionsSlot }: { actionsSlot: HTMLElement | null 
                     ],
                     t('netWorth.unavailable')
                   )}
+                  {currentError ? ` · ${currentError}` : ''}
                 </p>
               </div>
             ) : null}

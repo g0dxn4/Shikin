@@ -50,6 +50,8 @@ interface NetWorthState {
   preferredCurrency: string | null
   /** Currency authority the current totals were valued under; null before the first valuation. */
   currentAuthorityKey: string | null
+  /** Why the current valuation could not be read; the totals above are then withheld. */
+  currentError: string | null
   missingCurrencies: string[]
   unresolvedAccountIds: string[]
   incompleteHoldingIds: string[]
@@ -76,7 +78,10 @@ interface NetWorthState {
   calculateCurrent: () => Promise<void>
   takeSnapshot: () => Promise<void>
   loadHistory: (period: string) => Promise<void>
+  /** Startup path: reads current and history, and records today's snapshot. */
   refresh: (period?: string) => Promise<void>
+  /** Read-only: reads current and history without writing a snapshot. */
+  reload: (period?: string) => Promise<void>
 }
 
 let netWorthRequestId = 0
@@ -100,6 +105,120 @@ function snapshotNativeEvidence(rows: readonly NetWorthSnapshot[]) {
   }))
 }
 
+async function readCurrentValuation(set: (partial: Partial<NetWorthState>) => void): Promise<void> {
+  await useCurrencyStore
+    .getState()
+    .loadRates()
+    .catch(() => {})
+  const currencyState = useCurrencyStore.getState()
+  const authority = captureCurrencyAuthority(currencyState, dayjs().format('YYYY-MM-DD'))
+  const valuation = await readOwnershipValuation({
+    targetCurrency: authority.mainCurrency,
+    rates: valuationRatesWithCurrencyAuthority(authority),
+  })
+  const assetBreakdown: AccountBreakdown[] = []
+  const liabilityBreakdown: AccountBreakdown[] = []
+
+  for (const account of valuation.accounts) {
+    const convertedAsset = convertWithCurrencyAuthority(
+      authority,
+      account.assetCentavos,
+      account.currency
+    )
+    const convertedLiability = convertWithCurrencyAuthority(
+      authority,
+      account.liabilityCentavos,
+      account.currency
+    )
+    if (account.assetCentavos > 0 || account.type !== 'credit_card') {
+      assetBreakdown.push({
+        id: account.id,
+        name: account.name,
+        type: account.type,
+        currency: account.currency,
+        balance: account.rawBalanceCentavos,
+        convertedBalance:
+          account.included && convertedAsset.complete ? convertedAsset.amountCentavos : null,
+      })
+    }
+    if (account.liabilityCentavos > 0) {
+      liabilityBreakdown.push({
+        id: account.id,
+        name: account.name,
+        type: account.type,
+        currency: account.currency,
+        balance: account.rawBalanceCentavos,
+        convertedBalance:
+          account.included && convertedLiability.complete
+            ? convertedLiability.amountCentavos
+            : null,
+      })
+    }
+  }
+
+  set({
+    totalAssets: valuation.totalAssetsCentavos,
+    totalLiabilities: valuation.totalLiabilitiesCentavos,
+    totalInvestments: valuation.totalInvestmentsCentavos,
+    netWorth: valuation.netWorthCentavos,
+    totalsComplete: valuation.complete,
+    preferredCurrency: valuation.targetCurrency,
+    currentAuthorityKey: authority.key,
+    currentError: null,
+    missingCurrencies: valuation.missingCurrencies,
+    unresolvedAccountIds: valuation.unresolvedAccountIds,
+    incompleteHoldingIds: valuation.incompleteHoldingIds,
+    assetBreakdown,
+    liabilityBreakdown,
+  })
+}
+
+type StoreSet = (partial: Partial<NetWorthState>) => void
+type StoreGet = () => NetWorthState
+
+async function readAll(
+  { set, get }: { set: StoreSet; get: StoreGet },
+  period: string,
+  recordSnapshot: boolean
+): Promise<void> {
+  const requestId = ++netWorthRequestId
+  const authority = captureCurrencyAuthority(
+    useCurrencyStore.getState(),
+    dayjs().format('YYYY-MM-DD')
+  )
+  const initialHistoryGeneration = ++historyRequestGeneration
+  netWorthStoreHasRefreshed = true
+  latestHistoryPeriod = period
+  set({
+    isLoading: true,
+    history: [],
+    historyComplete: false,
+    historyAuthorityKey: authority.key,
+    historyCurrency: authority.mainCurrency,
+    historyRequestedPeriod: period,
+    historyRequestGeneration: initialHistoryGeneration,
+    historyLoading: true,
+    historyError: null,
+    historyMissingCurrencies: [],
+    historyNativeSnapshots: [],
+  })
+  try {
+    await get().calculateCurrent()
+    if (requestId !== netWorthRequestId) return
+    if (recordSnapshot) await get().takeSnapshot()
+    if (requestId !== netWorthRequestId) return
+    if (initialHistoryGeneration !== historyRequestGeneration) return
+    await get().loadHistory(period)
+  } catch (error) {
+    if (initialHistoryGeneration === historyRequestGeneration) {
+      set({ historyLoading: false, historyError: getErrorMessage(error) })
+    }
+    throw error
+  } finally {
+    if (requestId === netWorthRequestId) set({ isLoading: false, loaded: true })
+  }
+}
+
 export const useNetWorthStore = create<NetWorthState>((set, get) => ({
   totalAssets: null,
   totalLiabilities: null,
@@ -108,6 +227,7 @@ export const useNetWorthStore = create<NetWorthState>((set, get) => ({
   totalsComplete: false,
   preferredCurrency: null,
   currentAuthorityKey: null,
+  currentError: null,
   missingCurrencies: [],
   unresolvedAccountIds: [],
   incompleteHoldingIds: [],
@@ -128,70 +248,24 @@ export const useNetWorthStore = create<NetWorthState>((set, get) => ({
 
   calculateCurrent: () =>
     enqueueRead(async () => {
-      await useCurrencyStore
-        .getState()
-        .loadRates()
-        .catch(() => {})
-      const currencyState = useCurrencyStore.getState()
-      const authority = captureCurrencyAuthority(currencyState, dayjs().format('YYYY-MM-DD'))
-      const valuation = await readOwnershipValuation({
-        targetCurrency: authority.mainCurrency,
-        rates: valuationRatesWithCurrencyAuthority(authority),
-      })
-      const assetBreakdown: AccountBreakdown[] = []
-      const liabilityBreakdown: AccountBreakdown[] = []
-
-      for (const account of valuation.accounts) {
-        const convertedAsset = convertWithCurrencyAuthority(
-          authority,
-          account.assetCentavos,
-          account.currency
-        )
-        const convertedLiability = convertWithCurrencyAuthority(
-          authority,
-          account.liabilityCentavos,
-          account.currency
-        )
-        if (account.assetCentavos > 0 || account.type !== 'credit_card') {
-          assetBreakdown.push({
-            id: account.id,
-            name: account.name,
-            type: account.type,
-            currency: account.currency,
-            balance: account.rawBalanceCentavos,
-            convertedBalance:
-              account.included && convertedAsset.complete ? convertedAsset.amountCentavos : null,
-          })
-        }
-        if (account.liabilityCentavos > 0) {
-          liabilityBreakdown.push({
-            id: account.id,
-            name: account.name,
-            type: account.type,
-            currency: account.currency,
-            balance: account.rawBalanceCentavos,
-            convertedBalance:
-              account.included && convertedLiability.complete
-                ? convertedLiability.amountCentavos
-                : null,
-          })
-        }
+      try {
+        await readCurrentValuation(set)
+      } catch (error) {
+        set({
+          totalAssets: null,
+          totalLiabilities: null,
+          totalInvestments: null,
+          netWorth: null,
+          totalsComplete: false,
+          preferredCurrency: null,
+          currentAuthorityKey: null,
+          currentError: getErrorMessage(error),
+          missingCurrencies: [],
+          unresolvedAccountIds: [],
+          incompleteHoldingIds: [],
+        })
+        throw error
       }
-
-      set({
-        totalAssets: valuation.totalAssetsCentavos,
-        totalLiabilities: valuation.totalLiabilitiesCentavos,
-        totalInvestments: valuation.totalInvestmentsCentavos,
-        netWorth: valuation.netWorthCentavos,
-        totalsComplete: valuation.complete,
-        preferredCurrency: valuation.targetCurrency,
-        currentAuthorityKey: authority.key,
-        missingCurrencies: valuation.missingCurrencies,
-        unresolvedAccountIds: valuation.unresolvedAccountIds,
-        incompleteHoldingIds: valuation.incompleteHoldingIds,
-        assetBreakdown,
-        liabilityBreakdown,
-      })
     }),
 
   takeSnapshot: async () => {
@@ -413,44 +487,9 @@ export const useNetWorthStore = create<NetWorthState>((set, get) => ({
     }
   },
 
-  refresh: async (period = latestHistoryPeriod) => {
-    const requestId = ++netWorthRequestId
-    const authority = captureCurrencyAuthority(
-      useCurrencyStore.getState(),
-      dayjs().format('YYYY-MM-DD')
-    )
-    const initialHistoryGeneration = ++historyRequestGeneration
-    netWorthStoreHasRefreshed = true
-    latestHistoryPeriod = period
-    set({
-      isLoading: true,
-      history: [],
-      historyComplete: false,
-      historyAuthorityKey: authority.key,
-      historyCurrency: authority.mainCurrency,
-      historyRequestedPeriod: period,
-      historyRequestGeneration: initialHistoryGeneration,
-      historyLoading: true,
-      historyError: null,
-      historyMissingCurrencies: [],
-      historyNativeSnapshots: [],
-    })
-    try {
-      await get().calculateCurrent()
-      if (requestId !== netWorthRequestId) return
-      await get().takeSnapshot()
-      if (requestId !== netWorthRequestId) return
-      if (initialHistoryGeneration !== historyRequestGeneration) return
-      await get().loadHistory(period)
-    } catch (error) {
-      if (initialHistoryGeneration === historyRequestGeneration) {
-        set({ historyLoading: false, historyError: getErrorMessage(error) })
-      }
-      throw error
-    } finally {
-      if (requestId === netWorthRequestId) set({ isLoading: false, loaded: true })
-    }
-  },
+  refresh: (period = latestHistoryPeriod) => readAll({ set, get }, period, true),
+
+  reload: (period = latestHistoryPeriod) => readAll({ set, get }, period, false),
 }))
 
 let netWorthAuthorityKey = currencyAuthorityKey(useCurrencyStore.getState())
@@ -487,6 +526,8 @@ useCurrencyStore.subscribe((state) => {
   })()
     .catch(() => {})
     .finally(() => {
-      if (requestId === netWorthRequestId) useNetWorthStore.setState({ isLoading: false })
+      if (requestId === netWorthRequestId) {
+        useNetWorthStore.setState({ isLoading: false, loaded: true })
+      }
     })
 })

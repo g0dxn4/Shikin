@@ -49,7 +49,7 @@ async function loadFreshStores() {
     loadRates: vi.fn(async () => {}),
   })
 
-  return { mockQuery, mockRead, useCurrencyStore, useNetWorthStore }
+  return { mockQuery, mockExecute, mockRead, useCurrencyStore, useNetWorthStore }
 }
 
 describe('net-worth root loading ownership', () => {
@@ -97,6 +97,28 @@ describe('net-worth root loading ownership', () => {
       })
     )
     expect(useNetWorthStore.getState().isLoading).toBe(false)
+  })
+
+  it('marks the first load settled when currency authority replaces the first refresh', async () => {
+    const { mockRead, useCurrencyStore, useNetWorthStore } = await loadFreshStores()
+    const firstValuation = deferred<ReturnType<typeof valuation>>()
+    mockRead
+      .mockReturnValueOnce(firstValuation.promise)
+      .mockImplementation(async ({ targetCurrency }) => valuation(targetCurrency))
+
+    const initialRefresh = useNetWorthStore.getState().refresh('1y')
+    await vi.waitFor(() => expect(mockRead).toHaveBeenCalledTimes(1))
+    useCurrencyStore.setState({ mainCurrency: 'MXN', preferredCurrency: 'MXN' })
+    firstValuation.resolve(valuation('USD'))
+
+    await initialRefresh
+    await vi.waitFor(() =>
+      expect(useNetWorthStore.getState()).toMatchObject({
+        historyComplete: true,
+        isLoading: false,
+        loaded: true,
+      })
+    )
   })
 
   it('settles loading after an authority replacement history read fails', async () => {
@@ -161,5 +183,76 @@ describe('net-worth root loading ownership', () => {
       historyLoading: false,
       isLoading: false,
     })
+  })
+
+  it('reads a range and the current valuation without writing a snapshot', async () => {
+    const { mockExecute, mockQuery, mockRead, useNetWorthStore } = await loadFreshStores()
+    mockRead.mockImplementation(async ({ targetCurrency }) => valuation(targetCurrency))
+
+    await useNetWorthStore.getState().reload('3m')
+    await useNetWorthStore.getState().loadHistory('6m')
+
+    expect(useNetWorthStore.getState()).toMatchObject({
+      loaded: true,
+      isLoading: false,
+      historyRequestedPeriod: '6m',
+      historyComplete: true,
+    })
+    expect(mockExecute).not.toHaveBeenCalled()
+    expect(mockQuery.mock.calls.every(([sql]) => /^\s*SELECT/i.test(String(sql)))).toBe(true)
+  })
+
+  it('still records today once on the startup refresh', async () => {
+    const { mockExecute, mockRead, useNetWorthStore } = await loadFreshStores()
+    mockRead.mockImplementation(async ({ targetCurrency }) => valuation(targetCurrency))
+
+    await useNetWorthStore.getState().refresh('1y')
+
+    expect(mockExecute).toHaveBeenCalledTimes(1)
+    expect(String(mockExecute.mock.calls[0][0])).toContain('INSERT INTO net_worth_snapshots')
+  })
+
+  it('stops presenting the previous valuation as current after a current read fails', async () => {
+    const { mockRead, useNetWorthStore } = await loadFreshStores()
+    mockRead.mockImplementationOnce(async ({ targetCurrency }) => ({
+      ...valuation(targetCurrency),
+      netWorthCentavos: 12_345,
+      totalAssetsCentavos: 12_345,
+    }))
+    await useNetWorthStore.getState().reload('1y')
+    expect(useNetWorthStore.getState()).toMatchObject({
+      netWorth: 12_345,
+      totalsComplete: true,
+      currentError: null,
+    })
+
+    mockRead.mockRejectedValueOnce(new Error('no such table: instrument_prices'))
+    await expect(useNetWorthStore.getState().reload('1y')).rejects.toThrow('instrument_prices')
+    expect(useNetWorthStore.getState()).toMatchObject({
+      netWorth: null,
+      totalsComplete: false,
+      currentError: 'no such table: instrument_prices',
+    })
+
+    mockRead.mockImplementationOnce(async ({ targetCurrency }) => valuation(targetCurrency))
+    await useNetWorthStore.getState().reload('1y')
+    expect(useNetWorthStore.getState()).toMatchObject({ totalsComplete: true, currentError: null })
+  })
+
+  it('records a current read failure swallowed by an authority replacement', async () => {
+    const { mockRead, useCurrencyStore, useNetWorthStore } = await loadFreshStores()
+    mockRead.mockImplementationOnce(async ({ targetCurrency }) => valuation(targetCurrency))
+    await useNetWorthStore.getState().reload('1y')
+
+    mockRead.mockRejectedValue(new Error('prices unavailable'))
+    useCurrencyStore.setState({ mainCurrency: 'MXN', preferredCurrency: 'MXN' })
+
+    await vi.waitFor(() =>
+      expect(useNetWorthStore.getState()).toMatchObject({
+        totalsComplete: false,
+        currentError: 'prices unavailable',
+        isLoading: false,
+      })
+    )
   })
 })

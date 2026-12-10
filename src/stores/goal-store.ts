@@ -25,6 +25,7 @@ export interface GoalMainConversion {
 export interface GoalWithProgress extends Goal {
   currency: Goal['currency'] & string
   accountName: string | null
+  /** 0–100; 100 only when the saved amount reaches the target. */
   progress: number
   daysRemaining: number | null
   monthlyNeeded: number
@@ -57,21 +58,24 @@ interface GoalState {
   getById: (id: string) => GoalWithProgress | undefined
 }
 
+/** 100 means the saved centavos reach the target; an unfinished goal never rounds up to it. */
 function computeProgress(current: number, target: number): number {
   if (target <= 0) return 0
-  return Math.min(Math.round((current / target) * 100), 100)
+  if (current >= target) return 100
+  return Math.min(Math.round((current / target) * 100), 99)
 }
 
+/** Whole local calendar days from today to the deadline day; the time of day does not count. */
 function computeDaysRemaining(deadline: string | null): number | null {
   if (!deadline) return null
-  return dayjs(deadline).diff(dayjs(), 'day')
+  return dayjs(deadline).startOf('day').diff(dayjs().startOf('day'), 'day')
 }
 
 function computeMonthlyNeeded(current: number, target: number, deadline: string | null): number {
   const remaining = target - current
   if (remaining <= 0) return 0
   if (!deadline) return 0
-  const monthsLeft = dayjs(deadline).diff(dayjs(), 'month', true)
+  const monthsLeft = dayjs(deadline).startOf('day').diff(dayjs().startOf('day'), 'month', true)
   if (monthsLeft <= 0) return remaining
   return Math.ceil(remaining / monthsLeft)
 }

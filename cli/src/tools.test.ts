@@ -9170,25 +9170,28 @@ describe('CLI tool validation regressions', () => {
   })
 
   it('revalidates retained recurringRuleId links against the final transaction shape', async () => {
-    mockQuery
-      .mockReturnValueOnce([
-        {
-          id: 'tx-1',
-          amount: 1000,
-          type: 'expense',
-          account_id: 'acct-1',
-          category_id: null,
-          currency: 'USD',
-          description: 'Coffee',
-          date: '2026-04-14',
-          notes: null,
-          recurring_rule_id: 'rule-1',
-        },
-      ])
-      .mockReturnValueOnce([]) // no existing FX evidence
-      .mockReturnValueOnce([
-        { id: 'rule-1', account_id: 'acct-1', type: 'expense', currency: 'USD' },
-      ])
+    mockQueryDefault((sql, params) => {
+      if (sql.includes('SELECT * FROM transactions WHERE id = $1') && params?.[0] === 'tx-1') {
+        return [
+          {
+            id: 'tx-1',
+            amount: 1000,
+            type: 'expense',
+            account_id: 'acct-1',
+            category_id: null,
+            currency: 'USD',
+            description: 'Coffee',
+            date: '2026-04-14',
+            notes: null,
+            recurring_rule_id: 'rule-1',
+          },
+        ]
+      }
+      if (sql.includes('FROM recurring_rules WHERE id = $1') && params?.[0] === 'rule-1') {
+        return [{ id: 'rule-1', account_id: 'acct-1', type: 'expense', currency: 'USD' }]
+      }
+      return undefined
+    })
 
     const result = await updateTransaction.execute(
       updateTransaction.schema.parse({ transactionId: 'tx-1', type: 'income' })

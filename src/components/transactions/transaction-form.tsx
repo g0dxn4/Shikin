@@ -99,6 +99,19 @@ const transactionSchema = (
 type TransactionFormFields = z.input<ReturnType<typeof transactionFields>>
 export type TransactionFormValues = z.output<ReturnType<typeof transactionFields>>
 
+/** Fields a person edits directly; the rest are set by the form itself. */
+const USER_EDITABLE_FIELDS = [
+  'type',
+  'description',
+  'categoryId',
+  'subcategoryId',
+  'reportingTreatment',
+  'accountId',
+  'transferToAccountId',
+  'date',
+  'notes',
+] as const satisfies readonly (keyof TransactionFormFields)[]
+
 export interface SplitRowData {
   categoryId: string
   subcategoryId?: string | null
@@ -195,6 +208,22 @@ export function TransactionForm({
     void fetchCategories().catch(() => {})
   }, [fetchAccounts, fetchCategories])
 
+  const [initialFields] = useState<TransactionFormFields>(() => ({
+    amount: transaction ? formatAmountInput(transaction.amount) : '',
+    inputCurrency: transaction?.currency ?? '',
+    fxAcceptanceGuard: null,
+    fxFinancialEdit: false,
+    type: transaction?.type ?? 'expense',
+    description: transaction?.description ?? '',
+    categoryId: transaction?.category_id ?? null,
+    subcategoryId: transaction?.subcategory_id ?? null,
+    reportingTreatment: transaction?.reporting_treatment ?? 'normal',
+    accountId: transaction?.account_id ?? '',
+    transferToAccountId: transaction?.transfer_to_account_id ?? null,
+    currency: transaction?.currency ?? '',
+    date: transaction?.date ?? dayjs().format('YYYY-MM-DD'),
+    notes: transaction?.notes ?? null,
+  }))
   const {
     register,
     handleSubmit,
@@ -205,22 +234,7 @@ export function TransactionForm({
     formState: { errors, isDirty },
   } = useForm<TransactionFormFields, unknown, TransactionFormValues>({
     resolver: zodResolver(schema),
-    defaultValues: {
-      amount: transaction ? formatAmountInput(transaction.amount) : '',
-      inputCurrency: transaction?.currency ?? '',
-      fxAcceptanceGuard: null,
-      fxFinancialEdit: false,
-      type: transaction?.type ?? 'expense',
-      description: transaction?.description ?? '',
-      categoryId: transaction?.category_id ?? null,
-      subcategoryId: transaction?.subcategory_id ?? null,
-      reportingTreatment: transaction?.reporting_treatment ?? 'normal',
-      accountId: transaction?.account_id ?? '',
-      transferToAccountId: transaction?.transfer_to_account_id ?? null,
-      currency: transaction?.currency ?? '',
-      date: transaction?.date ?? dayjs().format('YYYY-MM-DD'),
-      notes: transaction?.notes ?? null,
-    },
+    defaultValues: initialFields,
   })
 
   // eslint-disable-next-line react-hooks/incompatible-library -- react-hook-form watch is inherently mutable
@@ -305,11 +319,20 @@ export function TransactionForm({
         setAcceptedFxEvidence(evidence)
         storedInputAmountCentavos.current = evidence?.input_amount_centavos ?? null
         if (evidence) {
-          // The original input becomes the new baseline, so it never counts as an edit; anything
-          // already changed elsewhere in the form stays changed.
+          // The original input becomes the new baseline, so it never counts as an edit. Every
+          // other field a user already changed keeps its stored value as its baseline, so it
+          // stays an unsaved change; fields the form set itself (currency, fx guards) follow
+          // their current value.
+          const current = getValues()
+          const baseline: TransactionFormFields = { ...current }
+          for (const key of USER_EDITABLE_FIELDS) {
+            if (current[key] !== initialFields[key]) {
+              Object.assign(baseline, { [key]: initialFields[key] })
+            }
+          }
           reset(
             {
-              ...getValues(),
+              ...baseline,
               amount: formatAmountInput(evidence.input_amount_centavos),
               inputCurrency: evidence.input_currency,
             },
@@ -326,7 +349,7 @@ export function TransactionForm({
     return () => {
       cancelled = true
     }
-  }, [getValues, reset, transactionId, fxEvidenceAttempt])
+  }, [getValues, initialFields, reset, transactionId, fxEvidenceAttempt])
   const fxEvidenceFailed =
     !!fxEvidenceRead && fxEvidenceRead.transactionId === transactionId && fxEvidenceRead.failed
   const fxEvidenceLocked =

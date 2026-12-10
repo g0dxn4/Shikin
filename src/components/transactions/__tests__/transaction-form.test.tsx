@@ -349,6 +349,35 @@ describe('TransactionForm', () => {
       await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
     })
 
+    it('keeps an edit typed before the original input arrives as an unsaved change', async () => {
+      const user = userEvent.setup()
+      const onDirtyChange = vi.fn()
+      let resolveHeld!: (value: unknown) => void
+      const held = new Promise<unknown>((resolve) => {
+        resolveHeld = resolve
+      })
+      fxMocks.getLatestTransactionFxEvidence.mockReturnValueOnce(held)
+      render(
+        <TransactionForm transaction={foreign} onSubmit={vi.fn()} onDirtyChange={onDirtyChange} />
+      )
+      const description = screen.getByLabelText('form.description')
+      await user.type(description, ' extra')
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+
+      await act(async () => resolveHeld(evidenceRow))
+      await waitFor(() =>
+        expect(screen.getByLabelText('form.amount')).not.toHaveAttribute('readonly')
+      )
+
+      expect(screen.getByLabelText('form.amount')).toHaveValue('10.00')
+      expect(description).toHaveValue(`${foreign.description} extra`)
+      expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+
+      await user.clear(description)
+      await user.type(description, foreign.description)
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+    })
+
     it('says so and keeps the amount locked when the read fails, until a retry succeeds', async () => {
       const user = userEvent.setup()
       fxMocks.getLatestTransactionFxEvidence.mockRejectedValueOnce(new Error('database busy'))

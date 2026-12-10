@@ -12,6 +12,7 @@ import {
   type ReportWindowInput,
   type ScopedActualBasis,
   type ScopedReportGroupBy,
+  type ScopedReportIssue,
 } from '@shikin/finance-core'
 import { withTransaction, type TransactionClient } from '@/lib/database'
 import type { Budget } from '@/types/database'
@@ -154,52 +155,122 @@ export interface ScopedReadInput {
   basis: ScopedActualBasis | 'recurring_estimate'
   groupBy?: ScopedReportGroupBy
   window?: ReportWindowInput
-  /**
-   * Read native amounts even when there is no currency to convert to. The projection then has no
-   * target denomination: every converted figure stays unavailable and `mainCurrency` is null.
-   */
-  nativeOnly?: boolean
 }
-/**
- * The projection needs some supported code even when nothing is to be converted. A native-only
- * read never shows figures converted to it: callers use `nativeAmounts` and the main currency
- * stays null.
- */
-const NATIVE_ONLY_PROJECTION_CURRENCY = FX_CURRENCIES[0]
+function projectRead(snapshot: ScopedSnapshot, input: ScopedReadInput, currency: string) {
+  const window = resolveReportWindow(input.window)
+  const result =
+    input.basis === 'recurring_estimate'
+      ? projectScopedRecurringEstimate({
+          dataset: snapshot.estimates,
+          scope: input.scope,
+          currency,
+          asOf: window.asOf,
+          groupBy: input.groupBy,
+        })
+      : projectScopedReport({
+          dataset: snapshot.dataset,
+          scope: input.scope,
+          currency,
+          window,
+          basis: input.basis,
+          groupBy: input.groupBy,
+        })
+  return {
+    result,
+    window,
+    accounts: snapshot.accounts,
+    categories: snapshot.categories,
+    mainCurrency: snapshot.mainCurrency,
+  }
+}
 export async function readScopedReport(input: ScopedReadInput) {
   return withTransaction(async (tx) => {
     const snapshot = await loadScopedSnapshot(tx)
-    const currency =
-      input.currency ||
-      snapshot.mainCurrency ||
-      (input.nativeOnly && NATIVE_ONLY_PROJECTION_CURRENCY)
+    const currency = input.currency || snapshot.mainCurrency
     if (!currency)
       throw new Error('Configure a database main currency or choose an explicit report currency.')
-    const window = resolveReportWindow(input.window)
-    const result =
-      input.basis === 'recurring_estimate'
-        ? projectScopedRecurringEstimate({
-            dataset: snapshot.estimates,
-            scope: input.scope,
-            currency,
-            asOf: window.asOf,
-            groupBy: input.groupBy,
-          })
-        : projectScopedReport({
-            dataset: snapshot.dataset,
-            scope: input.scope,
-            currency,
-            window,
-            basis: input.basis,
-            groupBy: input.groupBy,
-          })
-    return {
-      result,
-      window,
-      accounts: snapshot.accounts,
-      categories: snapshot.categories,
-      mainCurrency: snapshot.mainCurrency,
-    }
+    return projectRead(snapshot, input, currency)
   })
 }
 export type ScopedRead = Awaited<ReturnType<typeof readScopedReport>>
+
+/** One native amount of the gross expense actuals: its own currency, never converted. */
+export interface NativeActualAllocation {
+  transactionId: string
+  categoryId: string | null
+  currency: string
+  expenseCentavos: number | null
+}
+/** Evidence read with no main currency: native per-currency amounts only, nothing converted. */
+export interface NativeScopedEvidence {
+  allocations: NativeActualAllocation[]
+  /** Issues about the evidence itself; missing FX is not one, since nothing is converted. */
+  issues: ScopedReportIssue[]
+}
+export type CategoryActualsInput = Pick<ScopedReadInput, 'scope' | 'window'>
+export type CategoryActualsRead =
+  | { kind: 'converted'; read: ScopedRead }
+  /** `settings.main_currency` is unset: there is no target currency, so no converted figure. */
+  | {
+      kind: 'unconfigured'
+      window: ScopedRead['window']
+      accounts: ScopedSnapshot['accounts']
+      categories: ScopedSnapshot['categories']
+      evidence: NativeScopedEvidence
+    }
+
+/**
+ * Gross expense actuals by category. With a main currency this is the canonical converted read.
+ * Without one it projects nothing to a target: each native currency present is read against
+ * itself, keeping only its own allocations, so no amount is converted or combined.
+ */
+export async function readCategoryActuals(
+  input: CategoryActualsInput
+): Promise<CategoryActualsRead> {
+  return withTransaction(async (tx) => {
+    const snapshot = await loadScopedSnapshot(tx)
+    const request = { ...input, basis: 'gross_cashflow', groupBy: 'category' } as const
+    if (snapshot.mainCurrency) {
+      return { kind: 'converted', read: projectRead(snapshot, request, snapshot.mainCurrency) }
+    }
+    const window = resolveReportWindow(input.window)
+    const present = new Set<string>()
+    const issues = new Map<string, ScopedReportIssue>()
+    for (const row of snapshot.dataset.transactions) {
+      if (row.date && row.date >= window.start && row.date <= window.end)
+        present.add(row.currency?.trim().toUpperCase() ?? '')
+    }
+    const allocations: NativeActualAllocation[] = []
+    for (const currency of [...present].sort()) {
+      if (!(FX_CURRENCIES as readonly string[]).includes(currency)) {
+        issues.set(`unsupported:${currency}`, {
+          code: 'invalid_transaction',
+          id: null,
+          message: `Native amounts in "${currency}" cannot be read.`,
+        })
+        continue
+      }
+      const { result } = projectRead(snapshot, { ...request, currency }, currency)
+      if (result.basis === 'recurring_estimate') continue
+      for (const allocation of result.allocations) {
+        if (allocation.currency !== currency) continue
+        allocations.push({
+          transactionId: allocation.transactionId,
+          categoryId: allocation.categoryId,
+          currency,
+          expenseCentavos: allocation.nativeAmounts.expenseCentavos,
+        })
+      }
+      for (const issue of result.budgetUsage.issues) {
+        if (issue.code !== 'fx') issues.set(`${issue.code}:${issue.id}`, issue)
+      }
+    }
+    return {
+      kind: 'unconfigured',
+      window,
+      accounts: snapshot.accounts,
+      categories: snapshot.categories,
+      evidence: { allocations, issues: [...issues.values()] },
+    }
+  })
+}

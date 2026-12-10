@@ -2,6 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { runHostedTestMigrations } from '../../../cli/src/backend-foundation-test-schema'
+vi.mock('@shikin/finance-core', async (importOriginal) => {
+  const actual = await importOriginal<typeof financeCore>()
+  return { ...actual, projectScopedReport: vi.fn(actual.projectScopedReport) }
+})
 const state = vi.hoisted(() => ({ db: null as Database.Database | null, snapshots: 0, writes: 0 }))
 vi.mock('@/lib/database', () => {
   const query = async (sql: string, params: unknown[] = []) => state.db!.prepare(sql).all(...params)
@@ -26,10 +30,17 @@ vi.mock('@/lib/database', () => {
     },
   }
 })
-import { readScopedReport, readScopedSnapshot, projectBudget } from '../scoped-report-read'
+import * as financeCore from '@shikin/finance-core'
+import {
+  readCategoryActuals,
+  readScopedReport,
+  readScopedSnapshot,
+  projectBudget,
+} from '../scoped-report-read'
 import { budgetPeriodTotals } from '../budget-period-totals'
 import { scopedReportSeries } from '../scoped-report-series'
 import { useBudgetStore } from '@/stores/budget-store'
+const projections = vi.mocked(financeCore.projectScopedReport)
 const window = { asOf: '2026-01-20', timeZone: 'UTC' }
 const report = (input: Partial<Parameters<typeof readScopedReport>[0]> = {}) =>
   readScopedReport({ basis: 'gross_cashflow', window, ...input })
@@ -85,25 +96,34 @@ describe('scoped frontend adapter on disposable SQLite', () => {
     const snapshot = await readScopedSnapshot()
     expect(projectBudget(snapshot, snapshot.budgets[0], window).spent).toBe(25000)
   })
-  it('reads native category amounts without a main currency, never converting or defaulting', async () => {
-    state.db!.exec("DELETE FROM settings WHERE key='main_currency'")
+  it('reads native category amounts without a main currency, projecting to no foreign target', async () => {
+    state.db!.exec(`DELETE FROM settings WHERE key='main_currency';
+      INSERT INTO transactions (id,account_id,category_id,type,amount,currency,date,description) VALUES ('euro','bank','food','expense',1200,'EUR','2026-01-11','Euro lunch');`)
     await expect(report({ groupBy: 'category' })).rejects.toThrow(/main currency/)
-    const read = await report({ groupBy: 'category', nativeOnly: true })
-    expect(read.mainCurrency).toBeNull()
-    if (read.result.basis === 'recurring_estimate') throw new Error('expected an actual read')
-    expect(read.result.nativeTotals).toEqual([
-      expect.objectContaining({
-        currency: 'MXN',
-        known: expect.objectContaining({ expenseCentavos: 25000 }),
-      }),
+    projections.mockClear()
+    const read = await readCategoryActuals({ scope: { categoryIds: ['food'] }, window })
+    if (read.kind !== 'unconfigured') throw new Error('expected an unconfigured read')
+    expect(read.evidence.issues).toEqual([])
+    expect(
+      read.evidence.allocations
+        .map((a) => [a.categoryId, a.currency, a.expenseCentavos] as const)
+        .sort()
+    ).toEqual([
+      ['food', 'EUR', 1200],
+      ['food', 'MXN', 25000],
     ])
-    expect(read.result.allocations[0]).toMatchObject({
-      categoryId: 'food',
-      currency: 'MXN',
-      amounts: { expenseCentavos: null },
-      nativeAmounts: { expenseCentavos: 25000 },
-    })
+    // Each native currency reads against itself; nothing is ever aimed at USD or any other target.
+    expect(projections.mock.calls.map(([input]) => input.currency).sort()).toEqual(['EUR', 'MXN'])
     expect(state.writes).toBe(0)
+    // The result carries no converted or combined figure to surface by accident.
+    expect(read).not.toHaveProperty('read')
+    expect(JSON.stringify(read)).not.toContain('USD')
+  })
+  it('reads the canonical converted actuals when a main currency is configured', async () => {
+    const read = await readCategoryActuals({ scope: { categoryIds: ['food'] }, window })
+    if (read.kind !== 'converted') throw new Error('expected a converted read')
+    expect(read.read.mainCurrency).toBe('MXN')
+    expect(read.read.result.currency).toBe('MXN')
   })
   it('names a budget row from its normalized scope, not the legacy category column', async () => {
     state.db!.exec(

@@ -4,20 +4,24 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { projectScopedReport, resolveReportWindow } from '@shikin/finance-core'
 vi.mock('@/lib/scoped-report-read', async (original) => ({
   ...(await original<typeof ScopedReadModule>()),
-  readScopedReport: vi.fn(),
+  readCategoryActuals: vi.fn(),
 }))
-import { readScopedReport, type ScopedRead } from '@/lib/scoped-report-read'
+import {
+  readCategoryActuals,
+  type CategoryActualsRead,
+  type ScopedRead,
+} from '@/lib/scoped-report-read'
 import { scopedFixture, fixtureWindow, deferred } from '@/test/scoped-fixture'
 import { useBudgetRangeSpending } from '../use-budget-range-spending'
 import { useCurrencyStore } from '@/stores/currency-store'
-const read = vi.mocked(readScopedReport)
+const read = vi.mocked(readCategoryActuals)
 const categories = [
   { categoryId: 'food', currency: 'EUR' },
   { categoryId: 'food', currency: 'EUR' },
 ]
-function response(s = scopedFixture()): ScopedRead {
+function response(s = scopedFixture(), mainCurrency = 'MXN'): CategoryActualsRead {
   const window = resolveReportWindow(fixtureWindow)
-  return {
+  const converted: ScopedRead = {
     result: projectScopedReport({
       dataset: s.dataset,
       scope: { categoryIds: ['food'] },
@@ -28,8 +32,9 @@ function response(s = scopedFixture()): ScopedRead {
     window,
     accounts: s.accounts,
     categories: s.categories,
-    mainCurrency: 'MXN',
+    mainCurrency,
   }
+  return { kind: 'converted', read: converted }
 }
 beforeEach(() => {
   read.mockReset()
@@ -40,46 +45,45 @@ describe('canonical category actuals', () => {
   it('selects unique categories once without a plan currency fallback', async () => {
     const { result } = renderHook(() => useBudgetRangeSpending(categories, 'this-month'))
     await waitFor(() => expect(result.current.loading).toBe(false))
-    expect(read.mock.calls[0][0]).toMatchObject({
-      basis: 'gross_cashflow',
-      groupBy: 'category',
-      scope: { categoryIds: ['food'] },
-    })
-    expect(read.mock.calls[0][0].currency).toBeUndefined()
+    expect(read.mock.calls[0][0]).toMatchObject({ scope: { categoryIds: ['food'] } })
+    expect(read.mock.calls[0][0]).not.toHaveProperty('currency')
     expect(result.current).toMatchObject({
       mainCurrency: 'MXN',
       rows: [{ categoryId: 'food', spending: { totalCentavos: 25000 } }],
     })
   })
-  it('shows native evidence per category when there is no main currency', async () => {
+  it('shows native evidence per category when there is no main currency, converting nothing', async () => {
     const snapshot = scopedFixture()
-    const window = resolveReportWindow(fixtureWindow)
     read.mockResolvedValue({
-      // The reader projects against an arbitrary supported code: native amounts remain, no main currency.
-      result: projectScopedReport({
-        dataset: snapshot.dataset,
-        scope: { categoryIds: ['food'] },
-        window,
-        currency: 'USD',
-        basis: 'gross_cashflow',
-      }),
-      window,
+      kind: 'unconfigured',
+      window: resolveReportWindow(fixtureWindow),
       accounts: snapshot.accounts,
       categories: snapshot.categories,
-      mainCurrency: null,
+      evidence: {
+        allocations: [
+          { transactionId: 'a', categoryId: 'food', currency: 'MXN', expenseCentavos: 25000 },
+          { transactionId: 'b', categoryId: 'food', currency: 'EUR', expenseCentavos: 1200 },
+          { transactionId: 'c', categoryId: 'food', currency: 'EUR', expenseCentavos: 300 },
+        ],
+        issues: [],
+      },
     })
     const { result } = renderHook(() => useBudgetRangeSpending(categories, 'this-month'))
     await waitFor(() => expect(result.current.loading).toBe(false))
-    expect(read.mock.calls[0][0]).toMatchObject({ nativeOnly: true })
     expect(result.current.error).toBeNull()
     expect(result.current.mainCurrency).toBeNull()
     expect(result.current.result).toBeNull()
+    expect(result.current.references?.categories).toEqual(snapshot.categories)
     expect(result.current.rows[0].spending).toMatchObject({
       complete: true,
+      unconfigured: true,
       currency: null,
       totalCentavos: null,
       knownTotalCentavos: null,
-      nativeTotals: [{ currency: 'MXN', amountCentavos: 25000 }],
+      nativeTotals: [
+        { currency: 'MXN', amountCentavos: 25000 },
+        { currency: 'EUR', amountCentavos: 1500 },
+      ],
       unresolvedIds: [],
     })
   })
@@ -110,7 +114,7 @@ describe('canonical category actuals', () => {
     }
   )
   it('withholds old range and currency-authority responses, stops updates after unmount', async () => {
-    const old = deferred<ScopedRead>()
+    const old = deferred<CategoryActualsRead>()
     read.mockReturnValueOnce(old.promise)
     const { result, rerender, unmount } = renderHook(
       ({ preset }) => useBudgetRangeSpending(categories, preset),
@@ -118,9 +122,9 @@ describe('canonical category actuals', () => {
     )
     rerender({ preset: 'all-time' })
     await waitFor(() => expect(result.current.loading).toBe(false))
-    await act(async () => old.resolve({ ...response(), mainCurrency: 'EUR' }))
+    await act(async () => old.resolve(response(undefined, 'EUR')))
     expect(result.current.mainCurrency).toBe('MXN')
-    const pending = deferred<ScopedRead>()
+    const pending = deferred<CategoryActualsRead>()
     read.mockReturnValueOnce(pending.promise)
     act(() => useCurrencyStore.setState({ mainCurrency: 'MXN' }))
     expect(result.current.loading).toBe(true)

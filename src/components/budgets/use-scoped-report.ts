@@ -6,12 +6,12 @@ import { useCurrencyStore } from '@/stores/currency-store'
 import { currencyAuthorityKey } from '@/stores/currency-authority'
 
 /** Request identity also gates render, so a previous result never flashes under new filters. */
-export function useScopedReport(input: ScopedReadInput) {
+export function useScopedRead<Input, Read>(input: Input, reader: (input: Input) => Promise<Read>) {
   const authority = useCurrencyStore(currencyAuthorityKey)
   const [nonce, setNonce] = useState(0)
   const [loaded, setLoaded] = useState<{
     key: string
-    data: ScopedRead | null
+    data: Read | null
     error: string | null
   } | null>(null)
   const inputKey = JSON.stringify(input)
@@ -23,7 +23,7 @@ export function useScopedReport(input: ScopedReadInput) {
   }, [])
   useEffect(() => {
     let cancelled = false
-    void readScopedReport(JSON.parse(inputKey))
+    void reader(JSON.parse(inputKey) as Input)
       .then((data) => {
         if (!cancelled) setLoaded({ key, data, error: null })
       })
@@ -33,7 +33,7 @@ export function useScopedReport(input: ScopedReadInput) {
     return () => {
       cancelled = true
     }
-  }, [key, inputKey])
+  }, [key, inputKey, reader])
   const current = loaded?.key === key ? loaded : null
   return {
     data: current?.data ?? null,
@@ -41,4 +41,8 @@ export function useScopedReport(input: ScopedReadInput) {
     loading: !current,
     refresh: () => setNonce((n) => n + 1),
   }
+}
+
+export function useScopedReport(input: ScopedReadInput) {
+  return useScopedRead<ScopedReadInput, ScopedRead>(input, readScopedReport)
 }

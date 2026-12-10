@@ -7,7 +7,7 @@ vi.mock('@/lib/database', () => {
   const query = async (sql: string, params: unknown[] = []) => holder.db.prepare(sql).all(...params)
   const execute = async (sql: string, params: unknown[] = []) => {
     if (holder.fail && sql.includes(holder.fail)) throw new Error('Injected native failure')
-    return { rowsAffected: holder.db.prepare(sql).run(...params).changes }
+    return { rowsAffected: holder.db.prepare(sql.replace(/\$\d+/g, '?')).run(...params).changes }
   }
   return {
     query,
@@ -161,6 +161,94 @@ describe('native account domain real SQLite parity', () => {
       color: null,
     })
   })
+  it.each(['transactional', 'snapshot_only'] as const)(
+    'preserves a newer %s balance when renaming an account without an observation',
+    async (accountMode) => {
+      await store().add({ ...data, balance: 100, accountMode, observedDate: '2025-01-01' })
+      const id = store().accounts[0]!.id
+
+      holder.db.transaction(() => {
+        if (accountMode === 'transactional') {
+          holder.db
+            .prepare(
+              `INSERT INTO transactions (id, account_id, type, amount, currency, date, description)
+               VALUES ('payment', ?, 'income', 2000, 'USD', '2025-01-02', 'Payment')`
+            )
+            .run(id)
+        }
+        holder.db.prepare('UPDATE accounts SET balance = 12000 WHERE id = ?').run(id)
+      })()
+      const before = history()
+
+      await expect(
+        store().update(id, { ...data, name: 'Renamed', balance: 100 })
+      ).resolves.toBeNull()
+
+      expect(store().getById(id)).toMatchObject({ name: 'Renamed', balance: 12000 })
+      expect(rows('transactions')).toEqual(before.transactions)
+      expect(rows('account_reconciliations')).toEqual(before.account_reconciliations)
+      expect(rows('account_balance_history')).toEqual(before.account_balance_history)
+    }
+  )
+
+  it.each(['archive', 'remove'] as const)(
+    'does not restore primary status after %s archives a linked account',
+    async (action) => {
+      await store().add({ ...data, balance: 100, observedDate: '2025-01-01' })
+      const first = store().accounts[0]!.id
+      await store().add({ ...data, name: 'Second' })
+      const second = store().accounts.find((account) => account.name === 'Second')!.id
+      await store().setPrimary(first)
+
+      await store()[action](first)
+      const archived = store().getById(first)
+      await store().setPrimary(second)
+      await store().unarchive(first)
+
+      expect(store().accounts.filter((account) => account.is_primary === 1)).toEqual([
+        expect.objectContaining({ id: second }),
+      ])
+      expect(archived).toMatchObject({ is_archived: 1, is_primary: 0 })
+    }
+  )
+
+  it('clears legacy archived primary flags when selecting a primary account', async () => {
+    holder.db.exec(
+      `INSERT INTO accounts (id, name, type, currency, is_archived, is_primary)
+       VALUES ('old', 'Old', 'checking', 'USD', 1, 1), ('new', 'New', 'checking', 'USD', 0, 0);`
+    )
+
+    await store().setPrimary('new')
+
+    expect(store().getById('old')?.is_primary).toBe(0)
+    expect(store().getById('new')?.is_primary).toBe(1)
+  })
+
+  it('restores a legacy archived primary without replacing the active primary', async () => {
+    holder.db.exec(
+      `INSERT INTO accounts (id, name, type, currency, is_archived, is_primary)
+       VALUES ('old', 'Old', 'checking', 'USD', 1, 1), ('new', 'New', 'checking', 'USD', 0, 1);`
+    )
+
+    await store().unarchive('old')
+
+    expect(store().getById('old')).toMatchObject({ is_archived: 0, is_primary: 0 })
+    expect(store().getById('new')?.is_primary).toBe(1)
+  })
+
+  it('keeps the current primary when an archived account is selected', async () => {
+    holder.db.exec(
+      `INSERT INTO accounts (id, name, type, currency, is_archived, is_primary)
+       VALUES ('old', 'Old', 'checking', 'USD', 1, 0), ('new', 'New', 'checking', 'USD', 0, 1);`
+    )
+
+    await expect(store().setPrimary('old')).rejects.toThrow('cannot be set as primary')
+    expect(rows('accounts').map(({ id, is_primary }) => ({ id, is_primary }))).toEqual([
+      { id: 'old', is_primary: 0 },
+      { id: 'new', is_primary: 1 },
+    ])
+  })
+
   it('reconciles as of a date, retains later activity, discloses discrepancy, protects later anchors and rolls back failures', async () => {
     await store().add({ ...data, balance: 0 })
     const id = rows('accounts')[0]!.id as string

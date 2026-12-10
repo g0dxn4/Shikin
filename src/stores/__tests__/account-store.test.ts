@@ -392,6 +392,7 @@ describe('account-store', () => {
         type: 'checking',
         currency: 'EUR',
         balance: 200,
+        observedDate: dayjs().format('YYYY-MM-DD'),
       })
 
       const metadataUpdate = mockExecute.mock.calls.find(([sql]) =>
@@ -432,6 +433,7 @@ describe('account-store', () => {
         type: 'checking',
         currency: 'USD',
         balance: 200,
+        observedDate: dayjs().format('YYYY-MM-DD'),
       })
 
       expect(mockExecute).toHaveBeenCalledWith(
@@ -509,6 +511,7 @@ describe('account-store', () => {
             type: 'checking',
             currency: 'USD',
             balance: 100,
+            observedDate: dayjs().format('YYYY-MM-DD'),
           })
         ).rejects.toThrow(
           /Broken or ambiguous matched transfer|Missing matched source|Invalid ledger row/
@@ -544,6 +547,7 @@ describe('account-store', () => {
           type: 'checking',
           currency: 'USD',
           balance: 100,
+          observedDate: dayjs().format('YYYY-MM-DD'),
         })
       ).rejects.toThrow('Unsupported transaction kind: malformed-kind')
     })
@@ -572,6 +576,7 @@ describe('account-store', () => {
             type: 'checking',
             currency: 'USD',
             balance: 100,
+            observedDate: dayjs().format('YYYY-MM-DD'),
           })
         ).rejects.toThrow(message)
 
@@ -609,6 +614,7 @@ describe('account-store', () => {
           type: 'checking',
           currency: 'USD',
           balance: 100,
+          observedDate: dayjs().format('YYYY-MM-DD'),
         })
       ).rejects.toThrow('Unsupported archive flag: 2')
 
@@ -677,6 +683,7 @@ describe('account-store', () => {
         type: 'investment',
         currency: 'USD',
         balance: 25,
+        observedDate: dayjs().format('YYYY-MM-DD'),
         accountMode: 'snapshot_only',
         valuationMode: 'portfolio_snapshot',
       })
@@ -828,25 +835,25 @@ describe('account-store', () => {
       await useAccountStore.getState().remove('01ACC001')
 
       expect(mockExecute).toHaveBeenCalledWith(
-        'UPDATE accounts SET is_archived = 1, updated_at = ? WHERE id = ?',
+        'UPDATE accounts SET is_archived = 1, is_primary = 0, updated_at = $1 WHERE id = $2',
         [expect.any(String), '01ACC001']
       )
       expect(mockExecute).not.toHaveBeenCalledWith('DELETE FROM accounts WHERE id = ?', [
         '01ACC001',
       ])
       expect(mockExecute).toHaveBeenCalledWith(
-        'UPDATE recurring_rules SET active = 0, updated_at = ? WHERE active = 1 AND (account_id = ? OR to_account_id = ?)',
+        'UPDATE recurring_rules SET active = 0, updated_at = $1 WHERE active = 1 AND (account_id = $2 OR to_account_id = $3)',
         [expect.any(String), '01ACC001', '01ACC001']
       )
       expect(mockExecute).toHaveBeenCalledWith(
-        'UPDATE subscriptions SET is_active = 0, updated_at = ? WHERE is_active = 1 AND account_id = ?',
+        'UPDATE subscriptions SET is_active = 0, updated_at = $1 WHERE is_active = 1 AND account_id = $2',
         [expect.any(String), '01ACC001']
       )
     })
   })
 
   describe('setPrimary', () => {
-    it('marks one active liquid account as primary and clears other liquid primaries', async () => {
+    it('marks one active liquid account as primary and clears all other primary flags', async () => {
       mockQuery.mockResolvedValueOnce([{ name: 'is_primary' }])
       mockExecute.mockResolvedValueOnce({ rowsAffected: 2, lastInsertId: 0 })
       mockQuery.mockResolvedValueOnce([])
@@ -855,8 +862,8 @@ describe('account-store', () => {
 
       expect(mockQuery).toHaveBeenCalledWith('PRAGMA table_info(accounts)')
       expect(mockExecute).toHaveBeenCalledWith(
-        expect.stringContaining('SET is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END'),
-        ['01ACC001', '01ACC001', expect.any(String)]
+        expect.stringContaining('SET is_primary = CASE WHEN id = $1 THEN 1 ELSE 0 END'),
+        ['01ACC001', '01ACC001', expect.any(String), '01ACC001', '01ACC001']
       )
       expect(mockExecute).toHaveBeenCalledWith(
         expect.stringContaining("type NOT IN ('investment', 'crypto', 'credit_card')"),
@@ -880,8 +887,8 @@ describe('account-store', () => {
       )
       expect(mockExecute).toHaveBeenNthCalledWith(
         2,
-        expect.stringContaining('SET is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END'),
-        ['01ACC001', '01ACC001', expect.any(String)]
+        expect.stringContaining('SET is_primary = CASE WHEN id = $1 THEN 1 ELSE 0 END'),
+        ['01ACC001', '01ACC001', expect.any(String), '01ACC001', '01ACC001']
       )
       expect(mockQuery).toHaveBeenCalledTimes(2)
     })
@@ -897,15 +904,15 @@ describe('account-store', () => {
       await useAccountStore.getState().archive('01ACC001')
 
       expect(mockExecute).toHaveBeenCalledWith(
-        'UPDATE accounts SET is_archived = 1, updated_at = ? WHERE id = ?',
+        'UPDATE accounts SET is_archived = 1, is_primary = 0, updated_at = $1 WHERE id = $2',
         [expect.any(String), '01ACC001']
       )
       expect(mockExecute).toHaveBeenCalledWith(
-        'UPDATE recurring_rules SET active = 0, updated_at = ? WHERE active = 1 AND (account_id = ? OR to_account_id = ?)',
+        'UPDATE recurring_rules SET active = 0, updated_at = $1 WHERE active = 1 AND (account_id = $2 OR to_account_id = $3)',
         [expect.any(String), '01ACC001', '01ACC001']
       )
       expect(mockExecute).toHaveBeenCalledWith(
-        'UPDATE subscriptions SET is_active = 0, updated_at = ? WHERE is_active = 1 AND account_id = ?',
+        'UPDATE subscriptions SET is_active = 0, updated_at = $1 WHERE is_active = 1 AND account_id = $2',
         [expect.any(String), '01ACC001']
       )
       expect(mockQuery).toHaveBeenCalledTimes(1)
@@ -920,7 +927,7 @@ describe('account-store', () => {
       await useAccountStore.getState().unarchive('01ACC001')
 
       expect(mockExecute).toHaveBeenCalledWith(
-        'UPDATE accounts SET is_archived = 0, updated_at = ? WHERE id = ?',
+        'UPDATE accounts SET is_archived = 0, is_primary = 0, updated_at = $1 WHERE id = $2 AND is_archived = 1',
         [expect.any(String), '01ACC001']
       )
       expect(mockQuery).toHaveBeenCalledTimes(1)

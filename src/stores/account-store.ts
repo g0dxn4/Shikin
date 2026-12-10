@@ -34,6 +34,7 @@ export interface AccountFormData {
   clearStatementClosingDay?: boolean
   clearPaymentDueDay?: boolean
   valuationMode?: Account['valuation_mode']
+  /** On update, a balance is an observation only when this date is also supplied. */
   observedDate?: string
   accountMode?: Account['account_mode']
 }
@@ -389,6 +390,22 @@ async function countAccountCurrencyBlockers(
   }
 }
 
+async function archiveAccount(tx: TransactionClient, id: string) {
+  const now = new Date().toISOString()
+  await tx.execute(
+    'UPDATE accounts SET is_archived = 1, is_primary = 0, updated_at = $1 WHERE id = $2',
+    [now, id]
+  )
+  await tx.execute(
+    'UPDATE recurring_rules SET active = 0, updated_at = $1 WHERE active = 1 AND (account_id = $2 OR to_account_id = $3)',
+    [now, id, id]
+  )
+  await tx.execute(
+    'UPDATE subscriptions SET is_active = 0, updated_at = $1 WHERE is_active = 1 AND account_id = $2',
+    [now, id]
+  )
+}
+
 export const useAccountStore = create<AccountState>((set, get) => ({
   accounts: [],
   archivedAccounts: [],
@@ -552,11 +569,15 @@ export const useAccountStore = create<AccountState>((set, get) => ({
           }
         }
 
-        if (data.observedDate)
-          assertObservationDate(data.observedDate, dayjs().format('YYYY-MM-DD'))
+        const observedDate = data.observedDate
+        if (observedDate !== undefined)
+          assertObservationDate(observedDate, dayjs().format('YYYY-MM-DD'))
         const now = new Date().toISOString()
-        const requestedBalance =
-          data.balance === undefined ? existing[0].balance : toCentavos(data.balance)
+        const observedBalance =
+          observedDate !== undefined && data.balance !== undefined
+            ? toCentavos(data.balance)
+            : undefined
+        const requestedBalance = observedBalance ?? existing[0].balance
         const metadata = accountMetadata(data, existing[0])
         const valuationMode = accountValuationDeclaration({
           type: existing[0].type,
@@ -576,12 +597,12 @@ export const useAccountStore = create<AccountState>((set, get) => ({
           metadata.color,
           now,
         ]
-        const balanceChanged =
-          data.balance !== undefined &&
-          (requestedBalance !== existing[0].balance || data.observedDate !== undefined)
         const modeNeedsOpeningProvenance =
           currentMode === 'snapshot_only' && nextMode === 'transactional' && requestedBalance !== 0
-        if (nextMode === 'transactional' && (balanceChanged || modeNeedsOpeningProvenance)) {
+        const shouldReconcile =
+          nextMode === 'transactional' &&
+          (observedBalance !== undefined || modeNeedsOpeningProvenance)
+        if (shouldReconcile) {
           assertReconciliationLedgerAccount({
             accountId: id,
             currency: data.currency,
@@ -610,13 +631,13 @@ export const useAccountStore = create<AccountState>((set, get) => ({
           throw new Error(`Account ${id} could not be updated safely.`)
         }
 
-        if (nextMode === 'transactional' && (balanceChanged || modeNeedsOpeningProvenance)) {
+        if (shouldReconcile) {
           reconciliation = await reconcileTransactionalAccountBalance(tx, {
             accountId: id,
             currency: data.currency,
             observedBalance: requestedBalance,
             storedBalanceBefore: existing[0].balance,
-            reconciliationDate: data.observedDate ?? dayjs().format('YYYY-MM-DD'),
+            reconciliationDate: observedDate ?? dayjs().format('YYYY-MM-DD'),
             updatedAt: now,
           })
         }
@@ -646,13 +667,21 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     set({ error: null })
     try {
       await ensurePrimaryAccountColumn()
-      await execute(
+      const { rowsAffected } = await execute(
         `UPDATE accounts
-         SET is_primary = CASE WHEN id = ? THEN 1 ELSE 0 END,
-             updated_at = CASE WHEN id = ? THEN ? ELSE updated_at END
-         WHERE is_archived = 0 AND type NOT IN ('investment', 'crypto', 'credit_card')`,
-        [id, id, new Date().toISOString()]
+         SET is_primary = CASE WHEN id = $1 THEN 1 ELSE 0 END,
+             updated_at = CASE WHEN id = $2 THEN $3 ELSE updated_at END
+         WHERE (id = $4 OR is_primary <> 0)
+           AND EXISTS (
+             SELECT 1 FROM accounts AS target
+             WHERE target.id = $5 AND target.is_archived = 0
+               AND target.type NOT IN ('investment', 'crypto', 'credit_card')
+           )`,
+        [id, id, new Date().toISOString(), id, id]
       )
+      if (rowsAffected === 0) {
+        throw new Error(`Account ${id} cannot be set as primary.`)
+      }
     } catch (error) {
       set({ error: getErrorMessage(error) })
       throw error
@@ -668,21 +697,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
   archive: async (id) => {
     set({ error: null })
     try {
-      await withTransaction(async (tx) => {
-        const now = new Date().toISOString()
-        await tx.execute('UPDATE accounts SET is_archived = 1, updated_at = ? WHERE id = ?', [
-          now,
-          id,
-        ])
-        await tx.execute(
-          'UPDATE recurring_rules SET active = 0, updated_at = ? WHERE active = 1 AND (account_id = ? OR to_account_id = ?)',
-          [now, id, id]
-        )
-        await tx.execute(
-          'UPDATE subscriptions SET is_active = 0, updated_at = ? WHERE is_active = 1 AND account_id = ?',
-          [now, id]
-        )
-      })
+      await withTransaction((tx) => archiveAccount(tx, id))
     } catch (error) {
       set({ error: getErrorMessage(error) })
       throw error
@@ -698,10 +713,10 @@ export const useAccountStore = create<AccountState>((set, get) => ({
   unarchive: async (id) => {
     set({ error: null })
     try {
-      await execute('UPDATE accounts SET is_archived = 0, updated_at = ? WHERE id = ?', [
-        new Date().toISOString(),
-        id,
-      ])
+      await execute(
+        'UPDATE accounts SET is_archived = 0, is_primary = 0, updated_at = $1 WHERE id = $2 AND is_archived = 1',
+        [new Date().toISOString(), id]
+      )
     } catch (error) {
       set({ error: getErrorMessage(error) })
       throw error
@@ -720,19 +735,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
       await withTransaction(async (tx) => {
         const linkedReferenceCount = await countAccountReferences(tx, id)
         if (linkedReferenceCount > 0) {
-          const now = new Date().toISOString()
-          await tx.execute('UPDATE accounts SET is_archived = 1, updated_at = ? WHERE id = ?', [
-            now,
-            id,
-          ])
-          await tx.execute(
-            'UPDATE recurring_rules SET active = 0, updated_at = ? WHERE active = 1 AND (account_id = ? OR to_account_id = ?)',
-            [now, id, id]
-          )
-          await tx.execute(
-            'UPDATE subscriptions SET is_active = 0, updated_at = ? WHERE is_active = 1 AND account_id = ?',
-            [now, id]
-          )
+          await archiveAccount(tx, id)
           return
         }
 

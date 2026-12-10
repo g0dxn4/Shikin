@@ -301,27 +301,6 @@ describe('transaction-store', () => {
       expect(mockInvalidate.mock.calls).toEqual([['add']])
     })
 
-    it('does not refresh a no-op update', async () => {
-      mockWithTransaction.mockResolvedValueOnce(false)
-      await expect(
-        useTransactionStore.getState().update('missing', {
-          amount: 1,
-          type: 'expense',
-          description: 'Missing row',
-          accountId: '01ACC001',
-          categoryId: null,
-          transferToAccountId: null,
-          currency: 'USD',
-          date: '2025-01-01',
-          notes: null,
-        })
-      ).resolves.toBeUndefined()
-      expect(mockWithTransaction).toHaveBeenCalledOnce()
-      expect(mockQuery).not.toHaveBeenCalled()
-      expect(mockAccountFetch).not.toHaveBeenCalled()
-      expect(mockInvalidate).not.toHaveBeenCalled()
-    })
-
     it('inserts transaction and updates account balance for expense', async () => {
       // execute: insert transaction, update account balance
       mockExecute
@@ -844,27 +823,42 @@ describe('transaction-store', () => {
       expect(mockExecute).not.toHaveBeenCalled()
     })
 
-    it('does nothing if transaction not found', async () => {
-      useTransactionStore.setState({ transactions: [] })
+    it('rejects a stale editor save when the transaction no longer exists', async () => {
       mockQuery.mockResolvedValueOnce([])
 
-      await useTransactionStore.getState().update('nonexistent', {
-        amount: 10,
-        type: 'expense',
-        description: 'test',
-        categoryId: null,
-        accountId: '01ACC001',
-        transferToAccountId: null,
-        currency: 'USD',
-        date: '2024-01-01',
-        notes: null,
-      })
+      await expect(
+        useTransactionStore.getState().update('nonexistent', {
+          amount: 10,
+          type: 'expense',
+          description: 'Draft edit',
+          categoryId: null,
+          accountId: '01ACC001',
+          transferToAccountId: null,
+          currency: 'USD',
+          date: '2024-01-01',
+          notes: null,
+        })
+      ).rejects.toThrow('Transaction not found.')
 
       expect(mockExecute).not.toHaveBeenCalled()
+      expect(mockInvalidate).not.toHaveBeenCalled()
+      expect(mockAccountFetch).not.toHaveBeenCalled()
     })
   })
 
   describe('updateReviewFields', () => {
+    it('rejects a quick review save when the transaction no longer exists', async () => {
+      mockQuery.mockResolvedValueOnce([])
+
+      await expect(
+        useTransactionStore.getState().updateReviewFields('nonexistent', { categoryId: '01CAT002' })
+      ).rejects.toThrow('Transaction not found.')
+
+      expect(mockExecute).not.toHaveBeenCalled()
+      expect(mockInvalidate).not.toHaveBeenCalled()
+      expect(mockAccountFetch).not.toHaveBeenCalled()
+    })
+
     it('uses the protected transactional update path while preserving non-review fields', async () => {
       const existing = reviewTransaction()
       mockQuery

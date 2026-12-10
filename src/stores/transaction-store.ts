@@ -587,6 +587,12 @@ async function getTransactionForMutation(
   return rows[0] ?? null
 }
 
+async function requireTransactionForMutation(tx: TransactionClient, id: string) {
+  const existing = await getTransactionForMutation(tx, id)
+  if (!existing) throw new Error('Transaction not found.')
+  return existing
+}
+
 function assertMutableTransaction(transaction: TransactionForMutation, metadataOnly = false): void {
   if (transaction.is_archived === 1) {
     throw new Error('Archived transaction provenance cannot be edited or deleted.')
@@ -628,13 +634,11 @@ function assertSingleRowAffected(result: { rowsAffected: number }, message: stri
 
 async function updateTransactionWithData(
   tx: TransactionClient,
-  id: string,
+  existing: TransactionForMutation,
   data: TransactionFormData,
-  currentTransaction?: TransactionForMutation,
   options?: { preserveLegacyStatus?: boolean }
-): Promise<boolean> {
-  const existing = currentTransaction ?? (await getTransactionForMutation(tx, id))
-  if (!existing) return false
+): Promise<void> {
+  const { id } = existing
   const latestFxEvidence = await getLatestTransactionFxEvidence(id, tx)
   const financialIdentityUnchanged =
     data.type === existing.type &&
@@ -643,10 +647,11 @@ async function updateTransactionWithData(
     data.currency === existing.currency &&
     data.date === existing.date &&
     (data.status ?? existing.status ?? 'posted') === (existing.status ?? 'posted')
-  const enteredOriginalUnchanged = latestFxEvidence
-    ? toCentavos(data.amount) === latestFxEvidence.input_amount_centavos &&
-      normalizeCurrency(data.inputCurrency ?? existing.currency) === latestFxEvidence.input_currency
-    : toCentavos(data.amount) === existing.amount
+  const enteredAmountCentavos = toCentavos(data.amount)
+  const enteredOriginalUnchanged =
+    enteredAmountCentavos === (latestFxEvidence?.input_amount_centavos ?? existing.amount) &&
+    normalizeCurrency(data.inputCurrency ?? data.currency) ===
+      (latestFxEvidence?.input_currency ?? normalizeCurrency(existing.currency))
   const metadataOnly =
     financialIdentityUnchanged && enteredOriginalUnchanged && data.fxFinancialEdit !== true
   const newIsTransfer = data.type === 'transfer'
@@ -661,7 +666,7 @@ async function updateTransactionWithData(
       notes: data.notes,
       reporting_treatment: data.reportingTreatment,
     })
-    return true
+    return
   }
   if (latestFxEvidence && data.fxFinancialEdit !== true) {
     throw new Error(
@@ -687,7 +692,7 @@ async function updateTransactionWithData(
   })
 
   const now = new Date().toISOString()
-  let newAmountCentavos = toCentavos(data.amount)
+  let newAmountCentavos = enteredAmountCentavos
   const newStatus = options?.preserveLegacyStatus
     ? (existing.status ?? null)
     : data.status === undefined || data.status === null || data.status === existing.status
@@ -820,7 +825,6 @@ async function updateTransactionWithData(
       ? { before: publicTransactionFxEvidence(latestFxEvidence), after: nextEvidence }
       : null
   )
-  return true
 }
 
 async function assertCategoryAssignment(
@@ -1124,8 +1128,9 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
   update: async (id, data) => {
     set({ error: null })
     try {
-      const changed = await withTransaction((tx) => updateTransactionWithData(tx, id, data))
-      if (!changed) return
+      await withTransaction(async (tx) =>
+        updateTransactionWithData(tx, await requireTransactionForMutation(tx, id), data)
+      )
     } catch (error) {
       set({ error: getErrorMessage(error) })
       throw error
@@ -1139,8 +1144,7 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
     set({ error: null })
     try {
       await withTransaction(async (tx) => {
-        const existing = await getTransactionForMutation(tx, id)
-        if (!existing) throw new Error('Transaction not found.')
+        const existing = await requireTransactionForMutation(tx, id)
         await correctMetadata(tx, existing, patch, splits, auditSource, auditNote)
       })
     } catch (error) {
@@ -1155,8 +1159,7 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
     set({ error: null })
     try {
       const changed = await withTransaction(async (tx) => {
-        const existing = await getTransactionForMutation(tx, id)
-        if (!existing) return false
+        const existing = await requireTransactionForMutation(tx, id)
         assertMutableTransaction(
           existing,
           fields.accountId === undefined || fields.accountId === existing.account_id
@@ -1189,9 +1192,9 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
           )
         }
 
-        return updateTransactionWithData(
+        await updateTransactionWithData(
           tx,
-          id,
+          existing,
           {
             amount: fromCentavos(existing.amount),
             type: existing.type,
@@ -1204,9 +1207,9 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
             notes: existing.notes,
             status: existing.status ?? null,
           },
-          existing,
           { preserveLegacyStatus: true }
         )
+        return true
       })
       if (!changed) return
     } catch (error) {

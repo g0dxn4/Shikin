@@ -348,7 +348,7 @@ it('returns nullable full totals for unsafe converted aggregates and malformed d
   })
 })
 
-import { getDashboardLinkedPaymentIds, getDashboardSplitRows } from '../dashboard-splits'
+import { getDashboardSplitRows } from '../dashboard-splits'
 import { readGrossLedgerRows } from '../dated-reporting-read'
 it('retains stable split identities in the dashboard data helper', async () => {
   expect(await getDashboardSplitRows('2026-06-01', '2026-06-30')).toEqual(
@@ -385,5 +385,4 @@ it('leaves an actively linked card payment out of every all-accounts read but ke
     'unsplit',
     'voided-payment',
   ])
-  expect(await getDashboardLinkedPaymentIds()).toEqual(new Set(['card-payment']))
 })

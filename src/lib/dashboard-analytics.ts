@@ -47,6 +47,9 @@ export interface DashboardAnalyticsInput {
   now: Dayjs
   /** Card payments linked to a statement: own-account transfers, never spending or income here. */
   linkedPaymentIds?: ReadonlySet<string>
+  /** Payments only partly (or inconsistently) linked to a statement. They are neither spending nor
+   *  a known transfer, so their figures stay out and every window that contains one is incomplete. */
+  ambiguousPaymentIds?: ReadonlySet<string>
 }
 
 export type ConversionState =
@@ -60,6 +63,7 @@ export type ConversionState =
         | 'invalid_category_allocations'
         | 'main_currency_unconfigured'
         | 'invalid_currency_data'
+        | 'ambiguous_repayment'
     }
 
 export interface PacePoint {
@@ -77,14 +81,14 @@ export interface PaceResult {
   points: PacePoint[]
   spentMTD: number
   projectedMonthEnd: number
-  priorAverageTotal: number
-  vsPriorAverage: number
+  /** Null until a prior month with spending exists: no history is not a zero average. */
+  priorAverageTotal: number | null
+  vsPriorAverage: number | null
   conversion: ConversionState
 }
 
 export interface TrendMonth {
   key: string
-  label: string
   isCurrent: boolean
   expenses: number
   income: number
@@ -109,7 +113,6 @@ export interface CategoryMeta {
 
 export interface CategoryMonth {
   key: string
-  label: string
   isCurrent: boolean
   byCategoryId: Record<string, number>
 }
@@ -127,6 +130,7 @@ export interface SplitIntegrityNotice {
   transactionId: string
   difference: number
   currency: string
+  date: string
 }
 
 export interface CategoriesResult {
@@ -137,6 +141,8 @@ export interface CategoriesResult {
   currentMonthBreakdown: CategoryBreakdownItem[]
   splitIntegrityNotices: SplitIntegrityNotice[]
   conversion: ConversionState
+  /** This month's own completeness: independent of the other eleven months of `conversion`. */
+  currentMonthConversion: ConversionState
 }
 
 export interface DashboardAnalyticsResult {
@@ -291,7 +297,7 @@ function averageConvertedCumulative(
 }
 
 export function buildDashboardAnalytics(input: DashboardAnalyticsInput): DashboardAnalyticsResult {
-  const { transactions, splits, rates, now, linkedPaymentIds } = input
+  const { transactions, splits, rates, now, linkedPaymentIds, ambiguousPaymentIds } = input
   const preferredCurrency = input.preferredCurrency ?? ''
 
   // Split index by transaction id.
@@ -302,10 +308,14 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
     splitsByTransaction.set(split.transaction_id, list)
   }
 
-  const eligibleTransactions = transactions.filter(
+  const unlinkedTransactions = transactions.filter(
     (tx) => isEligibleForCashFlow(tx) && !linkedPaymentIds?.has(tx.id)
   )
+  const eligibleTransactions = unlinkedTransactions.filter((tx) => !ambiguousPaymentIds?.has(tx.id))
+  const ambiguousTransactions = unlinkedTransactions.filter((tx) => ambiguousPaymentIds?.has(tx.id))
   const eligibleExpenses = eligibleTransactions.filter((tx) => tx.type === 'expense')
+  // A month whose only spending is an ambiguous payment still counts as a month with spending.
+  const unlinkedExpenses = unlinkedTransactions.filter((tx) => tx.type === 'expense')
 
   // ── Pace ───────────────────────────────────────────────────────────────
   const currentMonthStart = now.startOf('month')
@@ -322,7 +332,7 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
   for (let i = 2; activePriorMonths.length < 3; i++) {
     const candidateStart = currentMonthStart.subtract(i, 'month')
     if (i > 24) break
-    const candidateAmounts = totalAmountsInMonth(eligibleExpenses, candidateStart)
+    const candidateAmounts = totalAmountsInMonth(unlinkedExpenses, candidateStart)
     if (candidateAmounts.length > 0) {
       activePriorMonths.push({ start: candidateStart })
     }
@@ -333,60 +343,78 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
     previousMonthStart.format('YYYY-MM'),
     ...activePriorMonths.map(({ start }) => start.format('YYYY-MM')),
   ])
-  const paceAmounts = eligibleExpenses
-    .filter((tx) => {
-      const txDate = dayjs(tx.date)
-      if (!txDate.isValid() || !paceMonthKeys.has(txDate.format('YYYY-MM'))) return false
-      return txDate.format('YYYY-MM') !== currentMonthKey || txDate.date() <= todayDay
-    })
-    .map((tx) => ({ currency: tx.currency, amountCentavos: tx.amount, date: tx.date }))
-  const paceConversion = buildConversionState(paceAmounts, preferredCurrency, rates)
+  const today = now.format('YYYY-MM-DD')
+  const inPaceWindow = (tx: DashboardTransaction) => {
+    const txDate = dayjs(tx.date)
+    if (!txDate.isValid() || !paceMonthKeys.has(txDate.format('YYYY-MM'))) return false
+    return txDate.format('YYYY-MM') !== currentMonthKey || txDate.date() <= todayDay
+  }
+  const inMonthToDate = (tx: DashboardTransaction) => {
+    const txDate = dayjs(tx.date)
+    return (
+      txDate.isValid() && txDate.format('YYYY-MM') === currentMonthKey && txDate.date() <= todayDay
+    )
+  }
+  const trendStartDay = currentMonthStart.subtract(11, 'month').format('YYYY-MM-DD')
+  const inTrendWindow = (tx: DashboardTransaction) => tx.date >= trendStartDay && tx.date <= today
+  const isExpense = (tx: DashboardTransaction) => tx.type === 'expense'
+  const toAmount = (tx: DashboardTransaction) => ({
+    currency: tx.currency,
+    amountCentavos: tx.amount,
+    date: tx.date,
+  })
 
-  const trendStart = currentMonthStart.subtract(11, 'month')
-  const displayedTransactions = eligibleTransactions.filter(
-    (tx) => tx.date >= trendStart.format('YYYY-MM-DD') && tx.date <= now.format('YYYY-MM-DD')
+  // Every figure is complete only for the dates it shows: a missing rate or an ambiguous payment
+  // outside a window never hides that window.
+  const paceConversion = buildConversionState(
+    eligibleExpenses.filter(inPaceWindow).map(toAmount),
+    preferredCurrency,
+    rates
   )
+  const displayedTransactions = eligibleTransactions.filter(inTrendWindow)
   let trendConversion = buildConversionState(
-    displayedTransactions.map((tx) => ({
-      currency: tx.currency,
-      amountCentavos: tx.amount,
-      date: tx.date,
-    })),
+    displayedTransactions.map(toAmount),
     preferredCurrency,
     rates
   )
   const categoriesConversion = buildConversionState(
-    displayedTransactions
-      .filter((tx) => tx.type === 'expense')
-      .map((tx) => ({ currency: tx.currency, amountCentavos: tx.amount, date: tx.date })),
+    displayedTransactions.filter(isExpense).map(toAmount),
     preferredCurrency,
     rates
   )
-
-  const currentAndPreviousMonthKeys = new Set([
-    currentMonthKey,
-    previousMonthStart.format('YYYY-MM'),
-  ])
   const cashFlowConversion = buildConversionState(
-    eligibleTransactions
-      .filter((tx) => {
-        const txDate = dayjs(tx.date)
-        if (!txDate.isValid() || !currentAndPreviousMonthKeys.has(txDate.format('YYYY-MM'))) {
-          return false
-        }
-        return txDate.format('YYYY-MM') !== currentMonthKey || txDate.date() <= todayDay
-      })
-      .map((tx) => ({ currency: tx.currency, amountCentavos: tx.amount, date: tx.date })),
+    eligibleTransactions.filter(inMonthToDate).map(toAmount),
     preferredCurrency,
     rates
   )
+  const currentMonthCategoriesConversion = buildConversionState(
+    eligibleExpenses.filter(inMonthToDate).map(toAmount),
+    preferredCurrency,
+    rates
+  )
+  const markAmbiguous = (
+    state: ConversionState,
+    includes: (tx: DashboardTransaction) => boolean
+  ) => {
+    if (state.kind !== 'complete' || !ambiguousTransactions.some(includes)) return
+    Object.assign(state, {
+      kind: 'incomplete',
+      missingCurrencies: [],
+      reason: 'ambiguous_repayment',
+    })
+  }
+  markAmbiguous(paceConversion, (tx) => isExpense(tx) && inPaceWindow(tx))
+  markAmbiguous(trendConversion, inTrendWindow)
+  markAmbiguous(categoriesConversion, (tx) => isExpense(tx) && inTrendWindow(tx))
+  markAmbiguous(cashFlowConversion, inMonthToDate)
+  markAmbiguous(currentMonthCategoriesConversion, (tx) => isExpense(tx) && inMonthToDate(tx))
 
   const spentMTDAmounts = cumulativeAmountsUpToDay(eligibleExpenses, currentMonthStart, todayDay)
   const { centavos: spentMTD } = convertAmounts(spentMTDAmounts, preferredCurrency, rates)
 
   const projectedMonthEnd = todayDay > 0 ? Math.round((spentMTD / todayDay) * daysInMonth) : 0
 
-  let priorAverageTotal = 0
+  let priorAverageTotal: number | null = null
   if (activePriorMonths.length > 0) {
     let sum = 0
     for (const prior of activePriorMonths) {
@@ -400,7 +428,7 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
     priorAverageTotal = Math.round(sum / activePriorMonths.length)
   }
 
-  const vsPriorAverage = spentMTD - priorAverageTotal
+  const vsPriorAverage = priorAverageTotal === null ? null : spentMTD - priorAverageTotal
 
   const pacePoints: PacePoint[] = []
   for (let day = 1; day <= daysInMonth; day++) {
@@ -421,7 +449,7 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
             preferredCurrency,
             rates
           )
-        : 0
+        : null
 
     const runRateRaw = Math.round((projectedMonthEnd / daysInMonth) * day)
 
@@ -469,7 +497,6 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
 
     trendMonths.push({
       key,
-      label: monthStart.format('MMM'),
       isCurrent,
       expenses,
       income,
@@ -532,6 +559,7 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
           transactionId: tx.id,
           difference: Number.isSafeInteger(splitTotal) ? tx.amount - splitTotal : 0,
           currency: tx.currency,
+          date: tx.date,
         })
         continue
       }
@@ -604,7 +632,6 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
     }
     categoryMonths.push({
       key,
-      label: monthStart.format('MMM'),
       isCurrent: key === currentMonthKey,
       byCategoryId: convertedMap,
     })
@@ -662,26 +689,29 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
   const context = {
     mainCurrency: input.preferredCurrency,
     manualRates: rates,
-    today: now.format('YYYY-MM-DD'),
+    today,
   }
   const withSplits = (rows: DashboardTransaction[]) =>
     rows.map((tx) => ({ ...tx, splits_json: JSON.stringify(splitsByTransaction.get(tx.id) ?? []) }))
-  const evidence = projectGrossRows(withSplits(displayedTransactions), context)
-  const paceEvidence = projectGrossRows(
-    withSplits(
-      eligibleExpenses.filter(
-        (tx) => paceMonthKeys.has(tx.date.slice(0, 7)) && tx.date <= context.today
-      )
-    ),
-    context
+  // Ambiguous payments join the evidence of the windows that contain them, so it never claims a
+  // complete total without them.
+  const project = (
+    known: DashboardTransaction[],
+    includes: (tx: DashboardTransaction) => boolean
+  ) =>
+    projectGrossRows(withSplits([...known, ...ambiguousTransactions.filter(includes)]), context, {
+      ambiguousIds: ambiguousPaymentIds,
+    })
+  const evidence = project(displayedTransactions, inTrendWindow)
+  const paceEvidence = project(
+    eligibleExpenses.filter((tx) => paceMonthKeys.has(tx.date.slice(0, 7)) && tx.date <= today),
+    (tx) => isExpense(tx) && inPaceWindow(tx)
   )
-  const cashEvidence = projectGrossRows(
-    withSplits(
-      eligibleTransactions.filter(
-        (tx) => currentAndPreviousMonthKeys.has(tx.date.slice(0, 7)) && tx.date <= context.today
-      )
+  const cashEvidence = project(
+    eligibleTransactions.filter(
+      (tx) => tx.date.slice(0, 7) === currentMonthKey && tx.date <= today
     ),
-    context
+    inMonthToDate
   )
   for (const [projection, state] of [
     [evidence, trendConversion],
@@ -693,10 +723,21 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
       state.missingCurrencies = projection.missingCurrencies
       if (state.kind === 'incomplete' && projection.reason === 'invalid_category_allocations')
         state.reason = 'invalid_category_allocations'
+      if (state.kind === 'incomplete' && projection.reason === 'ambiguous_repayment')
+        state.reason = 'ambiguous_repayment'
     }
   }
-  // Integrity evidence remains in its original native denomination.
-  const convertedIntegrityNotices = splitIntegrityNotices
+  const currentMonthIntegrity = splitIntegrityNotices.some(
+    (notice) => notice.date.slice(0, 7) === currentMonthKey
+  )
+  const currentMonthConversion: ConversionState = currentMonthIntegrity
+    ? {
+        kind: 'incomplete',
+        currency: preferredCurrency,
+        missingCurrencies: [],
+        reason: 'invalid_category_allocations',
+      }
+    : currentMonthCategoriesConversion
 
   return {
     evidence,
@@ -745,10 +786,8 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
       topCategoryIds,
       otherCategoryId: OTHER_CATEGORY_ID,
       currentMonthBreakdown:
-        splitIntegrityNotices.length || categoriesConversion.kind !== 'complete'
-          ? []
-          : currentMonthBreakdown,
-      splitIntegrityNotices: convertedIntegrityNotices,
+        currentMonthConversion.kind === 'complete' ? currentMonthBreakdown : [],
+      splitIntegrityNotices,
       conversion: splitIntegrityNotices.length
         ? {
             kind: 'incomplete',
@@ -757,6 +796,7 @@ export function buildDashboardAnalytics(input: DashboardAnalyticsInput): Dashboa
             reason: 'invalid_category_allocations',
           }
         : categoriesConversion,
+      currentMonthConversion,
     },
   }
 }
@@ -772,6 +812,9 @@ export function formatDashboardNotice(conversion: ConversionState): string | nul
       return 'Report incomplete: currency, date, or centavo evidence requires repair.'
     if (conversion.reason === 'invalid_category_allocations') {
       return 'Category report incomplete: split allocations do not reconcile.'
+    }
+    if (conversion.reason === 'ambiguous_repayment') {
+      return 'Report incomplete: a card payment is only partly linked to a statement.'
     }
     if (conversion.missingCurrencies.length === 1) {
       return `Conversion unavailable for ${conversion.missingCurrencies[0]}`

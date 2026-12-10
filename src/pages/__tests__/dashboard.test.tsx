@@ -188,6 +188,7 @@ let mockCurrencyError: string | null = null
 let mockSplitsError: string | null = null
 let mockLinkedPaymentIds: ReadonlySet<string> | null = new Set()
 let mockLinkedPaymentsError: string | null = null
+let mockAmbiguousPaymentIds: ReadonlySet<string> = new Set()
 
 vi.mock('@/stores/account-store', () => ({
   useAccountStore: () => ({
@@ -276,6 +277,7 @@ vi.mock('@/components/dashboard/use-dashboard-splits', () => ({
     isLoading: false,
     error: mockSplitsError,
     linkedPaymentsError: mockLinkedPaymentsError,
+    ambiguousPaymentIds: mockAmbiguousPaymentIds,
     retry: mockRetrySplits,
   }),
 }))
@@ -319,6 +321,7 @@ describe('Dashboard', () => {
     mockSplitsError = null
     mockLinkedPaymentIds = new Set()
     mockLinkedPaymentsError = null
+    mockAmbiguousPaymentIds = new Set()
     mockNetWorthHistory = []
     mockNetWorth = 0
     mockNetWorthComplete = true
@@ -1155,6 +1158,29 @@ describe('Dashboard', () => {
       expect(screen.getAllByText(/errors.cardPaymentLinks: Link query failed/).length).toBe(1)
       expect(screen.queryByText('$2,000.00')).not.toBeInTheDocument()
       expect(screen.getAllByText('currency.sourceUnavailable').length).toBeGreaterThan(0)
+    })
+
+    it('withholds Outflows and cash flow with a reason when a card payment is only partly linked', () => {
+      mockTransactions = [
+        {
+          id: 'half-linked',
+          description: 'Card payment',
+          type: 'expense',
+          amount: 200000,
+          currency: 'USD',
+          date: dayjs().format('YYYY-MM-DD'),
+          category_color: null,
+          category_name: null,
+          account_name: 'Checking',
+        },
+      ]
+      mockAmbiguousPaymentIds = new Set(['half-linked'])
+
+      render(<Dashboard />)
+
+      const outflows = within(screen.getByRole('region', { name: 'summarySupport.outflows.title' }))
+      expect(outflows.getByRole('status')).toHaveTextContent('currency.ambiguousRepayments')
+      expect(screen.queryByText('$2,000.00')).not.toBeInTheDocument()
     })
 
     it('keeps the page skeleton until card payment links are known', async () => {

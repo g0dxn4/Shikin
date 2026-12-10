@@ -14,6 +14,7 @@ import { SafeChart } from '@/components/ui/safe-chart'
 import { cn } from '@/lib/utils'
 import { compactMoneyAxisWidth, formatCompactChartMoney } from './chart-money'
 import { formatLocale } from '@/lib/format-locale'
+import { formatCivilMonth } from '@/components/reports/civil-date'
 
 interface SpendingTrendPanelProps {
   trend: TrendResult
@@ -27,7 +28,7 @@ export function SpendingTrendPanel({ trend, displayCurrency, notice }: SpendingT
 
   const data = trend.months.map((month) => ({
     key: month.key,
-    label: month.label,
+    label: formatCivilMonth(`${month.key}-01`, locale),
     expenses: month.expenses,
     income: month.income,
     net: month.net,

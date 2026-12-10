@@ -242,9 +242,10 @@ export function OverviewNetWorth({
       accessibleLabel: t(`overview.summaryRange.names.${item}`),
     })),
   }
-  const cashFlowText = (caption: string) => ({
+  const cashFlowText = (caption: string, emptyMeasureText: string) => ({
     caption: `${caption} · ${t('overview.kpi.lastTwelveMonths')}`,
     emptyText: t('overview.kpi.emptyMonths'),
+    emptyMeasureText,
   })
   const current = cashFlow.current
   const savingsRate =
@@ -284,7 +285,11 @@ export function OverviewNetWorth({
       figure: cashFlowFigure(cashFlow, 'income'),
       refreshing: cashFlowRefreshing,
       detail: current ? monthlySummaryLabel : undefined,
-      series: cashFlowSeries(cashFlow, 'income', cashFlowText(t('overview.kpi.incomeCaption'))),
+      series: cashFlowSeries(
+        cashFlow,
+        'income',
+        cashFlowText(t('overview.kpi.incomeCaption'), t('overview.kpi.emptyIncome'))
+      ),
     },
     {
       id: 'spent',
@@ -292,7 +297,11 @@ export function OverviewNetWorth({
       figure: cashFlowFigure(cashFlow, 'expenses'),
       refreshing: cashFlowRefreshing,
       detail: current ? monthlySummaryLabel : undefined,
-      series: cashFlowSeries(cashFlow, 'expenses', cashFlowText(t('overview.kpi.spentCaption'))),
+      series: cashFlowSeries(
+        cashFlow,
+        'expenses',
+        cashFlowText(t('overview.kpi.spentCaption'), t('overview.kpi.emptySpent'))
+      ),
     },
     {
       id: 'saved',
@@ -305,7 +314,11 @@ export function OverviewNetWorth({
           : current
             ? monthlySummaryLabel
             : undefined,
-      series: cashFlowSeries(cashFlow, 'net', cashFlowText(t('overview.kpi.savedCaption'))),
+      series: cashFlowSeries(
+        cashFlow,
+        'net',
+        cashFlowText(t('overview.kpi.savedCaption'), t('overview.kpi.emptyMonths'))
+      ),
     },
   ]
   const historyPlotRef = useRef<HTMLDivElement>(null)

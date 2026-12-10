@@ -1,5 +1,10 @@
 import dayjs from 'dayjs'
-import { LINKED_REPAYMENT_SQL, isCashFlowEligible } from '@shikin/finance-core'
+import {
+  LINKED_REPAYMENT_SQL,
+  isCashFlowEligible,
+  projectScopedReport,
+  resolveReportWindow,
+} from '@shikin/finance-core'
 import {
   apportionConvertedAmount,
   convertCentavosAsOf,
@@ -7,6 +12,7 @@ import {
   type DatedExchangeRate,
 } from '@shikin/finance-core/fx'
 import { query } from '@/lib/database'
+import { readScopedSnapshot } from '@/lib/scoped-report-read'
 import { useCurrencyStore } from '@/stores/currency-store'
 import { currencyAuthorityKey } from '@/stores/currency-authority'
 import type { LedgerTreatment, ReportingTreatment, TransactionKind } from '@/types/database'
@@ -80,11 +86,18 @@ export interface GrossProjectedRow extends GrossLedgerRow {
   conversion: DatedConversion | null
   allocations: Array<GrossAllocation & { convertedAmount: number | null }>
 }
+export interface ReportingRepayments {
+  /** Payments the canonical report excludes as fully linked own-account transfers. */
+  linkedIds: ReadonlySet<string>
+  /** Payments only partly or inconsistently linked: the canonical report calls them ambiguous. */
+  ambiguousIds: ReadonlySet<string>
+}
 export type GrossReadReason =
   | 'main_currency_unconfigured'
   | 'missing_exchange_rates'
   | 'invalid_currency_data'
   | 'invalid_category_allocations'
+  | 'ambiguous_repayment'
   | null
 export interface GrossProjection {
   complete: boolean
@@ -102,7 +115,8 @@ export interface GrossProjection {
 /** Gross positive flows. Convert each eligible parent once, then allocate, never reround splits. */
 export function projectGrossRows(
   rows: readonly GrossLedgerRow[],
-  context: ReportingContext
+  context: ReportingContext,
+  options: { ambiguousIds?: ReadonlySet<string> } = {}
 ): GrossProjection {
   let reason: GrossReadReason = context.mainCurrency ? null : 'main_currency_unconfigured'
   const missing = new Set<string>()
@@ -121,6 +135,13 @@ export function projectGrossRows(
       })
     )
       continue
+    // Neither spending nor a known transfer: it stays out of the known figures and the total
+    // is incomplete rather than guessing what the unlinked part paid for.
+    if (options.ambiguousIds?.has(row.id)) {
+      reason ??= 'ambiguous_repayment'
+      unresolved.add(row.id)
+      continue
+    }
     let allocations: GrossAllocation[]
     try {
       if (!Number.isSafeInteger(row.amount) || row.amount < 0) throw new Error('Invalid parent')
@@ -240,4 +261,30 @@ export async function readGrossProjection(
   options: Parameters<typeof readGrossLedgerRows>[2] = {}
 ): Promise<GrossProjection> {
   return projectGrossRows(await readGrossLedgerRows(start, end, options), context)
+}
+
+/** Active card-statement payment links judged by the canonical report's repayment validation over
+ *  `start`..`end`, so every reader classifies a payment the same way. Without a configured main
+ *  currency no report can run: nothing is classified, and the callers' own gate withholds totals. */
+export async function readReportingRepayments(
+  start: string,
+  end: string
+): Promise<ReportingRepayments> {
+  const snapshot = await readScopedSnapshot()
+  const linkedIds = new Set<string>()
+  const ambiguousIds = new Set<string>()
+  if (!snapshot.mainCurrency) return { linkedIds, ambiguousIds }
+  const { repayments } = projectScopedReport({
+    dataset: snapshot.dataset,
+    scope: {},
+    window: resolveReportWindow({ start, end, asOf: end }),
+    currency: snapshot.mainCurrency,
+    basis: 'gross_cashflow',
+    groupBy: 'none',
+  })
+  for (const { status, transactionId } of repayments) {
+    if (status === 'ambiguous') ambiguousIds.add(transactionId)
+    else linkedIds.add(transactionId)
+  }
+  return { linkedIds, ambiguousIds }
 }

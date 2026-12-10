@@ -4,6 +4,7 @@ import { formatMoney } from '@/lib/money'
 import type { TrendMonth } from '@/lib/dashboard-analytics'
 import { cn } from '@/lib/utils'
 import { formatLocale } from '@/lib/format-locale'
+import { formatCivilMonth } from '@/components/reports/civil-date'
 
 interface OverviewCashFlowProps {
   months: TrendMonth[]
@@ -23,6 +24,7 @@ export function OverviewCashFlow({
   const { t, i18n } = useTranslation('dashboard')
   const locale = formatLocale(i18n)
   const maxValue = Math.max(1, ...months.flatMap((month) => [month.income, month.expenses]))
+  const monthLabel = (key: string) => formatCivilMonth(`${key}-01`, locale)
 
   const body = (
     <>
@@ -63,7 +65,7 @@ export function OverviewCashFlow({
                 <span
                   className="bg-success w-[38%] max-w-6 rounded-t-[3px]"
                   style={{ height: `${(month.income / maxValue) * 100}%` }}
-                  title={`${month.label} ${t('analytics.income')}: ${formatMoney(month.income, displayCurrency, locale)}`}
+                  title={`${monthLabel(month.key)} ${t('analytics.income')}: ${formatMoney(month.income, displayCurrency, locale)}`}
                 />
                 <span
                   className="w-[38%] max-w-6 rounded-t-[3px]"
@@ -71,13 +73,13 @@ export function OverviewCashFlow({
                     height: `${(month.expenses / maxValue) * 100}%`,
                     backgroundColor: 'var(--color-chart-3)',
                   }}
-                  title={`${month.label} ${t('analytics.expenses')}: ${formatMoney(month.expenses, displayCurrency, locale)}`}
+                  title={`${monthLabel(month.key)} ${t('analytics.expenses')}: ${formatMoney(month.expenses, displayCurrency, locale)}`}
                 />
                 <span
                   className="text-muted-foreground absolute inset-x-0 top-[calc(100%+7px)] truncate text-center text-xs"
-                  title={month.label}
+                  title={monthLabel(month.key)}
                 >
-                  {month.label}
+                  {monthLabel(month.key)}
                 </span>
               </div>
             ))}
@@ -110,7 +112,7 @@ export function OverviewCashFlow({
               <tbody>
                 {months.map((month) => (
                   <tr key={month.key}>
-                    <th>{month.label}</th>
+                    <th>{monthLabel(month.key)}</th>
                     <td>{formatMoney(month.income, displayCurrency, locale)}</td>
                     <td>{formatMoney(month.expenses, displayCurrency, locale)}</td>
                     <td>{formatMoney(month.net, displayCurrency, locale)}</td>

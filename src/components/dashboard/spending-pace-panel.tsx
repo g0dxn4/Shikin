@@ -45,9 +45,7 @@ export function SpendingPacePanel({ pace, displayCurrency, notice }: SpendingPac
     displayCurrency,
     locale
   )
-  const hasPriorAverage = data.some(
-    (point) => point.priorAverage !== null && point.priorAverage > 0
-  )
+  const hasPriorAverage = data.some((point) => point.priorAverage !== null)
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -64,15 +62,23 @@ export function SpendingPacePanel({ pace, displayCurrency, notice }: SpendingPac
         />
         <Metric
           label={t('analytics.priorAverage')}
-          value={formatMoney(pace.priorAverageTotal, displayCurrency, locale)}
+          value={
+            pace.priorAverageTotal === null
+              ? t('analytics.notEnoughHistory')
+              : formatMoney(pace.priorAverageTotal, displayCurrency, locale)
+          }
         />
         <Metric
           label={t('analytics.vsPriorAverage')}
-          value={`${pace.vsPriorAverage >= 0 ? '+' : '−'}${formatMoney(
-            Math.abs(pace.vsPriorAverage),
-            displayCurrency,
-            locale
-          )}`}
+          value={
+            pace.vsPriorAverage === null
+              ? t('analytics.notEnoughHistory')
+              : `${pace.vsPriorAverage >= 0 ? '+' : '−'}${formatMoney(
+                  Math.abs(pace.vsPriorAverage),
+                  displayCurrency,
+                  locale
+                )}`
+          }
         />
       </dl>
 

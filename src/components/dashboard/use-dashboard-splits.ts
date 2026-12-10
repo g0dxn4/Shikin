@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useState } from 'react'
-import { getDashboardLinkedPaymentIds, getDashboardSplitRows } from '@/lib/dashboard-splits'
+import { getDashboardSplitRows } from '@/lib/dashboard-splits'
+import { readReportingRepayments, type ReportingRepayments } from '@/lib/dated-reporting-read'
 import { getErrorMessage } from '@/lib/errors'
+import { TRANSACTION_PAGE_INVALIDATION_EVENT } from '@/lib/transaction-query-events'
 import type { DashboardSplit } from '@/lib/dashboard-analytics'
+
+export interface DashboardReadWindow {
+  start: string
+  end: string
+}
 
 export interface UseDashboardSplitsResult {
   splits: DashboardSplit[]
   /** Card payments linked to a statement; null until first loaded or while the read fails. */
   linkedPaymentIds: ReadonlySet<string> | null
+  /** Card payments only partly linked to a statement: their figures are unknown, not zero. */
+  ambiguousPaymentIds: ReadonlySet<string>
   /** Only while no rows for this range have been read yet; a re-read keeps the rows shown. */
   isLoading: boolean
   /** Rows or links shown come from an earlier read while a fresh one is in flight. */
@@ -21,42 +30,57 @@ interface SplitRows {
   rows: DashboardSplit[]
 }
 
-/** A settled read, tagged with the attempt that made it; -1 is a read held from an earlier visit. */
+/** A settled read, tagged with the revision that made it; -1 is a read held from an earlier visit. */
 type Read<T> = T & { attempt: number }
 
 // The last settled reads outlive Home, so returning to it shows them at once while it re-reads.
 let heldSplits: SplitRows | null = null
-let heldLinkedPaymentIds: ReadonlySet<string> | null = null
+let heldRepayments: ReportingRepayments | null = null
 
+const NO_SPLITS: DashboardSplit[] = []
+const NO_IDS: ReadonlySet<string> = new Set()
+
+/** Reads the split allocations and card-payment evidence Home's figures depend on. Both re-read on
+ *  every transaction invalidation, so a save made without leaving Home never leaves the figures
+ *  built from the earlier ledger. */
 export function useDashboardSplits(
-  dateRange: { start: string; end: string } | null
+  splitWindow: DashboardReadWindow | null,
+  repaymentWindow: DashboardReadWindow
 ): UseDashboardSplitsResult {
-  const rangeKey = dateRange ? `${dateRange.start}|${dateRange.end}` : null
+  const rangeKey = splitWindow ? `${splitWindow.start}|${splitWindow.end}` : null
+  const repaymentStart = repaymentWindow.start
+  const repaymentEnd = repaymentWindow.end
   const [splits, setSplits] = useState<Read<SplitRows> | null>(() =>
     heldSplits ? { ...heldSplits, attempt: -1 } : null
   )
-  const [linked, setLinked] = useState<Read<{ ids: ReadonlySet<string> | null }>>(() => ({
-    ids: heldLinkedPaymentIds,
+  const [repayments, setRepayments] = useState<Read<{ value: ReportingRepayments | null }>>(() => ({
+    value: heldRepayments,
     attempt: -1,
   }))
   const [error, setError] = useState<string | null>(null)
   const [linkedPaymentsError, setLinkedPaymentsError] = useState<string | null>(null)
-  const [retryToken, setRetryToken] = useState(0)
+  const [revision, setRevision] = useState(0)
   const retry = useCallback(() => {
     setError(null)
-    setRetryToken((token) => token + 1)
+    setRevision((value) => value + 1)
   }, [])
 
   useEffect(() => {
-    if (!dateRange) return
+    const invalidate = () => setRevision((value) => value + 1)
+    window.addEventListener(TRANSACTION_PAGE_INVALIDATION_EVENT, invalidate)
+    return () => window.removeEventListener(TRANSACTION_PAGE_INVALIDATION_EVENT, invalidate)
+  }, [])
+
+  useEffect(() => {
+    if (!splitWindow) return
 
     let cancelled = false
-    const key = `${dateRange.start}|${dateRange.end}`
-    getDashboardSplitRows(dateRange.start, dateRange.end).then(
+    const key = `${splitWindow.start}|${splitWindow.end}`
+    getDashboardSplitRows(splitWindow.start, splitWindow.end).then(
       (rows) => {
         if (cancelled) return
         heldSplits = { key, rows }
-        setSplits({ key, rows, attempt: retryToken })
+        setSplits({ key, rows, attempt: revision })
         setError(null)
       },
       (err: unknown) => {
@@ -67,38 +91,39 @@ export function useDashboardSplits(
     return () => {
       cancelled = true
     }
-  }, [dateRange, retryToken])
+  }, [splitWindow, revision])
 
-  // A small unwindowed read, independent of the split range. A failed read keeps its error
-  // until a retry settles, so retrying never drops the Overview back to its skeleton.
+  // Independent of the split range. A failed read keeps its error until a retry settles, so
+  // retrying never drops the Overview back to its skeleton.
   useEffect(() => {
     let cancelled = false
-    getDashboardLinkedPaymentIds().then(
-      (ids) => {
+    readReportingRepayments(repaymentStart, repaymentEnd).then(
+      (value) => {
         if (cancelled) return
-        heldLinkedPaymentIds = ids
-        setLinked({ ids, attempt: retryToken })
+        heldRepayments = value
+        setRepayments({ value, attempt: revision })
         setLinkedPaymentsError(null)
       },
       (err: unknown) => {
         if (cancelled) return
-        heldLinkedPaymentIds = null
-        setLinked({ ids: null, attempt: retryToken })
+        heldRepayments = null
+        setRepayments({ value: null, attempt: revision })
         setLinkedPaymentsError(getErrorMessage(err))
       }
     )
     return () => {
       cancelled = true
     }
-  }, [retryToken])
+  }, [repaymentStart, repaymentEnd, revision])
 
   const rangeRows = splits !== null && splits.key === rangeKey ? splits.rows : null
-  const splitsRefreshing = !error && rangeRows !== null && splits?.attempt !== retryToken
+  const splitsRefreshing = !error && rangeRows !== null && splits?.attempt !== revision
   const linkedRefreshing =
-    !linkedPaymentsError && linked.ids !== null && linked.attempt !== retryToken
+    !linkedPaymentsError && repayments.value !== null && repayments.attempt !== revision
   return {
     splits: rangeRows ?? NO_SPLITS,
-    linkedPaymentIds: linked.ids,
+    linkedPaymentIds: repayments.value?.linkedIds ?? null,
+    ambiguousPaymentIds: repayments.value?.ambiguousIds ?? NO_IDS,
     isLoading: rangeKey !== null && rangeRows === null && !error,
     refreshing: splitsRefreshing || linkedRefreshing,
     error,
@@ -106,5 +131,3 @@ export function useDashboardSplits(
     retry,
   }
 }
-
-const NO_SPLITS: DashboardSplit[] = []

@@ -13,6 +13,7 @@ import type { CategoriesResult } from '@/lib/dashboard-analytics'
 import { SafeChart } from '@/components/ui/safe-chart'
 import { compactMoneyAxisWidth, formatCompactChartMoney } from './chart-money'
 import { formatLocale } from '@/lib/format-locale'
+import { formatCivilMonth } from '@/components/reports/civil-date'
 
 interface SpendingCategoriesPanelProps {
   categories: CategoriesResult
@@ -42,7 +43,10 @@ export function SpendingCategoriesPanel({
   }
 
   const chartData = categories.months.map((month) => {
-    const row: Record<string, number | string> = { key: month.key, label: month.label }
+    const row: Record<string, number | string> = {
+      key: month.key,
+      label: formatCivilMonth(`${month.key}-01`, locale),
+    }
     for (const categoryId of orderedCategoryIds) {
       const fromMap = month.byCategoryId[categoryId]
       if (fromMap !== undefined) {

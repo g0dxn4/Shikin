@@ -12,8 +12,10 @@ import type {
   TrendResult,
 } from '@/lib/dashboard-analytics'
 
+const i18nState = vi.hoisted(() => ({ language: 'en' }))
+
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: i18nState.language } }),
 }))
 
 vi.mock('@/components/ui/safe-chart', () => ({
@@ -56,7 +58,6 @@ function expectAccessibleTable(container: HTMLElement, id: string, caption: stri
 
 const month: TrendMonth = {
   key: '2026-01',
-  label: 'January',
   isCurrent: true,
   income: 12_345,
   expenses: 2_345,
@@ -88,7 +89,6 @@ const categories: CategoriesResult = {
   months: [
     {
       key: '2026-01',
-      label: 'January',
       isCurrent: true,
       byCategoryId: { groceries: 5_678 },
     },
@@ -107,6 +107,7 @@ const categories: CategoriesResult = {
   ],
   splitIntegrityNotices: [],
   conversion,
+  currentMonthConversion: conversion,
 }
 
 describe('accessible chart data tables', () => {
@@ -119,7 +120,7 @@ describe('accessible chart data tables', () => {
     expect(container.querySelector('.native-panel')).toBeInTheDocument()
     const table = expectAccessibleTable(container, 'overview-cashflow-data', 'overview.cashFlow')
     expect(
-      within(table).getByRole('row', { name: /January \$123\.45 \$23\.45 \$100\.00/ })
+      within(table).getByRole('row', { name: /Jan \$123\.45 \$23\.45 \$100\.00/ })
     ).toBeInTheDocument()
   })
 
@@ -131,7 +132,7 @@ describe('accessible chart data tables', () => {
     expect(container.querySelector('.native-panel')).not.toBeInTheDocument()
     const table = expectAccessibleTable(container, 'overview-cashflow-data', 'overview.cashFlow')
     expect(
-      within(table).getByRole('row', { name: /January \$123\.45 \$23\.45 \$100\.00/ })
+      within(table).getByRole('row', { name: /Jan \$123\.45 \$23\.45 \$100\.00/ })
     ).toBeInTheDocument()
   })
 
@@ -157,7 +158,7 @@ describe('accessible chart data tables', () => {
       'analytics.trendChartLabel'
     )
     expect(
-      within(table).getByRole('row', { name: /January \$123\.45 \$23\.45 \$100\.00/ })
+      within(table).getByRole('row', { name: /Jan \$123\.45 \$23\.45 \$100\.00/ })
     ).toBeInTheDocument()
   })
 
@@ -171,6 +172,37 @@ describe('accessible chart data tables', () => {
       'spending-categories-data',
       'analytics.categoriesChartLabel'
     )
-    expect(within(table).getByRole('row', { name: /January \$56\.78/ })).toBeInTheDocument()
+    expect(within(table).getByRole('row', { name: /Jan \$56\.78/ })).toBeInTheDocument()
+  })
+
+  it('names chart months in the interface language, not in English', () => {
+    i18nState.language = 'es'
+    try {
+      const { container } = render(
+        <SpendingTrendPanel trend={trend} displayCurrency="USD" notice={null} />
+      )
+      const table = within(container).getByRole('table', { name: 'analytics.trendChartLabel' })
+      expect(within(table).getByRole('row', { name: /^ene / })).toBeInTheDocument()
+    } finally {
+      i18nState.language = 'en'
+    }
+  })
+
+  it('says there is no prior average instead of showing zeros when there is no history', () => {
+    const { container } = render(
+      <SpendingPacePanel
+        pace={{
+          ...pace,
+          points: pace.points.map((point) => ({ ...point, priorAverage: null })),
+          priorAverageTotal: null,
+          vsPriorAverage: null,
+        }}
+        displayCurrency="USD"
+        notice={null}
+      />
+    )
+
+    expect(within(container).getAllByText('analytics.notEnoughHistory')).toHaveLength(2)
+    expect(container.textContent).not.toContain('$0.00')
   })
 })

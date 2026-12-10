@@ -53,6 +53,7 @@ function describeIncompleteConversion(
     mainRequired: string
     invalidData: string
     invalidAllocations: string
+    ambiguousRepayments: string
     missingRates: (currencies: string) => string
     unavailable: string
   }
@@ -61,6 +62,7 @@ function describeIncompleteConversion(
   if (conversion.reason === 'main_currency_unconfigured') return labels.mainRequired
   if (conversion.reason === 'invalid_currency_data') return labels.invalidData
   if (conversion.reason === 'invalid_category_allocations') return labels.invalidAllocations
+  if (conversion.reason === 'ambiguous_repayment') return labels.ambiguousRepayments
   if (conversion.missingCurrencies.length > 0) {
     return labels.missingRates(conversion.missingCurrencies.join(', '))
   }
@@ -144,15 +146,24 @@ export function Dashboard() {
     }),
     [now]
   )
+  // The pace looks back up to 24 prior months, so card payment evidence reaches that far.
+  const repaymentDateRange = useMemo(
+    () => ({
+      start: now.subtract(24, 'month').startOf('month').format('YYYY-MM-DD'),
+      end: now.format('YYYY-MM-DD'),
+    }),
+    [now]
+  )
   const {
     splits: dashboardSplits,
     linkedPaymentIds,
+    ambiguousPaymentIds,
     isLoading: splitsLoading,
     refreshing: splitsRefreshing,
     error: splitsFetchError,
     linkedPaymentsError,
     retry: retrySplits,
-  } = useDashboardSplits(splitDateRange)
+  } = useDashboardSplits(splitDateRange, repaymentDateRange)
   // Card payments linked to a statement are own-account transfers: until they are known, no
   // income, spending, pace or category figure can be trusted. The first read is part of the
   // page skeleton; a failed read is a source error.
@@ -209,8 +220,17 @@ export function Dashboard() {
         rates: manualRates,
         now,
         linkedPaymentIds: linkedPaymentIds ?? undefined,
+        ambiguousPaymentIds,
       }),
-    [transactions, dashboardSplits, mainCurrency, manualRates, now, linkedPaymentIds]
+    [
+      transactions,
+      dashboardSplits,
+      mainCurrency,
+      manualRates,
+      now,
+      linkedPaymentIds,
+      ambiguousPaymentIds,
+    ]
   )
 
   const currentMonth = analytics.trend.months.find((m) => m.isCurrent)
@@ -223,6 +243,7 @@ export function Dashboard() {
     mainRequired: t('currency.mainRequired'),
     invalidData: t('currency.invalidEvidence'),
     invalidAllocations: t('analytics.invalidCategoryAllocations'),
+    ambiguousRepayments: t('currency.ambiguousRepayments'),
     missingRates: (currencies: string) => t('currency.missingDatedRates', { currencies }),
     unavailable: t('currency.derivedUnavailable'),
   }
@@ -253,11 +274,12 @@ export function Dashboard() {
     (sum, item) => sum + item.amount,
     0
   )
+  // Outflows covers this month only: a gap in an older month never hides it.
   const categoryUnavailableMessage = splitsFetchError
     ? t('analytics.categoriesUnavailable')
     : cashFlowSourceError
       ? t('currency.sourceUnavailable')
-      : describeIncompleteConversion(analytics.categories.conversion, conversionLabels)
+      : describeIncompleteConversion(analytics.categories.currentMonthConversion, conversionLabels)
   const recentTransactions = useMemo(() => transactions.slice(0, 8), [transactions])
   const dashboardErrors = [
     accountsFetchError ? t('errors.accounts', { message: accountsFetchError }) : null,

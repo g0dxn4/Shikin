@@ -148,9 +148,24 @@ describe('buildDashboardAnalytics', () => {
     })
 
     expect(result.pace.priorAverageTotal).toBe(Math.round((90000 + 60000) / 2))
-    expect(result.pace.vsPriorAverage).toBe(50000 - result.pace.priorAverageTotal)
+    expect(result.pace.vsPriorAverage).toBe(50000 - Math.round((90000 + 60000) / 2))
     expect(result.pace.points[0].previous).toBe(0)
     expect(result.pace.points[29].previous).toBe(120000) // June has 30 days, cap at May total
+  })
+
+  it('has no prior average, not a zero one, when there are no earlier spending months', () => {
+    const result = buildDashboardAnalytics({
+      transactions: [makeTransaction('cur', 'expense', 50000, 'USD', '2024-06-06')],
+      splits: [],
+      preferredCurrency: 'USD',
+      rates: USD_RATES,
+      now: FIXED_NOW,
+    })
+
+    expect(result.pace.spentMTD).toBe(50000)
+    expect(result.pace.priorAverageTotal).toBeNull()
+    expect(result.pace.vsPriorAverage).toBeNull()
+    expect(result.pace.points.every((point) => point.priorAverage === null)).toBe(true)
   })
 
   it('builds 12 month trend buckets with income and expenses', () => {
@@ -526,6 +541,83 @@ describe('buildDashboardAnalytics', () => {
       breakdown: [['food', 10000]],
       evidence: ['salary', 'groceries', 'may-groceries'],
     })
+  })
+
+  it('withholds every window that contains a card payment only partly linked to a statement', () => {
+    const food = { category_id: 'food', category_name: 'Food' }
+    const result = buildDashboardAnalytics({
+      transactions: [
+        makeTransaction('salary', 'income', 50000, 'USD', '2024-06-01'),
+        makeTransaction('groceries', 'expense', 10000, 'USD', '2024-06-05', food),
+        makeTransaction('half-linked', 'expense', 30000, 'USD', '2024-06-10', food),
+      ],
+      splits: [],
+      preferredCurrency: 'USD',
+      rates: USD_RATES,
+      now: FIXED_NOW,
+      ambiguousPaymentIds: new Set(['half-linked']),
+    })
+
+    for (const state of [
+      result.cashFlowConversion,
+      result.pace.conversion,
+      result.trend.conversion,
+      result.categories.conversion,
+      result.categories.currentMonthConversion,
+    ]) {
+      expect(state).toMatchObject({ kind: 'incomplete', reason: 'ambiguous_repayment' })
+    }
+    // The partial parent is neither counted as spending nor as a transfer; it is simply unknown.
+    expect(result.pace.spentMTD).toBe(10000)
+    expect(result.categories.currentMonthBreakdown).toEqual([])
+    expect(formatDashboardNotice(result.cashFlowConversion)).toMatch(/partly linked/)
+  })
+
+  it('only withholds the windows an ambiguous card payment falls in', () => {
+    const result = buildDashboardAnalytics({
+      transactions: [
+        makeTransaction('current', 'expense', 10000, 'USD', '2024-06-10'),
+        makeTransaction('half-linked', 'expense', 30000, 'USD', '2023-09-10'),
+      ],
+      splits: [],
+      preferredCurrency: 'USD',
+      rates: USD_RATES,
+      now: FIXED_NOW,
+      ambiguousPaymentIds: new Set(['half-linked']),
+    })
+
+    // This month is untouched; the pace average and the twelve months do include September.
+    expect(result.cashFlowConversion.kind).toBe('complete')
+    expect(result.categories.currentMonthConversion.kind).toBe('complete')
+    expect(result.categories.currentMonthBreakdown).toHaveLength(1)
+    expect(result.trend.conversion).toMatchObject({ reason: 'ambiguous_repayment' })
+    expect(result.categories.conversion).toMatchObject({ reason: 'ambiguous_repayment' })
+    expect(result.pace.conversion).toMatchObject({ reason: 'ambiguous_repayment' })
+  })
+
+  it('keeps month-to-date figures and Outflows when only an earlier month lacks a rate', () => {
+    const result = buildDashboardAnalytics({
+      transactions: [
+        makeTransaction('current', 'expense', 10000, 'USD', '2024-06-10', {
+          category_id: 'food',
+          category_name: 'Food',
+        }),
+        makeTransaction('previous', 'expense', 10000, 'MXN', '2024-05-10'),
+      ],
+      splits: [],
+      preferredCurrency: 'USD',
+      rates: [],
+      now: FIXED_NOW,
+    })
+
+    expect(result.cashFlowConversion.kind).toBe('complete')
+    expect(result.categories.currentMonthConversion.kind).toBe('complete')
+    expect(result.categories.currentMonthBreakdown).toEqual([
+      expect.objectContaining({ categoryId: 'food', amount: 10000 }),
+    ])
+    // The pace compares with the previous month, so it correctly stays incomplete.
+    expect(result.pace.conversion.kind).toBe('incomplete')
+    expect(result.categories.conversion.kind).toBe('incomplete')
   })
 
   it('marks a category that no longer exists as deleted instead of naming it by id', () => {

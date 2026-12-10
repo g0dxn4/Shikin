@@ -61,33 +61,38 @@ export function cashFlowFigure(cashFlow: OverviewCashFlow, measure: CashFlowMeas
   return { status: 'amounts', amounts: [{ currency: current.currency, centavos }] }
 }
 
-/** Month bars over the trend's twelve months. Months with nothing recorded draw no bar. */
+/** Month bars over the trend's twelve months. A month with income or spending is recorded
+ *  activity and draws a bar even when it nets to zero; only a month with nothing recorded draws
+ *  none. */
 export function cashFlowSeries(
   cashFlow: OverviewCashFlow,
   measure: CashFlowMeasure,
-  text: { caption: string; emptyText: string }
+  text: { caption: string; emptyText: string; emptyMeasureText: string }
 ): KpiSeries {
   const base = {
     shape: 'bars',
     unit: 'money',
     granularity: 'month',
     caption: text.caption,
-    emptyText: text.emptyText,
   } as const
   const { current } = cashFlow
   if (!current || !cashFlow.monthsComplete) {
     return {
       ...base,
+      emptyText: text.emptyText,
       state: { status: 'incomplete', reason: cashFlow.unavailableReason ?? '' },
       byCurrency: [],
     }
   }
   const months = cashFlow.months
-  const points: KpiPoint[] = months
-    .filter((month) => month[measure] !== 0)
+  const recorded = months.filter((month) => month.income !== 0 || month.expenses !== 0)
+  const points: KpiPoint[] = (measure === 'net' ? recorded : months)
+    .filter((month) => measure === 'net' || month[measure] !== 0)
     .map((month) => ({ date: `${month.key}-01`, value: month[measure] }))
   return {
     ...base,
+    // Activity of the other measure alone is not "nothing recorded".
+    emptyText: recorded.length > 0 ? text.emptyMeasureText : text.emptyText,
     state: { status: 'ready' },
     window: months.length > 0 ? { start: `${months[0].key}-01`, end: cashFlow.today } : undefined,
     byCurrency: points.length > 0 ? [{ currency: current.currency, points }] : [],

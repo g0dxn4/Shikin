@@ -213,6 +213,116 @@ describe('automation-context: short by default, full on request', () => {
       ],
     })
   })
+
+  it('keeps closed-statement due reasons, notes and totals across a local closing day', async () => {
+    const db = state.db!
+    db.exec(`
+      DELETE FROM credit_card_statements;
+      UPDATE accounts SET name = 'Closing', balance = -1500, credit_limit = NULL,
+        statement_closing_day = 31, payment_due_day = NULL WHERE id = 'card';
+      INSERT INTO accounts (id, name, type, currency, balance, statement_closing_day)
+        VALUES ('blank', 'Blank', 'credit_card', 'MXN', -100, 31),
+               ('missing', 'Missing', 'credit_card', 'MXN', -100, NULL),
+               ('paid', 'Paid', 'credit_card', 'MXN', -100, NULL);
+      INSERT INTO credit_card_statements
+        (id, account_id, statement_end_date, due_date, statement_balance, minimum_payment,
+         paid_amount, unattributed_paid_amount, currency, status)
+        VALUES ('s-closing', 'card', '2026-02-28', '2026-04-05', 1500, 500, 250, 250, 'MXN', 'partial'),
+               ('s-blank', 'blank', '2026-02-27', '2026-03-20', 100, 50, 0, 0, '  ', 'open'),
+               ('s-paid', 'paid', '2026-02-28', '2026-03-30', 100, 50, 100, 100, 'MXN', 'paid');
+    `)
+    const before = db.serialize()
+    const missing = { id: 'missing', name: 'Missing', reason: 'statement_missing' }
+    const blank = { id: 'blank', name: 'Blank', reason: 'statement_currency_missing' }
+    const staleNote =
+      'Latest statement is older than the last closing date (or is paid and past due while the card still owes); amount due unknown.'
+    const closingNotes = [
+      {
+        id: 'blank',
+        dueKnown: false,
+        dueNote: 'Statement has no stored currency; amount due unknown.',
+      },
+      { id: 'card', dueKnown: true, dueNote: null },
+      { id: 'missing', dueKnown: false, dueNote: 'Statement missing; amount due unknown.' },
+      { id: 'paid', dueKnown: true, dueNote: null },
+    ]
+    vi.setSystemTime(new Date(2026, 2, 30, 12))
+    const status = await run('get-credit-card-status')
+    expect(status.cards).toMatchObject(closingNotes)
+    expect(status.cards[1]).toMatchObject({
+      amountToPay: 12.5,
+      minimumPaymentDue: 2.5,
+      nextPaymentDueDate: '2026-04-05',
+      currentPeriod: { basis: 'billing_cycle', startDate: '2026-03-01', endDate: '2026-03-30' },
+    })
+    expect(status.summary.cardsWithUnknownDue).toEqual([blank, missing])
+    expect(status.message).toContain(
+      'Statements due (known only; incomplete): 12.50 total, 2.50 minimum. Amount due unknown for: Blank (statement has no stored currency), Missing (statement missing).'
+    )
+
+    const context = (await run('automation-context', { detail: 'full' })).creditCards
+    expect(context.cards).toMatchObject(closingNotes)
+    expect(context.summary).toEqual({
+      cardCount: 4,
+      statementCount: 3,
+      dueCount: 2,
+      dueComplete: false,
+      cardsWithUnknownDue: [
+        { ...blank, currency: 'MXN' },
+        { ...missing, currency: 'MXN' },
+      ],
+      totalDueByCurrency: [
+        {
+          currency: 'MXN',
+          amount: 12.5,
+          amountCentavos: 1250,
+          dueComplete: false,
+          cardsWithUnknownDue: [blank, missing],
+        },
+      ],
+      paymentStatusCounts: { open: 0, partial: 1, paid: 1, overdue: 1 },
+    })
+    expect(context.dues.map(({ id }: { id: string }) => id)).toEqual(['s-blank', 's-closing'])
+    expect(context.duesOmitted).toBe(0)
+    expect(context.statementsOmitted).toBe(0)
+
+    vi.setSystemTime(new Date(2026, 2, 31, 12))
+    const aged = await run('get-credit-card-status', { accountId: 'card' })
+    expect(aged.cards[0]).toMatchObject({
+      id: 'card',
+      dueKnown: false,
+      dueNote: staleNote,
+      amountToPay: null,
+      minimumPaymentDue: null,
+      nextPaymentDueDate: null,
+      statementDueDate: '2026-04-05',
+    })
+    expect(aged.message).toBe(
+      '1 credit card(s). Total balance: MXN 15.00. Statements due: unknown. Amount due unknown for: Closing (latest statement is outdated).'
+    )
+    const agedContext = (await run('automation-context')).creditCards
+    expect(agedContext.cards).toMatchObject([
+      closingNotes[0],
+      { id: 'card', dueKnown: false, dueNote: staleNote },
+      closingNotes[2],
+      { id: 'paid', dueKnown: false, dueNote: staleNote },
+    ])
+    expect(agedContext.summary.totalDueByCurrency).toEqual([
+      {
+        currency: 'MXN',
+        amount: null,
+        amountCentavos: null,
+        dueComplete: false,
+        cardsWithUnknownDue: [
+          blank,
+          { id: 'card', name: 'Closing', reason: 'statement_outdated' },
+          missing,
+          { id: 'paid', name: 'Paid', reason: 'statement_outdated' },
+        ],
+      },
+    ])
+    expect(db.serialize()).toEqual(before)
+  })
 })
 
 describe('receipts and previews carry units beside centavos', () => {

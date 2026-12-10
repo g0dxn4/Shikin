@@ -19,7 +19,6 @@ import {
 } from './shared.js'
 import { parseToolInput } from '../tool-input.js'
 import { goalTotalsByCurrency } from '../dated-read.js'
-import { UNKNOWN_DUE_NOTE, unknownDueReason, type DueCheckStatement } from './credit-cards.js'
 import { setupStatusTools } from './setup-status.js'
 import { recurringTools } from './recurring.js'
 import {
@@ -27,6 +26,9 @@ import {
   effectiveStatementStatus,
   LATEST_STATEMENT_ORDER_SQL,
   statementAmountDueCentavos,
+  UNKNOWN_DUE_NOTE,
+  unknownDueReason,
+  type DueCheckStatement,
 } from '../statement-read.js'
 import {
   isPlainObject,

@@ -3,6 +3,7 @@ import dayjs from 'dayjs'
 import { fromCentavos } from './money.js'
 import { query } from './database.js'
 import type { CreditCardStatementRow } from './statement-audit.js'
+import { normalizeCurrencyCode } from './tools/shared.js'
 
 export type StatementStatus = 'open' | 'partial' | 'paid' | 'overdue'
 
@@ -39,6 +40,45 @@ export function previousDateForDay(day: number, asOf = dayjs()): dayjs.Dayjs {
   if (!thisMonth.isAfter(asOf, 'day')) return thisMonth
   const previousMonth = asOf.subtract(1, 'month')
   return previousMonth.date(Math.min(day, previousMonth.daysInMonth()))
+}
+
+export type UnknownDueReason =
+  | 'statement_missing'
+  | 'statement_currency_missing'
+  | 'statement_outdated'
+
+export const UNKNOWN_DUE_NOTE: Record<UnknownDueReason, string> = {
+  statement_missing: 'Statement missing; amount due unknown.',
+  statement_currency_missing: 'Statement has no stored currency; amount due unknown.',
+  statement_outdated:
+    'Latest statement is older than the last closing date (or is paid and past due while the card still owes); amount due unknown.',
+}
+
+/** What the due check needs from the newest statement of a card. */
+export type DueCheckStatement = {
+  currency: string | null
+  statementEndDate: string
+  dueDate: string
+  amountToPayCentavos: number
+}
+
+/** An amount due is known only from the newest statement while it can still describe the card;
+ * it is never inferred from the card balance and never defaults to 0. A statement is outdated when
+ * its period ended before the card's last closing date; without a closing day, when it is past due
+ * and paid while the card still owes. Shared by card status and the assistant context. */
+export function unknownDueReason(
+  card: { balance: number; statement_closing_day: number | null },
+  statement: DueCheckStatement | null
+): UnknownDueReason | null {
+  if (!statement) return 'statement_missing'
+  if (!normalizeCurrencyCode(statement.currency)) return 'statement_currency_missing'
+  if (card.statement_closing_day) {
+    const lastClosing = previousDateForDay(card.statement_closing_day).format('YYYY-MM-DD')
+    return statement.statementEndDate < lastClosing ? 'statement_outdated' : null
+  }
+  const paidAndPastDue =
+    statement.dueDate < dayjs().format('YYYY-MM-DD') && statement.amountToPayCentavos === 0
+  return paidAndPastDue && card.balance < 0 ? 'statement_outdated' : null
 }
 
 export function statementAmountDueCentavos(

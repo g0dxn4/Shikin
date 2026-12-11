@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
+import { validationText } from '@/i18n/zod-error-map'
 import dayjs from 'dayjs'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -41,7 +42,7 @@ const recurringRuleSchema = (amountMessages: AmountInputMessages) =>
     type: z.enum(RECURRING_TYPES),
     amount: amountField(amountMessages),
     description: z.string().min(1),
-    accountId: z.string().min(1),
+    accountId: z.string().min(1, { error: () => validationText('chooseAccount') }),
     categoryId: z.string().nullable(),
     frequency: z.enum(FREQUENCIES),
     anchorKind: z.enum(['fixed_day', 'end_of_month']),

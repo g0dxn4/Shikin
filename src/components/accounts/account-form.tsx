@@ -2,6 +2,7 @@ import { useEffect, useMemo, type BaseSyntheticEvent } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
+import { validationText } from '@/i18n/zod-error-map'
 import { useTranslation } from 'react-i18next'
 import { Input } from '@/components/ui/input'
 import { AmountInput } from '@/components/ui/amount-input'
@@ -65,7 +66,7 @@ const accountSchema = (amountMessages: AmountInputMessages) =>
     })
     .refine(
       (data) => !['investment', 'crypto'].includes(data.type) || data.valuationMode !== undefined,
-      { path: ['valuationMode'], message: 'Choose balance ownership explicitly.' }
+      { path: ['valuationMode'], error: () => validationText('balanceOwnership') }
     )
 
 type AccountFormFields = z.input<ReturnType<typeof accountSchema>>

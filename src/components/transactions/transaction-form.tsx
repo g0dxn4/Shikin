@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
+import { validationText } from '@/i18n/zod-error-map'
 import {
   FX_CURRENCIES,
   MAX_TRANSACTION_AMOUNT,
@@ -61,7 +62,7 @@ const transactionFields = (amountMessages: AmountInputMessages) =>
     categoryId: z.string().nullable(),
     subcategoryId: z.string().nullable().optional(),
     reportingTreatment: z.enum(['normal', 'exclude_from_cashflow']).optional(),
-    accountId: z.string().min(1),
+    accountId: z.string().min(1, { error: () => validationText('chooseAccount') }),
     transferToAccountId: z.string().nullable(),
     currency: z.string().min(1),
     date: z.string().min(1),
@@ -83,14 +84,14 @@ const transactionSchema = (
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['transferToAccountId'],
-          message: 'Destination account is required for transfers',
+          message: validationText('destinationRequired'),
         })
       }
       if (data.transferToAccountId && data.transferToAccountId === data.accountId) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['transferToAccountId'],
-          message: 'Source and destination accounts must be different',
+          message: validationText('sameAccount'),
         })
       }
     }

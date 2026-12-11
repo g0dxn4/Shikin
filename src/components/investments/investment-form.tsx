@@ -2,6 +2,7 @@ import { useEffect, useMemo, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
+import { validationText } from '@/i18n/zod-error-map'
 import { useTranslation } from 'react-i18next'
 import { Input } from '@/components/ui/input'
 import { AmountInput } from '@/components/ui/amount-input'
@@ -79,7 +80,7 @@ const investmentSchema = (amountMessages: AmountInputMessages) =>
         context.addIssue({
           code: 'custom',
           path: ['instrumentId'],
-          message: 'Instrument ID is required',
+          message: validationText('instrumentRequired'),
         })
       }
       const manualPrice = parseDecimalInput(value.manualPriceDecimal ?? '')
@@ -99,7 +100,7 @@ const investmentSchema = (amountMessages: AmountInputMessages) =>
         context.addIssue({
           code: 'custom',
           path: ['exchange'],
-          message: 'Exchange or region is required',
+          message: validationText('exchangeRequired'),
         })
       }
     })

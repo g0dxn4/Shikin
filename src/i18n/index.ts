@@ -31,6 +31,7 @@ import esCategories from './locales/es/categories.json'
 import esConsumption from './locales/es/consumption.json'
 import esAccountHistory from './locales/es/accountHistory.json'
 import esCardPayments from './locales/es/cardPayments.json'
+import { installZodErrorMap } from './zod-error-map'
 
 export const resources = {
   en: {
@@ -98,6 +99,8 @@ i18n
       caches: ['localStorage'],
     },
   })
+
+installZodErrorMap()
 
 const syncHtmlDocumentLang = () => {
   if (typeof document === 'undefined') return

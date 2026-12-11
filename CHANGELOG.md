@@ -27,6 +27,7 @@ Spanish now shows numbers the Mexican way, and a large round of fixes makes sure
 - Home, Net worth and the Heatmap withhold only the figures a partly linked card payment affects, and say why, instead of showing a wrong number. A failed valuation no longer leaves old figures that look current, and opening Net worth no longer writes anything.
 - Budgets with no main currency now read each currency as it is instead of silently converting to US dollars, and usage, pace and over-budget come from the exact figures. A currency you picked in a form is no longer replaced by a late-loading value.
 - Editing a holding's price keeps its verified listing, a failed edit never reprices other holdings, and tickers such as BRK.B work. Choosing "No verified price yet" really clears the price.
+- Form messages, such as a missing account, now appear in your language instead of technical English, and Spanish labels have their accents.
 - Assistants and scripts: an account name that matches more than one account is refused, strict recording rejects invalid dates and malformed amounts, redacted output hides names and IDs, and exports keep each entry's stored currency and repeat setting.
 
 ## [1.3.1] - 2026-12-10

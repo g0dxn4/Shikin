@@ -189,104 +189,114 @@ test.describe('Transactions workspace geometry', () => {
     page.getByRole('region', { name: 'Totals for the matching transactions', exact: true })
   const aside = (page: Page) => transactionDetail(page)
 
+  // Each measurement waits for the settled page (startup done, its follow-up reads drained), not
+  // the first figures: those reads still re-render the panels being measured.
   for (const width of [1366, 1920, 3440]) {
-    test(`the three totals tabs are equal and aligned at ${width}px`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 1000 })
-      await page.goto(allAddress)
-      await expect(totalsCount(page)).toHaveText('125 transactions')
-      const [spending, income, matching] = await Promise.all(
-        ['Spending', 'Income', 'Matching'].map(
-          async (name) => (await totalsTab(page, name).boundingBox())!
+    readTest(
+      `the three totals tabs are equal and aligned at ${width}px`,
+      async ({ page, routeReads }) => {
+        await page.setViewportSize({ width, height: 1000 })
+        await page.goto(allAddress)
+        await expect(totalsCount(page)).toHaveText('125 transactions')
+        await routeReads.wait()
+        const [spending, income, matching] = await Promise.all(
+          ['Spending', 'Income', 'Matching'].map(
+            async (name) => (await totalsTab(page, name).boundingBox())!
+          )
         )
-      )
-      for (const box of [income!, matching!]) {
-        expect(box.width).toBeCloseTo(spending!.width, 0)
-        expect(box.y).toBeCloseTo(spending!.y, 0)
-        expect(box.y + box.height).toBeCloseTo(spending!.y + spending!.height, 0)
+        for (const box of [income!, matching!]) {
+          expect(box.width).toBeCloseTo(spending!.width, 0)
+          expect(box.y).toBeCloseTo(spending!.y, 0)
+          expect(box.y + box.height).toBeCloseTo(spending!.y + spending!.height, 0)
+        }
+        expect(income!.x).toBeGreaterThanOrEqual(spending!.x + spending!.width - 1)
+        expect(matching!.x).toBeGreaterThanOrEqual(income!.x + income!.width - 1)
+        // The module, its tabs and chart together, spans exactly the list beneath it.
+        const totals = (await totalsRegion(page).boundingBox())!
+        const list = (await listRegion(page).boundingBox())!
+        expect(totals.x).toBeCloseTo(list.x, 0)
+        expect(totals.x + totals.width).toBeCloseTo(list.x + list.width, 0)
       }
-      expect(income!.x).toBeGreaterThanOrEqual(spending!.x + spending!.width - 1)
-      expect(matching!.x).toBeGreaterThanOrEqual(income!.x + income!.width - 1)
-      // The module, its tabs and chart together, spans exactly the list beneath it.
-      const totals = (await totalsRegion(page).boundingBox())!
-      const list = (await listRegion(page).boundingBox())!
-      expect(totals.x).toBeCloseTo(list.x, 0)
-      expect(totals.x + totals.width).toBeCloseTo(list.x + list.width, 0)
-    })
+    )
 
-    test(`the two Upcoming panels are equal and reach the window bottom at ${width}px`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 1000 })
-      await page.goto('/transactions?tab=upcoming')
-      await expect(page.locator('#transactions-upcoming-panel dl')).toBeVisible()
-      await expect(page.locator('#repeating header p')).toBeVisible()
-      const due = (await page
-        .getByRole('region', { name: 'Due schedule', exact: true })
-        .boundingBox())!
-      const rules = (await page
-        .getByRole('region', { name: 'Repeating', exact: true })
-        .boundingBox())!
-      expect(rules.width).toBeCloseTo(due.width, 0)
-      expect(rules.y).toBeCloseTo(due.y, 0)
-      expect(rules.x).toBeGreaterThan(due.x + due.width)
-      expect(rules.height).toBeCloseTo(due.height, 0)
-      // Both end at the shell's bottom padding; nothing scrolls the page, only their lists.
-      const padding = await page
-        .locator('#main-content > div')
-        .evaluate((shell) => Number.parseFloat(getComputedStyle(shell).paddingBottom))
-      expect(Math.abs(due.y + due.height - (1000 - padding))).toBeLessThanOrEqual(1)
-      expect(Math.abs(rules.y + rules.height - (1000 - padding))).toBeLessThanOrEqual(1)
-      expect(
-        await page.locator('main').evaluate((main) => main.scrollHeight - main.clientHeight)
-      ).toBeLessThanOrEqual(1)
-    })
+    readTest(
+      `the two Upcoming panels are equal and reach the window bottom at ${width}px`,
+      async ({ page, routeReads }) => {
+        await page.setViewportSize({ width, height: 1000 })
+        await page.goto('/transactions?tab=upcoming')
+        await routeReads.wait()
+        const due = (await page
+          .getByRole('region', { name: 'Due schedule', exact: true })
+          .boundingBox())!
+        const rules = (await page
+          .getByRole('region', { name: 'Repeating', exact: true })
+          .boundingBox())!
+        expect(rules.width).toBeCloseTo(due.width, 0)
+        expect(rules.y).toBeCloseTo(due.y, 0)
+        expect(rules.x).toBeGreaterThan(due.x + due.width)
+        expect(rules.height).toBeCloseTo(due.height, 0)
+        // Both end at the shell's bottom padding; nothing scrolls the page, only their lists.
+        const padding = await page
+          .locator('#main-content > div')
+          .evaluate((shell) => Number.parseFloat(getComputedStyle(shell).paddingBottom))
+        expect(Math.abs(due.y + due.height - (1000 - padding))).toBeLessThanOrEqual(1)
+        expect(Math.abs(rules.y + rules.height - (1000 - padding))).toBeLessThanOrEqual(1)
+        expect(
+          await page.locator('main').evaluate((main) => main.scrollHeight - main.clientHeight)
+        ).toBeLessThanOrEqual(1)
+      }
+    )
   }
 
   for (const width of [1920, 3440]) {
-    test(`the docked detail keeps its place while rows scroll at ${width}px`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 1080 })
-      await page.goto(allAddress)
-      const first = workspaceRowsFor()[0]!.id
-      await expect(page.locator(`[data-transaction-detail="${first}"]`)).toBeVisible()
-      await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
-      await expect(page.getByRole('dialog')).toHaveCount(0)
-      // The default record is shown without writing history.
-      expect(new URL(page.url()).searchParams.has('selected')).toBe(false)
+    readTest(
+      `the docked detail keeps its place while rows scroll at ${width}px`,
+      async ({ page, routeReads }) => {
+        await page.setViewportSize({ width, height: 1080 })
+        await page.goto(allAddress)
+        const first = workspaceRowsFor()[0]!.id
+        await expect(page.locator(`[data-transaction-detail="${first}"]`)).toBeVisible()
+        await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
+        await expect(page.getByRole('dialog')).toHaveCount(0)
+        // The default record is shown without writing history.
+        expect(new URL(page.url()).searchParams.has('selected')).toBe(false)
+        await routeReads.wait()
 
-      const dock = (await aside(page).boundingBox())!
-      const list = (await listRegion(page).boundingBox())!
-      // The dock column is clamp(420px, 26vw, 600px); the pane bleeds through the shell's right
-      // padding to the window edge. The list takes the rest.
-      const shellPadding = await page
-        .locator('#main-content > div')
-        .evaluate((shell) => Number.parseFloat(getComputedStyle(shell).paddingRight))
-      expect(
-        Math.abs(dock.width - Math.min(600, Math.max(420, width * 0.26)) - shellPadding)
-      ).toBeLessThan(2)
-      expect(Math.abs(dock.x + dock.width - width)).toBeLessThan(2)
-      expect(dock.x).toBeGreaterThan(list.x + list.width)
+        const dock = (await aside(page).boundingBox())!
+        const list = (await listRegion(page).boundingBox())!
+        // The dock column is clamp(420px, 26vw, 600px); the pane bleeds through the shell's right
+        // padding to the window edge. The list takes the rest.
+        const shellPadding = await page
+          .locator('#main-content > div')
+          .evaluate((shell) => Number.parseFloat(getComputedStyle(shell).paddingRight))
+        expect(
+          Math.abs(dock.width - Math.min(600, Math.max(420, width * 0.26)) - shellPadding)
+        ).toBeLessThan(2)
+        expect(Math.abs(dock.x + dock.width - width)).toBeLessThan(2)
+        expect(dock.x).toBeGreaterThan(list.x + list.width)
 
-      const filters = page.getByRole('search', { name: 'Transaction filters' })
-      const filtersBefore = (await filters.boundingBox())!
-      const firstRow = page.locator(`[data-transaction-row="${first}"]`)
-      const rowBefore = (await firstRow.boundingBox())!
-      const rows = page.locator('[data-transaction-rows]')
-      await rows.hover()
-      await page.mouse.wheel(0, 600)
-      await expect.poll(() => rows.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
-      expect(await aside(page).boundingBox()).toEqual(dock)
-      expect(await filters.boundingBox()).toEqual(filtersBefore)
-      expect((await firstRow.boundingBox())!.y).toBeLessThan(rowBefore.y)
-      await expect(page.locator(`[data-transaction-detail="${first}"]`)).toBeVisible()
+        const filters = page.getByRole('search', { name: 'Transaction filters' })
+        const filtersBefore = (await filters.boundingBox())!
+        const firstRow = page.locator(`[data-transaction-row="${first}"]`)
+        const rowBefore = (await firstRow.boundingBox())!
+        const rows = page.locator('[data-transaction-rows]')
+        await rows.hover()
+        await page.mouse.wheel(0, 600)
+        await expect.poll(() => rows.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+        expect(await aside(page).boundingBox()).toEqual(dock)
+        expect(await filters.boundingBox()).toEqual(filtersBefore)
+        expect((await firstRow.boundingBox())!.y).toBeLessThan(rowBefore.y)
+        await expect(page.locator(`[data-transaction-detail="${first}"]`)).toBeVisible()
 
-      // Choosing another record swaps the one inspector in place.
-      const third = workspaceRowsFor()[2]!.id
-      await page.locator(`[data-transaction-row="${third}"]`).click()
-      await expect(page.locator(`[data-transaction-detail="${third}"]`)).toBeVisible()
-      await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
-      await expect(page.getByRole('dialog')).toHaveCount(0)
-      expect(await aside(page).boundingBox()).toEqual(dock)
-    })
+        // Choosing another record swaps the one inspector in place.
+        const third = workspaceRowsFor()[2]!.id
+        await page.locator(`[data-transaction-row="${third}"]`).click()
+        await expect(page.locator(`[data-transaction-detail="${third}"]`)).toBeVisible()
+        await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
+        await expect(page.getByRole('dialog')).toHaveCount(0)
+        expect(await aside(page).boundingBox()).toEqual(dock)
+      }
+    )
   }
 
   test('below 1920px the selected record is a sheet, never a second inspector', async ({

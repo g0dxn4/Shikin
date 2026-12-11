@@ -601,6 +601,7 @@ describe('TransactionForm', () => {
 
     render(<TransactionForm transaction={transaction} onSubmit={onSubmit} />)
 
+    await waitFor(() => expect(screen.getByRole('button', { name: 'actions.save' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: 'actions.save' }))
 
     await waitFor(() => {
@@ -620,6 +621,8 @@ describe('TransactionForm', () => {
     render(<TransactionForm transaction={{ ...editable, amount: 940960 }} onSubmit={onSubmit} />)
     const amount = screen.getByLabelText('form.amount')
     expect(amount).toHaveValue('9,409.60')
+    // The amount unlocks once the original input has been read.
+    await waitFor(() => expect(amount).not.toHaveAttribute('readonly'))
 
     await user.click(screen.getByRole('button', { name: 'actions.save' }))
     await waitFor(() =>

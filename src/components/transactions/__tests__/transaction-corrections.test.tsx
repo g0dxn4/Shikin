@@ -3,6 +3,16 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { TransactionDialog } from '../transaction-dialog'
 import type * as QueryEvents from '@/lib/transaction-query-events'
 import type { TransactionPageRow } from '@/lib/transaction-query'
+
+/** Edit mode shows while the original FX input is still being read; Save waits for that. */
+function enabledSave() {
+  return waitFor(() => {
+    const save = screen.getByRole('button', { name: 'actions.save' })
+    expect(save).toBeEnabled()
+    return save
+  })
+}
+
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   splits: vi.fn(),
@@ -136,7 +146,7 @@ describe('native metadata and split editor parity', () => {
     expect(screen.getByLabelText('form.account')).toBeDisabled()
     expect(screen.getByLabelText('correction.reporting')).toBeInTheDocument()
     fireEvent.change(description, { target: { value: 'Corrected description' } })
-    fireEvent.click(screen.getByRole('button', { name: 'actions.save' }))
+    fireEvent.click(await enabledSave())
     await waitFor(() =>
       expect(mocks.correct).toHaveBeenCalledWith(
         'tx',
@@ -158,7 +168,7 @@ describe('native metadata and split editor parity', () => {
     expect(screen.getByLabelText('form.amount 1')).toHaveValue('4.00')
     expect(screen.getByLabelText('form.amount 2')).toHaveValue('6.00')
     fireEvent.change(description, { target: { value: 'Only metadata' } })
-    fireEvent.click(screen.getByRole('button', { name: 'actions.save' }))
+    fireEvent.click(await enabledSave())
     await waitFor(() =>
       expect(mocks.correct).toHaveBeenCalledWith(
         'tx',
@@ -174,7 +184,7 @@ describe('native metadata and split editor parity', () => {
     await screen.findByLabelText('form.description')
     fireEvent.change(screen.getByLabelText('form.amount 1'), { target: { value: '5' } })
     fireEvent.change(screen.getByLabelText('form.amount 2'), { target: { value: '5' } })
-    fireEvent.click(screen.getByRole('button', { name: 'actions.save' }))
+    fireEvent.click(await enabledSave())
     await waitFor(() =>
       expect(mocks.correct).toHaveBeenCalledWith('tx', expect.any(Object), [
         { categoryId: 'food', subcategoryId: null, amount: 500, notes: 'original split note' },

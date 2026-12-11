@@ -114,7 +114,12 @@ const storedSplits = [
 async function openEditor(transaction: TransactionPageRow) {
   mocks.getTransactionById.mockResolvedValue(transaction)
   render(<TransactionDialog />)
-  return screen.findByRole('button', { name: 'actions.save' })
+  // Edit mode shows while the original FX input is still being read; Save waits for that.
+  return waitFor(() => {
+    const save = screen.getByRole('button', { name: 'actions.save' })
+    expect(save).toBeEnabled()
+    return save
+  })
 }
 
 beforeEach(() => {

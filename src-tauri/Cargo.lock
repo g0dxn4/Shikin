@@ -4039,7 +4039,7 @@ dependencies = [
 
 [[package]]
 name = "shikin"
-version = "1.3.1"
+version = "1.3.2"
 dependencies = [
  "dirs",
  "libsqlite3-sys",

@@ -4,6 +4,8 @@ All notable changes to Shikin are documented in this file.
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-11
+
 Spanish now shows numbers the Mexican way, and a large round of fixes makes sure your money is never charged twice, lost, or guessed.
 
 ### Changed

@@ -178,14 +178,14 @@ export type SnapshotBalanceObservationPlan = {
   recordObservation: boolean
 }
 
-// Daily chart copies are not observations. Only reconciliation and explicit audit evidence count.
+// Chart copies and history-only manual snapshots never order the current balance.
 export const snapshotBalanceEvidenceQuery = `WITH audited_observations AS (
   SELECT rowid, CASE WHEN json_valid(after_json)
       THEN json_extract(after_json, '$.balanceObservation.date') END AS date,
     CASE WHEN json_valid(after_json)
       THEN json_extract(after_json, '$.balanceObservation.balanceCentavos') END AS balance
   FROM audit_log
-  WHERE entity = 'account' AND entity_id = $1 AND action IN ('create', 'update', 'balance-snapshot')
+  WHERE entity = 'account' AND entity_id = $1 AND action IN ('create', 'update')
 )
 SELECT
   (SELECT MAX(reconciliation_date) FROM account_reconciliations WHERE account_id = $2) AS latestReconciliationDate,

@@ -331,20 +331,22 @@ describe('dated reconciliation', () => {
     }
   )
 
-  it('uses a newer history-only snapshot as evidence when recording an older statement', async () => {
-    holder.db.exec(
-      "UPDATE accounts SET account_mode = 'snapshot_only', balance = 20000 WHERE id = 'a'"
-    )
-    await call('balance-snapshot', { accountId: 'a', balance: 200, date: '2025-02-15' })
-    expect(await observe(100, '2025-01-15')).toMatchObject({
-      currentBalanceAfterCentavos: 20_000,
-      storedBalanceEffectCentavos: 0,
+  it('keeps a manual snapshot history-only and promotes a newer reconciliation dated before it', async () => {
+    holder.db.exec("UPDATE accounts SET account_mode = 'snapshot_only' WHERE id = 'a'")
+    await call('update-account', { accountId: 'a', balance: 300, observedDate: '2025-01-15' })
+    await call('balance-snapshot', { accountId: 'a', balance: 500, date: '2025-02-15' })
+    expect(rows('accounts')[0]?.balance).toBe(30_000)
+
+    expect(await observe(450, '2025-02-14')).toMatchObject({
+      currentBalanceAfterCentavos: 45_000,
+      storedBalanceEffectCentavos: 15_000,
     })
     expect(rows('account_balance_history')).toMatchObject([
-      { date: '2025-02-15', balance: 20_000 },
-      { date: '2025-01-15', balance: 10_000 },
+      { date: '2025-01-15', balance: 30_000 },
+      { date: '2025-02-15', balance: 50_000 },
+      { date: '2025-02-14', balance: 45_000 },
     ])
-    expect(rows('accounts')[0]?.balance).toBe(20_000)
+    expect(rows('accounts')[0]?.balance).toBe(45_000)
   })
 
   it.each(['reconcile', 'update-account'])(

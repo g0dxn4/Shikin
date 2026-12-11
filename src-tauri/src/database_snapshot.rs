@@ -347,13 +347,9 @@ async fn validate_database(path: &Path) -> Result<(), String> {
 
 async fn integrity_ok(connection: &mut SqliteConnection) -> Result<bool, sqlx::Error> {
     let integrity: String = sqlx::query_scalar("PRAGMA integrity_check")
-        .fetch_one(&mut *connection)
+        .fetch_one(connection)
         .await?;
-    Ok(integrity == "ok"
-        && sqlx::query("PRAGMA foreign_key_check")
-            .fetch_optional(connection)
-            .await?
-            .is_none())
+    Ok(integrity == "ok")
 }
 
 async fn validate_shikin_source(connection: &mut SqliteConnection) -> Result<(), String> {
@@ -361,7 +357,19 @@ async fn validate_shikin_source(connection: &mut SqliteConnection) -> Result<(),
         .await
         .map_err(|error| error.to_string())?
     {
-        return Err("SQLite integrity or foreign-key check failed".into());
+        return Err("SQLite integrity check failed".into());
+    }
+    if sqlx::query("PRAGMA foreign_key_check")
+        .fetch_optional(&mut *connection)
+        .await
+        .map_err(|error| error.to_string())?
+        .is_some()
+    {
+        return Err(restore_refusal(
+            "DATABASE_FOREIGN_KEYS",
+            "This database has inconsistent references between records. The operation was stopped.",
+            None,
+        ));
     }
 
     for table in ["_migrations", "accounts", "categories", "transactions"] {
@@ -1315,6 +1323,33 @@ mod tests {
             fs::create_dir(&destination).unwrap();
             let unrelated = create_snapshot(&live, &destination).await.unwrap_err();
             assert!(!unrelated.contains("DATABASE_CORRUPT"));
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
+
+    #[test]
+    fn snapshot_distinguishes_foreign_key_violations_from_corruption() {
+        tauri::async_runtime::block_on(async {
+            let root = temp_snapshot_dir("snapshot-foreign-key");
+            let live = root.join(super::super::DB_FILE_NAME);
+            let destination = root.join("snapshot.db");
+            create_restore_source(&live).await;
+            let mut connection = open_sqlite_connection_at_path(&live).await.unwrap();
+            connection
+                .execute(
+                    "PRAGMA foreign_keys = OFF;
+                     CREATE TABLE parent (id INTEGER PRIMARY KEY);
+                     CREATE TABLE child (parent_id INTEGER REFERENCES parent(id));
+                     INSERT INTO child VALUES (7);",
+                )
+                .await
+                .unwrap();
+            connection.close().await.unwrap();
+
+            let error = create_snapshot(&live, &destination).await.unwrap_err();
+            let details: serde_json::Value = serde_json::from_str(&error).unwrap();
+            assert_eq!(details["code"], "DATABASE_FOREIGN_KEYS");
+            assert!(!destination.exists());
             fs::remove_dir_all(root).unwrap();
         });
     }

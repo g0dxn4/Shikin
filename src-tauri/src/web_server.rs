@@ -100,6 +100,12 @@ fn preflight_web_server_port(port: u16) -> Result<(), String> {
 
 fn web_server_exit_message(status: ExitStatus) -> String {
     match status.code() {
+        Some(78) => serde_json::json!({
+            "code": "HOSTED_REAP_UNVERIFIED",
+            "path": ".shikin-web.pid.reap",
+            "message": "Shikin could not verify who started hosted web access. Quit Shikin and stop all Shikin hosted web processes. In Shikin's data folder, rename only .shikin-web.pid.reap to .shikin-web.pid.reap.saved, then try again. Do not delete any data files.",
+        })
+        .to_string(),
         Some(code) => format!("Hosted web server exited during startup with exit code {code}."),
         None => "Hosted web server exited during startup.".into(),
     }
@@ -298,6 +304,21 @@ pub(crate) fn apply_web_server_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn legacy_hosted_marker_exit_has_specific_recovery_guidance() {
+        use std::os::unix::process::ExitStatusExt;
+        let error = web_server_exit_message(ExitStatus::from_raw(78 << 8));
+        let details: serde_json::Value = serde_json::from_str(&error).unwrap();
+        assert_eq!(details["code"], "HOSTED_REAP_UNVERIFIED");
+        assert_eq!(details["path"], ".shikin-web.pid.reap");
+
+        assert_eq!(
+            web_server_exit_message(ExitStatus::from_raw(1 << 8)),
+            "Hosted web server exited during startup with exit code 1."
+        );
+    }
 
     #[test]
     fn defaults_web_server_settings_when_values_are_missing_or_invalid() {

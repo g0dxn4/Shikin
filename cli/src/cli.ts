@@ -200,6 +200,7 @@ if (isDirectExecution(import.meta.url)) {
   void program.parseAsync().catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : String(error))
     close()
-    process.exitCode = 1
+    process.exitCode =
+      error instanceof Error && 'code' in error && error.code === 'HOSTED_REAP_UNVERIFIED' ? 78 : 1
   })
 }

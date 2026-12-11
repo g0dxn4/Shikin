@@ -31,7 +31,10 @@ function getErrorDetail(payload: unknown): string | undefined {
   if (typeof message !== 'string' || !message.trim()) return undefined
 
   const { code, path } = payload
-  if (typeof code === 'string' && /^(DATABASE_CORRUPT|RESTORE_[A-Z_]+)$/.test(code)) {
+  if (
+    typeof code === 'string' &&
+    /^(DATABASE_(CORRUPT|FOREIGN_KEYS)|RESTORE_[A-Z_]+|HOSTED_REAP_UNVERIFIED)$/.test(code)
+  ) {
     return (
       i18next.t(`data.restoreErrors.${code}`, {
         ns: 'settings',

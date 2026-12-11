@@ -314,6 +314,8 @@
     "recoveryConfirmLabel": "Replace with selected backup",
     "restoreErrors": {
       "DATABASE_CORRUPT": "The current database is damaged and could not be backed up. To recover it, choose a known good backup to import.",
+      "DATABASE_FOREIGN_KEYS": "Some records link to missing records. Shikin stopped without replacing your data. Ask support to check the database before trying again.",
+      "HOSTED_REAP_UNVERIFIED": "Shikin could not verify who started hosted web access. Quit Shikin and stop all Shikin hosted web processes. In Shikin’s data folder, rename only {{path}} to {{path}}.saved, then try again. Do not delete any data files.",
       "RESTORE_IN_PROGRESS": "Another database restore is in progress. Wait for it to finish, then retry. If it was interrupted, reopen Shikin so it can check the restore.",
       "RESTORE_ACTIVE_TRANSACTION": "Wait for the current database operation to finish, then retry the restore.",
       "RESTORE_RECOVERY_REQUIRED": "Shikin could not safely finish checking an interrupted database restore. Close Shikin, stop hosted web access and close any CLI or MCP sessions. Keep {{path}} and the database files unchanged. Ask support to check them before reopening Shikin.",

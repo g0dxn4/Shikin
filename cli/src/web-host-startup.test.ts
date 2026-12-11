@@ -62,7 +62,7 @@ const fs = {
     }
     throw Object.assign(new Error('missing file: ' + path), { code: 'ENOENT' })
   },
-  fsyncSync() {}, renameSync() {}, realpathSync() {}, createReadStream() {},
+  fsyncSync() {}, renameSync() {}, linkSync() {}, realpathSync() {}, createReadStream() {},
 }
 const modules = new Map()
 const evaluations = new Map()

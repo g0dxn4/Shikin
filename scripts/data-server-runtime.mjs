@@ -9,6 +9,7 @@ import {
   fsyncSync,
   mkdirSync,
   renameSync,
+  linkSync,
   rmSync,
   lstatSync,
   statSync,
@@ -134,6 +135,91 @@ function initializeDataServer({
     }
   }
 
+  function processStartId(pid) {
+    if (process.platform !== 'linux') return undefined
+    try {
+      const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+      // Field 22 follows the parenthesized command name, which can contain spaces and ')'.
+      const ticks = stat.slice(stat.lastIndexOf(')') + 2).split(' ', 20)[19]
+      if (boot && /^\d+$/.test(ticks)) return `${boot}:${ticks}`
+    } catch {
+      // A PID without an inspectable start time is not proof of reuse.
+    }
+    return undefined
+  }
+
+  function unverifiedReapOwner(path) {
+    const locale =
+      storageEnvironment.LC_ALL || storageEnvironment.LC_MESSAGES || storageEnvironment.LANG
+    const message = /^es(?:[-_.]|$)/i.test(locale ?? '')
+      ? `No se pudo verificar quién inició el acceso web. Cierra Shikin y detén todos los procesos de acceso web de Shikin. Cambia el nombre solo de «${path}» a «${path}.saved» y vuelve a intentarlo. No borres archivos de datos.`
+      : `Shikin could not verify who started hosted web access. Quit Shikin and stop all Shikin hosted web processes. Rename only "${path}" to "${path}.saved", then try again. Do not delete any data files.`
+    return Object.assign(new Error(message), { code: 'HOSTED_REAP_UNVERIFIED' })
+  }
+
+  function assertReapOwnerIsGone(path) {
+    let record
+    try {
+      if (!lstatSync(path).isFile()) throw unverifiedReapOwner(path)
+      record = JSON.parse(readFileSync(path, 'utf8'))
+    } catch (error) {
+      if (error?.code === 'ENOENT') return false
+      if (error instanceof SyntaxError) throw unverifiedReapOwner(path)
+      throw error
+    }
+    if (!Number.isSafeInteger(record?.pid) || record.pid <= 0 || record.pid > 0x7fffffff) {
+      throw unverifiedReapOwner(path)
+    }
+    if (processIsRunning(record.pid)) {
+      const current = record.processStartId && processStartId(record.pid)
+      if (!current || current === record.processStartId) {
+        throw new Error('Hosted web access is already running or starting.')
+      }
+    }
+    return true
+  }
+
+  function publishReapOwner(path, record) {
+    const temporary = join(DATA_DIR, `.shikin-web-reap-${randomUUID()}`)
+    const fd = openSync(temporary, 'wx', PRIVATE_FILE_MODE)
+    try {
+      try {
+        writeFileSync(fd, record)
+        fsyncSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+      try {
+        linkSync(temporary, path)
+        return true
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error
+        return false
+      }
+    } finally {
+      rmSync(temporary)
+    }
+  }
+
+  function acquireReapGuard(path, record) {
+    if (!publishReapOwner(path, record)) {
+      assertReapOwnerIsGone(path)
+      // All contenders for this stale guard must acquire its successor.
+      // Recheck under that guard: another startup may now own the path.
+      const releaseSuccessor = acquireReapGuard(`${path}.reap`, record)
+      try {
+        if (assertReapOwnerIsGone(path)) rmSync(path)
+        if (!publishReapOwner(path, record)) {
+          throw new Error('Hosted web access is already running or starting.')
+        }
+      } finally {
+        releaseSuccessor()
+      }
+    }
+    return () => rmSync(path)
+  }
+
   function acquireHostedProcessMarker() {
     mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 })
     if (!lstatSync(DATA_DIR).isDirectory()) {
@@ -160,14 +246,10 @@ function initializeDataServer({
 
         // Serialize stale-marker cleanup so another startup's empty, newly
         // created marker cannot be mistaken for the dead publisher's marker.
-        const cleanupPath = `${HOSTED_PROCESS_PATH}.reap`
-        let cleanupFd
-        try {
-          cleanupFd = openSync(cleanupPath, 'wx', PRIVATE_FILE_MODE)
-        } catch (cleanupError) {
-          if (cleanupError?.code !== 'EEXIST') throw cleanupError
-          throw new Error('Hosted web access is already running or starting.')
-        }
+        const releaseCleanup = acquireReapGuard(
+          `${HOSTED_PROCESS_PATH}.reap`,
+          JSON.stringify({ pid: process.pid, processStartId: processStartId(process.pid) })
+        )
         try {
           const existingPid = readHostedProcessId()
           if (existingPid === null || processIsRunning(existingPid)) {
@@ -175,8 +257,7 @@ function initializeDataServer({
           }
           rmSync(HOSTED_PROCESS_PATH, { force: true })
         } finally {
-          closeSync(cleanupFd)
-          rmSync(cleanupPath)
+          releaseCleanup()
         }
       }
     }

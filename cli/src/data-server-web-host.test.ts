@@ -178,31 +178,72 @@ describe('hosted data-server', () => {
     expect(existsSync(join(root, 'shikin.db'))).toBe(false)
   })
 
-  it('reports a competing stale-marker cleanup without removing its lock', () => {
+  function probeAbandonedCleanup(reapContents: string, locale?: string) {
     const startupHome = mkdtempSync(join(tempHomeDir, 'startup-reap-'))
     const dataHome = join(startupHome, 'data')
     const root = join(dataHome, 'com.asf.shikin')
     const marker = join(root, '.shikin-web.pid')
     const reap = `${marker}.reap`
+    const restore = join(root, 'shikin.db.restore.lock')
     mkdirSync(root, { recursive: true })
     writeFileSync(marker, JSON.stringify({ pid: 2147483647 }))
-    writeFileSync(reap, '')
+    writeFileSync(reap, reapContents)
+    writeFileSync(restore, 'existing restore')
 
     const probe = spawnSync(process.execPath, [resolve(process.cwd(), 'scripts/data-server.mjs')], {
       encoding: 'utf8',
       env: {
         ...process.env,
         HOME: startupHome,
+        LC_ALL: locale,
         XDG_DATA_HOME: dataHome,
         SHIKIN_WEB_HOSTED: '1',
         SHIKIN_WEB_STATIC_ROOT: tempWebRoot,
       },
     })
+    return { probe, root, marker, reap, restore }
+  }
+
+  it.each([
+    { name: 'live', owner: { pid: process.pid }, recoverable: false },
+    { name: 'dead', owner: { pid: 2147483647 }, recoverable: true },
+    ...(process.platform === 'linux'
+      ? [
+          {
+            name: 'reused',
+            owner: { pid: process.pid, processStartId: 'old-boot:1' },
+            recoverable: true,
+          },
+        ]
+      : []),
+  ])('handles a $name cleanup owner without touching SQLite', ({ owner, recoverable }) => {
+    const { probe, root, marker, reap, restore } = probeAbandonedCleanup(JSON.stringify(owner))
 
     expect(probe.status).toBe(1)
-    expect(probe.stderr).toContain('Hosted web access is already running or starting')
+    expect(probe.stderr).toContain(
+      recoverable
+        ? 'A database restore is in progress'
+        : 'Hosted web access is already running or starting'
+    )
     expect(probe.stderr).not.toContain('EEXIST')
-    expect(existsSync(reap)).toBe(true)
+    expect(existsSync(reap)).toBe(!recoverable)
+    expect(existsSync(marker)).toBe(!recoverable)
+    expect(readFileSync(restore, 'utf8')).toBe('existing restore')
+    expect(existsSync(join(root, 'shikin.db'))).toBe(false)
+  })
+
+  it.each([
+    ['en_US.UTF-8', 'Rename only'],
+    ['es_MX.UTF-8', 'Cambia el nombre solo de'],
+  ])('keeps an ownerless startup marker and gives exact steps in %s', (locale, instruction) => {
+    const { probe, root, reap } = probeAbandonedCleanup('', locale)
+
+    expect(probe.status).toBe(1)
+    expect(probe.stderr).toContain(instruction)
+    expect(probe.stderr).toContain(reap)
+    expect(probe.stderr).not.toContain('already running or starting')
+    expect(readFileSync(reap, 'utf8')).toBe('')
+    expect(existsSync(join(root, 'shikin.db'))).toBe(false)
   })
 
   it('prints Tailscale Serve and reset guidance without invoking Tailscale', () => {

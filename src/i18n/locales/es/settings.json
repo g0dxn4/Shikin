@@ -314,6 +314,8 @@
     "recoveryConfirmLabel": "Reemplazar con el respaldo seleccionado",
     "restoreErrors": {
       "DATABASE_CORRUPT": "La base de datos actual está dañada y no se pudo respaldar. Para recuperarla, elige un respaldo que sepas que está en buen estado.",
+      "DATABASE_FOREIGN_KEYS": "Algunos registros hacen referencia a otros que no existen. Shikin detuvo la operación sin reemplazar tus datos. Pide a soporte que revise la base de datos antes de volver a intentarlo.",
+      "HOSTED_REAP_UNVERIFIED": "No se pudo verificar quién inició el acceso web. Cierra Shikin y detén todos los procesos de acceso web de Shikin. En la carpeta de datos de Shikin, cambia el nombre solo de {{path}} a {{path}}.saved y vuelve a intentarlo. No borres archivos de datos.",
       "RESTORE_IN_PROGRESS": "Hay otra restauración en curso. Espera a que termine y vuelve a intentarlo. Si se interrumpió, vuelve a abrir Shikin para que revise la restauración.",
       "RESTORE_ACTIVE_TRANSACTION": "Espera a que termine la operación actual de la base de datos y vuelve a intentar la restauración.",
       "RESTORE_RECOVERY_REQUIRED": "Shikin no pudo revisar de forma segura una restauración interrumpida. Cierra Shikin, detén el acceso web alojado y cierra las sesiones de CLI o MCP. Conserva {{path}} y los archivos de la base de datos sin cambios. Pide a soporte que los revise antes de volver a abrir Shikin.",

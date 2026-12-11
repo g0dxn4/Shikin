@@ -94,7 +94,8 @@ describe('TransactionForm', () => {
     mockAccountsFetchError = null
     mockCategoriesFetchError = null
     fxMocks.getLatestTransactionFxEvidence.mockResolvedValue(null)
-    fxMocks.previewTransactionFxInput.mockReset()
+    // A preview timer can still fire after a test ends; it must always get a promise back.
+    fxMocks.previewTransactionFxInput.mockReset().mockRejectedValue(new Error('No preview here'))
     subcategoryMocks.read.mockResolvedValue([])
   })
 

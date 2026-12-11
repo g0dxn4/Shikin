@@ -1,5 +1,6 @@
 // @vitest-environment node
 import Database from 'better-sqlite3'
+import dayjs from 'dayjs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runHostedTestMigrations } from '../../../cli/src/backend-foundation-test-schema'
 const holder = vi.hoisted(() => ({ db: null as unknown as Database.Database, fail: '' }))
@@ -211,6 +212,33 @@ describe('native account domain real SQLite parity', () => {
 
     await store().update(id, { ...data, balance: 300, observedDate: '2025-03-15' })
     expect(store().getById(id)?.balance).toBe(30_000)
+  })
+
+  it('promotes a newer backdated app observation past a later daily chart copy', async () => {
+    await store().add({
+      ...data,
+      accountMode: 'snapshot_only',
+      balance: 100,
+      observedDate: '2025-01-31',
+    })
+    const id = store().accounts[0]!.id
+    await store().snapshotBalances()
+    await store().update(id, { ...data, balance: 150, observedDate: '2025-02-28' })
+
+    expect(store().getById(id)?.balance).toBe(15_000)
+    expect(rows('account_balance_history')).toMatchObject([
+      { account_id: id, date: '2025-01-31', balance: 10_000 },
+      { account_id: id, date: dayjs().format('YYYY-MM-DD'), balance: 10_000 },
+      { account_id: id, date: '2025-02-28', balance: 15_000 },
+    ])
+
+    await store().update(id, { ...data, balance: 120, observedDate: '2025-02-15' })
+    expect(store().getById(id)?.balance).toBe(15_000)
+    expect(rows('account_balance_history')[3]).toMatchObject({
+      account_id: id,
+      date: '2025-02-15',
+      balance: 12_000,
+    })
   })
 
   it.each(['archive', 'remove'] as const)(

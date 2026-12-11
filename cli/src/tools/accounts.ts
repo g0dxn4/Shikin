@@ -126,12 +126,7 @@ function upsertBalanceSnapshot(accountId: string, date: string, balanceCentavos:
     balanceCentavos,
   ])
 
-  return {
-    id,
-    accountId,
-    date,
-    balance: fromCentavos(balanceCentavos),
-  }
+  return id
 }
 
 function accountTypeSchema() {
@@ -794,6 +789,10 @@ const createAccount: ToolDefinition = {
           account.color,
         ]
       )
+      const balanceObservation =
+        accountMode === 'snapshot_only' && (balance !== 0 || observedDate !== undefined)
+          ? { date: observedDate ?? dayjs().format('YYYY-MM-DD'), balanceCentavos }
+          : null
       if (accountMode === 'transactional' && balanceCentavos !== 0) {
         reconcileTransactionalAccountBalance({
           accountId: id,
@@ -802,8 +801,8 @@ const createAccount: ToolDefinition = {
           observedBalance: balanceCentavos,
           storedBalanceBefore: 0,
         })
-      } else if (accountMode === 'snapshot_only' && (balance !== 0 || observedDate !== undefined)) {
-        upsertBalanceSnapshot(id, observedDate ?? dayjs().format('YYYY-MM-DD'), balanceCentavos)
+      } else if (balanceObservation) {
+        upsertBalanceSnapshot(id, balanceObservation.date, balanceCentavos)
       }
       writeAuditLog({
         entity: 'account',
@@ -812,6 +811,7 @@ const createAccount: ToolDefinition = {
         before: null,
         after: {
           account: accountAuditSnapshot(account),
+          ...(balanceObservation ? { balanceObservation } : {}),
           balanceChange: {
             previousBalanceCentavos: null,
             newBalanceCentavos: balanceCentavos,
@@ -1051,7 +1051,7 @@ const upsertAccount: ToolDefinition = {
       const changed =
         prepared.setClauses.length > 0 ||
         prepared.needsBalanceReconciliation ||
-        prepared.snapshotPlan?.historyChanged === true ||
+        prepared.snapshotPlan?.recordObservation === true ||
         aliasWouldChange
       return {
         success: true,
@@ -1137,6 +1137,11 @@ const upsertAccount: ToolDefinition = {
             createdAccount.color,
           ]
         )
+        const balanceObservation =
+          createdAccount.account_mode === 'snapshot_only' &&
+          (balance !== undefined || observedDate !== undefined)
+            ? { date: observedDate ?? dayjs().format('YYYY-MM-DD'), balanceCentavos }
+            : null
         if (createdAccount.account_mode === 'transactional' && balanceCentavos !== 0) {
           reconcileTransactionalAccountBalance({
             accountId: id,
@@ -1145,11 +1150,8 @@ const upsertAccount: ToolDefinition = {
             observedBalance: balanceCentavos,
             storedBalanceBefore: 0,
           })
-        } else if (
-          createdAccount.account_mode === 'snapshot_only' &&
-          (balance !== undefined || observedDate !== undefined)
-        ) {
-          upsertBalanceSnapshot(id, observedDate ?? dayjs().format('YYYY-MM-DD'), balanceCentavos)
+        } else if (balanceObservation) {
+          upsertBalanceSnapshot(id, balanceObservation.date, balanceCentavos)
         }
         if (normalizedAlias) setAccountAlias(id, normalizedAlias)
 
@@ -1164,6 +1166,7 @@ const upsertAccount: ToolDefinition = {
           before: null,
           after: {
             account: accountAuditSnapshot(finalAccount),
+            ...(balanceObservation ? { balanceObservation } : {}),
             balanceChange: {
               previousBalanceCentavos: null,
               newBalanceCentavos: balanceCentavos,
@@ -1215,7 +1218,7 @@ const upsertAccount: ToolDefinition = {
       const changed =
         prepared.setClauses.length > 0 ||
         prepared.needsBalanceReconciliation ||
-        prepared.snapshotPlan?.historyChanged === true ||
+        prepared.snapshotPlan?.recordObservation === true ||
         aliasWouldChange
 
       if (prepared.setClauses.length > 0) {
@@ -1241,13 +1244,9 @@ const upsertAccount: ToolDefinition = {
           storedBalanceBefore: currentAccount.balance,
         })
       }
-      const balanceObservation = prepared.snapshotPlan?.historyChanged
-        ? upsertBalanceSnapshot(
-            currentAccount.id,
-            prepared.snapshotPlan.date,
-            prepared.snapshotPlan.observedBalance
-          )
-        : null
+      const { snapshotPlan } = prepared
+      if (snapshotPlan?.historyChanged)
+        upsertBalanceSnapshot(currentAccount.id, snapshotPlan.date, snapshotPlan.observedBalance)
 
       if (normalizedAlias) {
         const aliasResult = setAccountAlias(currentAccount.id, normalizedAlias)
@@ -1271,7 +1270,14 @@ const upsertAccount: ToolDefinition = {
           },
           after: {
             ...accountUpdateAuditPayload(finalAccount, balanceChanged),
-            ...(balanceObservation ? { balanceObservation } : {}),
+            ...(snapshotPlan?.recordObservation
+              ? {
+                  balanceObservation: {
+                    date: snapshotPlan.date,
+                    balanceCentavos: snapshotPlan.observedBalance,
+                  },
+                }
+              : {}),
             ...(normalizedAlias
               ? {
                   alias: {
@@ -1494,13 +1500,9 @@ const updateAccount: ToolDefinition = {
           storedBalanceBefore: currentAccount.balance,
         })
       }
-      const balanceObservation = prepared.snapshotPlan?.historyChanged
-        ? upsertBalanceSnapshot(
-            accountId,
-            prepared.snapshotPlan.date,
-            prepared.snapshotPlan.observedBalance
-          )
-        : null
+      const { snapshotPlan } = prepared
+      if (snapshotPlan?.historyChanged)
+        upsertBalanceSnapshot(accountId, snapshotPlan.date, snapshotPlan.observedBalance)
 
       const finalAccount = getAccountById(accountId)
       if (!finalAccount || !isAccountWriteEligible(finalAccount)) {
@@ -1514,7 +1516,14 @@ const updateAccount: ToolDefinition = {
         before: accountUpdateAuditPayload(currentAccount, balanceChanged),
         after: {
           ...accountUpdateAuditPayload(finalAccount, balanceChanged),
-          ...(balanceObservation ? { balanceObservation } : {}),
+          ...(snapshotPlan?.recordObservation
+            ? {
+                balanceObservation: {
+                  date: snapshotPlan.date,
+                  balanceCentavos: snapshotPlan.observedBalance,
+                },
+              }
+            : {}),
         },
       })
 
@@ -1627,43 +1636,49 @@ const balanceSnapshot: ToolDefinition = {
       .default(false)
       .describe('Validate and preview the balance snapshot without writing it'),
   }),
-  effects: { writesTo: ['account_balance_history', 'app_data_state'] },
+  effects: { writesTo: ['account_balance_history', 'audit_log', 'app_data_state'] },
   execute: async ({ accountId, account, balance, date, source, note, dryRun }) => {
-    const resolvedAccount = resolveAccountId(accountId, account)
-    if (!resolvedAccount.success) {
-      return { success: false, message: resolvedAccount.message }
-    }
+    const run = () => {
+      const resolvedAccount = resolveAccountId(accountId, account)
+      if (!resolvedAccount.success) {
+        return { success: false, message: resolvedAccount.message }
+      }
 
-    const snapshotDate = date || dayjs().format('YYYY-MM-DD')
-    assertObservationDate(snapshotDate, dayjs().format('YYYY-MM-DD'))
-    if (dryRun) {
+      const today = dayjs().format('YYYY-MM-DD')
+      const snapshotDate = date ?? today
+      assertObservationDate(snapshotDate, today)
+      const metadata = { source: source ?? null, note: note ?? null }
+      if (dryRun) {
+        return {
+          success: true,
+          dryRun: true,
+          wouldSnapshot: { accountId: resolvedAccount.id, date: snapshotDate, balance },
+          metadata,
+          message: `Dry run: balance snapshot for ${resolvedAccount.id} on ${snapshotDate} would be recorded.`,
+        }
+      }
+
+      const balanceCentavos = toCentavos(balance)
+      const id = upsertBalanceSnapshot(resolvedAccount.id, snapshotDate, balanceCentavos)
+      writeAuditLog({
+        entity: 'account',
+        entityId: resolvedAccount.id,
+        action: 'balance-snapshot',
+        after: { balanceObservation: { date: snapshotDate, balanceCentavos } },
+      })
       return {
         success: true,
-        dryRun: true,
-        wouldSnapshot: {
+        snapshot: {
+          id,
           accountId: resolvedAccount.id,
           date: snapshotDate,
-          balance,
+          balance: fromCentavos(balanceCentavos),
         },
-        metadata: {
-          source: source ?? null,
-          note: note ?? null,
-        },
-        message: `Dry run: balance snapshot for ${resolvedAccount.id} on ${snapshotDate} would be recorded.`,
+        metadata,
+        message: `Recorded balance snapshot for ${resolvedAccount.id} on ${snapshotDate}.`,
       }
     }
-
-    const snapshot = upsertBalanceSnapshot(resolvedAccount.id, snapshotDate, toCentavos(balance))
-
-    return {
-      success: true,
-      snapshot,
-      metadata: {
-        source: source ?? null,
-        note: note ?? null,
-      },
-      message: `Recorded balance snapshot for ${resolvedAccount.id} on ${snapshotDate}.`,
-    }
+    return dryRun ? run() : transaction(run)
   },
 }
 

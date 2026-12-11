@@ -136,6 +136,7 @@ export function previewSnapshotAccountBalance(
   const [evidence] = query<SnapshotBalanceEvidence>(snapshotBalanceEvidenceQuery, [
     accountId,
     accountId,
+    date,
     accountId,
     date,
   ])

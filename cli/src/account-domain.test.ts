@@ -267,6 +267,18 @@ describe('account declarations and nullable maintenance', () => {
       { id: second.snapshot.id, date: input.date, balance: 4_000 },
     ])
   })
+
+  it('rolls back a manual snapshot when recording its provenance fails', async () => {
+    const input = { accountId: 'a', date: '2025-02-01', balance: 30 }
+    const before = snapshot()
+    expect(await call('balance-snapshot', { ...input, dryRun: true })).toMatchObject({
+      dryRun: true,
+    })
+    expect(snapshot()).toEqual(before)
+    holder.fail = 'INSERT INTO audit_log'
+    await expect(call('balance-snapshot', input)).rejects.toThrow('Injected failure')
+    expect(snapshot()).toEqual(before)
+  })
 })
 
 describe('dated reconciliation', () => {
@@ -333,6 +345,54 @@ describe('dated reconciliation', () => {
       { date: '2025-01-15', balance: 10_000 },
     ])
     expect(rows('accounts')[0]?.balance).toBe(20_000)
+  })
+
+  it.each(['reconcile', 'update-account'])(
+    'promotes a newer backdated %s observation past a later app chart copy',
+    async (tool) => {
+      holder.db.exec("UPDATE accounts SET account_mode = 'snapshot_only' WHERE id = 'a'")
+      await observe(100, '2025-01-31')
+      holder.db.exec(`
+        INSERT INTO account_balance_history (id, account_id, date, balance)
+        SELECT 'startup-copy', id, '2025-03-10', balance FROM accounts WHERE id = 'a'
+        ON CONFLICT(account_id, date) DO UPDATE SET balance = excluded.balance;
+      `)
+
+      if (tool === 'reconcile') {
+        expect(await observe(150, '2025-02-28')).toMatchObject({
+          currentBalanceAfterCentavos: 15_000,
+        })
+      } else {
+        expect(
+          await call(tool, { accountId: 'a', observedDate: '2025-02-28', balance: 150 })
+        ).toMatchObject({ account: { balanceCentavos: 15_000 } })
+      }
+      expect(rows('accounts')[0]?.balance).toBe(15_000)
+      expect(rows('account_balance_history')).toMatchObject([
+        { date: '2025-01-31', balance: 10_000 },
+        { date: '2025-03-10', balance: 10_000 },
+        { date: '2025-02-28', balance: 15_000 },
+      ])
+    }
+  )
+
+  it('recognizes a real observation that confirms the same balance as the chart copy', async () => {
+    holder.db.exec("UPDATE accounts SET account_mode = 'snapshot_only' WHERE id = 'a'")
+    await observe(100, '2025-01-31')
+    holder.db.exec(`
+      INSERT INTO account_balance_history (id, account_id, date, balance)
+      VALUES ('startup-copy', 'a', '2025-03-10', 10000);
+    `)
+    const input = { accountId: 'a', observedDate: '2025-03-10', balance: 100 }
+    const before = snapshot()
+    expect(await call('upsert-account', { ...input, dryRun: true })).toMatchObject({
+      changed: true,
+    })
+    expect(snapshot()).toEqual(before)
+    expect(await call('upsert-account', input)).toMatchObject({ changed: true })
+    expect(await observe(90, '2025-02-28')).toMatchObject({
+      currentBalanceAfterCentavos: 10_000,
+    })
   })
 
   it.each(['update-account', 'upsert-account'])(

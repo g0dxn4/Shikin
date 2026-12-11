@@ -680,7 +680,12 @@ describe('account-store', () => {
         }
         if (sql.includes('AS latestReconciliationDate')) {
           return Promise.resolve([
-            { latestReconciliationDate: null, latestHistoryDate: null, balanceOnDate: null },
+            {
+              latestReconciliationDate: null,
+              latestAuditedDate: null,
+              auditedBalanceOnDate: null,
+              balanceOnDate: null,
+            },
           ])
         }
         return Promise.resolve([])

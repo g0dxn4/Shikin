@@ -481,6 +481,11 @@ export const useAccountStore = create<AccountState>((set, get) => ({
           ]
         )
 
+        const balanceObservation =
+          accountMode === 'snapshot_only' &&
+          (data.balance !== undefined || data.observedDate !== undefined)
+            ? { date: reconciliationDate, balanceCentavos: observedBalance }
+            : null
         if (accountMode === 'transactional' && observedBalance !== 0) {
           reconciliation = await reconcileTransactionalAccountBalance(tx, {
             accountId: id,
@@ -490,10 +495,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
             reconciliationDate,
             updatedAt: now,
           })
-        } else if (
-          accountMode === 'snapshot_only' &&
-          (data.balance !== undefined || data.observedDate !== undefined)
-        ) {
+        } else if (balanceObservation) {
           await tx.execute(upsertSnapshotBalanceQuery, [
             generateId(),
             id,
@@ -501,12 +503,15 @@ export const useAccountStore = create<AccountState>((set, get) => ({
             observedBalance,
           ])
         }
+        const [createdAccount] = await tx.query<Account>('SELECT * FROM accounts WHERE id = ?', [
+          id,
+        ])
         await auditAccount(
           tx,
           id,
           'create',
           null,
-          (await tx.query<Account>('SELECT * FROM accounts WHERE id = ?', [id]))[0]
+          balanceObservation ? { ...createdAccount, balanceObservation } : createdAccount
         )
       })
       set({ lastReconciliation: reconciliation })
@@ -602,6 +607,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
           const [evidence] = await tx.query<SnapshotBalanceEvidence>(snapshotBalanceEvidenceQuery, [
             id,
             id,
+            observedDate,
             id,
             observedDate,
           ])
@@ -691,12 +697,12 @@ export const useAccountStore = create<AccountState>((set, get) => ({
           id,
           'update',
           existing[0],
-          snapshotPlan?.historyChanged
+          snapshotPlan?.recordObservation
             ? {
                 ...updatedAccount,
                 balanceObservation: {
                   date: snapshotPlan.date,
-                  balance: snapshotPlan.observedBalance,
+                  balanceCentavos: snapshotPlan.observedBalance,
                 },
               }
             : updatedAccount

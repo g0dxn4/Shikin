@@ -164,7 +164,8 @@ function assertLedgerDate(date: string): void {
 
 export type SnapshotBalanceEvidence = {
   latestReconciliationDate: string | null
-  latestHistoryDate: string | null
+  latestAuditedDate: string | null
+  auditedBalanceOnDate: number | null
   balanceOnDate: number | null
 }
 
@@ -174,12 +175,23 @@ export type SnapshotBalanceObservationPlan = {
   historical: boolean
   currentBalanceAfter: number
   historyChanged: boolean
+  recordObservation: boolean
 }
 
-export const snapshotBalanceEvidenceQuery = `SELECT
-  (SELECT MAX(reconciliation_date) FROM account_reconciliations WHERE account_id = $1) AS latestReconciliationDate,
-  (SELECT MAX(date) FROM account_balance_history WHERE account_id = $2) AS latestHistoryDate,
-  (SELECT balance FROM account_balance_history WHERE account_id = $3 AND date = $4) AS balanceOnDate`
+// Daily chart copies are not observations. Only reconciliation and explicit audit evidence count.
+export const snapshotBalanceEvidenceQuery = `WITH audited_observations AS (
+  SELECT rowid, CASE WHEN json_valid(after_json)
+      THEN json_extract(after_json, '$.balanceObservation.date') END AS date,
+    CASE WHEN json_valid(after_json)
+      THEN json_extract(after_json, '$.balanceObservation.balanceCentavos') END AS balance
+  FROM audit_log
+  WHERE entity = 'account' AND entity_id = $1 AND action IN ('create', 'update', 'balance-snapshot')
+)
+SELECT
+  (SELECT MAX(reconciliation_date) FROM account_reconciliations WHERE account_id = $2) AS latestReconciliationDate,
+  (SELECT MAX(date) FROM audited_observations) AS latestAuditedDate,
+  (SELECT balance FROM audited_observations WHERE date = $3 ORDER BY rowid DESC LIMIT 1) AS auditedBalanceOnDate,
+  (SELECT balance FROM account_balance_history WHERE account_id = $4 AND date = $5) AS balanceOnDate`
 
 export const upsertSnapshotBalanceQuery = `INSERT INTO account_balance_history (id, account_id, date, balance)
   VALUES ($1, $2, $3, $4)
@@ -196,13 +208,19 @@ export function planSnapshotBalanceObservation(
 ): SnapshotBalanceObservationPlan {
   const historical =
     (evidence.latestReconciliationDate !== null && evidence.latestReconciliationDate > date) ||
-    (evidence.latestHistoryDate !== null && evidence.latestHistoryDate > date)
+    (evidence.latestAuditedDate !== null && evidence.latestAuditedDate > date)
+  const currentBalanceAfter = historical ? storedBalance : observedBalance
+  const historyChanged = evidence.balanceOnDate !== observedBalance
   return {
     date,
     observedBalance,
     historical,
-    currentBalanceAfter: historical ? storedBalance : observedBalance,
-    historyChanged: evidence.balanceOnDate !== observedBalance,
+    currentBalanceAfter,
+    historyChanged,
+    recordObservation:
+      historyChanged ||
+      currentBalanceAfter !== storedBalance ||
+      evidence.auditedBalanceOnDate !== observedBalance,
   }
 }
 

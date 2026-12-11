@@ -145,6 +145,9 @@ describe('public automation contract', () => {
       readOnly: true,
       writesTo: [],
     })
+    expect(commands.find((command) => command.name === 'balance-snapshot')?.effects).toEqual({
+      writesTo: ['account_balance_history', 'audit_log', 'app_data_state'],
+    })
     expect(commands.find((command) => command.name === 'add-transaction')?.effects).toEqual({
       writesTo: [
         'transactions',

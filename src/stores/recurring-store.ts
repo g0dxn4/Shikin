@@ -308,7 +308,11 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
       set({ error: getErrorMessage(error) })
       throw error
     }
-    set((state) => ({ revision: state.revision + 1 }))
+    // The row goes now, so a failed refresh below can't leave a deleted rule on screen.
+    set((state) => ({
+      revision: state.revision + 1,
+      rules: state.rules.filter((rule) => rule.id !== id),
+    }))
 
     try {
       await get().fetch()

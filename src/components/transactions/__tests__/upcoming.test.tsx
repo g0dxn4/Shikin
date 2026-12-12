@@ -215,6 +215,86 @@ describe('Upcoming', () => {
     expect(screen.getByText('1 active · 0 paused')).toBeInTheDocument()
   })
 
+  it('deletes a rule only after a plain confirmation, keeping what it already created', async () => {
+    addRule({ id: 'rent', description: 'Rent', amount: 120000, next_date: '2028-02-03' })
+    addRule({ id: 'gym', description: 'Gym', amount: 3700, next_date: '2028-02-05' })
+    addTransaction({ id: 'rent-paid', recurring_rule_id: 'rent', date: '2028-01-03' })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderUpcoming()
+    const due = await dueList()
+    expect(within(due).getByText('Rent')).toBeInTheDocument()
+    const before = tableCounts()
+
+    // Cancelling changes nothing.
+    await user.click(screen.getByRole('button', { name: 'Delete Rent' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Delete this repeating rule?' })
+    expect(confirm).toHaveTextContent(
+      '“Rent” will stop creating entries. Entries it already created stay in your transactions, and no future ones will be added.'
+    )
+    await user.click(within(confirm).getByRole('button', { name: 'Keep rule' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(tableCounts()).toEqual(before)
+    expect(screen.getByRole('button', { name: 'Delete Rent' })).toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: 'Delete Rent' }))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete rule' })
+    )
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const rules = await rulesList()
+    expect(within(rules).queryByText('Rent')).not.toBeInTheDocument()
+    expect(within(rules).getByText('Gym')).toBeInTheDocument()
+    expect(within(await dueList()).queryByText('Rent')).not.toBeInTheDocument()
+    expect(screen.getByText('1 active · 0 paused')).toBeInTheDocument()
+    expect(tableCounts()).toEqual({ ...before, recurring_rules: 1 })
+    expect(screen.getByRole('heading', { level: 2, name: 'Repeating' })).toHaveFocus()
+  })
+
+  it('offers delete for a transfer rule that can be neither edited nor resumed', async () => {
+    addRule({ id: 'move', description: 'Move money', type: 'transfer', active: 0 })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderUpcoming()
+    await rulesList()
+
+    expect(screen.queryByRole('button', { name: 'Edit Move money' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Delete Move money' }))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete rule' })
+    )
+
+    expect(await screen.findByText('No repeating rules yet')).toBeInTheDocument()
+    expect(tableCounts().recurring_rules).toBe(0)
+  })
+
+  it('says the same in Spanish and reports a delete that fails', async () => {
+    addRule({ id: 'rent', description: 'Alquiler' })
+    await i18n.changeLanguage('es')
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderUpcoming()
+    await screen.findByRole('list', { name: 'Reglas recurrentes' })
+
+    await user.click(screen.getByRole('button', { name: 'Eliminar Alquiler' }))
+    const confirm = await screen.findByRole('dialog', { name: '¿Eliminar esta regla recurrente?' })
+    expect(confirm).toHaveTextContent('Los que ya creó se quedan en tus transacciones')
+
+    const realRemove = useRecurringStore.getState().remove
+    useRecurringStore.setState({
+      remove: vi.fn().mockRejectedValueOnce(new Error('database is locked')),
+    })
+    try {
+      await user.click(within(confirm).getByRole('button', { name: 'Eliminar regla' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'No se pudo eliminar la regla: database is locked'
+      )
+    } finally {
+      useRecurringStore.setState({ remove: realRemove })
+    }
+    expect(screen.getByRole('button', { name: 'Eliminar Alquiler' })).toBeInTheDocument()
+    expect(tableCounts().recurring_rules).toBe(1)
+  })
+
   it('marks archived and missing accounts and unknown currencies without inventing one', async () => {
     addAccount({ id: 'old', name: 'Old bank', is_archived: 1 })
     addRule({ id: 'archived', description: 'Archived rule', account_id: 'old' })

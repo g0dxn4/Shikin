@@ -1,7 +1,9 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, Pause, Pencil, Play, Plus, Repeat } from 'lucide-react'
+import { toast } from 'sonner'
+import { ChevronDown, Pause, Pencil, Play, Plus, Repeat, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { NativePanel } from '@/components/ui/native-layout'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getErrorMessage } from '@/lib/errors'
@@ -41,12 +43,14 @@ function RuleRow({
   locale,
   busy,
   onToggle,
+  onDelete,
 }: {
   rule: RecurringRuleWithDetails
   today: string
   locale: string
   busy: boolean
   onToggle: () => void
+  onDelete: () => void
 }) {
   const { t } = useTranslation('upcoming')
   const openRecurringDialog = useUIStore((state) => state.openRecurringDialog)
@@ -173,6 +177,17 @@ function RuleRow({
           >
             {paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
           </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="hover:text-destructive size-11 sm:size-8"
+            aria-label={t('rules.delete', { name })}
+            disabled={busy}
+            onClick={onDelete}
+          >
+            <Trash2 aria-hidden="true" />
+          </Button>
         </span>
       </div>
     </li>
@@ -276,7 +291,11 @@ export function UpcomingRules({
   const locale = formatLocale(i18n)
   const openRecurringDialog = useUIStore((state) => state.openRecurringDialog)
   const toggleActive = useRecurringStore((state) => state.toggleActive)
+  const removeRule = useRecurringStore((state) => state.remove)
   const [visible, setVisible] = useState(PAGE_SIZE)
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const focusHeadingAfterClose = useRef(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const activeCount = rules.filter((rule) => rule.active === 1).length
@@ -290,9 +309,38 @@ export function UpcomingRules({
     setBusyId(id)
     setActionError(null)
     toggleActive(id)
-      .catch((toggleError: unknown) => setActionError(getErrorMessage(toggleError)))
+      .catch((toggleError: unknown) =>
+        setActionError(t('rules.actionError', { message: getErrorMessage(toggleError) }))
+      )
       .finally(() => setBusyId(null))
   }
+
+  const confirmDelete = () => {
+    if (!deleteTarget || deleting) return
+    const { id, name } = deleteTarget
+    setDeleting(true)
+    setActionError(null)
+    removeRule(id)
+      .then(() => {
+        toast.success(t('rules.deleted', { name }))
+        // The row that held focus is gone; the heading is the nearest stable place.
+        focusHeadingAfterClose.current = true
+      })
+      .catch((deleteError: unknown) =>
+        setActionError(t('rules.deleteError', { message: getErrorMessage(deleteError) }))
+      )
+      .finally(() => {
+        setDeleting(false)
+        setDeleteTarget(null)
+      })
+  }
+
+  // Focus can only move once the confirmation has unmounted and released its focus trap.
+  useEffect(() => {
+    if (deleteTarget !== null || !focusHeadingAfterClose.current) return
+    focusHeadingAfterClose.current = false
+    document.getElementById(headingId)?.focus({ preventScroll: true })
+  }, [deleteTarget, headingId])
 
   return (
     <NativePanel
@@ -327,7 +375,7 @@ export function UpcomingRules({
       </header>
       {actionError ? (
         <p role="alert" className="text-destructive mt-3 text-xs wrap-anywhere">
-          {t('rules.actionError', { message: actionError })}
+          {actionError}
         </p>
       ) : null}
       {staleError ? (
@@ -398,6 +446,7 @@ export function UpcomingRules({
                   locale={locale}
                   busy={busyId === rule.id}
                   onToggle={() => toggle(rule.id)}
+                  onDelete={() => setDeleteTarget({ id: rule.id, name: rule.description })}
                 />
               ))}
             </ul>
@@ -421,6 +470,19 @@ export function UpcomingRules({
         </>
       )}
       {!loading && !blocked ? <MonthlyEstimate rules={rules} locale={locale} /> : null}
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null)
+        }}
+        title={t('rules.deleteTitle')}
+        description={t('rules.deleteDescription', { name: deleteTarget?.name ?? '' })}
+        confirmLabel={t('rules.deleteConfirm')}
+        cancelLabel={t('rules.deleteCancel')}
+        variant="destructive"
+        isLoading={deleting}
+        onConfirm={confirmDelete}
+      />
     </NativePanel>
   )
 }

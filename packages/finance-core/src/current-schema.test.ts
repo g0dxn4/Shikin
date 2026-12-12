@@ -292,11 +292,15 @@ describe('budget history migration', () => {
       db.transaction(() => {
         for (const statement of budgetHistoryStatements()) db.exec(statement)
       })()
-      const rows = db.prepare(`
+      const rows = db
+        .prepare(
+          `
         SELECT budget_id, amount, currency, period, basis, scope_json, category_id, origin,
           superseded_on = date(recorded_at, 'localtime') AS upgraded
         FROM budget_revisions ORDER BY budget_id
-      `).all()
+      `
+        )
+        .all()
       expect(rows).toEqual([
         {
           budget_id: 'food',

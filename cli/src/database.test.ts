@@ -1,15 +1,17 @@
 // @vitest-environment node
+import type * as NodeFs from 'node:fs'
 import {
   existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CURRENT_SHIKIN_MIGRATIONS } from '@shikin/finance-core'
@@ -75,6 +77,7 @@ async function importFreshDatabaseModule(homeDir: string, xdgDataHome = '') {
 
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.doUnmock('node:fs')
   vi.resetModules()
 
   for (const homeDir of tempHomes) {
@@ -116,6 +119,30 @@ describe('CLI database readiness', { timeout: 20_000 }, () => {
 
     expect(() => query('SELECT 1')).toThrow(/database does not exist/i)
     expect(existsSync(getDatabasePath())).toBe(false)
+  })
+
+  it('does not remove a WAL already published by hosted startup', async () => {
+    const homeDir = mkdtempSync(join(tmpdir(), 'shikin-db-hosted-migration-'))
+    tempHomes.add(homeDir)
+    const config = join(homeDir, '.config', 'com.asf.shikin')
+    mkdirSync(config, { recursive: true })
+    const legacy = join(config, 'shikin.db')
+    seedCoreShikinSchema(legacy)
+    const live = createCliDatabasePath(homeDir)
+    writeFileSync(`${live}-wal`, 'hosted migration WAL')
+    const marker = join(dirname(live), '.shikin-web.pid')
+    writeFileSync(marker, JSON.stringify({ pid: process.pid }))
+    const { query, close } = await importFreshDatabaseModule(homeDir)
+
+    try {
+      expect(() => query('SELECT 1')).toThrow(/hosted web access is running or starting/i)
+      expect(readFileSync(`${live}-wal`, 'utf8')).toBe('hosted migration WAL')
+      expect(existsSync(live)).toBe(false)
+      expect(existsSync(legacy)).toBe(true)
+      expect(existsSync(`${live}.restore.lock`)).toBe(false)
+    } finally {
+      close()
+    }
   })
 
   it('reports invalid database bytes separately from missing and schema readiness', async () => {
@@ -451,6 +478,44 @@ describe('CLI database readiness', { timeout: 20_000 }, () => {
     expect('rollbackPath' in restore).toBe(false)
 
     close()
+  })
+
+  it('does not restore over a legacy ledger whose primary promotion failed', async () => {
+    const homeDir = mkdtempSync(join(tmpdir(), 'shikin-db-failed-legacy-'))
+    tempHomes.add(homeDir)
+    const legacy = join(homeDir, '.config', 'com.asf.shikin', 'shikin.db')
+    mkdirSync(dirname(legacy), { recursive: true })
+    seedCoreShikinSchema(legacy)
+    insertAccount(legacy, 'original account')
+    const original = readFileSync(legacy)
+    const candidate = join(homeDir, 'candidate.db')
+    seedCoreShikinSchema(candidate)
+    insertAccount(candidate, 'replacement account')
+    const live = createCliDatabasePath(homeDir)
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof NodeFs>()
+      return {
+        ...actual,
+        renameSync(source: string, target: string) {
+          if (target === live && dirname(source).includes('.shikin-legacy-')) {
+            throw new Error('primary ledger publication failed')
+          }
+          actual.renameSync(source, target)
+        },
+      }
+    })
+    const { restoreDatabase, close } = await importFreshDatabaseModule(homeDir)
+
+    try {
+      await expect(restoreDatabase({ sourcePath: candidate, dryRun: false })).rejects.toThrow(
+        /primary ledger publication failed/
+      )
+      expect(readFileSync(legacy)).toEqual(original)
+      expect(existsSync(live)).toBe(false)
+      expect(existsSync(`${live}.restore.lock`)).toBe(false)
+    } finally {
+      close()
+    }
   })
 
   it('restores a validated backup and keeps a rollback copy of the replaced database', async () => {

@@ -27,7 +27,7 @@ vi.mock(import('node:fs'), async (importOriginal) => {
 let home: string
 let ledger: typeof Ledger
 
-function seed(path: string, version: 19 | 20 | 24, name: string): void {
+function seed(path: string, name: string, version?: 19 | 20 | 24): void {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path)
   try {
@@ -64,7 +64,7 @@ afterEach(() => {
 it('opens a writable ledger without marking a hard-linked legacy entry as a restore', () => {
   const live = ledger.getDatabasePath()
   const legacy = join(home, '.config', 'com.asf.shikin', 'shikin.db')
-  seed(live, 24, 'before edit')
+  seed(live, 'before edit')
   mkdirSync(dirname(legacy), { recursive: true })
   linkSync(live, legacy)
 
@@ -80,8 +80,8 @@ it('opens a writable ledger without marking a hard-linked legacy entry as a rest
 it('refuses a competing CLI write after the rollback snapshot and before promotion', async () => {
   const live = ledger.getDatabasePath()
   const sourcePath = join(home, 'candidate.db')
-  seed(live, 24, 'before restore')
-  seed(sourcePath, 24, 'candidate')
+  seed(live, 'before restore')
+  seed(sourcePath, 'candidate')
   // Load an adapter with an independent SQLite connection to the same path.
   vi.resetModules()
   const competingCli = await import('./database.js')
@@ -131,7 +131,7 @@ it('refuses a competing CLI write after the rollback snapshot and before promoti
 it('restores a valid 019 backup over corrupt bytes and preserves the entire damaged family', async () => {
   const live = ledger.getDatabasePath()
   const sourcePath = join(home, 'candidate.db')
-  seed(sourcePath, 19, 'recovered account')
+  seed(sourcePath, 'recovered account', 19)
   mkdirSync(dirname(live), { recursive: true })
   const damagedFamily = {
     '': Buffer.from('not an SQLite database\0\xff', 'latin1'),
@@ -161,8 +161,8 @@ it('previews a restore without migrating a legacy AppConfig ledger or creating A
   const live = ledger.getDatabasePath()
   const legacy = join(home, '.config', 'com.asf.shikin', 'shikin.db')
   const sourcePath = join(home, 'candidate.db')
-  seed(legacy, 24, 'legacy account')
-  seed(sourcePath, 19, 'backup account')
+  seed(legacy, 'legacy account', 24)
+  seed(sourcePath, 'backup account', 19)
   const originalBytes = readFileSync(legacy)
 
   await expect(ledger.restoreDatabase({ sourcePath })).resolves.toMatchObject({
@@ -176,7 +176,7 @@ it('previews a restore without migrating a legacy AppConfig ledger or creating A
 
 it('refuses an unready 020 ledger without switching DELETE journal mode or chmodding it', () => {
   const live = ledger.getDatabasePath()
-  seed(live, 20, 'unready account')
+  seed(live, 'unready account', 20)
   chmodSync(live, 0o640)
 
   expect(() => ledger.query('SELECT name FROM accounts')).toThrow(/missing required migration/i)
@@ -191,7 +191,7 @@ it('refuses an unready 020 ledger without switching DELETE journal mode or chmod
 
 it('rechecks the restore marker after BEGIN IMMEDIATE on a cached CLI connection', () => {
   const live = ledger.getDatabasePath()
-  seed(live, 24, 'before restore')
+  seed(live, 'before restore')
   ledger.query('SELECT name FROM accounts')
   const marker = `${live}.restore.lock`
   const transaction = Database.prototype.transaction
@@ -217,7 +217,7 @@ it('rechecks the restore marker after BEGIN IMMEDIATE on a cached CLI connection
 it('reinstates the corrupt live family byte-for-byte if candidate publication fails', async () => {
   const live = ledger.getDatabasePath()
   const sourcePath = join(home, 'candidate.db')
-  seed(sourcePath, 19, 'recovered account')
+  seed(sourcePath, 'recovered account', 19)
   mkdirSync(dirname(live), { recursive: true })
   writeFileSync(live, 'damaged database')
   writeFileSync(`${live}-wal`, 'damaged WAL')

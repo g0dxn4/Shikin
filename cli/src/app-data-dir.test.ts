@@ -647,6 +647,59 @@ describe('XDG app data directory', () => {
     }
   })
 
+  it.each([
+    ['CLI', capturePrepareAppDataDir],
+    ['hosted', prepareScriptAppDataDir],
+  ] as const)('%s refuses linked legacy SQLite files', (_, prepare) => {
+    for (const suffix of ['', '-wal']) {
+      for (const source of ['legacy', 'config']) {
+        const roots = createSyntheticRoots()
+        const env = syntheticEnv(roots, { SHIKIN_MIGRATE_LEGACY_DATA: '1' })
+        const origin =
+          source === 'legacy'
+            ? join(roots.home, '.local', 'share', SHIKIN_APP_ID)
+            : join(roots.config, SHIKIN_APP_ID)
+        const live = join(roots.data, SHIKIN_APP_ID, 'shikin.db')
+        const external = join(roots.root, 'other-ledger.db')
+        writeFileSync(external, 'not part of this SQLite family')
+        mkdirSync(origin, { recursive: true })
+        const link = join(origin, `shikin.db${suffix}`)
+        if (suffix) writeFileSync(join(origin, 'shikin.db'), 'legacy base')
+        symlinkSync(external, link)
+
+        expect(prepare(env)).toEqual({
+          error: expect.stringMatching(/linked.*SQLite|SQLite.*link/i),
+        })
+        expect(existsSync(live)).toBe(false)
+        expect(readFileSync(link, 'utf8')).toBe('not part of this SQLite family')
+        expect(readFileSync(external, 'utf8')).toBe('not part of this SQLite family')
+      }
+    }
+  })
+
+  it.each([
+    ['CLI', capturePrepareAppDataDir],
+    ['hosted', prepareScriptAppDataDir],
+  ] as const)('%s leaves an unarchivable secondary ledger alone', (_, prepare) => {
+    const roots = createSyntheticRoots()
+    const env = syntheticEnv(roots, { SHIKIN_MIGRATE_LEGACY_DATA: '1' })
+    const config = join(roots.config, SHIKIN_APP_ID)
+    const appDataDir = join(roots.data, SHIKIN_APP_ID)
+    const unrelated = join(roots.root, 'other-ledger.db')
+    const legacy = join(config, 'shikin.db')
+    writeMarkerFamily(appDataDir, 'current')
+    mkdirSync(config)
+    writeFileSync(unrelated, 'other ledger')
+    linkSync(unrelated, legacy)
+
+    expect(prepare(env)).toEqual({ appDataDir })
+    expectMarkerFamily(appDataDir, 'current')
+    expect(readFileSync(legacy, 'utf8')).toBe('other ledger')
+    expect(readdirSync(appDataDir).sort()).toEqual(
+      sqliteFileSuffixes.map((suffix) => `shikin.db${suffix}`).sort()
+    )
+  })
+
   it('hardens an existing app data directory', () => {
     const homeDir = createTempDir('shikin-home-')
     const appDataDir = join(homeDir, '.local', 'share', SHIKIN_APP_ID)

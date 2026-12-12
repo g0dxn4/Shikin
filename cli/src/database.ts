@@ -27,6 +27,7 @@ import {
   backendFoundationStatements,
   assertBackendFoundationReady,
   assertSupportedSchemaVersion,
+  assertMigrationHistoryPrefix,
 } from '@shikin/finance-core'
 import Database from 'better-sqlite3'
 import {
@@ -52,17 +53,25 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { PRIVATE_FILE_MODE, ensurePrivateDirectory, hardenPathMode } from './app-data-dir.js'
 import {
+  PRIVATE_FILE_MODE,
+  ensurePrivateDirectory,
+  hardenPathMode,
+  prepareStorageContext,
+} from './app-data-dir.js'
+import {
+  DatabaseRestoreBlockedError,
+  acquireRestoreLock,
+  hostedProcessMarkerExists,
   prepareStorageForWrite,
   storageContext,
   validateNativeSqliteBinding,
+  type ActiveDatabaseHandle,
 } from './storage-context.js'
 
 const DB_PATH = storageContext.databasePath
 const BACKUP_DIR = storageContext.backupDir
 const RESTORE_LOCK_PATH = storageContext.restoreLockPath
-const HOSTED_PROCESS_PATH = join(storageContext.appDataDir, '.shikin-web.pid')
 const LEGACY_DB_PATHS = storageContext.allowLegacyMigration
   ? [...new Set([storageContext.appConfigDir, storageContext.legacyAppDataDir])]
       .filter((dir) => dir !== storageContext.appDataDir)
@@ -258,13 +267,6 @@ export type DatabaseRestoreAppliedResult = DatabaseRestoreMetadata & {
 
 export type DatabaseRestoreResult = DatabaseRestoreDryRunResult | DatabaseRestoreAppliedResult
 
-type ActiveDatabaseHandle = {
-  pid: number
-  fd: string
-  path: string
-  command: string
-}
-
 type DatabaseBackupSettings = {
   lastBackup?: DatabaseBackupMetadata
   backups?: DatabaseBackupMetadata[]
@@ -278,30 +280,6 @@ type RestoreCandidate = {
   sizeBytes: number
   integrityCheck: string
   foreignKeyViolations: number
-}
-
-class DatabaseRestoreBlockedError extends Error {
-  readonly code:
-    | 'RESTORE_ACTIVE_HANDLES'
-    | 'RESTORE_UNSUPPORTED_PLATFORM'
-    | 'RESTORE_SOURCE_IS_ACTIVE_DB'
-    | 'RESTORE_LOCK_EXISTS'
-  readonly activeHandles: ActiveDatabaseHandle[]
-
-  constructor(
-    message: string,
-    activeHandles: ActiveDatabaseHandle[] = [],
-    code:
-      | 'RESTORE_ACTIVE_HANDLES'
-      | 'RESTORE_UNSUPPORTED_PLATFORM'
-      | 'RESTORE_SOURCE_IS_ACTIVE_DB'
-      | 'RESTORE_LOCK_EXISTS' = 'RESTORE_ACTIVE_HANDLES'
-  ) {
-    super(message)
-    this.name = 'DatabaseRestoreBlockedError'
-    this.code = code
-    this.activeHandles = activeHandles
-  }
 }
 
 class DatabaseRestoreSourceError extends Error {
@@ -573,15 +551,12 @@ function assertSupportedRestoreSchema(db: Database.Database, dbPath: string): vo
       throw new Error(`Backup has incompatible legacy migration inputs on ${table}.`)
     }
   }
-  const appliedMigrations = new Set(
-    (db.prepare('SELECT name FROM _migrations').all() as Array<{ name: string }>).map(
-      (row) => row.name
-    )
-  )
+  const migrations = db
+    .prepare<[], { id: number; name: string }>('SELECT id, name FROM _migrations')
+    .all()
+  assertMigrationHistoryPrefix(migrations)
   // Restore eligibility deliberately stays at 019, independently of latest readiness.
-  assertSupportedSchemaVersion(
-    db.prepare('SELECT id, name FROM _migrations').all() as Array<{ id: number; name: string }>
-  )
+  const appliedMigrations = new Set(migrations.map(({ name }) => name))
   const previousMigrations = REQUIRED_MIGRATIONS.filter(
     (migration) => Number.parseInt(migration, 10) <= 19
   )
@@ -611,7 +586,7 @@ function applyRestoreCompatibleMigrations(db: Database.Database): void {
     id: number
     name: string
   }>
-  assertSupportedSchemaVersion(migrations)
+  assertMigrationHistoryPrefix(migrations)
   addColumnIfMissing(db, '_migrations', 'applied_at', 'TEXT')
   const applied = new Set(migrations.map(({ name }) => name))
   if (!applied.has('020_quote_recurrence_import_identity')) {
@@ -916,31 +891,8 @@ function assertNoActiveDatabaseHandles(dbPath = DB_PATH): void {
   }
 }
 
-function hostedProcessMarkerExists(): boolean {
-  let marker: string
-  try {
-    marker = readFileSync(HOSTED_PROCESS_PATH, 'utf8')
-  } catch (error) {
-    if (sqliteErrorCode(error) === 'ENOENT') return false
-    throw error
-  }
-  // A marker still being published must also block restore.
-  const data: unknown = safeJsonParse(marker, null)
-  const pid = data && typeof data === 'object' && 'pid' in data ? data.pid : null
-  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return true
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    const code = sqliteErrorCode(error)
-    if (code === 'ESRCH') return false
-    if (code === 'EPERM') return true
-    throw error
-  }
-}
-
 function assertHostedWebStopped(): void {
-  if (hostedProcessMarkerExists()) {
+  if (hostedProcessMarkerExists(storageContext.appDataDir)) {
     throw new DatabaseRestoreBlockedError(
       'Refusing to restore while hosted web access is running or starting. Stop it, then retry.'
     )
@@ -969,32 +921,6 @@ function assertRestoreLockAbsent(): void {
 
 function assertRestoreLockHeld(): void {
   if (!restoreLockExists()) throw new Error('The database restore lock was removed during restore')
-}
-
-function acquireRestoreLock(): () => void {
-  let fd: number
-  try {
-    fd = openSync(RESTORE_LOCK_PATH, 'wx', PRIVATE_FILE_MODE)
-  } catch (error) {
-    if (sqliteErrorCode(error) !== 'EEXIST') throw error
-    throw new DatabaseRestoreBlockedError(
-      `Another database restore appears to be in progress (${RESTORE_LOCK_PATH}). If no restore is running, inspect the lock for recovery instructions before removing it.`,
-      [],
-      'RESTORE_LOCK_EXISTS'
-    )
-  }
-  try {
-    try {
-      writeFileSync(fd, JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }))
-    } finally {
-      closeSync(fd)
-    }
-  } catch (error) {
-    rmSync(RESTORE_LOCK_PATH, { force: true })
-    throw error
-  }
-
-  return () => rmSync(RESTORE_LOCK_PATH, { force: true })
 }
 
 function writeRestoreLockState(rollbackPath: string | null, candidatePath: string): void {
@@ -1206,6 +1132,7 @@ export function assertShikinSchemaReady(db: Database.Database, dbPath = DB_PATH)
     )
   }
 
+  assertMigrationHistoryPrefix(migrationRows)
   assertCliQolTablesReady(existingTables, dbPath)
   const missingCurrentTables = Object.keys(CURRENT_SHIKIN_SCHEMA).filter(
     (tableName) => !existingTables.has(tableName)
@@ -1394,28 +1321,8 @@ function getDb(): Database.Database {
   }
 
   // No initialization from the read-only MCP entry point.
-  validateNativeSqliteBinding()
-  if (!readOnlyLedger) {
-    const live = fileIdentity(DB_PATH)
-    const hasDistinctLegacyDatabase = LEGACY_DB_PATHS.some(
-      (path) => existsSync(path) && (live === null || fileIdentity(path) !== live)
-    )
-    if (hasDistinctLegacyDatabase) {
-      ensurePrivateDirectory(dirname(DB_PATH))
-      const release = acquireRestoreLock()
-      try {
-        prepareStorageForWrite()
-      } finally {
-        release()
-      }
-    } else if (live !== null) {
-      // With a current ledger and no distinct legacy database there is no
-      // family to move. Do not run migration outside the restore fence.
-      ensurePrivateDirectory(dirname(DB_PATH))
-    } else {
-      prepareStorageForWrite()
-    }
-  }
+  if (readOnlyLedger) validateNativeSqliteBinding()
+  else prepareStorageForWrite()
 
   const identity = fileIdentity(DB_PATH)
   let db: Database.Database | null = null
@@ -1542,7 +1449,7 @@ export async function restoreDatabase({
 
   assertRestorePlatformSupported()
   ensurePrivateDirectory(dirname(DB_PATH))
-  const releaseRestoreLock = acquireRestoreLock()
+  const releaseRestoreLock = acquireRestoreLock(RESTORE_LOCK_PATH)
   const restoredAt = new Date().toISOString()
   let candidate: RestoreCandidate | undefined
   let rollbackPath: string | null = null
@@ -1559,7 +1466,8 @@ export async function restoreDatabase({
     }
     candidate = stageRestoreCandidate(sourcePath, dirname(DB_PATH))
     // Apply is the only restore path that may migrate a legacy ledger.
-    prepareStorageForWrite()
+    // The native binding, restore lock and hosted marker have already been checked.
+    prepareStorageContext(storageContext)
     assertNoActiveDatabaseHandles()
 
     if (existsSync(DB_PATH)) rollbackPath = await createRollbackBackup()

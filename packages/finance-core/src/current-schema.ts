@@ -274,6 +274,27 @@ export function planQuoteRecurrenceImportIndexRepair(indexes: readonly IndexDefi
   return { checks, statements }
 }
 
+/** The 019+ migration tail relies on every earlier repair having run exactly once.
+ * Pre-019 ledgers still use the original, individually guarded legacy repairs.
+ */
+export function assertMigrationHistoryPrefix(rows: readonly { id: number; name: string }[]): void {
+  assertSupportedSchemaVersion(rows)
+  let latest = 0
+  for (const { id, name } of rows) latest = Math.max(latest, id, Number.parseInt(name, 10) || 0)
+  if (latest < 19) return
+
+  const applied = new Map(rows.map(({ id, name }) => [id, name]))
+  const missing = CURRENT_SHIKIN_MIGRATIONS.filter((name) => {
+    const id = Number.parseInt(name, 10)
+    return id <= latest && applied.get(id) !== name
+  })
+  if (missing.length > 0) {
+    throw new Error(
+      `Database has inconsistent Shikin migration history; missing or invalid markers: ${missing.join(', ')}.`
+    )
+  }
+}
+
 /** Only protects callers shipping this check; it cannot protect older binaries. */
 export function assertSupportedSchemaVersion(rows: readonly { id?: number; name: string }[]): void {
   if (

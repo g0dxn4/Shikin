@@ -178,6 +178,63 @@ describe('hosted data-server', () => {
     expect(existsSync(join(root, 'shikin.db'))).toBe(false)
   })
 
+  it('does not start with an empty ledger when primary legacy promotion fails', () => {
+    const startupHome = mkdtempSync(join(tempHomeDir, 'startup-migration-'))
+    const appDataDir = join(startupHome, '.local', 'share', 'com.asf.shikin')
+    const config = join(startupHome, '.config', 'com.asf.shikin')
+    const legacy = join(config, 'shikin.db')
+    mkdirSync(config, { recursive: true })
+    writeFileSync(legacy, 'legacy ledger')
+    const runtime = new URL('../../scripts/data-server-runtime.mjs', import.meta.url).href
+    const probe = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+          import fs from 'node:fs'
+          import { syncBuiltinESMExports } from 'node:module'
+          const open = fs.openSync
+          const sync = fs.fsyncSync
+          let stagedFile
+          fs.openSync = (path, ...args) => {
+            const fd = open(path, ...args)
+            if (String(path).includes('.shikin-legacy-')) stagedFile = fd
+            return fd
+          }
+          fs.fsyncSync = (fd) => {
+            if (fd === stagedFile) throw new Error('legacy file sync failed')
+            sync(fd)
+          }
+          syncBuiltinESMExports()
+          const { startDataServer } = await import(${JSON.stringify(runtime)})
+          startDataServer({
+            port: 0,
+            hostedMode: true,
+            staticRoot: ${JSON.stringify(tempWebRoot)},
+            storageEnvironment: process.env,
+          })
+          process.exit(2)
+        `,
+      ],
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          HOME: startupHome,
+          XDG_DATA_HOME: '',
+          XDG_CONFIG_HOME: '',
+        },
+      }
+    )
+
+    expect(probe.status).toBe(1)
+    expect(probe.stderr).toContain('legacy file sync failed')
+    expect(existsSync(join(appDataDir, 'shikin.db'))).toBe(false)
+    expect(existsSync(join(appDataDir, '.shikin-web.pid'))).toBe(false)
+    expect(readFileSync(legacy, 'utf8')).toBe('legacy ledger')
+  })
+
   function probeAbandonedCleanup(reapContents: string, locale?: string) {
     const startupHome = mkdtempSync(join(tempHomeDir, 'startup-reap-'))
     const dataHome = join(startupHome, 'data')

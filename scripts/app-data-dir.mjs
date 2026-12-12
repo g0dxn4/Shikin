@@ -2,7 +2,6 @@ import { homedir } from 'node:os'
 import {
   chmodSync,
   closeSync,
-  copyFileSync,
   cpSync,
   existsSync,
   fsyncSync,
@@ -18,7 +17,7 @@ import {
   rmdirSync,
   statSync,
 } from 'node:fs'
-import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path'
+import { dirname, isAbsolute, join, resolve, win32 } from 'node:path'
 const SHIKIN_APP_ID = 'com.asf.shikin'
 const PRIVATE_DIR_MODE = 448
 const PRIVATE_FILE_MODE = 384
@@ -165,7 +164,7 @@ function isMissingOrEmptyDirectory(path) {
 function formatMigrationError(error) {
   return error instanceof Error ? error.message : String(error)
 }
-function moveDirectory(source, target) {
+function moveStorageEntry(source, target) {
   try {
     renameSync(source, target)
     return
@@ -213,6 +212,18 @@ function moveDirectoryWithoutReplacingMarkers(source, target) {
   if (entries.some((entry) => COORDINATION_FILES.has(entry))) {
     throw new Error('Legacy data directory has a database coordination marker')
   }
+  if (!legacySqliteMembers(source).length) {
+    // Preserve inode and permissions for a notebook-only move even when a
+    // coordination marker prevents renaming the enclosing directory.
+    for (const entry of entries) {
+      const destination = join(target, entry)
+      if (lstatSync(destination, { throwIfNoEntry: false }))
+        throw new Error(`Legacy migration target already exists: ${destination}`)
+      moveStorageEntry(join(source, entry), destination)
+    }
+    rmdirSync(source)
+    return
+  }
   const staging = mkdtempSync(join(dirname(target), '.shikin-legacy-'))
   const promoted = []
   try {
@@ -222,6 +233,7 @@ function moveDirectoryWithoutReplacingMarkers(source, target) {
     for (const entry of entries) {
       cpSync(join(source, entry), join(staging, entry), { recursive: true, errorOnExist: true })
     }
+    legacySqliteMembers(staging)
     for (const entry of entries) {
       const destination = join(target, entry)
       if (existsSync(destination))
@@ -237,11 +249,19 @@ function moveDirectoryWithoutReplacingMarkers(source, target) {
   }
   rmSync(source, { recursive: true, force: true })
 }
-function sqliteFamilyMembers(sourceDir, targetDir, targetName) {
-  return SQLITE_FILE_SUFFIXES.map((suffix) => ({
-    source: join(sourceDir, `${DB_FILE_NAME}${suffix}`),
-    target: join(targetDir, `${targetName}${suffix}`),
-  })).filter((member) => existsSync(member.source))
+function isUnlinkedSqliteFile(path) {
+  const stats = lstatSync(path, { throwIfNoEntry: false })
+  if (!stats) return false
+  if (!stats.isFile() || stats.nlink > 1) {
+    throw new Error(`Refusing linked or non-regular legacy SQLite file: ${path}`)
+  }
+  return true
+}
+
+function legacySqliteMembers(sourceDir) {
+  return SQLITE_FILE_SUFFIXES.filter((suffix) =>
+    isUnlinkedSqliteFile(join(sourceDir, `${DB_FILE_NAME}${suffix}`))
+  )
 }
 function removeSqliteSidecars(dir, fileName) {
   for (const suffix of SQLITE_SIDECAR_SUFFIXES)
@@ -249,30 +269,35 @@ function removeSqliteSidecars(dir, fileName) {
 }
 function moveSqliteFamily(sourceDir, targetDir, targetName) {
   const sourceDb = join(sourceDir, DB_FILE_NAME)
-  if (!existsSync(sourceDb)) return
+  const sourceSuffixes = legacySqliteMembers(sourceDir)
+  if (!sourceSuffixes.includes('')) return
   const targetDb = join(targetDir, targetName)
-  const members = sqliteFamilyMembers(sourceDir, targetDir, targetName)
+  if (targetName === DB_FILE_NAME && !lstatSync(targetDb, { throwIfNoEntry: false })) {
+    removeSqliteSidecars(targetDir, targetName)
+  }
   for (const suffix of SQLITE_FILE_SUFFIXES) {
     const destination = `${targetDb}${suffix}`
-    if (existsSync(destination))
+    if (lstatSync(destination, { throwIfNoEntry: false }))
       throw new Error(`target SQLite file already exists: ${destination}`)
   }
   const staging = mkdtempSync(join(targetDir, '.shikin-legacy-'))
-  const stagedMembers = members.map((member) => ({
-    ...member,
-    temp: join(staging, basename(member.target)),
+  const stagedMembers = sourceSuffixes.map((suffix) => ({
+    source: `${sourceDb}${suffix}`,
+    target: `${targetDb}${suffix}`,
+    temp: join(staging, `${targetName}${suffix}`),
   }))
   const promotedTargets = []
   try {
     for (const member of stagedMembers) {
-      copyFileSync(member.source, member.temp)
+      cpSync(member.source, member.temp, { errorOnExist: true })
+      isUnlinkedSqliteFile(member.temp)
       hardenPathMode(member.temp, PRIVATE_FILE_MODE)
       syncMigrationPath(member.temp)
     }
     for (const member of stagedMembers) {
       // The base name is the commit point: do not publish it before all sidecars are durable.
       if (member.target === targetDb) syncMigrationPath(targetDir, true)
-      if (existsSync(member.target))
+      if (lstatSync(member.target, { throwIfNoEntry: false }))
         throw new Error(`target SQLite file already exists: ${member.target}`)
       renameSync(member.temp, member.target)
       promotedTargets.push(member.target)
@@ -298,69 +323,59 @@ function moveSqliteFamily(sourceDir, targetDir, targetName) {
     }
   }
 }
-function migrateLegacySqliteFamily(legacyAppDataDir, appDataDir) {
-  const legacyDbPath = join(legacyAppDataDir, DB_FILE_NAME)
-  if (!existsSync(legacyDbPath)) return
-  ensurePrivateDirectory(appDataDir)
+function migrateSqliteFamily(sourceDir, appDataDir, label) {
+  const sourceDb = join(sourceDir, DB_FILE_NAME)
   const dbPath = join(appDataDir, DB_FILE_NAME)
-  if (existsSync(dbPath)) {
-    if (pathsReferToSameEntry(legacyDbPath, dbPath)) return
-    const backupName = `${DB_FILE_NAME}.legacy-backup-${Date.now()}`
-    console.warn(
-      `[storage] Both legacy and app data databases exist; preserving legacy database as ${backupName}`
-    )
-    moveSqliteFamily(legacyAppDataDir, appDataDir, backupName)
+  const current = lstatSync(dbPath, { throwIfNoEntry: false })
+  if (!current) {
+    if (!lstatSync(sourceDb, { throwIfNoEntry: false })) return
+    ensurePrivateDirectory(appDataDir)
+    // Do not let startup initialize an empty replacement if promotion failed.
+    moveSqliteFamily(sourceDir, appDataDir, DB_FILE_NAME)
     return
   }
-  removeSqliteSidecars(appDataDir, DB_FILE_NAME)
-  moveSqliteFamily(legacyAppDataDir, appDataDir, DB_FILE_NAME)
+
+  if (!current.isFile()) throw new Error(`Expected a regular current SQLite file: ${dbPath}`)
+  try {
+    if (!lstatSync(sourceDb, { throwIfNoEntry: false }) || pathsReferToSameEntry(sourceDb, dbPath))
+      return
+    ensurePrivateDirectory(appDataDir)
+    const backupName = `${DB_FILE_NAME}.${label}-backup-${Date.now()}`
+    console.warn(`[storage] Preserving the secondary ${label} database as ${backupName}`)
+    moveSqliteFamily(sourceDir, appDataDir, backupName)
+  } catch (error) {
+    console.warn(
+      `[storage] Could not archive the ${label} database: ${formatMigrationError(error)}`
+    )
+  }
 }
+
+function isDistinctLegacyDirectory(source, context) {
+  return (
+    !isSamePath(source, context.appDataDir, context.platform) &&
+    existsSync(source) &&
+    !pathsReferToSameEntry(source, context.appDataDir)
+  )
+}
+
 function migrateLegacyAppDataDir(context) {
   const { appDataDir, legacyAppDataDir, platform } = context
-  if (isSamePath(appDataDir, legacyAppDataDir, platform) || !existsSync(legacyAppDataDir)) return
-  try {
-    if (pathsReferToSameEntry(legacyAppDataDir, appDataDir)) return
+  if (!isDistinctLegacyDirectory(legacyAppDataDir, context)) return
+  if (isMissingOrEmptyDirectory(appDataDir)) {
+    legacySqliteMembers(legacyAppDataDir)
+    if (readdirSync(legacyAppDataDir).some((entry) => COORDINATION_FILES.has(entry))) {
+      throw new Error('Legacy data directory has a database coordination marker')
+    }
     mkdirSync(dirnamePath(platform, appDataDir), { recursive: true, mode: PRIVATE_DIR_MODE })
-    if (isMissingOrEmptyDirectory(appDataDir)) {
-      if (existsSync(appDataDir)) rmdirSync(appDataDir)
-      moveDirectory(legacyAppDataDir, appDataDir)
-    } else if (ownsOnlyCoordinationEntries(appDataDir)) {
-      moveDirectoryWithoutReplacingMarkers(legacyAppDataDir, appDataDir)
-    } else {
-      migrateLegacySqliteFamily(legacyAppDataDir, appDataDir)
-    }
-  } catch (error) {
-    console.warn(
-      `[storage] Could not migrate legacy app data directory to app data: ${formatMigrationError(error)}`
-    )
+    if (existsSync(appDataDir)) rmdirSync(appDataDir)
+    moveStorageEntry(legacyAppDataDir, appDataDir)
+  } else if (ownsOnlyCoordinationEntries(appDataDir)) {
+    moveDirectoryWithoutReplacingMarkers(legacyAppDataDir, appDataDir)
+  } else {
+    migrateSqliteFamily(legacyAppDataDir, appDataDir, 'legacy')
   }
 }
-function migrateAppConfigSqliteFamily(context) {
-  const { appConfigDir, appDataDir, platform } = context
-  if (isSamePath(appConfigDir, appDataDir, platform)) return
-  const configDbPath = join(appConfigDir, DB_FILE_NAME)
-  if (!existsSync(configDbPath)) return
-  try {
-    if (pathsReferToSameEntry(appConfigDir, appDataDir)) return
-    ensurePrivateDirectory(appDataDir)
-    const dbPath = join(appDataDir, DB_FILE_NAME)
-    if (existsSync(dbPath)) {
-      if (pathsReferToSameEntry(configDbPath, dbPath)) return
-      const backupName = `${DB_FILE_NAME}.app-config-backup-${Date.now()}`
-      console.warn(
-        `[storage] Both AppConfig and app data databases exist; preserving AppConfig database as ${backupName}`
-      )
-      moveSqliteFamily(appConfigDir, appDataDir, backupName)
-      return
-    }
-    removeSqliteSidecars(appDataDir, DB_FILE_NAME)
-    moveSqliteFamily(appConfigDir, appDataDir, DB_FILE_NAME)
-  } catch (error) {
-    console.warn(
-      `[storage] Could not migrate AppConfig database to app data: ${formatMigrationError(error)}`
-    )
-  }
-}
+
 function hardenPathMode(path, mode) {
   try {
     chmodSync(path, mode)
@@ -384,7 +399,9 @@ function ensurePrivateDirectory(path) {
 function prepareStorageContext(context) {
   if (context.allowLegacyMigration) {
     migrateLegacyAppDataDir(context)
-    migrateAppConfigSqliteFamily(context)
+    if (isDistinctLegacyDirectory(context.appConfigDir, context)) {
+      migrateSqliteFamily(context.appConfigDir, context.appDataDir, 'app-config')
+    }
   }
   ensurePrivateDirectory(context.appDataDir)
   return context.appDataDir

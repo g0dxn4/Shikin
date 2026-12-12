@@ -20,26 +20,52 @@ fn sqlite_family_members(
     source_dir: &Path,
     target_dir: &Path,
     target_name: &str,
-) -> Vec<(PathBuf, PathBuf)> {
-    SQLITE_SIDECARS
-        .into_iter()
-        .chain([""])
-        .filter_map(|suffix| {
-            let source_path = source_dir.join(format!("{DB_FILE_NAME}{suffix}"));
-            if !source_path.exists() {
-                return None;
-            }
+) -> io::Result<Vec<(PathBuf, PathBuf)>> {
+    let mut members = Vec::new();
+    for suffix in SQLITE_SIDECARS.into_iter().chain([""]) {
+        let source_path = source_dir.join(format!("{DB_FILE_NAME}{suffix}"));
+        let Some(metadata) = sqlite_entry_metadata(&source_path)? else {
+            continue;
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
 
-            Some((
-                source_path,
-                target_dir.join(format!("{target_name}{suffix}")),
-            ))
-        })
-        .collect()
+            if metadata.nlink() > 1 {
+                return Err(invalid_sqlite_source(&source_path));
+            }
+        }
+        if !metadata.is_file() {
+            return Err(invalid_sqlite_source(&source_path));
+        }
+        members.push((
+            source_path,
+            target_dir.join(format!("{target_name}{suffix}")),
+        ));
+    }
+    Ok(members)
+}
+
+fn invalid_sqlite_source(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!(
+            "Expected an unlinked regular database file at {}",
+            path.display()
+        ),
+    )
+}
+
+fn sqlite_entry_metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn remove_orphaned_app_data_sidecars(app_data_dir: &Path) -> io::Result<()> {
-    if app_data_dir.join(DB_FILE_NAME).exists() {
+    if sqlite_entry_metadata(&app_data_dir.join(DB_FILE_NAME))?.is_some() {
         return Ok(());
     }
 
@@ -76,11 +102,15 @@ fn move_sqlite_family_with(
     rename: impl Fn(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let source_db_path = source_dir.join(DB_FILE_NAME);
-    if !source_db_path.exists() {
+    if sqlite_entry_metadata(&source_db_path)?.is_none() {
         return Ok(());
     }
 
+    let members = sqlite_family_members(source_dir, target_dir, target_name)?;
     let target_db_path = target_dir.join(target_name);
+    if target_name == DB_FILE_NAME {
+        remove_orphaned_app_data_sidecars(target_dir)?;
+    }
     if let Some(target_path) = SQLITE_SIDECARS
         .into_iter()
         .chain([""])
@@ -96,7 +126,6 @@ fn move_sqlite_family_with(
         ));
     }
 
-    let members = sqlite_family_members(source_dir, target_dir, target_name);
     let stamp = backup_suffix();
     let mut staged_members: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::new();
     let mut promoted_targets: Vec<PathBuf> = Vec::new();
@@ -196,11 +225,16 @@ fn migrate_app_config_db_to_app_data(app_config_dir: &Path, app_data_dir: &Path)
     let old_db_path = app_config_dir.join(DB_FILE_NAME);
     let new_db_path = app_data_dir.join(DB_FILE_NAME);
 
-    if !old_db_path.exists() || paths_refer_to_same_entry(app_config_dir, app_data_dir)? {
+    if sqlite_entry_metadata(&old_db_path)?.is_none()
+        || paths_refer_to_same_entry(app_config_dir, app_data_dir)?
+    {
         return Ok(());
     }
 
-    if new_db_path.exists() && paths_refer_to_same_entry(&old_db_path, &new_db_path)? {
+    if new_db_path.exists()
+        && old_db_path.exists()
+        && paths_refer_to_same_entry(&old_db_path, &new_db_path)?
+    {
         return Ok(());
     }
 
@@ -210,28 +244,35 @@ fn migrate_app_config_db_to_app_data(app_config_dir: &Path, app_data_dir: &Path)
         acquire_restore_operation_lock, assert_hosted_web_stopped, assert_no_active_sqlite_handles,
     };
     let _lock = acquire_restore_operation_lock(app_data_dir).map_err(io::Error::other)?;
-    if !old_db_path.exists()
-        || (new_db_path.exists() && paths_refer_to_same_entry(&old_db_path, &new_db_path)?)
-    {
+    if sqlite_entry_metadata(&old_db_path)?.is_none() {
         return Ok(());
     }
-    assert_hosted_web_stopped(app_data_dir).map_err(io::Error::other)?;
-    assert_no_active_sqlite_handles(&old_db_path).map_err(io::Error::other)?;
 
-    if new_db_path.exists() {
+    if let Some(metadata) = sqlite_entry_metadata(&new_db_path)? {
+        if !metadata.is_file() {
+            return Err(invalid_sqlite_source(&new_db_path));
+        }
+        if old_db_path.exists() && paths_refer_to_same_entry(&old_db_path, &new_db_path)? {
+            return Ok(());
+        }
         let backup_name = format!("{DB_FILE_NAME}.app-config-backup-{}", backup_suffix());
         eprintln!(
             "warning: both AppConfig and AppData databases exist; keeping AppData and moving the legacy AppConfig database to {}",
             app_data_dir.join(&backup_name).display()
         );
-        if let Err(error) = move_sqlite_family(app_config_dir, app_data_dir, &backup_name) {
+        let archival = assert_hosted_web_stopped(app_data_dir)
+            .and_then(|()| assert_no_active_sqlite_handles(&old_db_path))
+            .map_err(io::Error::other)
+            .and_then(|()| move_sqlite_family(app_config_dir, app_data_dir, &backup_name));
+        if let Err(error) = archival {
             eprintln!("warning: could not preserve the legacy AppConfig database backup: {error}");
         }
         return Ok(());
     }
 
+    assert_hosted_web_stopped(app_data_dir).map_err(io::Error::other)?;
+    assert_no_active_sqlite_handles(&old_db_path).map_err(io::Error::other)?;
     assert_no_active_sqlite_handles(&new_db_path).map_err(io::Error::other)?;
-    remove_orphaned_app_data_sidecars(app_data_dir)?;
     move_sqlite_family(app_config_dir, app_data_dir, DB_FILE_NAME)
 }
 
@@ -566,6 +607,60 @@ mod tests {
             "legacy-db"
         );
         assert_eq!(fs::read_to_string(data.join(&wal)).unwrap(), "legacy-wal");
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_legacy_file_links_before_touching_the_target_family() {
+        let root = temp_test_dir("legacy-file-link");
+        let config = root.join("config");
+        let data = root.join("data");
+        fs::create_dir(&config).unwrap();
+        fs::create_dir(&data).unwrap();
+        let external_db = root.join("other.db");
+        let legacy_db = config.join(DB_FILE_NAME);
+        let orphan = data.join(format!("{DB_FILE_NAME}-wal"));
+        fs::write(&orphan, "target sidecar").unwrap();
+        std::os::unix::fs::symlink(&external_db, &legacy_db).unwrap();
+
+        for dangling in [true, false] {
+            if !dangling {
+                fs::write(&external_db, "different SQLite family").unwrap();
+            }
+            let error = migrate_app_config_db_to_app_data(&config, &data).unwrap_err();
+            assert!(error.to_string().contains("regular database file"));
+            assert!(!data.join(DB_FILE_NAME).exists());
+            assert_eq!(fs::read_to_string(&orphan).unwrap(), "target sidecar");
+            assert_eq!(fs::read_link(&legacy_db).unwrap(), external_db);
+        }
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn hosted_startup_fences_native_orphan_wal_cleanup() {
+        let root = temp_test_dir("hosted-startup-wal");
+        let config = root.join("config");
+        let data = root.join("data");
+        fs::create_dir(&config).unwrap();
+        fs::create_dir(&data).unwrap();
+        let legacy_db = config.join(DB_FILE_NAME);
+        let wal = data.join(format!("{DB_FILE_NAME}-wal"));
+        fs::write(&legacy_db, "legacy ledger").unwrap();
+        fs::write(&wal, "published hosted WAL").unwrap();
+        fs::write(
+            data.join(".shikin-web.pid"),
+            format!("{{\"pid\":{}}}", process::id()),
+        )
+        .unwrap();
+
+        let error = migrate_app_config_db_to_app_data(&config, &data).unwrap_err();
+        assert!(error.to_string().contains("RESTORE_HOSTED_ACTIVE"));
+        assert_eq!(fs::read_to_string(&wal).unwrap(), "published hosted WAL");
+        assert!(legacy_db.exists());
+        assert!(!data.join(DB_FILE_NAME).exists());
 
         fs::remove_dir_all(root).unwrap();
     }

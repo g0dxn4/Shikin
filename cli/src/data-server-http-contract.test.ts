@@ -1703,35 +1703,70 @@ describe('dated FX browser restore boundary', () => {
     }
   })
 
-  it.each([19, 20, 21, 26] as const)(
-    'restores original live data when schema%i import fails or is future',
-    async (version) => {
-      const before = await readRows('SELECT * FROM app_data_state')
-      const accounts = await readRows('SELECT * FROM accounts')
-      const main = await readRows("SELECT value FROM settings WHERE key = 'main_currency'")
-      const rates = await readRows('SELECT * FROM manual_exchange_rates')
-      const evidence = await readRows('SELECT * FROM transaction_fx_evidence')
+  const incompatibleRates = 'CREATE TABLE manual_exchange_rates (incompatible TEXT)'
+  it.each([
+    { version: 19, sql: incompatibleRates },
+    { version: 20, sql: incompatibleRates },
+    { version: 21, sql: incompatibleRates },
+    { version: 24, sql: 'DELETE FROM _migrations WHERE id = 19' },
+    { version: 24, sql: 'DELETE FROM _migrations WHERE id = 20' },
+    { version: 25, sql: "INSERT INTO _migrations(id,name) VALUES (26,'026_future')" },
+  ] as const)(
+    'preserves populated live evidence when schema $version import fails ($sql)',
+    async ({ version, sql }) => {
+      const live = new Database(':memory:')
       const fixture = new Database(':memory:')
       try {
-        runHostedTestMigrations(fixture, version === 26 ? 25 : version)
-        if (version === 26)
-          fixture.exec("INSERT INTO _migrations(id,name) VALUES (26,'026_future')")
-        else fixture.exec('CREATE TABLE manual_exchange_rates (incompatible TEXT)')
+        runHostedTestMigrations(live)
+        live.exec(`
+          INSERT INTO accounts(id,name,type,balance) VALUES ('live-cash','Live cash','checking',12345);
+          INSERT INTO settings(key,value) VALUES ('main_currency','MXN');
+          INSERT INTO manual_exchange_rates(id,from_currency,to_currency,rate_decimal,effective_from,created_at)
+          VALUES ('live-rate','USD','MXN','17','2025-09-01','2025-09-01T00:00:00Z');
+          INSERT INTO transaction_fx_evidence(id,original_transaction_id,original_account_id,transaction_type,status,ledger_treatment,input_amount_centavos,input_currency,account_amount_centavos,account_currency,account_balance_delta_centavos,transaction_date,rate_id,rate_decimal,created_at)
+          VALUES ('live-evidence','deleted-transaction','deleted-account','expense','posted','normal',100,'USD',1700,'MXN',-1700,'2025-09-14','live-rate','17','2025-09-01T00:00:00Z');
+          INSERT INTO budgets(id,name,amount,currency,period) VALUES ('live-plan','Live plan',5000,'MXN','monthly');
+          INSERT INTO audit_log(id,entity,entity_id,action)
+          VALUES ('live-override','budget','live-plan','update');
+          INSERT INTO budget_revisions(id,budget_id,superseded_on,amount,currency,period,basis,scope_json,origin,recorded_at,overridden_at,override_audit_id)
+          VALUES ('live-revision','live-plan','2025-09-15',4000,'MXN','monthly','gross_cashflow','{}','recorded',
+                  '2025-09-15T12:00:00.000Z','2025-09-17T12:00:00.000Z','live-override');
+        `)
+        const seed = await fetch(`${SERVER_URL}/api/db/import`, {
+          method: 'POST',
+          headers,
+          body: live.serialize(),
+        })
+        expect(seed.status, await seed.text()).toBe(200)
+        const queries = [
+          'SELECT * FROM app_data_state',
+          'SELECT * FROM accounts',
+          "SELECT value FROM settings WHERE key = 'main_currency'",
+          'SELECT * FROM manual_exchange_rates',
+          'SELECT * FROM transaction_fx_evidence',
+          'SELECT * FROM budgets',
+          'SELECT * FROM budget_revisions',
+          'SELECT * FROM audit_log',
+        ]
+        const expected = queries.map((query) => live.prepare(query).all())
+        for (const [index, query] of queries.entries()) {
+          expect(expected[index], query).toHaveLength(1)
+          expect(await readRows(query), query).toEqual(expected[index])
+        }
+
+        runHostedTestMigrations(fixture, version)
+        fixture.exec(sql)
         const response = await fetch(`${SERVER_URL}/api/db/import`, {
           method: 'POST',
           headers,
           body: fixture.serialize(),
         })
         expect(response.ok).toBe(false)
-        expect(await readRows('SELECT * FROM app_data_state')).toEqual(before)
-        expect(await readRows('SELECT * FROM accounts')).toEqual(accounts)
-        expect(await readRows("SELECT value FROM settings WHERE key = 'main_currency'")).toEqual(
-          main
-        )
-        expect(await readRows('SELECT * FROM manual_exchange_rates')).toEqual(rates)
-        expect(await readRows('SELECT * FROM transaction_fx_evidence')).toEqual(evidence)
+        for (const [index, query] of queries.entries())
+          expect(await readRows(query), query).toEqual(expected[index])
       } finally {
         fixture.close()
+        live.close()
       }
     }
   )

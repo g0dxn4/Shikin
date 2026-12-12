@@ -27,6 +27,7 @@ import {
   backendFoundationStatements,
   assertBackendFoundationReady,
   assertSupportedSchemaVersion,
+  assertMigrationHistoryPrefix,
 } from '@shikin/finance-core'
 
 export type TauriSchemaClient = {
@@ -537,17 +538,21 @@ async function validateTauriCurrentDatabase(
 
 const MISSING_MIGRATION_TIMESTAMP = "applied_at IS NULL OR TRIM(applied_at) = ''"
 
+async function readTauriMigrationRows(db: TauriSchemaClient) {
+  const hasMigrations = await db.select<{ name: string }[]>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_migrations'"
+  )
+  return hasMigrations.length
+    ? db.select<{ id: number; name: string }[]>('SELECT id, name FROM _migrations')
+    : []
+}
+
 export async function runTauriMigrations(
   db: TauriSchemaClient,
   runLoadedPoolTransaction: RunLoadedPoolTransaction
 ): Promise<void> {
-  const hasMigrations = await db.select<{ name: string }[]>(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_migrations'"
-  )
-  const rows = hasMigrations.length
-    ? await db.select<{ id: number; name: string }[]>('SELECT id, name FROM _migrations')
-    : []
-  assertSupportedSchemaVersion(rows)
+  const rows = await readTauriMigrationRows(db)
+  assertMigrationHistoryPrefix(rows)
   if (rows.some((row) => row.name === BUDGET_HISTORY_MIGRATION)) {
     const { statements } = await getTauriImportIndexRepair(db)
     if (
@@ -579,6 +584,8 @@ async function runTauriMigrationsOnConnection(
   inTransaction: boolean,
   runLoadedPoolTransaction: RunLoadedPoolTransaction
 ): Promise<void> {
+  const rows = await readTauriMigrationRows(db)
+  assertMigrationHistoryPrefix(rows)
   // Ensure _migrations table exists (created by earlier JS code or first run)
   await db.execute(`
     CREATE TABLE IF NOT EXISTS _migrations (
@@ -588,16 +595,10 @@ async function runTauriMigrationsOnConnection(
     )
   `)
 
-  const rows = await db.select<{ id: number; name: string }[]>('SELECT id, name FROM _migrations')
-  assertSupportedSchemaVersion(rows)
   await ensureTableColumn(db, '_migrations', 'applied_at', 'TEXT')
   const applied = new Set(rows.map((r) => r.name))
   // 019+ needs only the supported tail. Do not replay older data repairs.
-  if (
-    applied.has('019_financial_semantics') ||
-    applied.has(SCOPED_BUDGETS_MIGRATION) ||
-    applied.has(BUDGET_HISTORY_MIGRATION)
-  ) {
+  if (applied.has('019_financial_semantics')) {
     await runTauriBackendFoundationUpgrade(db, inTransaction, runLoadedPoolTransaction)
     return
   }
@@ -1325,7 +1326,7 @@ async function runTauriBackendFoundationUpgrade(
 async function migrateTauriBackendFoundation(db: TauriSchemaClient): Promise<void> {
   // Recheck under the write lock, not against the pre-transaction snapshot.
   const rows = await db.select<{ id: number; name: string }[]>('SELECT id, name FROM _migrations')
-  assertSupportedSchemaVersion(rows)
+  assertMigrationHistoryPrefix(rows)
   const applied = new Set(rows.map(({ name }) => name))
   if (applied.has(BUDGET_HISTORY_MIGRATION)) {
     await repairTauriImportIndexes(db)

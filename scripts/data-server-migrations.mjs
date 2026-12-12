@@ -27,6 +27,7 @@ import {
   backendFoundationStatements,
   assertBackendFoundationReady,
   assertSupportedSchemaVersion,
+  assertMigrationHistoryPrefix,
 } from '@shikin/finance-core'
 
 function tableHasColumn(database, tableName, columnName) {
@@ -306,12 +307,16 @@ function validateCurrentDatabase(db) {
 
 // ── Migrations ─────────────────────────────────────────────────────────────
 
-export function runMigrations(db, admitWrite) {
+function readMigrationRows(db) {
   const hasMigrations = db
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_migrations'")
     .get()
-  const rows = hasMigrations ? db.prepare('SELECT id, name FROM _migrations').all() : []
-  assertSupportedSchemaVersion(rows)
+  return hasMigrations ? db.prepare('SELECT id, name FROM _migrations').all() : []
+}
+
+export function runMigrations(db, admitWrite) {
+  const rows = readMigrationRows(db)
+  assertMigrationHistoryPrefix(rows)
   const legacyCetesRebuild =
     rows.length > 0 &&
     !rows.some(
@@ -339,6 +344,8 @@ export function runMigrations(db, admitWrite) {
 }
 
 function runMigrationsOnConnection(db) {
+  const rows = readMigrationRows(db)
+  assertMigrationHistoryPrefix(rows)
   // Create migrations tracking table
   db.exec(`
     CREATE TABLE IF NOT EXISTS _migrations (
@@ -350,19 +357,9 @@ function runMigrationsOnConnection(db) {
 
   ensureTableColumn(db, '_migrations', 'applied_at', 'TEXT')
 
-  const applied = new Set(
-    db
-      .prepare('SELECT name FROM _migrations')
-      .all()
-      .map((r) => r.name)
-  )
+  const applied = new Set(rows.map(({ name }) => name))
 
-  assertSupportedSchemaVersion(db.prepare('SELECT id, name FROM _migrations').all())
-  if (applied.has(SCOPED_BUDGETS_MIGRATION) || applied.has(BUDGET_HISTORY_MIGRATION)) {
-    return runBackendFoundationUpgrade(db, applied)
-  }
-
-  // Do not replay already-applied status/timestamp repair DML on 019/020.
+  // Do not replay already-applied status/timestamp repair DML on 019+.
   if (applied.has('019_financial_semantics')) {
     runBackendFoundationUpgrade(db, applied)
     return
@@ -1135,7 +1132,7 @@ function runBackendFoundationUpgrade(db, applied) {
     return db
       .transaction(() => {
         const rows = db.prepare('SELECT id, name FROM _migrations').all()
-        assertSupportedSchemaVersion(rows)
+        assertMigrationHistoryPrefix(rows)
         runBackendFoundationUpgrade(db, new Set(rows.map(({ name }) => name)))
       })
       .immediate()

@@ -76,7 +76,7 @@ function mockTauriDatabaseModules() {
     CLASSIFICATION_TYPES_MIGRATION,
     SCOPED_BUDGETS_MIGRATION,
     BUDGET_HISTORY_MIGRATION,
-  ].map((name) => ({ name }))
+  ].map((name) => ({ id: Number.parseInt(name, 10), name }))
   const tableRows = [
     '_migrations',
     'accounts',

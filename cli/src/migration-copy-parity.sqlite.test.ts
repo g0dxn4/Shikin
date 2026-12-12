@@ -430,19 +430,22 @@ describe('CLI restore schema parity', () => {
     }
   )
 
-  it('backfills migration timestamps after applying pending migrations to a restore copy', async () => {
-    const backup = database()
-    runHostedTestMigrations(backup, 19)
-    removeMigrationTimestamps(backup)
-    const original = backup.serialize()
-    writeFileSync(source, original)
+  it.each([19, 24] as const)(
+    'backfills schema %i migration timestamps only on the restore copy',
+    async (version) => {
+      const backup = database()
+      runHostedTestMigrations(backup, version)
+      removeMigrationTimestamps(backup)
+      const original = backup.serialize()
+      writeFileSync(source, original)
 
-    await expect(
-      ledger.restoreDatabase({ sourcePath: source, dryRun: false })
-    ).resolves.toMatchObject({ dryRun: false })
-    expect(readFileSync(source)).toEqual(original)
-    expectCurrentMigrationTimestamps(database(readFileSync(ledger.getDatabasePath())))
-  })
+      await expect(
+        ledger.restoreDatabase({ sourcePath: source, dryRun: false })
+      ).resolves.toMatchObject({ dryRun: false })
+      expect(readFileSync(source)).toEqual(original)
+      expectCurrentMigrationTimestamps(database(readFileSync(ledger.getDatabasePath())))
+    }
+  )
 
   it('rejects a backup missing accounts.currency before promotion', async () => {
     const backup = database()

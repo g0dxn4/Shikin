@@ -556,7 +556,7 @@ describe('021 backend remediation foundation', () => {
 
   it('finishes the pre-019 path on the loaded pool before identity is initialized', async () => {
     const db = migratedDatabase(19)
-    db.exec('DELETE FROM _migrations WHERE id = 19')
+    db.exec('DELETE FROM _migrations WHERE id = 19; ALTER TABLE _migrations DROP COLUMN applied_at')
     const { api, trace } = await mockNative(db)
     await api.getDb()
     const boundary = trace
@@ -577,6 +577,9 @@ describe('021 backend remediation foundation', () => {
         (id) => ({ id })
       )
     )
+    expect(
+      rows(db, "SELECT id FROM _migrations WHERE applied_at IS NULL OR applied_at = ''")
+    ).toEqual([])
     assertIntegrity(db)
   })
 
@@ -683,6 +686,27 @@ const malformedBudgetHistory = [
   },
 ] as const
 
+const inconsistentHistory = [
+  { marker: '019_financial_semantics', sql: 'DELETE FROM _migrations WHERE id = 19' },
+  {
+    marker: '020_quote_recurrence_import_identity',
+    sql: 'DELETE FROM _migrations WHERE id = 20',
+  },
+  {
+    marker: '020_quote_recurrence_import_identity',
+    sql: 'UPDATE _migrations SET id = 2 WHERE id = 20',
+  },
+] as const
+
+function breakMigrationHistory(db: Database.Database, sql: string) {
+  db.exec(`
+    INSERT INTO stock_prices (id, symbol, price, currency, quote_currency, date)
+    VALUES ('known-source', 'QUOTE', 1500, 'MXN', '', '2025-02-01');
+    ALTER TABLE _migrations DROP COLUMN applied_at;
+    ${sql};
+  `)
+}
+
 describe('025 budget definition history', () => {
   async function migrate(db: Database.Database, engine: 'hosted' | 'native') {
     if (engine === 'hosted') runHostedTestMigrations(db)
@@ -727,6 +751,31 @@ describe('025 budget definition history', () => {
   })
 
   describe.each(['hosted', 'native'] as const)('%s readiness', (engine) => {
+    it.each(inconsistentHistory)(
+      'refuses $sql before changing the 024 ledger',
+      async ({ marker, sql }) => {
+        const db = migratedDatabase(24)
+        breakMigrationHistory(db, sql)
+        const before = snapshot(db)
+        const changes = db.prepare('SELECT total_changes()').pluck().get()
+        const error = new RegExp(`inconsistent Shikin migration history.*${marker}`)
+        if (engine === 'hosted') {
+          expect(() => runHostedTestMigrations(db)).toThrow(error)
+        } else {
+          const { api, trace } = await mockNative(db)
+          await expect(api.getDb()).rejects.toThrow(error)
+          expect(trace.filter(([operation]) => operation === 'execute')).toEqual([
+            ['execute', 'PRAGMA foreign_keys = ON', []],
+          ])
+        }
+        expect(rows(db, 'SELECT currency, quote_currency FROM stock_prices')).toEqual([
+          { currency: 'MXN', quote_currency: '' },
+        ])
+        expect(snapshot(db)).toEqual(before)
+        expect(db.prepare('SELECT total_changes()').pluck().get()).toBe(changes)
+      }
+    )
+
     it.each(malformedBudgetHistory)('refuses $name without changes', async ({ sql, error }) => {
       const db = migratedDatabase()
       db.exec(sql)
@@ -806,6 +855,32 @@ describe('CLI staged restore and read-only readiness', { timeout: 20_000 }, () =
       expect(rows(restored, 'SELECT * FROM manual_exchange_rates')).toEqual([])
       expect(rows(restored, 'SELECT * FROM transaction_fx_evidence')).toEqual([])
       if (version === 24) expectBudgetHistoryBaseline(restored)
+    }
+  )
+
+  it.each(inconsistentHistory)(
+    'refuses a staged schema 024 restore with $sql without modifying source or live bytes',
+    async ({ marker, sql }) => {
+      const path = home()
+      const api = await cli(path)
+      const livePath = api.getDatabasePath()
+      mkdirSync(join(path, 'data', 'com.asf.shikin'), { recursive: true })
+      const live = migratedDatabase()
+      const liveBytes = live.serialize()
+      writeFileSync(livePath, liveBytes)
+
+      const backup = migratedDatabase(24)
+      breakMigrationHistory(backup, sql)
+      const source = join(path, 'backup.db')
+      const sourceBytes = backup.serialize()
+      writeFileSync(source, sourceBytes)
+
+      await expect(api.restoreDatabase({ sourcePath: source, dryRun: false })).rejects.toThrow(
+        new RegExp(`inconsistent Shikin migration history.*${marker}`)
+      )
+      expect(readFileSync(source)).toEqual(sourceBytes)
+      expect(readFileSync(livePath)).toEqual(liveBytes)
+      api.close()
     }
   )
 

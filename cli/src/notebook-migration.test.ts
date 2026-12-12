@@ -62,6 +62,32 @@ afterEach(() => {
 })
 
 describe('notebook writes across approved custom-root migration', () => {
+  it.each(['.shikin-web.pid', 'shikin.db.restore.lock'])(
+    'does not remove a WAL when %s fences legacy preparation',
+    async (marker) => {
+      const roots = syntheticRoots()
+      const legacyDir = join(roots.config, APP_ID)
+      const target = join(roots.data, APP_ID)
+      mkdirSync(legacyDir)
+      mkdirSync(target)
+      writeFileSync(join(legacyDir, 'shikin.db'), 'legacy base')
+      writeFileSync(join(target, 'shikin.db-wal'), 'published WAL')
+      const owner = JSON.stringify({ pid: process.pid })
+      writeFileSync(join(target, marker), owner)
+      stubApprovedCustomRoot(roots)
+
+      const { writeNote } = await loadNotebook()
+      await expect(writeNote('new.md', 'note')).rejects.toThrow(
+        /hosted web access|restore.*(progress|requires recovery)/i
+      )
+      expect(readFileSync(join(target, marker), 'utf8')).toBe(owner)
+      expect(readFileSync(join(target, 'shikin.db-wal'), 'utf8')).toBe('published WAL')
+      expect(readFileSync(join(legacyDir, 'shikin.db'), 'utf8')).toBe('legacy base')
+      expect(existsSync(join(target, 'shikin.db'))).toBe(false)
+      expect(existsSync(join(target, 'notebook', 'new.md'))).toBe(false)
+    }
+  )
+
   it('appends to a legacy notebook after migration instead of overwriting it', async () => {
     const roots = syntheticRoots()
     const legacyDir = legacyNotebookDir(roots.home)

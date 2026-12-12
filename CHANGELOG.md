@@ -4,14 +4,18 @@ All notable changes to Shikin are documented in this file.
 
 ## [Unreleased]
 
+## [1.3.4] - 2026-12-12
+
+This update makes undo confirmations safer and helps scripts and assistants find the right transactions.
+
 ### Changed
 
-- **For scripts and assistants:** MCP assistants are no longer told to call `automation-context` before everything. For simple questions they call the specific tool; `automation-context` is for broad overviews and setup.
-- **For scripts and assistants:** `query-transactions` with a category now lists a split transaction once. `amount` and `splits` still show the whole entry, and the new `categoryMatchedAmount` shows only the matching share. For category totals, use `get-spending-summary` with `scope.categoryIds`. Restart any paging cursor made with a category filter before upgrading once, or newly matching rows can be skipped.
+- **MCP assistants** now start with the tool that answers a simple question. They use `automation-context` for broad overviews or setup instead of loading it before every task.
+- **Category filters** in `query-transactions` now include matching splits and list each transaction only once. `amount` and `splits` still show the whole transaction; `categoryMatchedAmount` shows just the share for that category. For category totals, use `get-spending-summary` with `scope.categoryIds`. After upgrading, restart any category-filtered query that still uses a cursor from an older version once from the first page to avoid missing newly matching rows.
 
 ### Fixed
 
-- `undo` for the latest change no longer skips over a correction or budget edit it cannot reverse; it now stops and says which tool to use. Applying requires the exact `auditId` from the preview.
+- **Undo the latest change:** If the latest change cannot be undone, Shikin explains why instead of undoing an older change. After previewing with `last: true`, keep `last: true` and pass the preview's `auditId` with `apply: true` to confirm. If a newer change has appeared, preview again.
 
 ## [1.3.3] - 2026-12-11
 

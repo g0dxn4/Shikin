@@ -102,6 +102,8 @@ const createGoal: ToolDefinition = {
   }) => {
     const belowOneCentavo = belowOneCentavoFailure([targetAmount])
     if (belowOneCentavo) return belowOneCentavo
+    const targetCentavos = toCentavos(targetAmount)
+    const currentCentavos = toCentavos(currentAmount)
     const id = generateId()
     const now = new Date().toISOString()
 
@@ -114,8 +116,8 @@ const createGoal: ToolDefinition = {
         [
           id,
           name,
-          toCentavos(targetAmount),
-          toCentavos(currentAmount),
+          targetCentavos,
+          currentCentavos,
           deadline ?? null,
           accountId ?? null,
           icon,
@@ -131,7 +133,9 @@ const createGoal: ToolDefinition = {
     })
     if (!creation.success) return creation
 
-    const progress = targetAmount > 0 ? Math.round((currentAmount / targetAmount) * 100) : 0
+    const storedTarget = fromCentavos(targetCentavos)
+    const storedCurrent = fromCentavos(currentCentavos)
+    const progress = Math.round((currentCentavos / targetCentavos) * 100)
 
     return {
       success: true,
@@ -139,12 +143,12 @@ const createGoal: ToolDefinition = {
         id,
         name,
         currency: creation.currency,
-        targetAmount,
-        currentAmount,
+        targetAmount: storedTarget,
+        currentAmount: storedCurrent,
         deadline: deadline ?? null,
         progress,
       },
-      message: `Created savings goal "${name}" — target: ${creation.currency} ${targetAmount.toFixed(2)}${currentAmount > 0 ? `, starting at ${creation.currency} ${currentAmount.toFixed(2)} (${progress}%)` : ''}.${deadline ? ` Deadline: ${deadline}.` : ''}`,
+      message: `Created savings goal "${name}" — target: ${creation.currency} ${storedTarget.toFixed(2)}${currentCentavos > 0 ? `, starting at ${creation.currency} ${storedCurrent.toFixed(2)} (${progress}%)` : ''}.${deadline ? ` Deadline: ${deadline}.` : ''}`,
     }
   },
 }

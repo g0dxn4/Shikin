@@ -825,8 +825,8 @@ const createAccount: ToolDefinition = {
     const parts = [
       `Created ${type} account "${name}" with balance ${currency} ${fromCentavos(balanceCentavos).toFixed(2)}`,
     ]
-    if (creditLimit !== null && creditLimit !== undefined)
-      parts.push(`credit limit: ${currency} ${creditLimit.toFixed(2)}`)
+    if (creditLimitCentavos !== null)
+      parts.push(`credit limit: ${currency} ${fromCentavos(creditLimitCentavos).toFixed(2)}`)
     if (statementClosingDay !== undefined) parts.push(`closing day: ${statementClosingDay}`)
     if (paymentDueDay !== undefined) parts.push(`payment due day: ${paymentDueDay}`)
 
@@ -838,7 +838,7 @@ const createAccount: ToolDefinition = {
         type,
         currency,
         balance: fromCentavos(balanceCentavos),
-        creditLimit: creditLimit ?? undefined,
+        creditLimit: creditLimitCentavos === null ? undefined : fromCentavos(creditLimitCentavos),
         statementClosingDay: statementClosingDay ?? undefined,
         paymentDueDay: paymentDueDay ?? undefined,
         accountMode,

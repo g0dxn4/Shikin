@@ -884,7 +884,7 @@ const allocateIncome: ToolDefinition = {
             : null,
           sourceAccount: sourceAccountSnapshot(resolvedAccount),
         },
-        message: `Dry run: ${amount.toFixed(2)} ${allocationCurrency} would be allocated to "${bucket.name}".`,
+        message: `Dry run: ${fromCentavos(amountCentavos).toFixed(2)} ${allocationCurrency} would be allocated to "${bucket.name}".`,
       }
     }
 
@@ -986,7 +986,7 @@ const allocateIncome: ToolDefinition = {
       allocation: allocationSnapshot(allocation),
       bucket: bucketSnapshot(allocationResult.bucket),
       sourceAccount: sourceAccountSnapshot(resolvedAccount),
-      message: `Allocated ${amount.toFixed(2)} ${allocationCurrency} to "${allocationResult.bucket.name}".`,
+      message: `Allocated ${fromCentavos(amountCentavos).toFixed(2)} ${allocationCurrency} to "${allocationResult.bucket.name}".`,
     }
   },
 }

@@ -7,7 +7,8 @@ import { toCentavos } from './money.js'
 import { parseToolInput } from './tool-input.js'
 import { builtInTools } from './tools/index.js'
 
-type Result = Record<string, any>
+/** Tool results are open records; these tests read only the created transaction's ID directly. */
+type Result = Record<string, unknown> & { transaction: { id: string } }
 
 /** MCP passes JSON numbers; the CLI passes option text through the same schema. */
 async function run(name: string, input: Record<string, unknown>, via: 'mcp' | 'cli' = 'mcp') {
@@ -376,6 +377,100 @@ describe('direct numeric money entry against SQLite', () => {
     })
     expect(query("SELECT current_amount FROM goals WHERE id = 'goal'")).toEqual([
       { current_amount: 0 },
+    ])
+  })
+
+  it('reports the stored centavos, not the typed float, in outputs and messages', async () => {
+    const goal = await run('create-goal', {
+      name: 'Shown goal',
+      targetAmount: 1.025,
+      currentAmount: 1.005,
+    })
+    expect(goal).toMatchObject({
+      success: true,
+      goal: { targetAmount: 1.03, currentAmount: 1.01, progress: 98 },
+      message: expect.stringMatching(/USD 1\.03\b.*USD 1\.01\b/),
+    })
+
+    const rule = {
+      action: 'create',
+      description: 'Shown rent',
+      amount: 1.005,
+      type: 'expense',
+      frequency: 'monthly',
+      nextDate: '2026-06-01',
+      accountId: 'bank',
+    }
+    expect(await run('manage-recurring-transaction', { ...rule, dryRun: true })).toMatchObject({
+      wouldCreate: { amount: 1.01, amountCentavos: 101 },
+    })
+    expect(await run('manage-recurring-transaction', rule)).toMatchObject({
+      rule: { amount: 1.01 },
+      message: expect.stringContaining('USD 1.01 '),
+    })
+    expect(
+      await run('manage-recurring-transaction', {
+        action: 'update',
+        ruleId: query<{ id: string }>(
+          "SELECT id FROM recurring_rules WHERE description = 'Shown rent'"
+        )[0]!.id,
+        amount: 1.015,
+        dryRun: true,
+      })
+    ).toMatchObject({ wouldUpdate: { after: { amount: 1.02, amountCentavos: 102 } } })
+
+    await run('create-bucket', { name: 'Shown bucket', currency: 'USD' })
+    const bucketId = query<{ id: string }>(
+      "SELECT id FROM cashflow_buckets WHERE name = 'Shown bucket'"
+    )[0]!.id
+    expect(await run('allocate-income', { bucketId, amount: 1.005, dryRun: true })).toMatchObject({
+      message: expect.stringContaining(' 1.01 USD '),
+    })
+    expect(await run('allocate-income', { bucketId, amount: 1.005 })).toMatchObject({
+      message: expect.stringContaining(' 1.01 USD '),
+    })
+
+    expect(
+      await run('manage-receivable', {
+        action: 'create',
+        payer: 'Shown client',
+        amount: 1.015,
+        dueDate: '2026-06-15',
+        apply: true,
+      })
+    ).toMatchObject({ success: true, message: expect.stringMatching(/USD 1\.02\b/) })
+
+    for (const [creditLimit, shown, stored, message] of [
+      [1.005, 1.01, 101, /credit limit: USD 1\.01\b/],
+      [0, 0, 0, /credit limit: USD 0\.00\b/],
+      [null, undefined, null, /^(?!.*credit limit)/],
+    ] as const) {
+      const name = `Shown card ${creditLimit}`
+      const created = await run('create-account', {
+        name,
+        type: 'credit_card',
+        currency: 'USD',
+        creditLimit,
+      })
+      expect(created).toMatchObject({ success: true, message: expect.stringMatching(message) })
+      expect(created.account).toEqual(expect.objectContaining({ creditLimit: shown }))
+      expect(query('SELECT credit_limit FROM accounts WHERE name = $1', [name])).toEqual([
+        { credit_limit: stored },
+      ])
+    }
+
+    const payment = { fromAccount: 'bank', cardAccount: 'card', amount: 1.005, date: '2026-05-24' }
+    expect(await run('record-card-payment', { ...payment, dryRun: true })).toMatchObject({
+      amount: 1.01,
+      amountCentavos: 101,
+      wouldCreateTransactions: [{ amount: 1.01, amountCentavos: 101 }],
+    })
+    expect(await run('record-card-payment', payment)).toMatchObject({
+      success: true,
+      transactions: [{ amount: 1.01, amountCentavos: 101 }],
+    })
+    expect(query("SELECT amount FROM transactions WHERE date = '2026-05-24'")).toEqual([
+      { amount: 101 },
     ])
   })
 

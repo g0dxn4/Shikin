@@ -356,8 +356,8 @@ const manageReceivable: ToolDefinition = {
           dryRun: false,
           receivable: outputSnapshot,
           message: redacted
-            ? `Created receivable: ${resolvedCurrency} ${amount.toFixed(2)}.`
-            : `Created receivable from ${payer}: ${resolvedCurrency} ${amount.toFixed(2)}.`,
+            ? `Created receivable: ${resolvedCurrency} ${fromCentavos(amountCentavos).toFixed(2)}.`
+            : `Created receivable from ${payer}: ${resolvedCurrency} ${fromCentavos(amountCentavos).toFixed(2)}.`,
         }
       }
 

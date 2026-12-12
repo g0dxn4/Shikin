@@ -487,7 +487,7 @@ function planRecurringRuleCreation(
     success: true,
     id,
     description,
-    amount,
+    amount: fromCentavos(amountCentavos),
     amountCentavos,
     type,
     frequency,
@@ -685,11 +685,12 @@ function buildUpdatedRecurringRule(
   plan: RecurringRuleUpdatePlan,
   sourceCurrency: string
 ) {
+  const amountCentavos = input.amount !== undefined ? toCentavos(input.amount) : rule.amount
   return {
     id: rule.id,
     description: input.description ?? rule.description,
-    amount: input.amount !== undefined ? input.amount : fromCentavos(rule.amount),
-    amountCentavos: input.amount !== undefined ? toCentavos(input.amount) : rule.amount,
+    amount: fromCentavos(amountCentavos),
+    amountCentavos,
     type: input.type ?? rule.type,
     frequency: input.frequency ?? rule.frequency,
     nextDate: input.nextDate ?? rule.next_date,

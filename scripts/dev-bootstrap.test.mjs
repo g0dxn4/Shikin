@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -94,6 +95,9 @@ setInterval(() => {}, 1 << 30)
     `import { appendFileSync } from 'node:fs'
 import { ok } from '../packages/finance-core/dist/index.js'
 appendFileSync(process.env.SHIKIN_BOOTSTRAP_LOG, \`data-server:\${ok}\\n\`)
+if (process.env.SHIKIN_FIXTURE_SERVER_EXIT) {
+  process.exit(Number(process.env.SHIKIN_FIXTURE_SERVER_EXIT))
+}
 setInterval(() => {}, 1 << 30)
 `
   )
@@ -214,6 +218,34 @@ describe('dev bootstrap finance-core compile', () => {
 
     run.child.kill('SIGTERM')
     await waitForExit(run.child)
+  })
+
+  it.each(['SIGINT', 'SIGTERM'])('removes only its own isolated ledger on %s', async (signal) => {
+    const root = createFixtureWorkspace()
+    const run = spawnDev(root)
+    await waitUntil(
+      () => readLog(run.logFile).includes('data-server:compiled'),
+      () => run.output()
+    )
+    const [ours] = isolatedDataDirs(run.tmp)
+    expect(ours).toBeDefined()
+    const sibling = join(run.tmp, 'shikin-dev-data-sibling')
+    mkdirSync(sibling)
+    writeFileSync(join(sibling, 'keep'), 'untouched')
+    symlinkSync(sibling, join(run.tmp, ours, 'other-ledger'), 'junction')
+
+    run.child.kill(signal)
+    expect(await waitForExit(run.child)).toEqual({ code: 0, signal: null })
+    expect(isolatedDataDirs(run.tmp)).toEqual(['shikin-dev-data-sibling'])
+    expect(readFileSync(join(sibling, 'keep'), 'utf8')).toBe('untouched')
+  })
+
+  it('removes the isolated ledger and propagates a server exit status', async () => {
+    const run = spawnDev(createFixtureWorkspace(), { SHIKIN_FIXTURE_SERVER_EXIT: '7' })
+
+    expect(await waitForExit(run.child)).toEqual({ code: 7, signal: null })
+    expect(readLog(run.logFile)).toContain('data-server:compiled')
+    expect(isolatedDataDirs(run.tmp)).toEqual([])
   })
 
   it('propagates a nonzero compile status without starting servers or preparing data', async () => {

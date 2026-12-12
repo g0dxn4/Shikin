@@ -198,6 +198,23 @@ describe('summarizeHoldings', () => {
     ).toBe(0)
   })
 
+  it('keeps an overflowing native subtotal unavailable after later holdings', () => {
+    const summary = summarizeHoldings(
+      [
+        holding({ id: 'large', marketValue: Number.MAX_SAFE_INTEGER }),
+        holding({ id: 'overflow', marketValue: 1 }),
+        holding({ id: 'other', currentPriceCurrency: 'MXN', marketValue: 375 }),
+        holding({ id: 'later', marketValue: 25 }),
+      ],
+      'USD'
+    )
+
+    expect(summary.byCurrency).toEqual([
+      { currency: 'USD', marketValue: null },
+      { currency: 'MXN', marketValue: 375 },
+    ])
+  })
+
   it('reports an overflowing sum as unavailable instead of a wrong number', () => {
     const big = Number.MAX_SAFE_INTEGER - 1
     const summary = summarizeHoldings(

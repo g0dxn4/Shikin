@@ -318,6 +318,10 @@ export function runMigrations(db, admitWrite) {
       if (legacyCetesRebuild && db.pragma('foreign_key_check').length) {
         throw new Error('Legacy database upgrade failed its foreign-key check')
       }
+      // Legacy tables have no column default; stamp only after all migrations succeed.
+      db.exec(
+        "UPDATE _migrations SET applied_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE applied_at IS NULL OR TRIM(applied_at) = ''"
+      )
     }).immediate()
   } finally {
     if (legacyCetesRebuild) db.pragma('foreign_keys = ON')
@@ -333,6 +337,8 @@ function runMigrationsOnConnection(db) {
       applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     )
   `)
+
+  ensureTableColumn(db, '_migrations', 'applied_at', 'TEXT')
 
   const applied = new Set(
     db

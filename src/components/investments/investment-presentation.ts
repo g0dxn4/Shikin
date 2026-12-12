@@ -164,7 +164,8 @@ export function summarizeHoldings(
   for (const holding of holdings) {
     if (holding.marketValue !== null && holding.currentPriceCurrency) {
       const currency = holding.currentPriceCurrency
-      native.set(currency, safeSum(native.get(currency) ?? 0, holding.marketValue))
+      const subtotal = native.get(currency)
+      native.set(currency, safeSum(subtotal === undefined ? 0 : subtotal, holding.marketValue))
     }
     if (holding.valuationTargetCurrency !== mainCurrency) {
       totalsComplete = false

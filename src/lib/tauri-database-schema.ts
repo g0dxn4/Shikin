@@ -524,6 +524,8 @@ async function validateTauriCurrentDatabase(
   }
 }
 
+const MISSING_MIGRATION_TIMESTAMP = "applied_at IS NULL OR TRIM(applied_at) = ''"
+
 export async function runTauriMigrations(
   db: TauriSchemaClient,
   runLoadedPoolTransaction: RunLoadedPoolTransaction
@@ -537,7 +539,15 @@ export async function runTauriMigrations(
   assertSupportedSchemaVersion(rows)
   if (rows.some((row) => row.name === SCOPED_BUDGETS_MIGRATION)) {
     const { statements } = await getTauriImportIndexRepair(db)
-    if (!statements.length) {
+    if (
+      !statements.length &&
+      (await tableHasColumn(db, '_migrations', 'applied_at')) &&
+      !(
+        await db.select<unknown[]>(
+          `SELECT 1 FROM _migrations WHERE ${MISSING_MIGRATION_TIMESTAMP} LIMIT 1`
+        )
+      ).length
+    ) {
       await validateTauriCurrentDatabase(db, statements)
       return
     }
@@ -569,6 +579,7 @@ async function runTauriMigrationsOnConnection(
 
   const rows = await db.select<{ id: number; name: string }[]>('SELECT id, name FROM _migrations')
   assertSupportedSchemaVersion(rows)
+  await ensureTableColumn(db, '_migrations', 'applied_at', 'TEXT')
   const applied = new Set(rows.map((r) => r.name))
   // 019+ needs only the supported tail. Do not replay older data repairs.
   if (applied.has('019_financial_semantics') || applied.has(SCOPED_BUDGETS_MIGRATION)) {
@@ -1285,8 +1296,15 @@ async function runTauriBackendFoundationUpgrade(
   inTransaction: boolean,
   runLoadedPoolTransaction: RunLoadedPoolTransaction
 ): Promise<void> {
-  if (inTransaction) await migrateTauriBackendFoundation(db)
-  else await runLoadedPoolTransaction((tx) => migrateTauriBackendFoundation(schemaClient(tx)))
+  const upgrade = async (connection: TauriSchemaClient) => {
+    await migrateTauriBackendFoundation(connection)
+    // Legacy tables have no column default; stamp only after all migrations succeed.
+    await connection.execute(
+      `UPDATE _migrations SET applied_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ${MISSING_MIGRATION_TIMESTAMP}`
+    )
+  }
+  if (inTransaction) await upgrade(db)
+  else await runLoadedPoolTransaction((tx) => upgrade(schemaClient(tx)))
 }
 
 async function migrateTauriBackendFoundation(db: TauriSchemaClient): Promise<void> {

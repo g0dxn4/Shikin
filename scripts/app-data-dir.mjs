@@ -1,12 +1,16 @@
 import { homedir } from 'node:os'
 import {
   chmodSync,
+  closeSync,
+  copyFileSync,
   cpSync,
   existsSync,
+  fsyncSync,
   lstatSync,
-  mkdtempSync,
-  readFileSync,
   mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -14,13 +18,13 @@ import {
   rmdirSync,
   statSync,
 } from 'node:fs'
-import { dirname, isAbsolute, join, resolve, win32 } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path'
 const SHIKIN_APP_ID = 'com.asf.shikin'
 const PRIVATE_DIR_MODE = 448
 const PRIVATE_FILE_MODE = 384
 const DB_FILE_NAME = 'shikin.db'
-const SQLITE_FILE_SUFFIXES = ['', '-wal', '-shm', '-journal']
-const SQLITE_SIDECAR_SUFFIXES = SQLITE_FILE_SUFFIXES.slice(1)
+const SQLITE_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal']
+const SQLITE_FILE_SUFFIXES = [...SQLITE_SIDECAR_SUFFIXES, '']
 const ENABLED_FLAG_VALUE = '1'
 const COORDINATION_FILES = new Set(['.shikin-web.pid', `${DB_FILE_NAME}.restore.lock`])
 function isAbsolutePath(path, platform) {
@@ -194,6 +198,16 @@ function ownsOnlyCoordinationEntries(path) {
   )
 }
 
+function syncMigrationPath(path, directory = false) {
+  if (directory && process.platform === 'win32') return
+  const fd = openSync(path, directory ? 'r' : 'r+')
+  try {
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
 function moveDirectoryWithoutReplacingMarkers(source, target) {
   const entries = readdirSync(source)
   if (entries.some((entry) => COORDINATION_FILES.has(entry))) {
@@ -234,32 +248,47 @@ function removeSqliteSidecars(dir, fileName) {
     rmSync(join(dir, `${fileName}${suffix}`), { force: true })
 }
 function moveSqliteFamily(sourceDir, targetDir, targetName) {
+  const sourceDb = join(sourceDir, DB_FILE_NAME)
+  if (!existsSync(sourceDb)) return
+  const targetDb = join(targetDir, targetName)
   const members = sqliteFamilyMembers(sourceDir, targetDir, targetName)
-  if (!members.some((member) => member.source.endsWith(DB_FILE_NAME))) return
-  const existingTarget = members.find((member) => existsSync(member.target))
-  if (existingTarget) throw new Error(`target SQLite file already exists: ${existingTarget.target}`)
-  const stamp = `${process.pid}-${Date.now()}`
+  for (const suffix of SQLITE_FILE_SUFFIXES) {
+    const destination = `${targetDb}${suffix}`
+    if (existsSync(destination))
+      throw new Error(`target SQLite file already exists: ${destination}`)
+  }
+  const staging = mkdtempSync(join(targetDir, '.shikin-legacy-'))
   const stagedMembers = members.map((member) => ({
     ...member,
-    temp: `${member.target}.tmp-${stamp}`,
+    temp: join(staging, basename(member.target)),
   }))
   const promotedTargets = []
   try {
     for (const member of stagedMembers) {
-      cpSync(member.source, member.temp, { errorOnExist: true })
+      copyFileSync(member.source, member.temp)
       hardenPathMode(member.temp, PRIVATE_FILE_MODE)
+      syncMigrationPath(member.temp)
     }
     for (const member of stagedMembers) {
+      // The base name is the commit point: do not publish it before all sidecars are durable.
+      if (member.target === targetDb) syncMigrationPath(targetDir, true)
+      if (existsSync(member.target))
+        throw new Error(`target SQLite file already exists: ${member.target}`)
       renameSync(member.temp, member.target)
       promotedTargets.push(member.target)
-      hardenPathMode(member.target, PRIVATE_FILE_MODE)
     }
   } catch (error) {
-    for (const member of stagedMembers) rmSync(member.temp, { force: true })
     for (const promotedTarget of promotedTargets) rmSync(promotedTarget, { force: true })
     throw error
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
   }
+  syncMigrationPath(targetDir, true)
+  // Remove the source base first, so an interrupted cleanup cannot leave a legacy base without its WAL.
+  rmSync(sourceDb, { force: true })
+  syncMigrationPath(sourceDir, true)
   for (const member of stagedMembers) {
+    if (member.source === sourceDb) continue
     try {
       rmSync(member.source, { force: true })
     } catch (error) {

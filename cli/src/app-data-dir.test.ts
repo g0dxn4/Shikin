@@ -1,6 +1,7 @@
 // @vitest-environment node
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   linkSync,
   mkdtempSync,
@@ -15,6 +16,7 @@ import {
 import { execFileSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, win32 } from 'node:path'
+import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
@@ -581,6 +583,69 @@ describe('XDG app data directory', () => {
       )
     }
   )
+
+  it.each([
+    ['CLI', './app-data-dir.ts', capturePrepareAppDataDir],
+    ['hosted', '../../scripts/app-data-dir.mjs', prepareScriptAppDataDir],
+  ] as const)('%s can recover an interrupted legacy WAL publication', (_, modulePath, prepare) => {
+    const roots = createSyntheticRoots()
+    const env = syntheticEnv(roots, { SHIKIN_MIGRATE_LEGACY_DATA: '1' })
+    const config = join(roots.config, SHIKIN_APP_ID)
+    const appDataDir = join(roots.data, SHIKIN_APP_ID)
+    mkdirSync(config)
+    const originalPath = join(roots.root, 'fixture.db')
+    const legacyPath = join(config, 'shikin.db')
+    const targetPath = join(appDataDir, 'shikin.db')
+
+    const fixture = new Database(originalPath)
+    try {
+      fixture.pragma('journal_mode = WAL')
+      fixture.pragma('wal_autocheckpoint = 0')
+      fixture.exec('CREATE TABLE evidence (amount INTEGER)')
+      fixture.pragma('wal_checkpoint(TRUNCATE)')
+      fixture.exec('INSERT INTO evidence VALUES (79875)')
+      copyFileSync(originalPath, legacyPath)
+      copyFileSync(`${originalPath}-wal`, `${legacyPath}-wal`)
+    } finally {
+      fixture.close()
+    }
+
+    const moduleUrl = new URL(modulePath, import.meta.url).href
+    const interrupt = `
+      import fs from 'node:fs'
+      import { syncBuiltinESMExports } from 'node:module'
+      const rename = fs.renameSync
+      fs.renameSync = (source, target) => {
+        if (target === process.argv[1]) process.exit(91)
+        rename(source, target)
+      }
+      syncBuiltinESMExports()
+      // Import after patching the filesystem call so the subprocess can stop at publication.
+      const { prepareAppDataDir } = await import(${JSON.stringify(moduleUrl)})
+      prepareAppDataDir(process.env, 'linux')
+    `
+    for (const suffix of ['-wal', '']) {
+      expect(() =>
+        execFileSync(
+          process.execPath,
+          ['--input-type=module', '-e', interrupt, `${targetPath}${suffix}`],
+          { env }
+        )
+      ).toThrow(expect.objectContaining({ status: 91 }))
+      expect(existsSync(targetPath)).toBe(false)
+      expect(existsSync(`${targetPath}-wal`)).toBe(suffix === '')
+      expect(existsSync(legacyPath)).toBe(true)
+      expect(existsSync(`${legacyPath}-wal`)).toBe(true)
+    }
+
+    expect(prepare(env)).toEqual({ appDataDir })
+    const migrated = new Database(targetPath, { fileMustExist: true })
+    try {
+      expect(migrated.prepare('SELECT amount FROM evidence').all()).toEqual([{ amount: 79875 }])
+    } finally {
+      migrated.close()
+    }
+  })
 
   it('hardens an existing app data directory', () => {
     const homeDir = createTempDir('shikin-home-')

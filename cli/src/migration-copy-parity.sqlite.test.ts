@@ -148,6 +148,26 @@ function expectSameDatabase(actual: DatabaseSnapshot, expected: DatabaseSnapshot
   }
 }
 
+function removeMigrationTimestamps(db: Database.Database) {
+  db.exec(`
+    ALTER TABLE _migrations DROP COLUMN applied_at;
+    CREATE TRIGGER backfill_only_after_upgrade
+    BEFORE UPDATE OF applied_at ON _migrations
+    WHEN NOT EXISTS (SELECT 1 FROM _migrations WHERE name = '024_scoped_budgets')
+    BEGIN
+      SELECT RAISE(ABORT, 'timestamp backfill preceded pending migrations');
+    END;
+  `)
+}
+
+function expectCurrentMigrationTimestamps(db: Database.Database) {
+  expectCurrentMarkers(db)
+  const timestamps = db.prepare('SELECT applied_at FROM _migrations').pluck().all()
+  for (const timestamp of timestamps) {
+    expect(timestamp).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)
+  }
+}
+
 function expectCurrentMarkers(db: Database.Database) {
   expect(db.prepare('SELECT name FROM _migrations ORDER BY id').pluck().all()).toEqual(
     CURRENT_SHIKIN_MIGRATIONS
@@ -410,6 +430,20 @@ describe('CLI restore schema parity', () => {
     }
   )
 
+  it('backfills migration timestamps after applying pending migrations to a restore copy', async () => {
+    const backup = database()
+    runHostedTestMigrations(backup, 19)
+    removeMigrationTimestamps(backup)
+    const original = backup.serialize()
+    writeFileSync(source, original)
+
+    await expect(
+      ledger.restoreDatabase({ sourcePath: source, dryRun: false })
+    ).resolves.toMatchObject({ dryRun: false })
+    expect(readFileSync(source)).toEqual(original)
+    expectCurrentMigrationTimestamps(database(readFileSync(ledger.getDatabasePath())))
+  })
+
   it('rejects a backup missing accounts.currency before promotion', async () => {
     const backup = database()
     runHostedTestMigrations(backup)
@@ -444,6 +478,21 @@ describe.each([
   ['hosted', runHostedTestMigrations],
   ['Tauri', migrateTauri],
 ] as const)('%s migration repair', (_adapter, migrate) => {
+  it.each([19, 24] as const)(
+    'backfills migration timestamps on a schema %i without applied_at',
+    async (version) => {
+      const db = database()
+      runHostedTestMigrations(db, version)
+      removeMigrationTimestamps(db)
+
+      await migrate(db)
+      expectCurrentMigrationTimestamps(db)
+
+      const stampedRows = tableRows(db, '_migrations')
+      await migrate(db)
+      expect(tableRows(db, '_migrations')).toEqual(stampedRows)
+    }
+  )
   it('repairs already-marked ledgers without rewriting evidence', async () => {
     const db = database()
     runHostedTestMigrations(db)

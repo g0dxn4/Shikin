@@ -7,13 +7,23 @@ use std::{
 
 use super::{backup_suffix, ensure_private_dir, set_private_file_mode, DB_FILE_NAME};
 
+const SQLITE_SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+fn sync_migration_directory(path: &Path) -> io::Result<()> {
+    if cfg!(unix) {
+        fs::File::open(path)?.sync_all()?;
+    }
+    Ok(())
+}
+
 fn sqlite_family_members(
     source_dir: &Path,
     target_dir: &Path,
     target_name: &str,
 ) -> Vec<(PathBuf, PathBuf)> {
-    ["", "-wal", "-shm", "-journal"]
-        .iter()
+    SQLITE_SIDECARS
+        .into_iter()
+        .chain([""])
         .filter_map(|suffix| {
             let source_path = source_dir.join(format!("{DB_FILE_NAME}{suffix}"));
             if !source_path.exists() {
@@ -28,24 +38,19 @@ fn sqlite_family_members(
         .collect()
 }
 
-fn remove_orphaned_app_data_sidecars(app_data_dir: &Path) {
+fn remove_orphaned_app_data_sidecars(app_data_dir: &Path) -> io::Result<()> {
     if app_data_dir.join(DB_FILE_NAME).exists() {
-        return;
+        return Ok(());
     }
 
-    for suffix in ["-wal", "-shm", "-journal"] {
-        let sidecar_path = app_data_dir.join(format!("{DB_FILE_NAME}{suffix}"));
-        if !sidecar_path.exists() {
-            continue;
-        }
-
-        if let Err(error) = fs::remove_file(&sidecar_path) {
-            eprintln!(
-                "warning: could not remove orphaned app data SQLite sidecar {}: {error}",
-                sidecar_path.display()
-            );
+    for suffix in SQLITE_SIDECARS {
+        match fs::remove_file(app_data_dir.join(format!("{DB_FILE_NAME}{suffix}"))) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
     }
+    Ok(())
 }
 
 fn cleanup_paths(paths: &[PathBuf]) {
@@ -58,14 +63,30 @@ fn cleanup_paths(paths: &[PathBuf]) {
     }
 }
 
-fn move_sqlite_family(source_dir: &Path, target_dir: &Path, target_name: &str) -> io::Result<bool> {
+fn move_sqlite_family(source_dir: &Path, target_dir: &Path, target_name: &str) -> io::Result<()> {
+    move_sqlite_family_with(source_dir, target_dir, target_name, |from, to| {
+        fs::rename(from, to)
+    })
+}
+
+fn move_sqlite_family_with(
+    source_dir: &Path,
+    target_dir: &Path,
+    target_name: &str,
+    rename: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let source_db_path = source_dir.join(DB_FILE_NAME);
     if !source_db_path.exists() {
-        return Ok(false);
+        return Ok(());
     }
 
-    let members = sqlite_family_members(source_dir, target_dir, target_name);
-    if let Some((_, target_path)) = members.iter().find(|(_, target_path)| target_path.exists()) {
+    let target_db_path = target_dir.join(target_name);
+    if let Some(target_path) = SQLITE_SIDECARS
+        .into_iter()
+        .chain([""])
+        .map(|suffix| target_dir.join(format!("{target_name}{suffix}")))
+        .find(|path| path.exists())
+    {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             format!(
@@ -75,6 +96,7 @@ fn move_sqlite_family(source_dir: &Path, target_dir: &Path, target_name: &str) -
         ));
     }
 
+    let members = sqlite_family_members(source_dir, target_dir, target_name);
     let stamp = backup_suffix();
     let mut staged_members: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::new();
     let mut promoted_targets: Vec<PathBuf> = Vec::new();
@@ -89,12 +111,23 @@ fn move_sqlite_family(source_dir: &Path, target_dir: &Path, target_name: &str) -
                 target_file_name.to_string_lossy()
             ));
 
-            fs::copy(&source_path, &temp_path)?;
-            set_private_file_mode(&temp_path)?;
+            let staged = (|| {
+                fs::copy(&source_path, &temp_path)?;
+                set_private_file_mode(&temp_path)?;
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(&temp_path)?
+                    .sync_all()
+            })();
             staged_members.push((source_path, temp_path, target_path));
+            staged?;
         }
 
         for (_, temp_path, target_path) in &staged_members {
+            // The base name is the commit point; its sidecars must be durable first.
+            if *target_path == target_db_path {
+                sync_migration_directory(target_dir)?;
+            }
             if target_path.exists() {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
@@ -104,9 +137,8 @@ fn move_sqlite_family(source_dir: &Path, target_dir: &Path, target_name: &str) -
                     ),
                 ));
             }
-            fs::rename(temp_path, target_path)?;
+            rename(temp_path, target_path)?;
             promoted_targets.push(target_path.clone());
-            set_private_file_mode(target_path)?;
         }
 
         Ok(())
@@ -122,7 +154,14 @@ fn move_sqlite_family(source_dir: &Path, target_dir: &Path, target_name: &str) -
         return Err(error);
     }
 
+    sync_migration_directory(target_dir)?;
+    // An interrupted cleanup must not leave a source base that lost its WAL.
+    fs::remove_file(&source_db_path)?;
+    sync_migration_directory(source_dir)?;
     for (source_path, _, _) in &staged_members {
+        if *source_path == source_db_path {
+            continue;
+        }
         if let Err(error) = fs::remove_file(source_path) {
             eprintln!(
                 "warning: migrated {}, but could not remove the legacy source file: {error}",
@@ -131,7 +170,7 @@ fn move_sqlite_family(source_dir: &Path, target_dir: &Path, target_name: &str) -
         }
     }
 
-    Ok(true)
+    Ok(())
 }
 
 fn paths_refer_to_same_entry(left: &Path, right: &Path) -> io::Result<bool> {
@@ -192,8 +231,8 @@ fn migrate_app_config_db_to_app_data(app_config_dir: &Path, app_data_dir: &Path)
     }
 
     assert_no_active_sqlite_handles(&new_db_path).map_err(io::Error::other)?;
-    remove_orphaned_app_data_sidecars(app_data_dir);
-    move_sqlite_family(app_config_dir, app_data_dir, DB_FILE_NAME).map(|_| ())
+    remove_orphaned_app_data_sidecars(app_data_dir)?;
+    move_sqlite_family(app_config_dir, app_data_dir, DB_FILE_NAME)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -488,6 +527,45 @@ mod tests {
             "legacy-journal"
         );
         assert!(!app_config_dir.join(DB_FILE_NAME).exists());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn keeps_database_unpublished_if_wal_promotion_is_interrupted() {
+        let root = temp_test_dir("interrupt-app-data-promotion");
+        let config = root.join("config");
+        let data = root.join("data");
+        fs::create_dir(&config).unwrap();
+        fs::create_dir(&data).unwrap();
+        let wal = format!("{DB_FILE_NAME}-wal");
+        fs::write(config.join(DB_FILE_NAME), "legacy-db").unwrap();
+        fs::write(config.join(&wal), "legacy-wal").unwrap();
+
+        let fail_before_wal = |from: &Path, to: &Path| {
+            if to == data.join(&wal) {
+                assert!(!data.join(DB_FILE_NAME).exists());
+                assert_eq!(fs::read_to_string(config.join(&wal))?, "legacy-wal");
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "promotion interrupted",
+                ));
+            }
+            fs::rename(from, to)
+        };
+        assert_eq!(
+            move_sqlite_family_with(&config, &data, DB_FILE_NAME, fail_before_wal)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::Interrupted
+        );
+        assert!(!data.join(DB_FILE_NAME).exists());
+        migrate_app_config_db_to_app_data(&config, &data).unwrap();
+        assert_eq!(
+            fs::read_to_string(data.join(DB_FILE_NAME)).unwrap(),
+            "legacy-db"
+        );
+        assert_eq!(fs::read_to_string(data.join(&wal)).unwrap(), "legacy-wal");
 
         fs::remove_dir_all(root).unwrap();
     }

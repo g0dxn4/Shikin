@@ -607,7 +607,7 @@ function applyRestoreCompatibleMigrations(db: Database.Database): void {
     name: string
   }>
   assertSupportedSchemaVersion(migrations)
-  ensureMigrationAppliedAtColumn(db)
+  addColumnIfMissing(db, '_migrations', 'applied_at', 'TEXT')
   const applied = new Set(migrations.map(({ name }) => name))
   if (!applied.has('020_quote_recurrence_import_identity')) {
     addColumnIfMissing(db, 'transactions', 'import_source', 'TEXT')
@@ -629,7 +629,7 @@ function applyRestoreCompatibleMigrations(db: Database.Database): void {
     addColumnIfMissing(db, 'net_worth_snapshots', 'currency', 'TEXT')
     db.exec(QUOTE_CURRENCY_BACKFILL_SQL)
     db.prepare(
-      "INSERT OR IGNORE INTO _migrations (id, name, applied_at) VALUES (20, '020_quote_recurrence_import_identity', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+      "INSERT OR IGNORE INTO _migrations (id, name) VALUES (20, '020_quote_recurrence_import_identity')"
     ).run()
   }
 
@@ -664,6 +664,10 @@ function applyRestoreCompatibleMigrations(db: Database.Database): void {
     }))
       db.exec(statement)
   }
+  // Legacy tables have no column default; stamp markers only after their migrations succeed.
+  db.exec(
+    "UPDATE _migrations SET applied_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE applied_at IS NULL OR TRIM(applied_at) = ''"
+  )
 }
 
 function assertDatabaseIntegrity(db: Database.Database, label: string): void {
@@ -1017,16 +1021,6 @@ function getColumnNames(db: Database.Database, tableName: string): Set<string> {
       (column) => column.name
     )
   )
-}
-
-function ensureMigrationAppliedAtColumn(db: Database.Database): void {
-  const migrationColumns = getColumnNames(db, '_migrations')
-  if (!migrationColumns.has('applied_at')) {
-    db.prepare('ALTER TABLE _migrations ADD COLUMN applied_at TEXT').run()
-  }
-  db.prepare(
-    "UPDATE _migrations SET applied_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE applied_at IS NULL OR TRIM(applied_at) = ''"
-  ).run()
 }
 
 function assertRequiredColumns(

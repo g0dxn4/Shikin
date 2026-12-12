@@ -34,6 +34,31 @@ async function openAccount(user: ReturnType<typeof userEvent.setup>, name: strin
   return screen.findByRole('article', { name })
 }
 
+/** A window that starts `wide` (1920px or more) or narrower; the returned function resizes it. */
+function screenWidth(wide: boolean) {
+  const listeners = new Set<() => void>()
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      get matches() {
+        return query === '(min-width: 1920px)' && wide
+      },
+      media: query,
+      addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+    }),
+  })
+  onTestFinished(() => {
+    Reflect.deleteProperty(window, 'matchMedia')
+  })
+  return (next: boolean) =>
+    act(() => {
+      wide = next
+      for (const listener of listeners) listener()
+    })
+}
+
 async function chooseAccountAction(
   user: ReturnType<typeof userEvent.setup>,
   accountName: string,
@@ -150,6 +175,10 @@ vi.mock('@/components/accounts/account-maintenance-dialog', () => ({
           <DialogTitle>{`Maintain ${account.name}`}</DialogTitle>
           <DialogDescription>Maintenance actions</DialogDescription>
           <span role="status">errors.savedRefreshFailed</span>
+          <label>
+            Draft note
+            <input />
+          </label>
           <button onClick={() => onOpenChange(false)}>Close maintenance</button>
         </DialogContent>
       )}
@@ -1068,6 +1097,68 @@ describe('Accounts', () => {
     expect(screen.queryByRole('dialog', { name: 'Maintain Checking' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Close maintenance' }))
     expect(screen.queryByRole('dialog', { name: 'Maintain Savings' })).not.toBeInTheDocument()
+  })
+
+  it('keeps a dialog opened from the docked pane, with its draft and focus, across the breakpoint', async () => {
+    const resize = screenWidth(true)
+    const user = userEvent.setup()
+    mockAccounts = [
+      { id: 'acc-dock', name: 'Docked Checking', type: 'checking', currency: 'USD', balance: 0 },
+    ]
+    renderAccounts()
+    // Wide with nothing chosen, the pane shows the first account beside the table.
+    const pane = await screen.findByRole('complementary', { name: 'pane.heading' })
+    await user.click(within(pane).getByRole('button', { name: 'actions.more — Docked Checking' }))
+    await user.click(within(pane).getByRole('button', { name: 'action' }))
+    const draft = within(
+      screen.getByRole('dialog', { name: 'Maintain Docked Checking' })
+    ).getByRole('textbox', { name: 'Draft note' })
+    await user.type(draft, 'Bank letter dated 3 March')
+
+    for (const wide of [false, true, false]) {
+      resize(wide)
+      expect(screen.getByRole('textbox', { name: 'Draft note' })).toBe(draft)
+      expect(draft).toHaveValue('Bank letter dated 3 March')
+      expect(draft).toHaveFocus()
+    }
+
+    // Narrow with nothing chosen there is no pane to return to: focus lands on the account's row.
+    await user.click(screen.getByRole('button', { name: 'Close maintenance' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('complementary', { name: 'pane.heading' })).not.toBeInTheDocument()
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(document.getElementById('account-row-acc-dock')).toHaveFocus())
+  })
+
+  it('keeps a dialog opened from the account sheet, with its draft and focus, across the breakpoint', async () => {
+    const resize = screenWidth(false)
+    const user = userEvent.setup()
+    mockAccounts = [
+      { id: 'acc-sheet', name: 'Sheet Savings', type: 'savings', currency: 'USD', balance: 0 },
+    ]
+    renderAccounts()
+    await chooseAccountAction(user, 'Sheet Savings', 'action')
+    const draft = within(screen.getByRole('dialog', { name: 'Maintain Sheet Savings' })).getByRole(
+      'textbox',
+      { name: 'Draft note' }
+    )
+    await user.type(draft, 'Opening slip')
+
+    for (const wide of [true, false, true]) {
+      resize(wide)
+      expect(screen.getByRole('textbox', { name: 'Draft note' })).toBe(draft)
+      expect(draft).toHaveValue('Opening slip')
+      expect(draft).toHaveFocus()
+    }
+
+    // Closed while wide, the selection docks beside the table and the sheet gives way.
+    await user.click(screen.getByRole('button', { name: 'Close maintenance' }))
+    const pane = await screen.findByRole('complementary', { name: 'pane.heading' })
+    expect(within(pane).getByRole('article', { name: 'Sheet Savings' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    // As when the sheet closes, focus returns to the account's row.
+    await waitFor(() => expect(document.getElementById('account-row-acc-sheet')).toHaveFocus())
   })
 
   it('opens maintenance by keyboard and restores focus to the account disclosure after closing', async () => {

@@ -5,6 +5,7 @@ import { ActionDisclosure, type ActionDisclosureItem } from '@/components/ui/act
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { AccountHoldings } from '@/components/accounts/account-holdings'
 import { AccountMaintenanceDialog } from '@/components/accounts/account-maintenance-dialog'
+import { useAccountPaneHold } from '@/components/accounts/account-pane-hold'
 import { AccountRecentActivity } from '@/components/accounts/account-recent-activity'
 import { AccountRecordedHistory } from '@/components/accounts/account-recorded-history'
 import { CardStatementsDialog } from '@/components/accounts/card-statements-dialog'
@@ -57,6 +58,7 @@ export function AccountDetail({
   const [statementsOpen, setStatementsOpen] = useState(false)
   const [showExact, setShowExact] = useState(false)
   const [showCreditDetails, setShowCreditDetails] = useState(false)
+  useAccountPaneHold(maintenanceOpen || statementsOpen)
 
   const isCreditCard = account.type === 'credit_card'
   const canSetPrimary =

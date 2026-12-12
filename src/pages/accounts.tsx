@@ -29,6 +29,7 @@ import {
 import { AccountDetail } from '@/components/accounts/account-detail'
 import { UnlinkedHoldingsButton } from '@/components/accounts/account-holdings'
 import { AccountTable, type AccountTableGroup } from '@/components/accounts/account-list'
+import { AccountPaneHoldContext } from '@/components/accounts/account-pane-hold'
 import { AccountsKpi } from '@/components/accounts/accounts-kpi'
 import { accountRowId } from '@/components/accounts/account-visuals'
 import {
@@ -98,7 +99,25 @@ export function Accounts() {
     setPrimary,
   } = useAccountStore()
   const fetchInvestments = useInvestmentStore((state) => state.fetch)
-  const docked = useMediaQuery(ACCOUNT_DOCK_QUERY)
+  const liveDocked = useMediaQuery(ACCOUNT_DOCK_QUERY)
+  /**
+   * While a dialog opened from the pane is open, the layout it opened in (docked pane or sheet)
+   * stays put, so a resize across the breakpoint never remounts the dialog and loses its draft.
+   */
+  const [paneHold, setPaneHold] = useState<{ docked: boolean; dialogs: number } | null>(null)
+  const docked = paneHold?.docked ?? liveDocked
+  /** Docked only because a pane dialog opened at 1920px or wider and the window has narrowed. */
+  const frozenDock = docked && !liveDocked
+  const holdPane = useCallback(() => {
+    const dockedNow = window.matchMedia?.(ACCOUNT_DOCK_QUERY).matches ?? false
+    setPaneHold((current) =>
+      current ? { ...current, dialogs: current.dialogs + 1 } : { docked: dockedNow, dialogs: 1 }
+    )
+    return () =>
+      setPaneHold((current) =>
+        current && current.dialogs > 1 ? { ...current, dialogs: current.dialogs - 1 } : null
+      )
+  }, [])
 
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [archiveId, setArchiveId] = useState<string | null>(null)
@@ -159,6 +178,7 @@ export function Accounts() {
   )
   const shownAccount =
     selectedAccount ?? (docked && !requestedAccountId ? defaultAccount : undefined)
+  const dockedAccountId = docked ? (shownAccount?.id ?? null) : null
 
   // One history read feeds the KPI, the table's last-recorded column and the pane chart.
   const historyAccounts = useMemo(
@@ -217,6 +237,17 @@ export function Accounts() {
       target?.focus()
     }
   }, [docked, fromAccountList, selectedId])
+
+  // A docked pane that gives way to no sheet (narrowed with nothing chosen, as when a held dialog
+  // finally closes) takes the focus with it: return it to the account's row, else the heading.
+  const previousDockedId = useRef(dockedAccountId)
+  useLayoutEffect(() => {
+    const previous = previousDockedId.current
+    previousDockedId.current = dockedAccountId
+    if (!previous || dockedAccountId || selectedId) return
+    if (document.activeElement && document.activeElement !== document.body) return
+    ;(document.getElementById(accountRowId(previous)) ?? landingRef.current)?.focus()
+  }, [dockedAccountId, selectedId])
 
   const retry = () => void fetch().catch(() => {})
   const hasAccounts = accounts.length + archivedAccounts.length > 0
@@ -310,22 +341,23 @@ export function Accounts() {
   const renderDetail = (account: Account) => {
     const archived = !accounts.some((active) => active.id === account.id)
     return (
-      <AccountDetail
-        key={account.id}
-        account={account}
-        archived={archived}
-        history={history}
-        lastRecorded={lastRecorded.get(account.id) ?? null}
-        panelRef={detailRef}
-        onEdit={() => openAccountDialog(account.id)}
-        onSetPrimary={() => void handleSetPrimary(account.id)}
-        isSettingPrimary={settingPrimaryId === account.id}
-        onArchive={() => {
-          if (archived) void handleRestore(account.id)
-          else setArchiveId(account.id)
-        }}
-        onDelete={() => setDeleteId(account.id)}
-      />
+      <AccountPaneHoldContext key={account.id} value={holdPane}>
+        <AccountDetail
+          account={account}
+          archived={archived}
+          history={history}
+          lastRecorded={lastRecorded.get(account.id) ?? null}
+          panelRef={detailRef}
+          onEdit={() => openAccountDialog(account.id)}
+          onSetPrimary={() => void handleSetPrimary(account.id)}
+          isSettingPrimary={settingPrimaryId === account.id}
+          onArchive={() => {
+            if (archived) void handleRestore(account.id)
+            else setArchiveId(account.id)
+          }}
+          onDelete={() => setDeleteId(account.id)}
+        />
+      </AccountPaneHoldContext>
     )
   }
 
@@ -358,9 +390,12 @@ export function Accounts() {
 
       <div
         className={
-          dockedPane
-            ? 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(420px,26vw,600px)] grid-rows-[minmax(0,1fr)] gap-5'
-            : 'flex min-w-0 flex-col min-[1920px]:min-h-0 min-[1920px]:flex-1'
+          !dockedPane
+            ? 'flex min-w-0 flex-col min-[1920px]:min-h-0 min-[1920px]:flex-1'
+            : frozenDock
+              ? // The list squeezes; the pane never pushes the page wider than the window.
+                'grid min-w-0 grid-cols-[minmax(0,1fr)_min(clamp(420px,26vw,600px),60%)] gap-4'
+              : 'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(420px,26vw,600px)] grid-rows-[minmax(0,1fr)] gap-5'
         }
       >
         <div className="flex min-w-0 flex-col gap-3 min-[1920px]:min-h-0 min-[1920px]:flex-1 min-[1920px]:overflow-y-auto min-[1920px]:overscroll-contain">
@@ -454,7 +489,15 @@ export function Accounts() {
 
         {dockedPane ? (
           // The shared docked pane: pinned to the window's right edge, level with the list column.
-          <aside aria-label={t('pane.heading')} className="native-pane">
+          <aside
+            aria-label={t('pane.heading')}
+            data-dock-frozen={frozenDock ? '' : undefined}
+            className={
+              frozenDock
+                ? 'native-panel flex min-w-0 flex-col self-start overflow-hidden'
+                : 'native-pane'
+            }
+          >
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-5">
               {renderDetail(dockedPane)}
             </div>

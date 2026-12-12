@@ -31,6 +31,7 @@ import { publishInvestmentPriceRefresh } from '@/lib/investment-price-publicatio
 import { isInvestmentPriceStale } from '@/lib/price-scheduler'
 import { formatNativeMoney } from '@/lib/money'
 import { formatAmountText, formatAmountWithLabel } from '@/components/accounts/amount-label'
+import { useAccountPaneHold } from '@/components/accounts/account-pane-hold'
 import { getErrorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import type { Account } from '@/types/database'
@@ -91,6 +92,7 @@ function useHoldingDialogs({
   const [deleteTarget, setDeleteTarget] = useState<InvestmentWithPrice | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
   const refocus = useRef(false)
+  useAccountPaneHold(editor.open || deleteTarget !== null)
 
   useEffect(() => {
     if (deleteTarget || !refocus.current) return

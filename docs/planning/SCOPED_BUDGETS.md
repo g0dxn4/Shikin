@@ -20,7 +20,7 @@ shikin get-spending-summary --basis recurring_estimate --currency MXN --as-of 20
 shikin query-transactions --budget-id groceries-pets --as-of 2026-09-20 --time-zone America/Mexico_City --limit 20 --json
 # Reuse the same arguments with --cursor '<nextCursor>' until nextCursor is null.
 # Past periods keep the definition they had. Preview applying the saved definition to every period.
-# Budget history is in the source after release 1.3.2; 1.3.2 itself rejects --apply-to-past-periods.
+# Budget history arrived in 1.3.3; 1.3.2 and earlier reject --apply-to-past-periods.
 shikin upsert-budget --budget-id food-month --amount 1200 --apply-to-past-periods --dry-run --json
 ```
 

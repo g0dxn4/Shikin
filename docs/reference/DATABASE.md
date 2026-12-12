@@ -189,7 +189,7 @@ Budget limits over a time period. This row is always the **current** definition;
 
 ### budget_revisions
 
-Schema 025 (in the source after release 1.3.2; not in 1.3.2). Earlier definitions of a budget, so a past period is compared with the definition it had. The current definition stays only in `budgets`, never duplicated here. A row means: this definition was in force until `superseded_on`. Amount, currency, period, basis, scope and category mirror are always copied together, so a currency never separates from its amount and nothing is converted. A budget's name and `is_active` are not dated.
+Schema 025 (added in 1.3.3). Earlier definitions of a budget, so a past period is compared with the definition it had. The current definition stays only in `budgets`, never duplicated here. A row means: this definition was in force until `superseded_on`. Amount, currency, period, basis, scope and category mirror are always copied together, so a currency never separates from its amount and nothing is converted. A budget's name and `is_active` are not dated.
 
 | Column              | Type    | Constraints                                        | Description                                                                                                                  |
 | ------------------- | ------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |

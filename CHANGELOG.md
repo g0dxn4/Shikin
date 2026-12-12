@@ -4,29 +4,28 @@ All notable changes to Shikin are documented in this file.
 
 ## [Unreleased]
 
-Budgets now remember what they used to be, and you can delete a repeating rule from Upcoming. This version changes the database: back up first, and update the desktop app and the `shikin` CLI together.
+## [1.3.3] - 2026-12-11
+
+**Back up before upgrading.** Update the desktop app and the `shikin` CLI together, then open the updated app before using the CLI. The app upgrades the database on startup; older versions cannot open the upgraded ledger.
 
 ### Added
 
-- Budget history: when you change a budget's limit, period, currency, scope, or measure, earlier months keep the budget as it was. A change made partway through a month, week, or year applies to that whole period. Past-month figures, the six-month chart, recaps, and the health score use the definition that applied then, in its own currency; nothing is converted, and the chart leaves out months in a different currency.
-- Budget edit dialog: **Also apply this change to past months** (off by default) makes the saved budget apply to every period, including a changed scope, period, currency, measure, or amount. The earlier definitions are kept as overridden history and written to the audit log; nothing is deleted, and undo does not reverse it.
-- Transactions → Upcoming: delete a repeating rule from its row, after a confirmation. Entries the rule already created stay in your transactions; no future ones are added. A transfer rule from older data can now be deleted too (before, it could only be paused).
-- Assistants and scripts: `upsert-budget` accepts `applyToPastPeriods` (`--apply-to-past-periods`), `timeZone` (`--time-zone`), and, for the past-periods option, a `previewToken` (`--preview-token`) taken from a dry run (`--dry-run`) that also lists `wouldRecordRevision` and `wouldOverrideRevisions`. Its result reports `revision` and `appliedToPastPeriods`. `get-budget-status` rows add `limitSource` (and `currentDefinition` when it differs); `automation-context` budgets add `definitionChangedOn` and `historyBaselineOn`; the `delete-budget` preview adds `revisionCount` and `overriddenRevisionCount`; `export-data` includes `budget_revisions`.
+- **Budget history.** When you change a budget, earlier periods keep the limit, currency, and rules they had. A change made during a period applies to that whole period. Past figures use the budget's currency at the time, and the six-month chart skips months in a different currency. Spending that needs conversion still uses saved exchange rates for the transaction date.
+- **Apply a budget edit to past months.** This option is off by default. Turning it on applies the new budget to every period and keeps the previous definitions in the audit history. Budget edits cannot be undone.
+- **Delete repeating rules from Upcoming.** Confirm deletion from the rule's row, including for older transfer rules. Entries already posted stay in your ledger.
 
 ### Changed
 
-- Budgets that existed before this update have no recorded earlier limits, and real old limits cannot be recovered. For months before the day Shikin upgraded your ledger, they use the budget as it was at that upgrade and are marked as assumed (`limitSource.provenance: "upgrade_baseline"`). A window that spans a change of period (for example monthly to weekly), or several plan periods, shows no limit comparison instead of a guess.
-- Breaking for assistants and scripts: for a past window, the definition fields of a `get-budget-status` row (`amount`, `currency`, `period`, `scope`, `basis`) and of `query-transactions --budget-id` now describe the budget definition in force for that period, not always today's. `comparison.definitionPolicy` is `definition_in_force_at_plan_period_end` (it was `current_definition_as_of`), and `mainComparison.policy` is `in_force_plan_today_rate_vs_transaction_date_spending` (it was `current_plan_today_vs_transaction_date_spending`).
-- Deleting a budget now also deletes its history; the audit entry keeps a snapshot. This cannot be undone, so restore a backup if needed.
-- Upgrading: the desktop app upgrades your ledger to schema 025 when it starts. Once it has, an older app or CLI refuses the ledger, and a newer CLI reports the database as not ready until the updated app has started once.
-- README: a quick start, updated current limits, and fresh screenshots, including Spanish with Mexican numbers.
+- Budgets that existed before this update had no recorded history. Earlier periods use the budget as it was at upgrade time, marked as assumed. Reports skip the limit comparison if the range spans several budget periods or a switch such as monthly to weekly. Deleting a budget also removes its history and cannot be undone.
+- **For scripts and assistants:** Past budget queries now return the budget definition for the requested period, not necessarily today's. See the [automation guide](https://github.com/g0dxn4/Shikin/blob/v1.3.3/docs/reference/AUTOMATION-WORKFLOWS.md#answer-shapes) for the result fields and how to preview edits to past periods.
+- The [README](https://github.com/g0dxn4/Shikin/blob/v1.3.3/README.md) has a quick start and new screenshots, including a Spanish mobile view with Mexican number formatting.
 
 ### Fixed
 
-- A dialog open in the Accounts side panel keeps its draft and focus when the window crosses 1920 px wide.
-- Moving an older ledger into the current data folder is crash-safe: an interruption can no longer leave the database without its pending changes. A ledger whose update history has no dates now upgrades in the desktop app, in hosted web access, and when restored through the CLI.
-- A holdings subtotal that overflowed stays unavailable instead of starting over from 0 with the next holding.
-- Upcoming no longer shows an amount's currency twice, and negative amounts everywhere use a true minus sign, in English and Spanish.
+- Accounts dialogs keep your draft and focus when the window switches to or from the wide layout.
+- Moving an older ledger now preserves pending SQLite changes more reliably if interrupted. Older ledgers whose update records have no dates can now be upgraded in the desktop app or on the web, or restored through the CLI.
+- Holdings subtotals that exceed the supported range stay unavailable instead of showing a partial subtotal.
+- Upcoming shows each amount's currency only once. Negative amounts use a proper minus sign in English and Spanish.
 
 ## [1.3.2] - 2026-12-11
 

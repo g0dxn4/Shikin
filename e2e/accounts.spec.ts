@@ -113,14 +113,14 @@ test.describe('Accounts', () => {
         /\$1,234\.56/
       )
       await expect(kpi.getByRole('tab', { name: 'Credit cards' })).toHaveAccessibleDescription(
-        /-\$25\.17/
+        /\u2212\$25\.17/
       )
       const bank = page.getByRole('region', { name: 'Cash and bank' })
       const cards = page.getByRole('region', { name: 'Credit cards' })
       const checking = bank.getByRole('link', { name: CHECKING_NAME })
       const card = cards.getByRole('link', { name: CARD_NAME })
       await expect(checking).toHaveAccessibleDescription(/Checking.*\$1,234\.56.*USD/)
-      await expect(card).toHaveAccessibleDescription(/Credit Card.*-\$25\.17.*USD/)
+      await expect(card).toHaveAccessibleDescription(/Credit Card.*\u2212\$25\.17.*USD/)
       await expect(page.getByRole('img', { name: `Recorded balance ${CARD_NAME}` })).toHaveCount(0)
 
       // One table below the KPI: groups share its columns and stack in reading order.
@@ -154,7 +154,7 @@ test.describe('Accounts', () => {
       await detail.getByRole('button', { name: 'View exact data' }).click()
       const records = detail.getByRole('table', { name: /Exact recorded balances/ })
       const row = records.getByRole('row').filter({ hasText: previous })
-      await expect(row).toContainText('−$15.72 USD')
+      await expect(row).toContainText('\u2212$15.72 USD')
 
       await page
         .getByRole('dialog', { name: 'Account details' })
@@ -270,7 +270,7 @@ test.describe('Accounts', () => {
       )
       await expect(outgoing).toHaveAccessibleName('View transaction: Card payment')
       await expect(outgoing).toHaveAccessibleDescription(
-        /Transfer to QA Travel Card.*-\$16\.00.*USD/
+        /Transfer to QA Travel Card.*\u2212\$16\.00.*USD/
       )
       await expect(fx).toHaveAccessibleName('View transaction: Legacy FX transfer')
       await expect(fx).toHaveAccessibleDescription(

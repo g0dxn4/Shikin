@@ -37,7 +37,8 @@ it('initializes a default session and opens a tool group over real stdio', async
 
   try {
     await client.connect(transport)
-    expect(client.getInstructions()).toContain('Call automation-context first.')
+    expect(client.getInstructions()).toContain('call the narrowest relevant tool directly')
+    expect(client.getInstructions()).not.toMatch(/automation-context first/i)
     expect(client.getInstructions()).toContain(
       'call-tool (call-read-only-tool for reads) runs unlisted tools.'
     )

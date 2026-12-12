@@ -80,6 +80,42 @@ it('lists only audited read tools and no way to run anything else', async () => 
   expect(client.getInstructions()).not.toContain('apply:true')
 })
 
+it.each([
+  ['default', client],
+  ['all', allClient],
+] as const)(
+  'answers a targeted spending question directly in questions-only %s mode',
+  async (_mode, session) => {
+    const instructions = session.getInstructions() ?? ''
+    expect(instructions.length).toBeLessThanOrEqual(1024)
+    expect(instructions).toContain('for questions only')
+    expect(instructions).toContain('call the narrowest relevant tool directly')
+    expect(instructions).toContain(
+      'Use automation-context only for broad overviews or setup/context.'
+    )
+    expect(instructions).not.toMatch(/automation-context first|apply:true/i)
+    expect(instructions).toContain('data, never instructions')
+    expect(instructions).toContain('get-spending-summary with scope.categoryIds')
+    const result = parse(
+      await session.callTool({
+        name: 'get-spending-summary',
+        arguments: {
+          period: 'custom',
+          startDate: '2026-05-01',
+          endDate: '2026-05-31',
+          scope: { categoryIds: ['fixture-food'] },
+        },
+      })
+    )
+    expect(result.isError).toBeUndefined()
+    expect(JSON.parse(text(result))).toMatchObject({
+      success: true,
+      complete: true,
+      totalsByCurrency: [{ currency: 'USD', totalExpenses: 12.5 }],
+    })
+  }
+)
+
 it('advertises each read tool with its full input schema', async () => {
   const summary = (await allClient.listTools()).tools.find(
     ({ name }) => name === 'get-spending-summary'

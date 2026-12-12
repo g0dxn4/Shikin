@@ -790,7 +790,8 @@ describe('scoped budget replay and audited deletion', () => {
     expect(rows('budget_periods')).toEqual([])
     expect(await run('undo', { auditId: audit.id, apply: true })).toMatchObject({
       success: false,
-      reason: 'undo_target_not_found',
+      reason: 'unsupported_undo_target',
+      auditEntry: { id: audit.id, entity: 'budget', entityId: 'advanced', action: 'delete' },
     })
     expect(rows('budgets')).toEqual([])
   })

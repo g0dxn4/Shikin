@@ -2,7 +2,9 @@
 import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
+import { budgetsandnetworthTools } from './tools/budgets-and-net-worth.js'
 import { undo } from './tools/undo.js'
+import { correctTransactionMetadata } from './transaction-corrections.js'
 // @ts-expect-error CLI tsconfig has no '@' alias; Vitest resolves it.
 import { useTransactionStore } from '@/stores/transaction-store'
 
@@ -87,6 +89,120 @@ beforeEach(() => {
 })
 afterEach(() => state.db?.close())
 
+const runUndo = (input: Record<string, unknown>) => undo.execute(undo.schema.parse(input))
+
+describe('Undo selection across consecutive app and CLI edits', () => {
+  it.each(['app', 'CLI'])('stops at %s corrections even with account filters', async (via) => {
+    await store().add(form, { skipRefresh: true })
+    const transactionId = onlyTransactionId()
+    await store().add({ ...form, amount: 2, description: 'Bus' }, { skipRefresh: true })
+    if (via === 'app') {
+      await store().update(transactionId, { ...form, description: 'Dinner' })
+    } else {
+      await correctTransactionMetadata.execute({
+        transactionId,
+        description: 'Dinner',
+        auditSource: 'frontend-transaction',
+      })
+    }
+    expect(row(transactionId)).toMatchObject({ description: 'Dinner' })
+    // Same millisecond, with an ID that would sort behind both earlier creates.
+    state.db!.exec(`
+      UPDATE audit_log SET created_at = '2026-01-02T12:00:00.000Z';
+      UPDATE audit_log SET id = '000' WHERE action = 'correct-metadata';
+    `)
+    const bytes = state.db!.serialize()
+    for (const selector of [
+      { last: true },
+      { transactionId },
+      { last: true, account: 'a' },
+      { last: true, since: '2026-01-02T12:00:00.000Z', command: 'correct-metadata' },
+      { auditId: '000' },
+      ...(via === 'CLI' ? [{ last: true, source: 'frontend-transaction' }] : []),
+    ]) {
+      for (const apply of [false, true]) {
+        expect(await runUndo({ ...selector, apply })).toMatchObject({
+          success: false,
+          reason: 'unsupported_undo_target',
+          auditEntry: { id: '000', entityId: transactionId, action: 'correct-metadata' },
+          message: expect.stringContaining('correct-transaction-metadata'),
+        })
+      }
+    }
+    expect(state.db!.serialize().equals(bytes)).toBe(true)
+  })
+
+  it('stops at budget edits but still allows an intentionally selected transaction', async () => {
+    const upsert = budgetsandnetworthTools.find((tool) => tool.name === 'upsert-budget')!
+    const budget = { budgetId: 'food-plan', name: 'Food', amount: 20, currency: 'USD' }
+    await upsert.execute(upsert.schema.parse(budget))
+    await store().add(form, { skipRefresh: true })
+    const id = onlyTransactionId()
+    const preview = await runUndo({ last: true })
+    expect(preview).toMatchObject({ dryRun: true, auditEntry: { id: auditId(id, 'create') } })
+    await upsert.execute(upsert.schema.parse({ budgetId: budget.budgetId, amount: 30 }))
+    const bytes = state.db!.serialize()
+    for (const apply of [false, true]) {
+      expect(await runUndo({ last: true, apply })).toMatchObject({
+        success: false,
+        reason: 'unsupported_undo_target',
+        auditEntry: { entity: 'budget', entityId: budget.budgetId, action: 'update' },
+        message: expect.stringContaining('upsert-budget'),
+      })
+    }
+    const audit = preview.auditEntry.id
+    expect(await runUndo({ last: true, auditId: audit, apply: true })).toMatchObject({
+      success: false,
+      reason: 'undo_target_stale',
+    })
+    expect(state.db!.serialize().equals(bytes)).toBe(true)
+    expect(await runUndo({ auditId: audit, apply: true })).toMatchObject({ success: true })
+    expect(row(id)).toBeUndefined()
+    expect(balance('a')).toBe(1000)
+    expect(dump('budgets')).toMatchObject([{ id: budget.budgetId, amount: 3000 }])
+  })
+
+  it('requires the exact last preview, never switches to a new entry or skips an undo', async () => {
+    await store().add(form, { skipRefresh: true })
+    const first = onlyTransactionId()
+    const old = await runUndo({ last: true })
+    await store().add({ ...form, amount: 2, description: 'Bus' }, { skipRefresh: true })
+    const before = state.db!.serialize()
+    expect(await runUndo({ last: true, apply: true })).toMatchObject({
+      success: false,
+      reason: 'undo_audit_id_required',
+    })
+    expect(await runUndo({ last: true, auditId: old.auditEntry.id, apply: true })).toMatchObject({
+      success: false,
+      reason: 'undo_target_stale',
+    })
+    const current = await runUndo({ last: true })
+    expect(current).toMatchObject({
+      dryRun: true,
+      wouldUndo: { balanceImpact: { accounts: [{ deltaCentavos: 200 }] } },
+    })
+    expect(state.db!.serialize().equals(before)).toBe(true)
+    expect(
+      await runUndo({ last: true, auditId: current.auditEntry.id, apply: true })
+    ).toMatchObject({ success: true })
+    expect(onlyTransactionId()).toBe(first)
+    expect(balance('a')).toBe(900)
+    const after = state.db!.serialize()
+    for (const selector of [
+      { last: true },
+      { last: true, account: 'a' },
+      { transactionId: current.auditEntry.entityId },
+    ]) {
+      expect(await runUndo({ ...selector, apply: true })).toMatchObject({
+        success: false,
+        reason: 'unsupported_undo_target',
+        auditEntry: { action: 'undo' },
+      })
+    }
+    expect(state.db!.serialize().equals(after)).toBe(true)
+  })
+})
+
 describe('CLI undo reverses app entries', () => {
   it('undoes an app-created entry and restores the balance exactly', async () => {
     await store().add({ ...form, amount: 12.34 }, { skipRefresh: true })
@@ -132,6 +248,17 @@ describe('CLI undo reverses app entries', () => {
       status: 'posted',
     })
     expect([balance('a'), balance('b')]).toEqual([750, 250])
+
+    // The restored transfer lives in afterUndo, including the destination account.
+    const restored = state.db!.serialize()
+    for (const account of ['a', 'b']) {
+      expect(await runUndo({ last: true, account })).toMatchObject({
+        success: false,
+        reason: 'unsupported_undo_target',
+        auditEntry: { entityId: id, action: 'undo' },
+      })
+    }
+    expect(state.db!.serialize().equals(restored)).toBe(true)
   })
 
   it('undoes an app edit and restores the amount, date and balance exactly', async () => {

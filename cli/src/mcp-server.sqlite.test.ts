@@ -41,6 +41,15 @@ function text(result: CallToolResult): string {
   return first.text
 }
 
+it('answers a simple balance question directly on a new session', async () => {
+  const accounts = await direct('list-accounts', {})
+  expect(accounts.isError).toBeUndefined()
+  expect(JSON.parse(text(accounts))).toMatchObject({
+    success: true,
+    accounts: expect.arrayContaining([expect.objectContaining({ id: 'bank', balance: 87.5 })]),
+  })
+})
+
 it('keeps the same reads, dry runs, domain failures and plugin refusals as direct calls', async () => {
   const count = () => query('SELECT total_changes() AS changes')
   const before = count()

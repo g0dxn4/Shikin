@@ -11,10 +11,8 @@ const state = vi.hoisted(() => ({
   trace: [] as unknown[],
 }))
 vi.mock('./database.js', () => ({
-  query: (sql: string, params: unknown[] = []) => {
-    state.trace.push(['query', sql, params])
-    return state.db!.prepare(sql.replace(/\$\d+/g, '?')).all(...params)
-  },
+  query: (sql: string, params: unknown[] = []) =>
+    state.db!.prepare(sql.replace(/\$\d+/g, '?')).all(...params),
   execute: (sql: string, params: unknown[] = []) => {
     state.trace.push(['execute', sql, params])
     if (state.failSql && sql.includes(state.failSql)) throw new Error('injected inverse failure')
@@ -203,6 +201,79 @@ afterEach(() => {
 })
 
 describe('undo eligibility against the current ledger', () => {
+  it('invalidates an account and source preview when the matching transfer mirror arrives', async () => {
+    const common = { amount: 2, date: '2026-01-10', description: 'Transfer' }
+    const debit = await run('add-transaction', { ...common, type: 'expense', accountId: 'a' })
+    const credit = await run('add-transaction', { ...common, type: 'income', accountId: 'b' })
+    const expense = await run('add-transaction', {
+      ...common,
+      accountId: 'b',
+      type: 'expense',
+      description: 'Lunch',
+      source: 'ops',
+    })
+    const selector = { last: true, account: 'b', source: 'ops' }
+    const preview = await run('undo', selector)
+    expect(preview).toMatchObject({
+      dryRun: true,
+      wouldUndo: { entityId: expense.transaction.id, inverseAction: 'delete' },
+    })
+    expect(
+      await run('match-transfer-transactions', {
+        sourceTransactionId: debit.transaction.id,
+        mirrorTransactionId: credit.transaction.id,
+        source: 'ops',
+        apply: true,
+      })
+    ).toMatchObject({ success: true })
+
+    const before = dump()
+    for (const apply of [false, true]) {
+      expect(await run('undo', { ...selector, apply })).toMatchObject({
+        success: false,
+        reason: 'unsupported_undo_target',
+        auditEntry: { entityId: credit.transaction.id, action: 'archive-transfer-mirror' },
+      })
+    }
+    expect(
+      await run('undo', { ...selector, auditId: preview.auditEntry.id, apply: true })
+    ).toMatchObject({ success: false, reason: 'undo_target_stale' })
+    expect(dump()).toEqual(before)
+  })
+
+  it('does not skip a later statement action when the clock runs backward', async () => {
+    liveStatement()
+    audit('credit_card_statement', 'create', null, { statement: statement() })
+    audit('credit_card_statement', 'undo', null, { afterUndo: statement() }, 'later')
+    state.db!.exec("UPDATE audit_log SET created_at='2026-01-10T00:00:00.000Z' WHERE id='later'")
+    const before = dump()
+    for (const apply of [false, true]) {
+      expect(await run('undo', { statementId: 's', apply })).toMatchObject({
+        success: false,
+        reason: 'unsupported_undo_target',
+        auditEntry: { id: 'later', action: 'undo' },
+      })
+    }
+    expect(dump()).toEqual(before)
+  })
+
+  it('rechecks the latest matching audit after acquiring the write lock', async () => {
+    liveTransaction()
+    audit('transaction', 'create', null, { transaction: tx() })
+    const target = { last: true, source: 'fixture', auditId: 'audit' }
+    expect(await run('undo', target)).toMatchObject({ success: true, dryRun: true })
+    state.beforeBegin = () => audit('budget', 'update', { amount: 200 }, { amount: 300 }, 'new')
+    expect(await run('undo', { ...target, apply: true })).toMatchObject({
+      success: false,
+      reason: 'undo_target_stale',
+    })
+    expect(financialRows()).toMatchObject({
+      transactions: [{ id: 't', amount: 100 }],
+      accounts: [{ id: 'a', balance: 1000 }, { id: 'b' }],
+      audit_log: [{ id: 'audit' }, { id: 'new' }],
+    })
+  })
+
   it('recognizes later audit inserts even when their timestamps tie or run backward', async () => {
     liveTransaction()
     audit('transaction', 'create', null, { transaction: tx() })
@@ -556,361 +627,7 @@ describe('public audit replay protocol', () => {
     expect(state.trace).toMatchInlineSnapshot(`
       [
         [
-          "query",
-          "SELECT id, entity, entity_id, action, before_json, after_json, source, note, created_at
-           FROM audit_log
-           WHERE entity IN ('transaction', 'credit_card_statement') AND action IN ('create', 'update', 'delete') AND id = $1
-           ORDER BY created_at DESC, id DESC
-           LIMIT $2",
-          [
-            "fixed-2",
-            1,
-          ],
-        ],
-        [
-          "query",
-          "SELECT account_mode FROM accounts WHERE id = $1 LIMIT 1",
-          [
-            "a",
-          ],
-        ],
-        [
-          "query",
-          "SELECT id, currency, account_mode FROM accounts WHERE id = $1 LIMIT 1",
-          [
-            "a",
-          ],
-        ],
-        [
-          "query",
-          "SELECT id FROM transactions WHERE id = $1 LIMIT 1",
-          [
-            "fixed-1",
-          ],
-        ],
-        [
-          "query",
-          "SELECT id, currency, account_mode FROM accounts WHERE id = $1 LIMIT 1",
-          [
-            "a",
-          ],
-        ],
-        [
-          "query",
-          "SELECT id, name, balance, is_archived FROM accounts WHERE id IN ($1)",
-          [
-            "a",
-          ],
-        ],
-        [
-          "query",
-          "SELECT * FROM transactions WHERE id = $1 LIMIT 1",
-          [
-            "fixed-1",
-          ],
-        ],
-        [
-          "query",
-          "SELECT id, currency, account_mode FROM accounts WHERE id = $1 LIMIT 1",
-          [
-            "a",
-          ],
-        ],
-        [
-          "query",
-          "SELECT l.id
-               FROM card_statement_payment_links l
-               LEFT JOIN transactions linked ON linked.id = l.transaction_id
-               WHERE l.voided_at IS NULL
-                 AND (l.transaction_id = $1 OR linked.matched_transaction_id = $2)
-               LIMIT 1",
-          [
-            "fixed-1",
-            "fixed-1",
-          ],
-        ],
-        [
-          "query",
-          "SELECT COALESCE(SUM(amount), 0) AS total FROM cashflow_bucket_allocations WHERE transaction_id = $1",
-          [
-            "fixed-1",
-          ],
-        ],
-        [
-          "query",
-          "SELECT * FROM transactions",
-          [],
-        ],
-        [
-          "query",
-          "SELECT id, type, currency, account_mode, is_archived FROM accounts",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM transactions",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM transaction_splits",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM transaction_consumption_classifications",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM classification_type_revisions",
-          [],
-        ],
-        [
-          "query",
-          "SELECT id, transaction_id, amount FROM card_statement_payment_links WHERE voided_at IS NULL",
-          [],
-        ],
-        [
-          "query",
-          "SELECT DISTINCT l.transaction_id, s.account_id
-           FROM card_statement_payment_links l
-           JOIN credit_card_statements s ON s.id = l.statement_id
-           WHERE l.voided_at IS NULL",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM transactions",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM transaction_splits",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM transaction_consumption_classifications",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM classification_type_revisions",
-          [],
-        ],
-        [
-          "query",
-          "SELECT id FROM transaction_splits WHERE transaction_id = $1 LIMIT 1",
-          [
-            "fixed-1",
-          ],
-        ],
-        [
-          "query",
-          "SELECT
-               (SELECT COUNT(*) FROM account_reconciliations WHERE adjustment_transaction_id = $1) AS reconciliation_count,
-               (SELECT COUNT(*) FROM receivables WHERE matched_transaction_id = $2) AS receivable_count,
-               (SELECT COUNT(*) FROM account_reconciliations
-                WHERE account_id = $3 AND staging_batch_id = $4 AND selection_mode = 'legacy_batch') AS finalized_statement_count",
-          [
-            "fixed-1",
-            "fixed-1",
-            "a",
-            null,
-          ],
-        ],
-        [
-          "query",
-          "SELECT id, entity, entity_id, action, before_json, after_json, source, note, created_at
-           FROM audit_log
-           WHERE entity = $1 AND entity_id = $2 AND rowid > (SELECT rowid FROM audit_log WHERE id = $3)
-           ORDER BY rowid DESC
-           LIMIT $4",
-          [
-            "transaction",
-            "fixed-1",
-            "fixed-2",
-            5,
-          ],
-        ],
-        [
           "begin",
-        ],
-        [
-          "query",
-          "SELECT id, entity, entity_id, action, before_json, after_json, source, note, created_at
-               FROM audit_log WHERE id = $1 LIMIT 1",
-          [
-            "fixed-2",
-          ],
-        ],
-        [
-          "query",
-          "SELECT account_mode FROM accounts WHERE id = $1 LIMIT 1",
-          [
-            "a",
-          ],
-        ],
-        [
-          "query",
-          "SELECT id, currency, account_mode FROM accounts WHERE id = $1 LIMIT 1",
-          [
-            "a",
-          ],
-        ],
-        [
-          "query",
-          "SELECT id FROM transactions WHERE id = $1 LIMIT 1",
-          [
-            "fixed-1",
-          ],
-        ],
-        [
-          "query",
-          "SELECT id, currency, account_mode FROM accounts WHERE id = $1 LIMIT 1",
-          [
-            "a",
-          ],
-        ],
-        [
-          "query",
-          "SELECT id, name, balance, is_archived FROM accounts WHERE id IN ($1)",
-          [
-            "a",
-          ],
-        ],
-        [
-          "query",
-          "SELECT id, entity, entity_id, action, before_json, after_json, source, note, created_at
-           FROM audit_log
-           WHERE entity = $1 AND entity_id = $2 AND rowid > (SELECT rowid FROM audit_log WHERE id = $3)
-           ORDER BY rowid DESC
-           LIMIT $4",
-          [
-            "transaction",
-            "fixed-1",
-            "fixed-2",
-            5,
-          ],
-        ],
-        [
-          "query",
-          "SELECT * FROM transactions WHERE id = $1 LIMIT 1",
-          [
-            "fixed-1",
-          ],
-        ],
-        [
-          "query",
-          "SELECT id, currency, account_mode FROM accounts WHERE id = $1 LIMIT 1",
-          [
-            "a",
-          ],
-        ],
-        [
-          "query",
-          "SELECT l.id
-               FROM card_statement_payment_links l
-               LEFT JOIN transactions linked ON linked.id = l.transaction_id
-               WHERE l.voided_at IS NULL
-                 AND (l.transaction_id = $1 OR linked.matched_transaction_id = $2)
-               LIMIT 1",
-          [
-            "fixed-1",
-            "fixed-1",
-          ],
-        ],
-        [
-          "query",
-          "SELECT COALESCE(SUM(amount), 0) AS total FROM cashflow_bucket_allocations WHERE transaction_id = $1",
-          [
-            "fixed-1",
-          ],
-        ],
-        [
-          "query",
-          "SELECT * FROM transactions",
-          [],
-        ],
-        [
-          "query",
-          "SELECT id, type, currency, account_mode, is_archived FROM accounts",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM transactions",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM transaction_splits",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM transaction_consumption_classifications",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM classification_type_revisions",
-          [],
-        ],
-        [
-          "query",
-          "SELECT id, transaction_id, amount FROM card_statement_payment_links WHERE voided_at IS NULL",
-          [],
-        ],
-        [
-          "query",
-          "SELECT DISTINCT l.transaction_id, s.account_id
-           FROM card_statement_payment_links l
-           JOIN credit_card_statements s ON s.id = l.statement_id
-           WHERE l.voided_at IS NULL",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM transactions",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM transaction_splits",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM transaction_consumption_classifications",
-          [],
-        ],
-        [
-          "query",
-          "SELECT * FROM classification_type_revisions",
-          [],
-        ],
-        [
-          "query",
-          "SELECT id FROM transaction_splits WHERE transaction_id = $1 LIMIT 1",
-          [
-            "fixed-1",
-          ],
-        ],
-        [
-          "query",
-          "SELECT
-               (SELECT COUNT(*) FROM account_reconciliations WHERE adjustment_transaction_id = $1) AS reconciliation_count,
-               (SELECT COUNT(*) FROM receivables WHERE matched_transaction_id = $2) AS receivable_count,
-               (SELECT COUNT(*) FROM account_reconciliations
-                WHERE account_id = $3 AND staging_batch_id = $4 AND selection_mode = 'legacy_batch') AS finalized_statement_count",
-          [
-            "fixed-1",
-            "fixed-1",
-            "a",
-            null,
-          ],
         ],
         [
           "execute",

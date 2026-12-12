@@ -4,6 +4,15 @@ All notable changes to Shikin are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **For scripts and assistants:** MCP assistants are no longer told to call `automation-context` before everything. For simple questions they call the specific tool; `automation-context` is for broad overviews and setup.
+- **For scripts and assistants:** `query-transactions` with a category now lists a split transaction once. `amount` and `splits` still show the whole entry, and the new `categoryMatchedAmount` shows only the matching share. For category totals, use `get-spending-summary` with `scope.categoryIds`. Restart any paging cursor made with a category filter before upgrading once, or newly matching rows can be skipped.
+
+### Fixed
+
+- `undo` for the latest change no longer skips over a correction or budget edit it cannot reverse; it now stops and says which tool to use. Applying requires the exact `auditId` from the preview.
+
 ## [1.3.3] - 2026-12-11
 
 **Back up before upgrading.** Update the desktop app and the `shikin` CLI together, then open the updated app before using the CLI. The app upgrades the database on startup; older versions cannot open the upgraded ledger.

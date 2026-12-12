@@ -778,7 +778,7 @@
     },
     {
       "name": "query-transactions",
-      "description": "Search and exhaustively traverse transactions with a bounded, snapshot-consistent keyset cursor.",
+      "description": "Search transactions with a snapshot-consistent keyset cursor. With categoryId, categoryMatchedAmount is the matched share, not the whole amount. For totals use get-spending-summary with scope.categoryIds.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -792,7 +792,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
-            "description": "Filter by category ID"
+            "description": "Match category allocations, including splits"
           },
           "type": {
             "type": "string",
@@ -5525,14 +5525,14 @@
     },
     {
       "name": "undo",
-      "description": "Preview or apply a safe rollback for the latest matching transaction or credit-card-statement audit entry. Dry-run is the default; pass apply=true to write.",
+      "description": "Preview a transaction or card statement rollback. Never skips unsupported changes. Confirm the preview, then pass its auditId with apply=true.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "last": {
             "type": "boolean",
             "default": false,
-            "description": "Select the latest matching undoable audit entry"
+            "description": "Select the latest matching audit entry; apply requires its auditId"
           },
           "source": {
             "type": "string",
@@ -5601,6 +5601,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
       "annotations": {
+        "destructiveHint": true,
         "readOnlyHint": false
       },
       "execution": {
@@ -5745,7 +5746,7 @@
     },
     {
       "name": "automation-context",
-      "description": "Return one consolidated automation context payload for setup readiness, accounts, aliases, budgets, subscriptions, cards, recurring bills, support surfaces, and recent audits.",
+      "description": "Use for a broad ledger overview or setup/context questions, not simple questions with a dedicated tool. Includes accounts, aliases, budgets, subscriptions, cards, recurring bills, support and recent audits.",
       "inputSchema": {
         "type": "object",
         "properties": {

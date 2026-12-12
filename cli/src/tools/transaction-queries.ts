@@ -15,6 +15,7 @@ import {
   query,
   transaction,
   fromCentavos,
+  assetCode,
   boundedText,
   isoDate,
   resolveAccountId,
@@ -37,6 +38,7 @@ import {
 } from '../transaction-values.js'
 
 const placeholderStatusSchema = z.enum(['unresolved', 'resolved', 'split', 'cancelled'])
+const storedDenominationSchema = assetCode('Stored transaction denomination')
 
 type QueriedTransactionRow = {
   id: string
@@ -112,6 +114,46 @@ type TransactionSplitRow = {
   subcategory_name: string | null
 }
 
+function matchedCategoryCentavos(
+  amount: number,
+  splits: readonly TransactionSplitRow[],
+  categoryId: string
+): number | null {
+  if (!Number.isSafeInteger(amount) || amount < 0) return null
+  if (!splits.length) return amount
+
+  let total = 0
+  let matched = 0
+  for (const split of splits) {
+    if (!Number.isSafeInteger(split.amount) || split.amount <= 0) return null
+    total += split.amount
+    if (total > amount) return null
+    if (split.category_id === categoryId) matched += split.amount
+  }
+  return total === amount ? matched : null
+}
+
+function categoryMatchOutput(
+  row: QueriedTransactionRow,
+  splits: readonly TransactionSplitRow[],
+  categoryId: string
+) {
+  // Splits inherit the parent currency; do not convert or aggregate across transactions.
+  const hasCurrency = storedDenominationSchema.safeParse(row.currency).success
+  const centavos = hasCurrency ? matchedCategoryCentavos(row.amount, splits, categoryId) : null
+  return {
+    categoryMatchedAmount: centavos === null ? null : fromCentavos(centavos),
+    categoryMatchedAmountCentavos: centavos,
+    ...(centavos === null
+      ? {
+          categoryMatchIssue: hasCurrency
+            ? 'invalid_category_allocations'
+            : 'invalid_currency_data',
+        }
+      : {}),
+  }
+}
+
 function encodeTransactionCursor(payload: TransactionCursorPayload): string {
   const body = JSON.stringify(payload)
   const checksum = sha256Fingerprint(body)
@@ -151,10 +193,14 @@ function decodeTransactionCursor(value: string): TransactionCursorPayload {
 export const queryTransactions: ToolDefinition = {
   name: 'query-transactions',
   description:
-    'Search and exhaustively traverse transactions with a bounded, snapshot-consistent keyset cursor.',
+    'Search transactions with a snapshot-consistent keyset cursor. With categoryId, categoryMatchedAmount is the matched share, not the whole amount. For totals use get-spending-summary with scope.categoryIds.',
   schema: z.object({
     accountId: boundedText('Account ID', 'Filter by account ID', 128).optional(),
-    categoryId: boundedText('Category ID', 'Filter by category ID', 128).optional(),
+    categoryId: boundedText(
+      'Category ID',
+      'Match category allocations, including splits',
+      128
+    ).optional(),
     type: z.enum(['expense', 'income', 'transfer']).optional(),
     status: z.enum(['pending', 'posted', 'cleared']).optional(),
     ledgerTreatment: z.enum(['normal', 'staged_no_balance_impact']).optional(),
@@ -244,6 +290,8 @@ export const queryTransactions: ToolDefinition = {
           search: search ?? null,
           tagKey,
           order: ['date:desc', 'created_at:desc', 'id:desc'],
+          // A parent-only category cursor could skip split matches that sort before its last row.
+          ...(categoryId ? { categoryMatching: 'allocations' } : {}),
         }
         let selection: ReturnType<typeof scopedActual> | null = null
         let scopedDefinition: unknown = null
@@ -390,7 +438,15 @@ export const queryTransactions: ToolDefinition = {
             `(t.account_id = $${params.length - 1} OR t.transfer_to_account_id = $${params.length})`
           )
         }
-        if (categoryId) add((p) => `t.category_id = ${p}`, categoryId)
+        if (categoryId) {
+          params.push(categoryId, categoryId)
+          conditions.push(`(EXISTS (
+            SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id
+              AND s.category_id = $${params.length - 1}
+          ) OR (t.category_id = $${params.length} AND NOT EXISTS (
+            SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id
+          )))`)
+        }
         if (type) add((p) => `t.type = ${p}`, type)
         if (status) add((p) => `COALESCE(NULLIF(TRIM(t.status), ''), 'posted') = ${p}`, status)
         if (ledgerTreatment)
@@ -530,65 +586,69 @@ export const queryTransactions: ToolDefinition = {
                 id: last.id,
               })
             : null
-        const transactions = pageRows.map((t) => ({
-          id: t.id,
-          description: t.description,
-          amount: fromCentavos(t.amount),
-          currency: t.currency,
-          type: t.type,
-          category: t.category_name,
-          account: t.account_name,
-          transferToAccountId: t.transfer_to_account_id,
-          transferToAccount: t.transfer_to_account_name,
-          date: t.date,
-          createdAt: t.created_at,
-          notes: t.notes,
-          status: t.status,
-          source: t.source,
-          note: t.note,
-          recurringRuleId: t.recurring_rule_id,
-          ledgerTreatment: normalizeLedgerTreatment(t.ledger_treatment),
-          reportingTreatment: normalizeReportingTreatment(t.reporting_treatment),
-          transactionKind: t.transaction_kind ?? 'standard',
-          stagingBatchId: t.staging_batch_id,
-          finalizationId: t.finalization_id,
-          reconciliationId: t.reconciliation_id,
-          reconciliation: t.reconciliation_id
-            ? {
-                id: t.reconciliation_id,
-                accountId: t.reconciliation_account_id,
-                date: t.reconciliation_date,
-                adjustmentAmount: fromCentavos(t.reconciliation_adjustment_amount ?? 0),
-                adjustmentAmountCentavos: t.reconciliation_adjustment_amount,
-                stagingBatchId: t.reconciliation_staging_batch_id,
-                statementStartDate: t.statement_start_date,
-                statementEndDate: t.statement_end_date,
-                source: t.reconciliation_source,
-                note: t.reconciliation_note,
-              }
-            : null,
-          matchedTransactionId: t.matched_transaction_id,
-          isArchived: t.is_archived === 1,
-          ...transactionTagOutput(parseStoredTransactionTags(t.tags)),
-          splits: (splitsByTransaction.get(t.id) ?? []).map((split) => ({
-            id: split.id,
-            categoryId: split.category_id,
-            category: split.category_name,
-            subcategoryId: split.subcategory_id,
-            subcategory: split.subcategory_name,
-            amount: fromCentavos(split.amount),
-            amountCentavos: split.amount,
-            notes: split.notes,
-            createdAt: split.created_at,
-          })),
-          isPlaceholder: Boolean(t.is_placeholder),
-          placeholderStatus: t.placeholder_status,
-          resolvedAt: t.resolved_at,
-          resolvedByTransactionId: t.resolved_by_transaction_id,
-          placeholderReason: t.placeholder_reason,
-          placeholderParentTransactionId: t.placeholder_parent_transaction_id,
-          fxEvidence: publicFxEvidence(fxEvidenceByTransaction.get(t.id) ?? null),
-        }))
+        const transactions = pageRows.map((t) => {
+          const splits = splitsByTransaction.get(t.id) ?? []
+          return {
+            id: t.id,
+            description: t.description,
+            amount: fromCentavos(t.amount),
+            currency: t.currency,
+            ...(categoryId ? categoryMatchOutput(t, splits, categoryId) : {}),
+            type: t.type,
+            category: t.category_name,
+            account: t.account_name,
+            transferToAccountId: t.transfer_to_account_id,
+            transferToAccount: t.transfer_to_account_name,
+            date: t.date,
+            createdAt: t.created_at,
+            notes: t.notes,
+            status: t.status,
+            source: t.source,
+            note: t.note,
+            recurringRuleId: t.recurring_rule_id,
+            ledgerTreatment: normalizeLedgerTreatment(t.ledger_treatment),
+            reportingTreatment: normalizeReportingTreatment(t.reporting_treatment),
+            transactionKind: t.transaction_kind ?? 'standard',
+            stagingBatchId: t.staging_batch_id,
+            finalizationId: t.finalization_id,
+            reconciliationId: t.reconciliation_id,
+            reconciliation: t.reconciliation_id
+              ? {
+                  id: t.reconciliation_id,
+                  accountId: t.reconciliation_account_id,
+                  date: t.reconciliation_date,
+                  adjustmentAmount: fromCentavos(t.reconciliation_adjustment_amount ?? 0),
+                  adjustmentAmountCentavos: t.reconciliation_adjustment_amount,
+                  stagingBatchId: t.reconciliation_staging_batch_id,
+                  statementStartDate: t.statement_start_date,
+                  statementEndDate: t.statement_end_date,
+                  source: t.reconciliation_source,
+                  note: t.reconciliation_note,
+                }
+              : null,
+            matchedTransactionId: t.matched_transaction_id,
+            isArchived: t.is_archived === 1,
+            ...transactionTagOutput(parseStoredTransactionTags(t.tags)),
+            splits: splits.map((split) => ({
+              id: split.id,
+              categoryId: split.category_id,
+              category: split.category_name,
+              subcategoryId: split.subcategory_id,
+              subcategory: split.subcategory_name,
+              amount: fromCentavos(split.amount),
+              amountCentavos: split.amount,
+              notes: split.notes,
+              createdAt: split.created_at,
+            })),
+            isPlaceholder: Boolean(t.is_placeholder),
+            placeholderStatus: t.placeholder_status,
+            resolvedAt: t.resolved_at,
+            resolvedByTransactionId: t.resolved_by_transaction_id,
+            placeholderReason: t.placeholder_reason,
+            placeholderParentTransactionId: t.placeholder_parent_transaction_id,
+            fxEvidence: publicFxEvidence(fxEvidenceByTransaction.get(t.id) ?? null),
+          }
+        })
         return {
           success: true,
           ...(selection

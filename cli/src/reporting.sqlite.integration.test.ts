@@ -77,6 +77,188 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+describe('itemized transaction category lookup', () => {
+  it('shows the USD 7.99 category as a USD 6 split share and a USD 1.99 unsplit transaction', async () => {
+    const result = await run('query-transactions', { categoryId: 'other' })
+    expect(result).toMatchObject({
+      success: true,
+      count: 2,
+      totalMatched: 2,
+      hasMore: false,
+      transactions: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'split',
+          amount: 10.01,
+          currency: 'USD',
+          category: 'Food',
+          categoryMatchedAmount: 6,
+          categoryMatchedAmountCentavos: 600,
+          splits: expect.arrayContaining([
+            expect.objectContaining({ categoryId: 'food', amount: 4.01, amountCentavos: 401 }),
+            expect.objectContaining({ categoryId: 'other', amount: 6, amountCentavos: 600 }),
+          ]),
+        }),
+        expect.objectContaining({
+          id: 'unsplit',
+          amount: 1.99,
+          currency: 'USD',
+          categoryMatchedAmount: 1.99,
+          categoryMatchedAmountCentavos: 199,
+          splits: [],
+        }),
+      ]),
+    })
+
+    const summary = await run('get-spending-summary', {
+      scope: { categoryIds: ['other'] },
+      asOf: '2026-06-18',
+      currency: 'USD',
+      detail: 'full',
+    })
+    expect(summary).toMatchObject({ complete: true, totalExpenses: 7.99, contributorCount: 2 })
+    const scoped = await run('query-transactions', summary.contributorQuery)
+    expect(scoped).toMatchObject({ success: true, totalMatched: 2 })
+    for (const row of scoped.transactions) expect(row).not.toHaveProperty('categoryMatchedAmount')
+  })
+
+  it.each(['USDT', ' usdt '])('returns split and unsplit shares in stored %j', async (currency) => {
+    const db = state.db!
+    db.exec("UPDATE accounts SET currency = 'USDT' WHERE id = 'account'")
+    db.prepare("UPDATE transactions SET currency = ? WHERE account_id = 'account'").run(currency)
+
+    const result = await run('query-transactions', { categoryId: 'other' })
+    expect(result).toMatchObject({
+      success: true,
+      totalMatched: 2,
+      transactions: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'split',
+          currency,
+          amount: 10.01,
+          categoryMatchedAmount: 6,
+          categoryMatchedAmountCentavos: 600,
+        }),
+        expect.objectContaining({
+          id: 'unsplit',
+          currency,
+          amount: 1.99,
+          categoryMatchedAmount: 1.99,
+          categoryMatchedAmountCentavos: 199,
+        }),
+      ]),
+    })
+    for (const row of result.transactions) expect(row).not.toHaveProperty('categoryMatchIssue')
+  })
+
+  it('ignores a stale parent category and keeps itemized shares in their own currencies', async () => {
+    state.db!.exec(`
+      INSERT INTO categories (id,name,type) VALUES ('stale','Stale parent','expense');
+      UPDATE transactions SET category_id = 'stale' WHERE id = 'split';
+    `)
+    expense('eur', 255, 'EUR', 'other')
+    expect(await run('query-transactions', { categoryId: 'stale' })).toMatchObject({
+      success: true,
+      totalMatched: 0,
+      transactions: [],
+    })
+    expect(await run('query-transactions', { categoryId: 'other' })).toMatchObject({
+      success: true,
+      totalMatched: 3,
+      transactions: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'split',
+          currency: 'USD',
+          categoryMatchedAmountCentavos: 600,
+        }),
+        expect.objectContaining({ id: 'eur', currency: 'EUR', categoryMatchedAmountCentavos: 255 }),
+      ]),
+    })
+  })
+
+  it('counts duplicate matching splits once and combines category, tag and dates through keyset pages', async () => {
+    expense('untagged', 100, 'USD', 'other')
+    expense('outside', 200, 'USD', 'other')
+    state.db!.exec(`
+      UPDATE transaction_splits SET amount = 350 WHERE id = 'split-other';
+      INSERT INTO transaction_splits (id,transaction_id,category_id,amount)
+        VALUES ('second-other', 'split', 'other', 250);
+      UPDATE transactions SET tags = '["Receipt"]', created_at = '2026-06-15T13:00:00Z'
+        WHERE id IN ('split', 'unsplit', 'outside');
+      UPDATE transactions SET date = '2026-06-16' WHERE id = 'outside';
+    `)
+    const params = {
+      categoryId: 'other',
+      tag: 'Receipt',
+      startDate: '2026-06-15',
+      endDate: '2026-06-15',
+      limit: 1,
+    }
+    const first = await run('query-transactions', params)
+    expect(first).toMatchObject({
+      success: true,
+      totalMatched: 2,
+      count: 1,
+      hasMore: true,
+      transactions: [{ id: 'unsplit', categoryMatchedAmountCentavos: 199 }],
+    })
+    const page = { ...params, tag: 'receipt', cursor: first.nextCursor }
+    expect(await run('query-transactions', page)).toMatchObject({
+      success: true,
+      totalMatched: 2,
+      count: 1,
+      hasMore: false,
+      nextCursor: null,
+      transactions: [{ id: 'split', amount: 10.01, categoryMatchedAmountCentavos: 600 }],
+    })
+
+    expect(await run('query-transactions', { ...page, categoryId: 'food' })).toMatchObject({
+      success: false,
+      reason: 'cursor_filter_mismatch',
+    })
+    state.db!.exec("UPDATE transaction_splits SET amount = 251 WHERE id = 'second-other'")
+    expect(await run('query-transactions', page)).toMatchObject({
+      success: false,
+      reason: 'cursor_stale',
+    })
+  })
+
+  it.each([
+    [
+      "UPDATE transaction_splits SET amount = 400 WHERE id = 'split-food'",
+      'invalid_category_allocations',
+    ],
+    [
+      "UPDATE transaction_splits SET amount = -1 WHERE id = 'split-food'",
+      'invalid_category_allocations',
+    ],
+    [
+      "UPDATE transaction_splits SET amount = 400.5 WHERE id = 'split-food'",
+      'invalid_category_allocations',
+    ],
+    ["UPDATE transactions SET currency = '' WHERE id = 'split'", 'invalid_currency_data'],
+    ["UPDATE transactions SET currency = 'US-D' WHERE id = 'split'", 'invalid_currency_data'],
+  ])('withholds the matched share without hiding the parent for %s', async (sql, issue) => {
+    state.db!.exec(sql)
+    expect(await run('query-transactions', { categoryId: 'other' })).toMatchObject({
+      success: true,
+      totalMatched: 2,
+      transactions: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'split',
+          amount: 10.01,
+          categoryMatchedAmount: null,
+          categoryMatchedAmountCentavos: null,
+          categoryMatchIssue: issue,
+          splits: expect.arrayContaining([
+            expect.objectContaining({ categoryId: 'other', amountCentavos: 600 }),
+          ]),
+        }),
+        expect.objectContaining({ id: 'unsplit', categoryMatchedAmountCentavos: 199 }),
+      ]),
+    })
+  })
+})
+
 describe('gross reporting cross-reader SQLite parity', () => {
   it('matches canonical eligibility including staged, technical, excluded and invalid states', async () => {
     const candidates: CashFlowCandidate[] = [

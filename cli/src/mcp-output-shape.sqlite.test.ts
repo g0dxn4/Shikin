@@ -202,6 +202,45 @@ describe('automation-context: short by default, full on request', () => {
     )
   })
 
+  it('counts at most ten recent audits without reading their payloads in summary', async () => {
+    const db = state.db!
+    const auditPayload = vi.fn(() => '{"description":"Private purchase"}')
+    db.function('audit_payload', { deterministic: true }, auditPayload)
+    db.exec(`
+      ALTER TABLE audit_log RENAME COLUMN after_json TO stored_after_json;
+      ALTER TABLE audit_log ADD COLUMN after_json TEXT GENERATED ALWAYS AS (audit_payload()) VIRTUAL;
+      WITH RECURSIVE entries(n) AS (
+        VALUES (1) UNION ALL SELECT n + 1 FROM entries WHERE n < 12
+      )
+      INSERT INTO audit_log (id, entity, action)
+      SELECT printf('audit-%02d', n), 'transaction', 'update' FROM entries;
+    `)
+    auditPayload.mockClear()
+
+    const short = await run('automation-context', { detail: 'summary', redacted: true })
+    expect(short.recentAuditEntries).toEqual({ count: 10, redacted: true })
+    expect(auditPayload).not.toHaveBeenCalled()
+
+    const full = await run('automation-context', { detail: 'full', redacted: true })
+    expect(full.recentAuditEntries.count).toBe(short.recentAuditEntries.count)
+    expect(full.recentAuditEntries.rows).toHaveLength(10)
+    expect(full.recentAuditEntries.rows[0]).toMatchObject({
+      id: 'audit-12',
+      after: { description: '[REDACTED]' },
+    })
+  })
+
+  it('reports missing audit history as a gap in summary and full detail', async () => {
+    state.db!.exec('DROP TABLE audit_log')
+    for (const detail of ['summary', 'full']) {
+      const result = await run('automation-context', { detail })
+      expect(result.recentAuditEntries.count).toBe(0)
+      expect(result.gaps).toContainEqual(
+        expect.objectContaining({ section: 'recentAuditEntries', severity: 'gap' })
+      )
+    }
+  })
+
   it('never turns a card without a statement into a zero due', async () => {
     state.db!.exec('DELETE FROM credit_card_statements')
     const context = await run('automation-context')

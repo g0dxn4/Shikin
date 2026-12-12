@@ -123,13 +123,36 @@ function formatUndoBalanceImpact(
   return { affectsBalances: accounts.length > 0, accounts, deltas: accounts }
 }
 
+function undoGuidance(entry: AuditLogRow) {
+  if (entry.entity === 'transaction' && entry.action === 'correct-metadata')
+    return 'Use correct-transaction-metadata to set the intended values.'
+  if (entry.entity === 'budget') {
+    if (entry.action === 'delete')
+      return 'A deleted budget and its history cannot be restored by undo. Create a new budget if needed.'
+    return 'Use upsert-budget to set the intended budget values.'
+  }
+  if (entry.action === 'undo')
+    return 'Undo does not support redo. Review the item and edit it directly.'
+  return 'Review this change with audit-show and correct the item directly.'
+}
+
 function buildUndoPlan(entry: AuditLogRow): UndoPlan | ReturnType<typeof failure> {
   if (!supportedAuditEntity(entry.entity) || !supportedAuditAction(entry.action)) {
     return failure(
       'unsupported_undo_target',
-      `Audit entry ${entry.id} is ${entry.entity}/${entry.action}, which cannot be undone safely by this tool.`
+      `Audit entry ${entry.id} (${entry.entity}/${entry.action}) cannot be undone. Nothing changed. ${undoGuidance(entry)}`,
+      {
+        auditEntry: {
+          id: entry.id,
+          entity: entry.entity,
+          entityId: entry.entity_id,
+          action: entry.action,
+        },
+      }
     )
   }
+  const protectedSemanticsFailure = protectedUndoSemanticsFailure(entry)
+  if (protectedSemanticsFailure) return protectedSemanticsFailure
 
   const before = parseAuditJson(entry.before_json)
   const after = parseAuditJson(entry.after_json)
@@ -261,7 +284,7 @@ function dependentAuditRows(entry: AuditLogRow, limit = 5) {
   )
 }
 
-function findUndoAuditEntry(input: {
+type UndoSelection = {
   auditId?: string
   transactionId?: string
   statementId?: string
@@ -270,8 +293,15 @@ function findUndoAuditEntry(input: {
   since?: string
   command?: string
   account?: string
-}) {
-  const targetCount = [input.auditId, input.transactionId, input.statementId].filter(Boolean).length
+}
+
+function findUndoAuditEntry(
+  input: UndoSelection,
+  expectedId = input.last ? input.auditId : undefined
+) {
+  // With last, auditId pins the preview; filtering by it would hide a newer match.
+  const exactId = input.last ? undefined : input.auditId
+  const targetCount = [exactId, input.transactionId, input.statementId].filter(Boolean).length
   if (targetCount > 1) {
     return failure(
       'undo_target_conflict',
@@ -285,16 +315,13 @@ function findUndoAuditEntry(input: {
     )
   }
 
-  const filters = [
-    "entity IN ('transaction', 'credit_card_statement')",
-    "action IN ('create', 'update', 'delete')",
-  ]
+  const filters: string[] = []
   const params: unknown[] = []
   const addFilter = (sql: string, value: unknown) => {
     params.push(value)
     filters.push(sql.replace('?', `$${params.length}`))
   }
-  if (input.auditId) addFilter('id = ?', input.auditId)
+  if (exactId) addFilter('id = ?', exactId)
   if (input.transactionId) {
     addFilter('entity = ?', 'transaction')
     addFilter('entity_id = ?', input.transactionId)
@@ -309,33 +336,47 @@ function findUndoAuditEntry(input: {
   if (input.account) {
     const resolved = resolveAccountId(undefined, input.account)
     if (!resolved.success) return resolved
+    filters.push("entity IN ('transaction', 'credit_card_statement')")
+    // Corrections store raw rows, transfer mirrors flat public rows, and undo its own envelope.
     const paths = [
       'transaction.accountId',
       'transaction.transferToAccountId',
+      'transaction.account_id',
+      'transaction.transfer_to_account_id',
+      'accountId',
+      'transferToAccountId',
+      'account_id',
+      'transfer_to_account_id',
       'statement.accountId',
+      'statement.account_id',
     ]
-    const snapshotAccounts = ['before_json', 'after_json'].flatMap((column) =>
-      paths.map(
-        (path) => `CASE WHEN json_valid(${column}) THEN json_extract(${column}, '$.${path}') END`
+    const snapshotAccounts = ['before', 'after'].flatMap((side) =>
+      [...paths, `${side}Undo.accountId`, `${side}Undo.transferToAccountId`].map(
+        (path) =>
+          `CASE WHEN json_valid(${side}_json) THEN json_extract(${side}_json, '$.${path}') END`
       )
     )
     addFilter(`? IN (${snapshotAccounts.join(', ')})`, resolved.id)
   }
 
+  // Match dependentAuditRows: clocks can run backward and same-millisecond ULIDs are unordered.
   params.push(1)
   const [row] = query<AuditLogRow>(
     `SELECT id, entity, entity_id, action, before_json, after_json, source, note, created_at
      FROM audit_log
-     WHERE ${filters.join(' AND ')}
-     ORDER BY created_at DESC, id DESC
+     ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''}
+     ORDER BY rowid DESC
      LIMIT $${params.length}`,
     params
   )
-  if (!row) {
+  if (expectedId && row?.id !== expectedId) {
     return failure(
-      'undo_target_not_found',
-      'No undoable audit entry matched the requested filters.'
+      'undo_target_stale',
+      `Audit entry ${expectedId} is no longer the latest match. Preview again; nothing changed.`
     )
+  }
+  if (!row) {
+    return failure('undo_target_not_found', 'No audit entry matched the requested filters.')
   }
   return { success: true as const, entry: row }
 }
@@ -352,18 +393,15 @@ function applyUndoBalanceDeltas(balanceImpact: UndoPlan['balanceImpact']) {
 
 function applyUndoPlan(
   previewEntry: AuditLogRow,
-  source: string | undefined,
+  selection: UndoSelection,
   note: string | undefined,
   allowDependentWrites: boolean
 ) {
   return transaction(() => {
-    const entry = (query<AuditLogRow>(
-      `SELECT id, entity, entity_id, action, before_json, after_json, source, note, created_at
-         FROM audit_log WHERE id = $1 LIMIT 1`,
-      [previewEntry.id]
-    ) ?? [])[0]
+    const found = findUndoAuditEntry(selection, previewEntry.id)
+    if (!found.success) return found
+    const entry = found.entry
     if (
-      !entry ||
       entry.entity !== previewEntry.entity ||
       entry.entity_id !== previewEntry.entity_id ||
       entry.action !== previewEntry.action ||
@@ -372,8 +410,6 @@ function applyUndoPlan(
     ) {
       throw new Error(`Audit entry ${previewEntry.id} changed; refresh the undo preview.`)
     }
-    const protectedSemanticsFailure = protectedUndoSemanticsFailure(entry)
-    if (protectedSemanticsFailure) throw new Error(protectedSemanticsFailure.message)
     const plan = buildUndoPlan(entry)
     if ('success' in plan) throw new Error(plan.message)
     const currentDependentWrites = dependentAuditRows(entry)
@@ -431,7 +467,7 @@ function applyUndoPlan(
         afterUndo: plan.afterUndo,
         balanceImpact: plan.balanceImpact,
       },
-      source: source ?? 'undo',
+      source: selection.source ?? 'undo',
       note,
     })
     return plan
@@ -441,13 +477,13 @@ function applyUndoPlan(
 export const undo: ToolDefinition = {
   name: 'undo',
   description:
-    'Preview or apply a safe rollback for the latest matching transaction or credit-card-statement audit entry. Dry-run is the default; pass apply=true to write.',
+    'Preview a transaction or card statement rollback. Never skips unsupported changes. Confirm the preview, then pass its auditId with apply=true.',
   schema: z.object({
     last: z
       .boolean()
       .optional()
       .default(false)
-      .describe('Select the latest matching undoable audit entry'),
+      .describe('Select the latest matching audit entry; apply requires its auditId'),
     source: boundedText('Source', 'Optional provenance source filter', 120).optional(),
     since: z
       .string()
@@ -499,6 +535,7 @@ export const undo: ToolDefinition = {
     note: boundedText('Undo note', 'Optional audit note for the undo operation', 1000).optional(),
   }),
   effects: {
+    destructive: true,
     writesTo: [
       'transactions',
       'accounts',
@@ -509,37 +546,19 @@ export const undo: ToolDefinition = {
       'app_data_state',
     ],
   },
-  execute: async ({
-    last,
-    source,
-    since,
-    command,
-    account,
-    transactionId,
-    statementId,
-    auditId,
-    dryRun,
-    apply,
-    allowDependentWrites,
-    note,
-  }) => {
-    const found = findUndoAuditEntry({
-      auditId,
-      transactionId,
-      statementId,
-      last,
-      source,
-      since,
-      command,
-      account,
-    })
+  execute: async ({ dryRun, apply, allowDependentWrites, note, ...selection }) => {
+    const found = findUndoAuditEntry(selection)
     if (!found.success) return found
 
     const entry = found.entry
-    const protectedSemanticsFailure = protectedUndoSemanticsFailure(entry)
-    if (protectedSemanticsFailure) return protectedSemanticsFailure
     const plan = buildUndoPlan(entry)
     if ('success' in plan) return plan
+    if (apply && !dryRun && selection.last && !selection.auditId) {
+      return failure(
+        'undo_audit_id_required',
+        'Preview with last=true first. After confirmation, keep last=true and pass auditEntry.id as auditId with apply=true. Nothing changed.'
+      )
+    }
     if (plan.entity === 'transaction') assertCurrentTransactionUndoState(entry, plan)
     const dependentWrites = dependentAuditRows(entry).map((row) => formatAuditRow(row, false))
     if (dependentWrites.length > 0 && !allowDependentWrites) {
@@ -555,22 +574,20 @@ export const undo: ToolDefinition = {
         ? ' The original creation time is missing from this audit; a new creation time is used on restoration.'
         : ''
 
-    const preview = {
-      auditEntry: formatAuditRow(entry, false),
-      dependentWrites,
-      wouldUndo: plan,
-      requiresApply: !apply,
-    }
     if (!apply || dryRun) {
       return {
         success: true,
         dryRun: true,
-        ...preview,
+        auditEntry: formatAuditRow(entry, false),
+        dependentWrites,
+        wouldUndo: plan,
+        requiresApply: true,
         message: `Dry run: audit entry ${entry.id} would be undone with inverse action ${plan.inverseAction}.${timestampNotice}`,
       }
     }
 
-    const appliedPlan = applyUndoPlan(entry, source, note, allowDependentWrites)
+    const appliedPlan = applyUndoPlan(entry, selection, note, allowDependentWrites)
+    if ('success' in appliedPlan) return appliedPlan
     return {
       success: true,
       dryRun: false,

@@ -57,7 +57,7 @@ Automation context source inventory (kept here so future maintainers can audit e
 - support.goals: SQL `SELECT g.id, g.name, g.currency, g.target_amount, g.current_amount, g.deadline, g.account_id, g.notes, a.name AS account_name FROM goals g LEFT JOIN accounts a ON a.id = g.account_id ORDER BY g.deadline IS NULL ASC, g.deadline ASC, g.name ASC, g.id ASC`; mirrors existing `get-goal-status` table shape without invoking CLI. Summary totals are per currency (shared `goalTotalsByCurrency`); scalar totals only for a single currency. Display rows are capped after summaries are computed.
 - support.debt: SQL `SELECT id, name, currency, balance, credit_limit, statement_closing_day, payment_due_day FROM accounts WHERE type = 'credit_card' AND is_archived = 0 AND balance < 0 ORDER BY ABS(balance) DESC, name ASC, id ASC`; mirrors existing `get-debt-payoff-plan` source and its no-APR limitation.
 - support.investments: stored holdings and exact known cost basis, without price fetching. Discoverability points to `list-investments`, `manage-investment`, and `generate-portfolio-review`. Display rows are capped after summaries are computed.
-- recentAuditEntries: SQL `SELECT id, entity, entity_id, action, before_json, after_json, source, note, created_at FROM audit_log ORDER BY created_at DESC, id DESC LIMIT $1` via the shared audit formatter in `cli/src/audit-read.ts`.
+- recentAuditEntries: bounded count from `audit_log` for summary, latest rows via the shared audit reader in `cli/src/audit-read.ts` for full detail.
 */
 
 type BudgetContextRow = {
@@ -208,22 +208,22 @@ function getAccountsContext(redacted: boolean) {
   }
 }
 
-function getFinanceProfileContext(redacted: boolean) {
+function getFinanceProfileContext(redacted: boolean, summary: boolean) {
   const profile = getJsonSetting<unknown>(FINANCE_PROFILE_SETTING_KEY, {})
-  const present = isPlainObject(profile) && Object.keys(profile).length > 0
-  const keys = present ? Object.keys(profile).sort((a, b) => a.localeCompare(b)) : []
+  const keys = isPlainObject(profile) ? Object.keys(profile).sort((a, b) => a.localeCompare(b)) : []
+  const present = keys.length > 0
+  if (summary) return { present, keys }
 
+  const ordered = stableJsonValue(profile)
   return {
     present,
     keys,
-    profile: redacted
-      ? redactAuditStructuredValue(stableJsonValue(profile))
-      : stableJsonValue(profile),
+    profile: redacted ? redactAuditStructuredValue(ordered) : ordered,
     profileRedacted: redacted && present,
   }
 }
 
-function getBudgetsContext(redacted: boolean, warnings: ContextWarning[]) {
+function getBudgetsContext(redacted: boolean, summary: boolean, warnings: ContextWarning[]) {
   if (
     !tableHasColumns('budgets', [
       'id',
@@ -263,7 +263,7 @@ function getBudgetsContext(redacted: boolean, warnings: ContextWarning[]) {
   return {
     available: true,
     count: budgets.length,
-    active: budgets.map((budget) => ({
+    active: (summary ? budgets.slice(0, SUMMARY_ITEM_LIMIT) : budgets).map((budget) => ({
       id: budget.id,
       name: redactText(budget.name, redacted),
       categoryId: budget.category_id,
@@ -271,16 +271,18 @@ function getBudgetsContext(redacted: boolean, warnings: ContextWarning[]) {
       amount: fromCentavos(budget.amount),
       amountCentavos: budget.amount,
       currency: budget.currency,
-      scope: maybeRedactObject(
-        (() => {
-          try {
-            return JSON.parse(budget.scope_json)
-          } catch {
-            return null
-          }
-        })(),
-        redacted
-      ),
+      scope: summary
+        ? undefined
+        : maybeRedactObject(
+            (() => {
+              try {
+                return JSON.parse(budget.scope_json)
+              } catch {
+                return null
+              }
+            })(),
+            redacted
+          ),
       basis: budget.basis,
       period: budget.period,
       isActive: budget.is_active === 1,
@@ -840,7 +842,7 @@ function getDebtSupport(redacted: boolean) {
   }
 }
 
-function getInvestmentSupport(redacted: boolean, warnings: ContextWarning[]) {
+function getInvestmentSupport(redacted: boolean, summary: boolean, warnings: ContextWarning[]) {
   const stockPricesAvailable = tableHasColumns('stock_prices', [
     'id',
     'symbol',
@@ -914,7 +916,7 @@ function getInvestmentSupport(redacted: boolean, warnings: ContextWarning[]) {
       unknownCosts.set(holding.currency, (unknownCosts.get(holding.currency) ?? 0) + 1)
     else addCurrencyTotal(costBasisTotals, holding.currency, costBasisCentavos)
     countByType.set(holding.type, (countByType.get(holding.type) ?? 0) + 1)
-    if (holdingDetails.length < ASSISTANT_CONTEXT_ITEM_LIMIT) {
+    if (!summary && holdingDetails.length < ASSISTANT_CONTEXT_ITEM_LIMIT) {
       holdingDetails.push({
         id: holding.id,
         accountId: holding.account_id,
@@ -1008,7 +1010,7 @@ function getSupportSummary(support: {
   }
 }
 
-async function getSetupContext(redacted: boolean) {
+async function getSetupContext(redacted: boolean, summary: boolean) {
   const setupTool = setupStatusTools.find((tool) => tool.name === 'setup-status')
   if (!setupTool) {
     return {
@@ -1058,7 +1060,7 @@ async function getSetupContext(redacted: boolean) {
 
   return {
     setupComplete: Boolean(setup.setupComplete),
-    checks: maybeRedactObject(checks, redacted),
+    checks: summary ? undefined : maybeRedactObject(checks, redacted),
     warnings,
     message: setup.message,
   }
@@ -1068,7 +1070,7 @@ export const automationContext: ToolDefinition = {
   name: 'automation-context',
   effects: { readOnly: true, writesTo: [] },
   description:
-    'Return one consolidated automation context payload for setup readiness, accounts, aliases, budgets, subscriptions, cards, recurring bills, support surfaces, and recent audits.',
+    'Use for a broad ledger overview or setup/context questions, not simple questions with a dedicated tool. Includes accounts, aliases, budgets, subscriptions, cards, recurring bills, support and recent audits.',
   schema: z.object({
     redacted: z
       .boolean()
@@ -1086,21 +1088,22 @@ export const automationContext: ToolDefinition = {
       ),
   }),
   execute: async ({ redacted, detail }) => {
+    const summary = detail === 'summary'
     const generatedAt = dayjs().toISOString()
     const warnings: ContextWarning[] = []
-    const setup = await getSetupContext(redacted)
+    const setup = await getSetupContext(redacted, summary)
     warnings.push(...setup.warnings)
 
     const accounts = getAccountsContext(redacted)
-    const financeProfile = getFinanceProfileContext(redacted)
-    const budgets = getBudgetsContext(redacted, warnings)
+    const financeProfile = getFinanceProfileContext(redacted, summary)
+    const budgets = getBudgetsContext(redacted, summary, warnings)
     const subscriptions = getSubscriptionsContext(redacted, warnings)
     const creditCards = getCreditCardsContext(redacted, warnings)
     const recurring = await getRecurringContext(redacted, warnings)
     const support = {
       goals: getGoalsSupport(redacted, warnings),
       debt: getDebtSupport(redacted),
-      investments: getInvestmentSupport(redacted, warnings),
+      investments: getInvestmentSupport(redacted, summary, warnings),
     }
     const supportSummary = getSupportSummary(support)
     const hasAuditLog = tableExists('audit_log')
@@ -1111,11 +1114,13 @@ export const automationContext: ToolDefinition = {
         message: 'audit_log table is missing; recent audit context is unavailable.',
       })
     }
-    const recentAuditRows = hasAuditLog
-      ? readAuditRows({ limit: ASSISTANT_CONTEXT_AUDIT_LIMIT, redacted })
-      : []
-
-    if (detail === 'summary') {
+    if (summary) {
+      const auditCount = hasAuditLog
+        ? (query<{ count: number }>(
+            'SELECT COUNT(*) AS count FROM (SELECT 1 FROM audit_log LIMIT $1)',
+            [ASSISTANT_CONTEXT_AUDIT_LIMIT]
+          )[0]?.count ?? 0)
+        : 0
       const dues = creditCards.dues
       return {
         success: true,
@@ -1146,20 +1151,18 @@ export const automationContext: ToolDefinition = {
           available: budgets.available,
           count: budgets.count,
           summary: 'summary' in budgets ? budgets.summary : null,
-          active: budgets.active
-            .slice(0, SUMMARY_ITEM_LIMIT)
-            .map((budget) => ({
-              id: budget.id,
-              name: budget.name,
-              categoryName: budget.categoryName,
-              amount: budget.amount,
-              amountCentavos: budget.amountCentavos,
-              currency: budget.currency,
-              period: budget.period,
-              basis: budget.basis,
-              definitionChangedOn: budget.definitionChangedOn,
-              historyBaselineOn: budget.historyBaselineOn,
-            })),
+          active: budgets.active.map((budget) => ({
+            id: budget.id,
+            name: budget.name,
+            categoryName: budget.categoryName,
+            amount: budget.amount,
+            amountCentavos: budget.amountCentavos,
+            currency: budget.currency,
+            period: budget.period,
+            basis: budget.basis,
+            definitionChangedOn: budget.definitionChangedOn,
+            historyBaselineOn: budget.historyBaselineOn,
+          })),
           activeOmitted: Math.max(budgets.count - SUMMARY_ITEM_LIMIT, 0),
         },
         subscriptions: {
@@ -1241,7 +1244,7 @@ export const automationContext: ToolDefinition = {
           },
           availableTools: supportSummary.availableTools,
         },
-        recentAuditEntries: { redacted, count: recentAuditRows.length },
+        recentAuditEntries: { redacted, count: auditCount },
         warnings,
         gaps: warnings.filter((warning) => warning.severity === 'gap'),
         message: `Automation context generated with ${warnings.length} warning(s).`,
@@ -1250,6 +1253,9 @@ export const automationContext: ToolDefinition = {
       }
     }
 
+    const recentAuditRows = hasAuditLog
+      ? readAuditRows({ limit: ASSISTANT_CONTEXT_AUDIT_LIMIT, redacted })
+      : []
     return {
       success: true,
       generatedAt,

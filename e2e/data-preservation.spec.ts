@@ -1,7 +1,6 @@
 import { expect } from '@playwright/test'
 import { executeE2eSql as execute, queryE2eSql as query } from './fixtures/e2e-db'
 import { test } from './fixtures/route-read-settlement'
-import { mockTauri } from './fixtures/tauri-mock'
 import {
   filterControl,
   showFilters,
@@ -34,6 +33,7 @@ const PROTECTED_TABLES = [
   'budgets',
   'budget_revisions',
   'budget_periods',
+  'exchange_rates',
   'goals',
   'investments',
   'receivables',
@@ -224,9 +224,11 @@ async function captureProtectedState() {
     transactions: await query('SELECT * FROM transactions WHERE id LIKE ? ORDER BY id', [
       `${PREFIX}%`,
     ]),
+    budgets: await query('SELECT * FROM budgets WHERE id = ?', [IDS.budget]),
     budgetRevisions: await query('SELECT * FROM budget_revisions WHERE budget_id = ? ORDER BY id', [
       IDS.budget,
     ]),
+    exchangeRates: await query('SELECT * FROM exchange_rates WHERE id = ?', [IDS.rate]),
     splits: await query('SELECT * FROM transaction_splits WHERE id LIKE ? ORDER BY id', [
       `${PREFIX}%`,
     ]),
@@ -234,6 +236,8 @@ async function captureProtectedState() {
       `${PREFIX}%`,
     ]),
   }
+  expect(fixtures.budgets).toHaveLength(1)
+  expect(fixtures.exchangeRates).toHaveLength(1)
   return { counts, fixtures }
 }
 
@@ -251,14 +255,13 @@ const SECOND_PAGE = [
 ]
 
 test.describe('read-only app data preservation', () => {
-  test.beforeEach(async ({ page }) => {
-    await mockTauri(page)
+  test.beforeEach(async () => {
     await cleanup()
     await seedPreservationFixtures()
   })
   test.afterEach(async () => cleanup())
 
-  test('list paging, split, transfer, filters, selection and tabs preserve finance rows exactly', async ({
+  test('paging, inspecting and filtering transactions preserve seeded rows and table counts', async ({
     page,
     routeReads,
   }) => {
@@ -344,9 +347,23 @@ test.describe('read-only app data preservation', () => {
     const after = await captureProtectedState()
     expect(after.counts).toEqual(before.counts)
     expect(after.fixtures).toEqual(before.fixtures)
+
+    await test.step('negative control: owned budget and rate edits are visible without row count changes', async () => {
+      await execute('UPDATE budgets SET amount = 10100 WHERE id = ?', [IDS.budget])
+      await execute('UPDATE exchange_rates SET rate = 0.92 WHERE id = ?', [IDS.rate])
+
+      const changed = await captureProtectedState()
+      expect(changed.counts).toEqual(after.counts)
+      expect(changed.fixtures.budgets).toEqual([{ ...after.fixtures.budgets[0], amount: 10100 }])
+      expect(changed.fixtures.exchangeRates).toEqual([
+        { ...after.fixtures.exchangeRates[0], rate: 0.92 },
+      ])
+      expect(changed.fixtures.budgets).not.toEqual(after.fixtures.budgets)
+      expect(changed.fixtures.exchangeRates).not.toEqual(after.fixtures.exchangeRates)
+    })
   })
 
-  test('every route, tab, old address, reload and appearance preserve finance rows exactly', async ({
+  test('routes, tabs, old addresses, reload and appearance preserve seeded rows and table counts', async ({
     page,
     routeReads,
   }) => {

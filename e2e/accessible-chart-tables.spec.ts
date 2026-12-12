@@ -1,68 +1,46 @@
-import { test, expect, type Locator } from '@playwright/test'
-import { mockTauri } from './fixtures/tauri-mock'
+import { expect, type Locator } from '@playwright/test'
+import { test } from './fixtures/route-read-settlement'
 
-async function expectClippedTableWrapper(table: Locator, caption: string) {
+async function expectAccessibleClippedTable(panel: Locator, name: string, firstColumn: string) {
+  const table = panel.getByRole('table', { name, exact: true })
   await expect(table).toHaveCount(1)
-  await expect(table).toHaveAccessibleName(caption)
+  await expect(table.getByRole('columnheader').first()).toHaveText(firstColumn)
+  await expect(table.getByRole('row').nth(1)).toBeAttached()
+
+  const tableId = await table.getAttribute('id')
+  expect(tableId).toBeTruthy()
+  const chart = panel.getByRole('img', { name, exact: true })
+  const descriptionIds = (await chart.getAttribute('aria-describedby'))?.split(/\s+/)
+  expect(descriptionIds).toContain(tableId)
 
   const geometry = await table.evaluate((element) => {
     const wrapper = element.parentElement
     if (!wrapper) throw new Error('Expected the accessible table to have a wrapper')
 
     const wrapperRect = wrapper.getBoundingClientRect()
-    const wrapperStyle = getComputedStyle(wrapper)
-    const tableStyle = getComputedStyle(element)
-
-    return {
-      tableHasSrOnly: element.classList.contains('sr-only'),
-      tableAriaHidden: element.getAttribute('aria-hidden'),
-      tableDisplay: tableStyle.display,
-      wrapperTag: wrapper.tagName,
-      wrapperHasSrOnly: wrapper.classList.contains('sr-only'),
-      wrapperAriaHidden: wrapper.getAttribute('aria-hidden'),
-      wrapperDisplay: wrapperStyle.display,
-      wrapperOverflow: wrapperStyle.overflow,
-      width: wrapperRect.width,
-      height: wrapperRect.height,
-    }
+    const { overflowX, overflowY } = getComputedStyle(wrapper)
+    return { overflowX, overflowY, width: wrapperRect.width, height: wrapperRect.height }
   })
 
-  expect(geometry).toMatchObject({
-    tableHasSrOnly: false,
-    tableAriaHidden: null,
-    wrapperTag: 'DIV',
-    wrapperHasSrOnly: true,
-    wrapperAriaHidden: null,
-    wrapperOverflow: 'hidden',
-  })
-  expect(geometry.tableDisplay).not.toBe('none')
-  expect(geometry.wrapperDisplay).not.toBe('none')
+  expect(geometry.overflowX).toMatch(/^(hidden|clip)$/)
+  expect(geometry.overflowY).toMatch(/^(hidden|clip)$/)
   expect(geometry.width).toBeLessThanOrEqual(1)
   expect(geometry.height).toBeLessThanOrEqual(1)
 }
 
 test.describe('accessible chart data tables', () => {
-  test.skip(({ isMobile }) => isMobile, 'Scroll geometry regression uses the desktop dashboard')
-
-  test.beforeEach(async ({ page }) => {
-    await mockTauri(page)
-    await page.addInitScript(() => {
-      window.localStorage.removeItem('shikin_dashboard_spending_mode')
-    })
-  })
-
   test('keeps chart tables semantic and clips their wrappers while the dashboard scrolls', async ({
     page,
   }) => {
     await page.goto('/')
-    await page.waitForLoadState('networkidle')
 
-    const cashFlowTable = page.locator('#overview-cashflow-data')
-    const paceTable = page.locator('#spending-pace-data')
+    const modes = page.getByRole('tablist', { name: 'Spending view modes' })
+    const pace = page.getByRole('tabpanel', { name: 'Pace', exact: true })
+    const paceName = 'Cumulative spending pace for current month'
+    const cashFlowChart = page.getByRole('img', { name: 'Cash flow', exact: true })
 
-    await expect(page.locator('[aria-describedby="overview-cashflow-data"]')).toHaveCount(0)
-    await expect(page.locator('[aria-describedby="spending-pace-data"]')).toHaveCount(1)
-    await expectClippedTableWrapper(paceTable, 'Cumulative spending pace for current month')
+    await expectAccessibleClippedTable(pace, paceName, 'Day')
+    await expect(cashFlowChart).toHaveCount(0)
 
     const main = page.getByRole('main')
     await main.evaluate((element) => {
@@ -70,26 +48,30 @@ test.describe('accessible chart data tables', () => {
     })
     await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
 
-    await expectClippedTableWrapper(paceTable, 'Cumulative spending pace for current month')
+    await expectAccessibleClippedTable(pace, paceName, 'Day')
 
-    await page.getByRole('tab', { name: 'Trend' }).click()
-    const trendTable = page.locator('#spending-trend-data')
-    await expect(page.locator('[aria-describedby="spending-trend-data"]')).toHaveCount(1)
-    await expectClippedTableWrapper(
-      trendTable,
-      'Income, expenses, and net trend over the last 12 months'
+    await modes.getByRole('tab', { name: 'Trend', exact: true }).click()
+    const trend = page.getByRole('tabpanel', { name: 'Trend', exact: true })
+    await expectAccessibleClippedTable(
+      trend,
+      'Income, expenses, and net trend over the last 12 months',
+      'Month'
     )
 
-    await page.getByRole('tab', { name: 'Categories' }).click()
-    const categoriesTable = page.locator('#spending-categories-data')
-    await expect(page.locator('[aria-describedby="spending-categories-data"]')).toHaveCount(1)
-    await expectClippedTableWrapper(categoriesTable, 'Monthly spending composition by category')
+    await modes.getByRole('tab', { name: 'Categories', exact: true }).click()
+    const categories = page.getByRole('tabpanel', { name: 'Categories', exact: true })
+    await expectAccessibleClippedTable(
+      categories,
+      'Monthly spending composition by category',
+      'Month'
+    )
 
-    await page.getByRole('tab', { name: 'Cash flow' }).click()
-    await expect(page.locator('[aria-describedby="overview-cashflow-data"]')).toHaveCount(1)
+    await modes.getByRole('tab', { name: 'Cash flow', exact: true }).click()
+    const cashFlow = page.getByRole('tabpanel', { name: 'Cash flow', exact: true })
     await expect(page.getByRole('heading', { name: 'Cash flow', exact: true })).toHaveCount(1)
-    await expectClippedTableWrapper(cashFlowTable, 'Cash flow')
+    await expectAccessibleClippedTable(cashFlow, 'Cash flow', 'Month')
+    await expect(cashFlowChart).toHaveCount(1)
     await main.evaluate((element) => element.scrollTo(0, 150))
-    await expectClippedTableWrapper(cashFlowTable, 'Cash flow')
+    await expectAccessibleClippedTable(cashFlow, 'Cash flow', 'Month')
   })
 })

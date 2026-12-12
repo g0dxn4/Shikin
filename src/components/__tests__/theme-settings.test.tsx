@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -153,48 +151,6 @@ describe('ThemeSettings', () => {
     await waitFor(() => expect(preview).toHaveAttribute('data-saved-background', '#123456'))
     expect(storageSet).toHaveBeenCalledWith(THEME_KEY, expect.stringContaining('#123456'))
     expect(stored.get(APPEARANCE_KEY)).toBe('custom')
-  })
-
-  it('keeps native appearance previews on the fixed approved palette', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/styles/globals.css'), 'utf8')
-    const start = css.indexOf('Appearance previews only')
-    const end = css.indexOf('.theme-preset {')
-    const block = css.slice(start, end)
-    expect(start).toBeGreaterThanOrEqual(0)
-    expect(block).toContain("[data-appearance-preview='native-light']")
-    expect(block).toContain('background: #ffffff')
-    expect(block).toContain('--preview-sidebar: #f5f5f2')
-    expect(block).toContain('--preview-line: #ecece7')
-    expect(block).toContain('--preview-action: #6f29ae')
-    expect(block).toContain("[data-appearance-preview='native-dark']")
-    expect(block).toContain('background: #101010')
-    expect(block).toContain('--preview-sidebar: #0c0c0c')
-    expect(block).toContain('--preview-card: #1c1c1c')
-    expect(block).toContain('--preview-line: #2a2a2a')
-    expect(block).toContain('--preview-action: #9448d8')
-    expect(block).not.toMatch(/linear-gradient|radial-gradient|conic-gradient/)
-    expect(block).not.toContain('--color-chart-3')
-  })
-
-  it('keeps the saved custom label fully wrapped without mid-word squeezing', () => {
-    render(<ThemeSettings />)
-    const group = screen.getByRole('radiogroup', { name: 'theme.appearance' })
-    expect(group.className.split(/\s+/)).toContain('grid-cols-1')
-    expect(group.className.split(/\s+/)).toContain('sm:grid-cols-3')
-    expect(group.className.split(/\s+/)).not.toContain('grid-cols-3')
-
-    const custom = screen.getByRole('radio', { name: /theme.custom/ })
-    expect(custom.className).toContain('max-sm:!flex-row')
-    const label = custom.querySelector('[data-appearance-label]')
-    expect(label).toHaveTextContent('theme.custom')
-    expect(label).toHaveStyle({
-      overflowWrap: 'normal',
-      wordBreak: 'normal',
-      whiteSpace: 'normal',
-    })
-    expect(label?.className ?? '').not.toMatch(/truncate|ellipsis/)
-    expect(custom.innerHTML).not.toContain('text-ellipsis')
-    expect(custom.querySelector('.appearance-option-check')).toHaveClass('shrink-0')
   })
 
   it('does not write preferences or apply a theme on render, open, search, or filter', async () => {

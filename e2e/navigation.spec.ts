@@ -1,6 +1,5 @@
 import { expect, type Page } from '@playwright/test'
 import { test } from './fixtures/route-read-settlement'
-import { mockTauri } from './fixtures/tauri-mock'
 
 interface SurveyRoute {
   path: string
@@ -62,7 +61,6 @@ async function expectDesktopRoute(page: Page, title: string, link: string) {
 }
 
 test.beforeEach(async ({ page, routeReads }) => {
-  await mockTauri(page)
   await page.goto('/')
   await routeReads.wait()
 })

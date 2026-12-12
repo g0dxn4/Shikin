@@ -1,13 +1,11 @@
 import { expect, type Request } from '@playwright/test'
 import { test } from './fixtures/route-read-settlement'
-import { mockTauri } from './fixtures/tauri-mock'
 
 // Uses the real backend and real report SQL. No response or transaction is fabricated.
 test('report hard-navigation waits for a held commit to reach the backend and finish', async ({
   page,
   routeReads,
 }) => {
-  await mockTauri(page)
   const reportIds = new Set<string>()
   const identifyReport = (request: Request) => {
     if (new URL(request.url()).pathname !== '/api/db/query' || request.method() !== 'POST') return

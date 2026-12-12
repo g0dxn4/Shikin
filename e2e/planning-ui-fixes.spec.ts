@@ -1,5 +1,4 @@
 import { test, expect, type Locator } from '@playwright/test'
-import { mockTauri } from './fixtures/tauri-mock'
 
 const GOAL_VIEWPORTS = [
   { width: 390, height: 844 },
@@ -16,10 +15,6 @@ async function expectInViewport(locator: Locator, viewportHeight: number) {
 }
 
 test.describe('planning UI mobile fixes', () => {
-  test.beforeEach(async ({ page }) => {
-    await mockTauri(page)
-  })
-
   for (const viewport of GOAL_VIEWPORTS) {
     test(`goal dialog stays reachable at ${viewport.width}x${viewport.height}`, async ({
       page,

@@ -1,6 +1,5 @@
 import { test, expect } from '@playwright/test'
 import { executeE2eSql } from './fixtures/e2e-db'
-import { mockTauri } from './fixtures/tauri-mock'
 import {
   WORKSPACE_RULES,
   WS,
@@ -17,10 +16,6 @@ import {
 } from './fixtures/transactions-workspace'
 
 test.describe('i18n', () => {
-  test.beforeEach(async ({ page }) => {
-    await mockTauri(page)
-  })
-
   test('default language is English', async ({ page }) => {
     await page.goto('/transactions')
     await page.waitForLoadState('networkidle')
@@ -236,7 +231,6 @@ const WORKSPACE_COPY = [
 for (const copy of WORKSPACE_COPY) {
   test.describe(`Transactions workspace in ${copy.code}`, () => {
     test.beforeEach(async ({ page }) => {
-      await mockTauri(page)
       await cleanupWorkspace()
       await seedWorkspace()
       await seedWorkspaceRules()

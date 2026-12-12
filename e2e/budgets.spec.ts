@@ -1,6 +1,5 @@
 import { test, expect } from '@playwright/test'
 import { executeE2eSql } from './fixtures/e2e-db'
-import { mockTauri } from './fixtures/tauri-mock'
 import { RouteReadSettlement } from './fixtures/route-read-settlement'
 
 const BUDGET_ID = 'e2e-budgets-selection'
@@ -8,7 +7,6 @@ const BUDGET_NAME = 'QA Selection Budget'
 
 test.describe('Budgets', () => {
   test.beforeEach(async ({ page }) => {
-    await mockTauri(page)
     await page.goto('/budgets')
     await page.waitForLoadState('networkidle')
   })
@@ -62,13 +60,12 @@ test.describe('Budgets', () => {
 })
 
 test.describe('Budgets selection', () => {
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async () => {
     await executeE2eSql(
       `INSERT OR REPLACE INTO budgets (id, name, category_id, amount, currency, period)
        VALUES (?, ?, NULL, 60000, 'USD', 'monthly')`,
       [BUDGET_ID, BUDGET_NAME]
     )
-    await mockTauri(page)
   })
 
   test.afterEach(async () => {

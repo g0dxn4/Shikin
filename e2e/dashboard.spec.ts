@@ -1,11 +1,6 @@
 import { test, expect } from '@playwright/test'
-import { mockTauri } from './fixtures/tauri-mock'
 
 test.describe('Dashboard', () => {
-  test.beforeEach(async ({ page }) => {
-    await mockTauri(page)
-  })
-
   test('renders page title', async ({ page }) => {
     await page.goto('/')
     await page.waitForLoadState('networkidle')

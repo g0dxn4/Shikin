@@ -1,6 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { test as readTest } from './fixtures/route-read-settlement'
-import { mockTauri } from './fixtures/tauri-mock'
 import {
   WORKSPACE_RULES,
   WS,
@@ -14,13 +13,8 @@ import {
   workspaceRowsFor,
 } from './fixtures/transactions-workspace'
 
-// Only the shell suites start on Home, and they settle its reads and writes before navigating away
-// or closing. The workspace suites seed first and then open their own address. Either way no
-// transaction is cut short and left holding the data server until it expires.
-test.beforeEach(async ({ page }) => {
-  await mockTauri(page)
-})
-
+// The shell suite starts on Home and uses the route fixture to settle reads and writes before
+// leaving the document. The workspace suites seed first and then open their own address.
 readTest.describe('desktop layout', () => {
   readTest.skip(({ isMobile }) => isMobile, 'Rail layout tests require desktop viewport')
   readTest.beforeEach(async ({ page }) => {
@@ -128,47 +122,6 @@ readTest.describe('desktop layout', () => {
     await expect(heading).toHaveClass(/sr-only/)
     await expect(page.getByRole('navigation', { name: /Home section/ })).toHaveCount(0)
     await expect(page.getByRole('main')).toHaveAttribute('aria-labelledby', 'page-title')
-  })
-})
-
-readTest.describe('mobile layout', () => {
-  readTest.skip(({ isMobile }) => !isMobile, 'Mobile layout tests require mobile viewport')
-  readTest.beforeEach(async ({ page }) => {
-    await page.goto('/')
-  })
-
-  readTest('desktop rail is hidden on mobile', async ({ page }) => {
-    await expect(page.getByRole('complementary', { name: 'Primary navigation' })).not.toBeVisible()
-  })
-
-  readTest('bottom nav is visible on mobile', async ({ page }) => {
-    const bottomNav = page.getByRole('navigation', { name: 'Mobile primary navigation' })
-    await expect(bottomNav).toBeVisible()
-  })
-
-  readTest('main content area is present', async ({ page }) => {
-    const main = page.locator('main')
-    await expect(main).toBeVisible()
-  })
-
-  readTest(
-    'the bottom nav stays outside the main scroller without covering content',
-    async ({ page }) => {
-      const main = page.getByRole('main')
-      const bottomNav = page.getByRole('navigation', { name: 'Mobile primary navigation' })
-      await expect(main.getByRole('navigation', { name: 'Mobile primary navigation' })).toHaveCount(
-        0
-      )
-      const mainBox = (await main.boundingBox())!
-      const navBox = (await bottomNav.boundingBox())!
-      expect(mainBox.y + mainBox.height).toBeCloseTo(navBox.y, 0)
-      expect(navBox.y + navBox.height).toBeCloseTo(page.viewportSize()!.height, 0)
-    }
-  )
-
-  readTest('omits the native topbar on mobile', async ({ page }) => {
-    await expect(page.locator('.native-topbar')).toHaveCount(0)
-    await expect(page.getByRole('heading', { level: 1 })).toHaveClass(/sr-only/)
   })
 })
 

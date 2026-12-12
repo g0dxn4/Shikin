@@ -5,7 +5,6 @@ import {
   seedGainLayoutHoldingFixture,
 } from './fixtures/gain-layout-holding'
 import { executeE2eSql } from './fixtures/e2e-db'
-import { mockTauri } from './fixtures/tauri-mock'
 import { totalsCount, transactionDetail } from './fixtures/transactions-workspace'
 
 const VIEWPORTS = [
@@ -41,10 +40,6 @@ async function expectNoHorizontalOverflow(locator: Locator) {
 }
 
 test.describe('finance UI layout fixes', () => {
-  test.beforeEach(async ({ page }) => {
-    await mockTauri(page)
-  })
-
   for (const viewport of VIEWPORTS) {
     test(`holding dialog stays reachable at ${viewport.width}x${viewport.height}`, async ({
       page,
@@ -174,8 +169,7 @@ async function seedFinanceUiFixture() {
 }
 
 test.describe('finance nested dialog wrapping', () => {
-  test.beforeEach(async ({ page }) => {
-    await mockTauri(page)
+  test.beforeEach(async () => {
     await seedFinanceUiFixture()
   })
 

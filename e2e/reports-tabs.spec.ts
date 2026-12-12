@@ -1,5 +1,4 @@
 import { test, expect, type Page } from '@playwright/test'
-import { mockTauri } from './fixtures/tauri-mock'
 import { executeE2eSql } from './fixtures/e2e-db'
 import { localDay } from './fixtures/transactions-workspace'
 
@@ -63,10 +62,6 @@ async function expectNoHorizontalOverflow(page: Page) {
 }
 
 test.describe('Reports tabs', () => {
-  test.beforeEach(async ({ page }) => {
-    await mockTauri(page)
-  })
-
   test('holds the tab in the address and follows Back and Forward', async ({ page }) => {
     await page.goto('/reports')
     const tabs = page.getByRole('tablist', { name: 'Report views', exact: true })

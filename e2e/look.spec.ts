@@ -1,7 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import { executeE2eSql } from './fixtures/e2e-db'
 import { test } from './fixtures/route-read-settlement'
-import { mockTauri } from './fixtures/tauri-mock'
 import { sampleTextContrast } from './helpers/contrast'
 
 /**
@@ -317,7 +316,6 @@ test.describe('look', () => {
     for (const appearance of APPEARANCES) {
       for (const language of LANGUAGES) {
         test(`look ${route.name} in ${appearance} ${language}`, async ({ page, routeReads }) => {
-          await mockTauri(page)
           await page.addInitScript((code) => {
             localStorage.setItem('i18nextLng', code)
           }, language)
@@ -350,7 +348,6 @@ test.describe('look', () => {
     if (!route.kpi) continue
 
     test(`look ${route.name} KPI geometry`, async ({ page, routeReads }) => {
-      await mockTauri(page)
       await page.setViewportSize(KPI_VIEWPORTS[0])
       await page.goto(route.path)
       await routeReads.wait()

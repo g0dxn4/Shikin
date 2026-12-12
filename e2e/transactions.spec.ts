@@ -1,6 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { executeE2eSql, queryE2eSql } from './fixtures/e2e-db'
-import { mockTauri } from './fixtures/tauri-mock'
 import { test as readTest } from './fixtures/route-read-settlement'
 import {
   WORKSPACE_RULES,
@@ -103,8 +102,7 @@ async function chooseImportAccount(page: Page, dialog: Locator, name: string) {
 }
 
 test.describe('Transactions', () => {
-  test.beforeEach(async ({ page }) => {
-    await mockTauri(page)
+  test.beforeEach(async () => {
     await clearTransactionTestData()
     await cleanupWorkspace()
   })

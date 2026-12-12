@@ -4,6 +4,30 @@ All notable changes to Shikin are documented in this file.
 
 ## [Unreleased]
 
+Budgets now remember what they used to be, and you can delete a repeating rule from Upcoming. This version changes the database: back up first, and update the desktop app and the `shikin` CLI together.
+
+### Added
+
+- Budget history: when you change a budget's limit, period, currency, scope, or measure, earlier months keep the budget as it was. A change made partway through a month, week, or year applies to that whole period. Past-month figures, the six-month chart, recaps, and the health score use the definition that applied then, in its own currency; nothing is converted, and the chart leaves out months in a different currency.
+- Budget edit dialog: **Also apply this change to past months** (off by default) makes the saved budget apply to every period, including a changed scope, period, currency, measure, or amount. The earlier definitions are kept as overridden history and written to the audit log; nothing is deleted, and undo does not reverse it.
+- Transactions → Upcoming: delete a repeating rule from its row, after a confirmation. Entries the rule already created stay in your transactions; no future ones are added. A transfer rule from older data can now be deleted too (before, it could only be paused).
+- Assistants and scripts: `upsert-budget` accepts `applyToPastPeriods` (`--apply-to-past-periods`), `timeZone` (`--time-zone`), and, for the past-periods option, a `previewToken` (`--preview-token`) taken from a dry run (`--dry-run`) that also lists `wouldRecordRevision` and `wouldOverrideRevisions`. Its result reports `revision` and `appliedToPastPeriods`. `get-budget-status` rows add `limitSource` (and `currentDefinition` when it differs); `automation-context` budgets add `definitionChangedOn` and `historyBaselineOn`; the `delete-budget` preview adds `revisionCount` and `overriddenRevisionCount`; `export-data` includes `budget_revisions`.
+
+### Changed
+
+- Budgets that existed before this update have no recorded earlier limits, and real old limits cannot be recovered. For months before the day Shikin upgraded your ledger, they use the budget as it was at that upgrade and are marked as assumed (`limitSource.provenance: "upgrade_baseline"`). A window that spans a change of period (for example monthly to weekly), or several plan periods, shows no limit comparison instead of a guess.
+- Breaking for assistants and scripts: for a past window, the definition fields of a `get-budget-status` row (`amount`, `currency`, `period`, `scope`, `basis`) and of `query-transactions --budget-id` now describe the budget definition in force for that period, not always today's. `comparison.definitionPolicy` is `definition_in_force_at_plan_period_end` (it was `current_definition_as_of`), and `mainComparison.policy` is `in_force_plan_today_rate_vs_transaction_date_spending` (it was `current_plan_today_vs_transaction_date_spending`).
+- Deleting a budget now also deletes its history; the audit entry keeps a snapshot. This cannot be undone, so restore a backup if needed.
+- Upgrading: the desktop app upgrades your ledger to schema 025 when it starts. Once it has, an older app or CLI refuses the ledger, and a newer CLI reports the database as not ready until the updated app has started once.
+- README: a quick start, updated current limits, and fresh screenshots, including Spanish with Mexican numbers.
+
+### Fixed
+
+- A dialog open in the Accounts side panel keeps its draft and focus when the window crosses 1920 px wide.
+- Moving an older ledger into the current data folder is crash-safe: an interruption can no longer leave the database without its pending changes. A ledger whose update history has no dates now upgrades in the desktop app, in hosted web access, and when restored through the CLI.
+- A holdings subtotal that overflowed stays unavailable instead of starting over from 0 with the next holding.
+- Upcoming no longer shows an amount's currency twice, and negative amounts everywhere use a true minus sign, in English and Spanish.
+
 ## [1.3.2] - 2026-12-11
 
 Spanish now shows numbers the Mexican way, and a large round of fixes makes sure your money is never charged twice, lost, or guessed.

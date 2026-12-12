@@ -51,17 +51,19 @@ The `.deb` and `.rpm` packages may need sudo; if you decline, the helper install
 
 ## Features
 
+This page describes the current source. Release 1.3.2 does not have deleting a repeating rule or budget history yet; both are listed under Unreleased in the [Changelog](CHANGELOG.md) and arrive with the next release.
+
 ### Everyday tracking
 
 - Accounts: checking, savings, credit card, cash, investment, crypto, and other
 - Transactions with search, filters, splits, and undo through the assistant
 - Statement import for OFX, QFX, and QIF bank files, with a preview and duplicate review
-- Repeating rules for rent, pay, and utilities, with an Upcoming tab showing what is due in the next 30 days
+- Repeating rules for rent, pay, and utilities, with an Upcoming tab showing what is due in the next 30 days. You can pause, edit, or delete a rule there; deleting one stops future entries and keeps the ones it already created
 - Credit card statements and payments linked to them
 
 ### Planning and reports
 
-- Budgets, with a Goals tab for savings goals
+- Budgets, with a Goals tab for savings goals. A past month is compared with the budget as it was then: changing a limit, period, currency, scope, or measure does not rewrite earlier months unless you tick **Also apply this change to past months** in the edit dialog
 - A Home overview of net worth, income, spending, and what is coming up
 - Reports with Overview, Net worth, and Heatmap tabs
 
@@ -77,7 +79,8 @@ The `.deb` and `.rpm` packages may need sudo; if you decline, the helper install
 
 ## Current limits
 
-- Recurring transfers between your own accounts are not supported yet. One-off transfers work. A transfer rule from older data stays visible in Upcoming but can only be paused.
+- Recurring transfers between your own accounts are not supported yet. One-off transfers work. A transfer rule from older data stays visible in Upcoming; you can pause or delete it, but not edit or resume it.
+- Budget history starts with the update that added it. Shikin did not record earlier limits before, so it cannot recover them: months before that update use the budget as it was on the day Shikin upgraded your ledger, marked as assumed. Past-month figures use the currency the budget had then, and nothing is converted: the six-month chart leaves out months in a different currency. If a budget's period changed (for example from monthly to weekly), a window that spans the change shows no limit comparison instead of a guess.
 - CSV files cannot be imported from the app. Import CSV through the CLI or an assistant (`import-transactions`).
 - Debt payoff plans, cash-flow forecasts, receivables, and spending insights have no screen; they are available through the CLI and MCP. The debt payoff plan treats card interest (APR) as 0% because accounts do not store it.
 - Installment plans such as meses sin intereses are not built in; record each installment as a repeating or monthly card transaction.
@@ -91,6 +94,7 @@ The `.deb` and `.rpm` packages may need sudo; if you decline, the helper install
 - CSV and bank-file imports add transactions; they are not backups and do not use the restore path.
 - Hosted web access cannot restore a backup. Stop hosted access and restore from the desktop app.
 - Through the CLI or MCP, a restore only shows a preview until you confirm it with `apply`.
+- Back up before updating to a version that changes the database (the release after 1.3.2 adds budget history). Update the desktop app and the `shikin` CLI together: once the app has upgraded your ledger, an older app or CLI refuses to open it, and a newer CLI reports that the database is not ready until you have started the updated app once so it can finish the upgrade.
 
 ## Privacy and network
 

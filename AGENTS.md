@@ -54,8 +54,9 @@ again.
 - `src/pages`, `src/components`, `src/hooks`, `src/stores`
 - `src/lib/database.ts`, `src/lib/scoped-report-read.ts` — browser/native adapters
 - `packages/finance-core/src` — shared pure ledger, import, reconciliation, valuation, dated FX,
-  consumption, classifications, scoped reporting; migration generators 021–024. Schema 024 is
-  exported as `@shikin/finance-core/scoped-budgets-migration`
+  consumption, classifications, scoped reporting and budget history; migration generators 021–025.
+  Schemas 024 and 025 are exported as `@shikin/finance-core/scoped-budgets-migration` and
+  `@shikin/finance-core/budget-history-migration`
 - `cli/src/` — `cli.ts` (Commander wiring), `command-catalog.ts`, `cli-options.ts`, `cli-output.ts`;
   `validate-command.ts`, `record-parser.ts`, `record-command.ts`, `diagnose-command.ts` implement
   the built-ins alongside `web-host.ts`. MCP and shared tools: `mcp-server.ts`, `tools/index.ts`;

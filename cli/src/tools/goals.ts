@@ -1,4 +1,5 @@
 import { getCurrencySettings } from '../fx-service.js'
+import { belowOneCentavoFailure } from '../money.js'
 import {
   goalTotalsByCurrency,
   mainCurrencySetupNeeded,
@@ -99,6 +100,8 @@ const createGoal: ToolDefinition = {
     color,
     notes,
   }) => {
+    const belowOneCentavo = belowOneCentavoFailure([targetAmount])
+    if (belowOneCentavo) return belowOneCentavo
     const id = generateId()
     const now = new Date().toISOString()
 
@@ -224,6 +227,8 @@ const updateGoal: ToolDefinition = {
       'clearAccount'
     )
     if (accountConflict) return accountConflict
+    const belowOneCentavo = belowOneCentavoFailure([targetAmount, addAmount, withdrawAmount])
+    if (belowOneCentavo) return belowOneCentavo
 
     return transaction(() => {
       const goal = query<GoalRow>(

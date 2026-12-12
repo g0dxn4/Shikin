@@ -6,7 +6,6 @@ import {
   execute,
   transaction,
   generateId,
-  toCentavos,
   fromCentavos,
   dayjs,
   boundedText,
@@ -75,6 +74,15 @@ function nonNegativeDecimal(value: string, label: string): string {
   const decimal = canonicalDecimal(value)
   if (decimal.startsWith('-')) throw new RangeError(`${label} must be non-negative`)
   return decimal
+}
+
+/**
+ * Legacy avg_cost_basis centavos mirrored from the exact average-cost decimal. Keeps the binary
+ * rounding the app's investment store writes, so CLI and app mirrors stay identical; the exact
+ * decimal remains the cost source.
+ */
+function legacyAvgCostCentavos(exactAvgCost: string | null): number {
+  return exactAvgCost === null ? 0 : Math.round(Number(exactAvgCost) * 100)
 }
 
 function redactInvestmentText(value: string | null, redacted: boolean): string | null {
@@ -360,7 +368,7 @@ export const manageInvestment: ToolDefinition = {
       const exactAvgCost = resolvedCostKnown
         ? nonNegativeDecimal(avgCostDecimal ?? String(avgCost ?? 0), 'Average cost')
         : null
-      const avgCostCentavos = exactAvgCost === null ? 0 : toCentavos(Number(exactAvgCost))
+      const avgCostCentavos = legacyAvgCostCentavos(exactAvgCost)
       const hasManualPrice = currentPriceDecimal !== undefined || currentPrice !== undefined
       if (hasManualPrice && priceProvider && priceProvider !== 'manual') {
         return {
@@ -574,7 +582,7 @@ export const manageInvestment: ToolDefinition = {
             'Average cost'
           )
         : null
-      const avgCostCentavos = exactAvgCost === null ? 0 : toCentavos(Number(exactAvgCost))
+      const avgCostCentavos = legacyAvgCostCentavos(exactAvgCost)
       const hasManualPrice = currentPriceDecimal !== undefined || currentPrice !== undefined
       if (hasManualPrice && priceProvider && priceProvider !== 'manual') {
         return {

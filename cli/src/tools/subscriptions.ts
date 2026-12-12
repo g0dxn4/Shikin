@@ -25,6 +25,7 @@ import {
 import { confirmCreateCurrency, resolveCreateCurrency } from '../dated-read.js'
 import { listSubscriptionsSummary, getSubscriptionSpendingSummary } from '../insights.js'
 import { assertSingleRowUpdated } from './shared.js'
+import { belowOneCentavoFailure } from '../money.js'
 
 type SubscriptionRow = {
   id: string
@@ -217,6 +218,8 @@ export const createSubscription: ToolDefinition = {
     active,
     dryRun,
   }) => {
+    const belowOneCentavo = belowOneCentavoFailure([amount])
+    if (belowOneCentavo) return belowOneCentavo
     const resolvedAccount = resolveOptionalSubscriptionAccount(accountId, account)
     if (!resolvedAccount.success) return resolvedAccount
     const resolvedCategory = resolveOptionalSubscriptionCategory(categoryId, category)
@@ -359,6 +362,8 @@ export const createSubscriptionFromTransaction: ToolDefinition = {
     note,
     dryRun,
   }) => {
+    const belowOneCentavo = belowOneCentavoFailure([amount])
+    if (belowOneCentavo) return belowOneCentavo
     if (nextDate && nextBillingDate && nextDate !== nextBillingDate) {
       return {
         success: false,
@@ -581,6 +586,8 @@ export const updateSubscription: ToolDefinition = {
     active,
     dryRun,
   }) => {
+    const belowOneCentavo = belowOneCentavoFailure([amount])
+    if (belowOneCentavo) return belowOneCentavo
     const existing = getSubscription(subscriptionId)
     if (!existing) {
       return {

@@ -1,7 +1,36 @@
 import { isIsoCurrencyCode, moneyFractionDigits } from '@shikin/finance-core'
+import { decimalFromNumber } from '@shikin/finance-core/valuation'
 
+/**
+ * Nearest centavo of the decimal the number was written as (1.005 is 1.01, although the binary
+ * float times 100 is 100.4999…). Halves round toward +Infinity, as Math.round does: -1.005 is -1.00.
+ */
 export function toCentavos(amount: number): number {
-  return Math.round(amount * 100)
+  // Below half a centavo is 0; this also keeps 1e-50 clear of the decimal parser's scale limit.
+  if (Math.abs(amount) < 0.005) return 0
+  const [, minus, whole, fraction = ''] = /^(-?)(\d+)(?:\.(\d+))?$/.exec(decimalFromNumber(amount))!
+  // Canonical digits have no trailing zeros: past the cents, '5' is exactly half and anything
+  // sorting after it is more than half.
+  const rest = fraction.slice(2)
+  const magnitude =
+    Number(whole + fraction.slice(0, 2).padEnd(2, '0')) +
+    (rest > '5' || (rest === '5' && !minus) ? 1 : 0)
+  return minus && magnitude !== 0 ? -magnitude : magnitude
+}
+
+/**
+ * Refusal for an entered positive amount under half a centavo, which would otherwise store or
+ * apply as 0.00. Omitted amounts pass; 0.005 is accepted as 0.01.
+ */
+export function belowOneCentavoFailure(amounts: readonly (number | undefined)[]) {
+  return amounts.some((amount) => amount !== undefined && toCentavos(amount) === 0)
+    ? {
+        success: false as const,
+        reason: 'amount_below_one_centavo',
+        message:
+          'Amount must be at least 0.01 after rounding to the nearest centavo. No changes were written.',
+      }
+    : null
 }
 
 export function fromCentavos(centavos: number): number {

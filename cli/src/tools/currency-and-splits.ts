@@ -13,6 +13,7 @@ import {
   type ToolDefinition,
 } from './shared.js'
 import { correctMetadataMutation } from '../transaction-corrections.js'
+import { belowOneCentavoFailure } from '../money.js'
 import { listExchangeRates } from '../fx-service.js'
 
 type SplitTransactionInput = {
@@ -134,6 +135,8 @@ const splitTransaction: ToolDefinition = {
     auditSource,
     auditNote,
   }: SplitTransactionInput) => {
+    const belowOneCentavo = belowOneCentavoFailure(splits.map((split) => split.amount))
+    if (belowOneCentavo) return belowOneCentavo
     const transactions = await query<TransactionSplitTargetRow>(
       'SELECT id, amount, currency, description FROM transactions WHERE id = $1',
       [transactionId]

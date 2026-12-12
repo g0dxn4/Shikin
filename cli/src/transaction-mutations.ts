@@ -49,6 +49,7 @@ import {
   type TransactionFxEvidenceRow,
 } from './transaction-values.js'
 import type { UndoSplitSnapshot } from './transaction-audit.js'
+import { belowOneCentavoFailure } from './money.js'
 
 type AccountRef = {
   id: string
@@ -1154,6 +1155,8 @@ export function prepareAddTransaction(
 }
 
 export function executeAddTransaction(input: AddTransactionInput) {
+  const belowOneCentavo = belowOneCentavoFailure([input.amount])
+  if (belowOneCentavo) return belowOneCentavo
   const started = startAddTransaction(input)
   if (!started.success) return started
   return transaction(() => {

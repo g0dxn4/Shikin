@@ -13,6 +13,7 @@ import {
   type RecurrenceAnchor,
 } from '@shikin/finance-core'
 import { validateCategory } from '../transaction-corrections.js'
+import { belowOneCentavoFailure } from '../money.js'
 import {
   z,
   query,
@@ -1004,6 +1005,10 @@ const manageRecurringTransaction: ToolDefinition = {
     destructive: true,
   },
   execute: async (input: RecurringRuleActionInput) => {
+    if (input.action === 'create' || input.action === 'update') {
+      const belowOneCentavo = belowOneCentavoFailure([input.amount])
+      if (belowOneCentavo) return belowOneCentavo
+    }
     switch (input.action) {
       case 'list':
         return listRecurringRules()

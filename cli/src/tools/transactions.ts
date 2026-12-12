@@ -74,6 +74,7 @@ import {
   type TransactionFxEvidenceRow,
 } from '../transaction-values.js'
 import type { UndoSplitSnapshot } from '../transaction-audit.js'
+import { belowOneCentavoFailure } from '../money.js'
 
 type PlaceholderSplitInput = {
   amount: number
@@ -666,6 +667,8 @@ export const updateTransaction: ToolDefinition = {
     transferToAccountId,
     dryRun,
   }) => {
+    const belowOneCentavo = belowOneCentavoFailure([amount])
+    if (belowOneCentavo) return belowOneCentavo
     return transaction(() => {
       const existing = query<TransactionRow & { subcategory_id?: string | null }>(
         'SELECT * FROM transactions WHERE id = $1',
@@ -1914,6 +1917,8 @@ export const createPlaceholderTransaction: ToolDefinition = {
     note,
     dryRun,
   }) => {
+    const belowOneCentavo = belowOneCentavoFailure([amount])
+    if (belowOneCentavo) return belowOneCentavo
     const resolvedAccount = resolveAccountId(accountId, account)
     if (!resolvedAccount.success) return resolvedAccount
     const resolvedAccountId = resolvedAccount.id
@@ -2057,6 +2062,8 @@ export const resolvePlaceholderTransaction: ToolDefinition = {
     note,
     dryRun,
   }) => {
+    const belowOneCentavo = belowOneCentavoFailure([amount])
+    if (belowOneCentavo) return belowOneCentavo
     return transaction(() => {
       const rows = query<TransactionRow>('SELECT * FROM transactions WHERE id = $1 LIMIT 1', [
         transactionId,
@@ -2204,6 +2211,10 @@ export const splitPlaceholderTransaction: ToolDefinition = {
   }),
   effects: { writesTo: ['transactions', 'accounts', 'audit_log', 'app_data_state'] },
   execute: async ({ transactionId, splits, source, note, dryRun }) => {
+    const belowOneCentavo = belowOneCentavoFailure(
+      splits.map((split: PlaceholderSplitInput) => split.amount)
+    )
+    if (belowOneCentavo) return belowOneCentavo
     return transaction(() => {
       const rows = query<TransactionRow>('SELECT * FROM transactions WHERE id = $1 LIMIT 1', [
         transactionId,

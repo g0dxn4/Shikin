@@ -34,6 +34,7 @@ import {
   type ToolDefinition,
 } from './shared.js'
 import { reportingReadFailure } from '../reporting-read.js'
+import { belowOneCentavoFailure } from '../money.js'
 import { getCurrencySettings } from '../fx-service.js'
 import { readCurrentAmountsWithUnknown } from '../dated-read.js'
 import {
@@ -1045,6 +1046,8 @@ const recordCardPayment: ToolDefinition = {
     dryRun,
     allowDuplicate,
   }) => {
+    const belowOneCentavo = belowOneCentavoFailure([amount])
+    if (belowOneCentavo) return belowOneCentavo
     const paymentDate = date ?? dayjs().format('YYYY-MM-DD')
     const amountCentavos = toCentavos(amount)
     const warnings: Array<{ type: string; message: string; [key: string]: unknown }> = []

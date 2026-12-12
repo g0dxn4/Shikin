@@ -1,4 +1,9 @@
 import {
+  BUDGET_HISTORY_MIGRATION,
+  budgetHistoryStatements,
+  assertBudgetHistoryReady,
+} from '@shikin/finance-core/budget-history-migration'
+import {
   SCOPED_BUDGETS_MIGRATION,
   scopedBudgetsStatements,
   assertScopedBudgetsReady,
@@ -492,12 +497,18 @@ async function validateTauriCurrentDatabase(
       "SELECT name, sql FROM sqlite_master WHERE type IN ('index', 'trigger')"
     )
   )
-  assertClassificationTypesReady(
-    classificationColumns,
-    await db.select<{ name: string; sql: string | null }[]>(
-      "SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index', 'trigger')"
-    )
+  const schemaObjects = await db.select<{ name: string; sql: string | null }[]>(
+    "SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index', 'trigger')"
   )
+  assertBudgetHistoryReady(
+    {
+      budget_revisions: (
+        await db.select<{ name: string }[]>('PRAGMA table_info(budget_revisions)')
+      ).map((column) => column.name),
+    },
+    schemaObjects
+  )
+  assertClassificationTypesReady(classificationColumns, schemaObjects)
   assertDatedFxReady(
     fxColumns,
     await db.select<{ name: string; sql: string | null }[]>(
@@ -537,7 +548,7 @@ export async function runTauriMigrations(
     ? await db.select<{ id: number; name: string }[]>('SELECT id, name FROM _migrations')
     : []
   assertSupportedSchemaVersion(rows)
-  if (rows.some((row) => row.name === SCOPED_BUDGETS_MIGRATION)) {
+  if (rows.some((row) => row.name === BUDGET_HISTORY_MIGRATION)) {
     const { statements } = await getTauriImportIndexRepair(db)
     if (
       !statements.length &&
@@ -582,7 +593,11 @@ async function runTauriMigrationsOnConnection(
   await ensureTableColumn(db, '_migrations', 'applied_at', 'TEXT')
   const applied = new Set(rows.map((r) => r.name))
   // 019+ needs only the supported tail. Do not replay older data repairs.
-  if (applied.has('019_financial_semantics') || applied.has(SCOPED_BUDGETS_MIGRATION)) {
+  if (
+    applied.has('019_financial_semantics') ||
+    applied.has(SCOPED_BUDGETS_MIGRATION) ||
+    applied.has(BUDGET_HISTORY_MIGRATION)
+  ) {
     await runTauriBackendFoundationUpgrade(db, inTransaction, runLoadedPoolTransaction)
     return
   }
@@ -1312,7 +1327,7 @@ async function migrateTauriBackendFoundation(db: TauriSchemaClient): Promise<voi
   const rows = await db.select<{ id: number; name: string }[]>('SELECT id, name FROM _migrations')
   assertSupportedSchemaVersion(rows)
   const applied = new Set(rows.map(({ name }) => name))
-  if (applied.has(SCOPED_BUDGETS_MIGRATION)) {
+  if (applied.has(BUDGET_HISTORY_MIGRATION)) {
     await repairTauriImportIndexes(db)
     await validateTauriCurrentDatabase(db)
     return
@@ -1412,5 +1427,6 @@ async function migrateTauriBackendFoundation(db: TauriSchemaClient): Promise<voi
     }
     for (const statement of scopedBudgetsStatements(columns)) await db.execute(statement)
   }
+  for (const statement of budgetHistoryStatements()) await db.execute(statement)
   await validateTauriCurrentDatabase(db)
 }

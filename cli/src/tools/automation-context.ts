@@ -50,7 +50,7 @@ Automation context source inventory (kept here so future maintainers can audit e
 - setup: direct `setup-status` tool execute from `cli/src/tools/setup-status.ts` (no CLI shell), which reads counts from accounts/categories/transactions/budgets/recurring_rules/subscriptions, goal/debt/investment support surfaces, credit-card billing-date gaps, account_aliases/finance_profile/database_backups settings, and account_balance_history freshness.
 - accounts: SQL `SELECT id, name, type, currency, balance, is_archived, is_primary, credit_limit, statement_closing_day, payment_due_day FROM accounts WHERE is_archived = 0 ORDER BY is_primary DESC, name ASC, id ASC` plus `getAccountAliases()` from settings key `account_aliases`.
 - financeProfile: `getJsonSetting(FINANCE_PROFILE_SETTING_KEY)` from settings key `finance_profile`.
-- budgets: SQL `SELECT b.id, b.name, b.amount, b.period, b.category_id, b.is_active, c.name AS category_name FROM budgets b LEFT JOIN categories c ON c.id = b.category_id WHERE b.is_active = 1 ORDER BY b.period ASC, b.name ASC, b.id ASC`.
+- budgets: active `budgets` and their category names, plus `MAX(superseded_on)` per origin among the active `budget_revisions` for each budget.
 - subscriptions: SQL `SELECT s.*, a.name AS account_name, c.name AS category_name FROM subscriptions s LEFT JOIN accounts a ON a.id = s.account_id LEFT JOIN categories c ON c.id = s.category_id WHERE s.is_active = 1 ORDER BY s.next_billing_date ASC, s.name ASC, s.id ASC`.
 - creditCards: active credit card accounts and their closed statements. Counts and dues use the complete statement set; statement details are capped for display.
 - recurring: direct `get-recurring-expected-vs-paid` tool execute from `cli/src/tools/recurring.ts` for the next 30 days (no CLI shell).
@@ -71,6 +71,8 @@ type BudgetContextRow = {
   category_id: string | null
   category_name: string | null
   is_active: number
+  definition_changed_on: string | null
+  history_baseline_on: string | null
 }
 
 type CreditCardAccountContextRow = {
@@ -245,7 +247,11 @@ function getBudgetsContext(redacted: boolean, warnings: ContextWarning[]) {
 
   const budgets = query<BudgetContextRow>(
     `SELECT b.id, b.name, b.amount, b.currency, b.scope_json, b.basis, b.period, b.category_id, b.is_active,
-            c.name AS category_name
+            c.name AS category_name,
+            (SELECT MAX(superseded_on) FROM budget_revisions
+             WHERE budget_id = b.id AND overridden_at IS NULL AND origin = 'recorded') AS definition_changed_on,
+            (SELECT MAX(superseded_on) FROM budget_revisions
+             WHERE budget_id = b.id AND overridden_at IS NULL AND origin = 'upgrade_baseline') AS history_baseline_on
      FROM budgets b
      LEFT JOIN categories c ON c.id = b.category_id
      WHERE b.is_active = 1
@@ -278,6 +284,8 @@ function getBudgetsContext(redacted: boolean, warnings: ContextWarning[]) {
       basis: budget.basis,
       period: budget.period,
       isActive: budget.is_active === 1,
+      definitionChangedOn: budget.definition_changed_on ?? null,
+      historyBaselineOn: budget.history_baseline_on ?? null,
     })),
     summary: {
       activeCount: budgets.length,
@@ -286,6 +294,7 @@ function getBudgetsContext(redacted: boolean, warnings: ContextWarning[]) {
         budgets.length > 1
           ? 'Independent budgets are nonadditive; no aggregate total.'
           : 'Stored native plan currency; not a dated valuation.',
+      historyNote: 'Earlier periods may use earlier limits; use get-budget-status with asOf.',
     },
   }
 }
@@ -1139,15 +1148,17 @@ export const automationContext: ToolDefinition = {
           summary: 'summary' in budgets ? budgets.summary : null,
           active: budgets.active
             .slice(0, SUMMARY_ITEM_LIMIT)
-            .map(({ id, name, categoryName, amount, amountCentavos, currency, period, basis }) => ({
-              id,
-              name,
-              categoryName,
-              amount,
-              amountCentavos,
-              currency,
-              period,
-              basis,
+            .map((budget) => ({
+              id: budget.id,
+              name: budget.name,
+              categoryName: budget.categoryName,
+              amount: budget.amount,
+              amountCentavos: budget.amountCentavos,
+              currency: budget.currency,
+              period: budget.period,
+              basis: budget.basis,
+              definitionChangedOn: budget.definitionChangedOn,
+              historyBaselineOn: budget.historyBaselineOn,
             })),
           activeOmitted: Math.max(budgets.count - SUMMARY_ITEM_LIMIT, 0),
         },

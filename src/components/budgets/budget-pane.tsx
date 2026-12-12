@@ -1,7 +1,17 @@
 import { AlertTriangle, Pencil, Trash2 } from 'lucide-react'
 import { useId, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, Tooltip, XAxis, YAxis } from 'recharts'
+import {
+  Bar,
+  CartesianGrid,
+  Cell,
+  ComposedChart,
+  Line,
+  ReferenceLine,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
 import type { ScopedReferences } from '@/lib/scoped-report-read'
 import type { DisplayBudget } from '@/components/budgets/use-budget-display'
 import { Disclosure, ScopedActualResult, ScopeSummary } from '@/components/budgets/scoped-result'
@@ -63,33 +73,44 @@ function monthLabel(month: string, locale: string, withYear = false): string {
   }).format(new Date(`${month}T00:00:00Z`))
 }
 
-function BudgetMonthlyChart({
-  budget,
-  data,
-}: {
-  budget: DisplayBudget
-  data: BudgetMonthlySpendingRead
-}) {
+function BudgetMonthlyChart({ data }: { data: BudgetMonthlySpendingRead }) {
   const { t, i18n } = useTranslation('budgets')
   const locale = formatLocale(i18n)
   const tableId = useId()
   const currency = data.currency
-  // A monthly plan's limit applies to every calendar month; other periods have no monthly line.
-  const limit =
-    budget.period === 'monthly' && Number.isSafeInteger(budget.amount) ? budget.amount : null
   const rows = data.months.map((entry, index) => ({
     key: entry.month,
     label: monthLabel(entry.month, locale),
+    description: [
+      monthLabel(entry.month, locale, true),
+      entry.reason === 'different_currency' ? entry.currency : null,
+      entry.period !== 'monthly' ? t(`periods.${entry.period}`) : null,
+      entry.basis !== data.months[data.months.length - 1].basis ? t(`scoped.${entry.basis}`) : null,
+      entry.limitSource.kind === 'revision'
+        ? t(
+            entry.limitSource.provenance === 'upgrade_baseline'
+              ? 'pane.assumedShort'
+              : 'pane.recordedShort'
+          )
+        : null,
+    ]
+      .filter(Boolean)
+      .join(' · '),
     value: entry.spentCentavos,
+    limit: entry.limitCentavos,
     current: index === data.months.length - 1,
-    over: limit !== null && entry.spentCentavos !== null && entry.spentCentavos > limit,
+    over:
+      entry.limitCentavos !== null &&
+      entry.spentCentavos !== null &&
+      entry.spentCentavos > entry.limitCentavos,
   }))
   const known = rows.flatMap((row) => (row.value === null ? [] : [row.value]))
-  if (known.length === 0) {
-    return <p className="text-muted-foreground text-sm">{t('pane.monthlyUnknown')}</p>
-  }
-  const top = niceCeiling(Math.max(...known, limit ?? 0))
-  const ticks = [0, top / 2, top]
+  const limits = rows.flatMap((row) => (row.limit === null ? [] : [row.limit]))
+  const fixed = rows.every((row) => row.limit === rows[0].limit) ? rows[0].limit : null
+  const top = niceCeiling(Math.max(...known, ...limits, 0))
+  const low = Math.min(...known, 0)
+  const bottom = low < 0 ? -niceCeiling(-low) : 0
+  const ticks = bottom < 0 ? [bottom, 0, top] : [0, top / 2, top]
   const tickLabels = ticks.map((tick) => formatCompactChartMoney(tick, currency, locale))
   const summary = rows
     .map((row) => `${row.label}: ${budgetMoney(row.value, currency, locale)}`)
@@ -97,82 +118,117 @@ function BudgetMonthlyChart({
 
   return (
     <>
-      <div
-        className="h-40 min-w-0"
-        role="img"
-        aria-label={`${t('pane.monthly')}. ${summary}`}
-        aria-describedby={tableId}
-      >
-        <SafeChart>
-          <BarChart
-            data={rows}
-            margin={{ top: 8, right: 4, bottom: 0, left: 0 }}
-            barCategoryGap="28%"
-          >
-            <CartesianGrid stroke={CHART_GRID_COLOR} vertical={false} />
-            <XAxis
-              dataKey="label"
-              tickLine={false}
-              axisLine={false}
-              tick={{ fill: CHART_AXIS_COLOR }}
-              interval={0}
-            />
-            <YAxis
-              domain={[0, top]}
-              ticks={ticks}
-              tickLine={false}
-              axisLine={false}
-              width={axisLabelWidth(tickLabels, readAxisFontSize()) + 8}
-              tick={{ fill: CHART_AXIS_COLOR }}
-              tickFormatter={(value) => formatCompactChartMoney(Number(value), currency, locale)}
-            />
-            <Tooltip
-              cursor={{ fill: 'var(--color-row-selected)' }}
-              contentStyle={CHART_TOOLTIP_STYLE}
-              labelStyle={CHART_LABEL_STYLE}
-              itemStyle={CHART_ITEM_STYLE}
-              formatter={(value) => [
-                budgetMoney(Number(value), currency, locale),
-                t('table.spent'),
-              ]}
-            />
-            {limit !== null ? (
-              <ReferenceLine
-                y={limit}
-                stroke="var(--color-muted-foreground)"
-                strokeDasharray="4 4"
-                ifOverflow="extendDomain"
+      <p className="text-muted-foreground text-xs">
+        {t('pane.monthlyThrough', { date: data.months[data.months.length - 1].end, currency })}
+      </p>
+      {known.length === 0 ? (
+        <p className="text-muted-foreground text-sm">{t('pane.monthlyUnknown')}</p>
+      ) : (
+        <div
+          className="h-40 min-w-0"
+          role="img"
+          aria-label={`${t('pane.monthly')}. ${summary}`}
+          aria-describedby={tableId}
+        >
+          <SafeChart>
+            <ComposedChart
+              data={rows}
+              margin={{ top: 8, right: 4, bottom: 0, left: 0 }}
+              barCategoryGap="28%"
+            >
+              <CartesianGrid stroke={CHART_GRID_COLOR} vertical={false} />
+              <XAxis
+                dataKey="label"
+                tickLine={false}
+                axisLine={false}
+                tick={{ fill: CHART_AXIS_COLOR }}
+                interval="preserveStartEnd"
               />
-            ) : null}
-            <Bar dataKey="value" radius={[3, 3, 0, 0]} isAnimationActive={false}>
-              {rows.map((row) => (
-                <Cell
-                  key={row.key}
-                  fill={
-                    row.over
-                      ? 'var(--color-warning)'
-                      : row.current
-                        ? 'var(--color-chart-primary)'
-                        : 'color-mix(in oklab, var(--color-chart-primary) 45%, transparent)'
-                  }
+              <YAxis
+                domain={[bottom, top]}
+                ticks={ticks}
+                tickLine={false}
+                axisLine={false}
+                width={axisLabelWidth(tickLabels, readAxisFontSize()) + 8}
+                tick={{ fill: CHART_AXIS_COLOR }}
+                tickFormatter={(value) => formatCompactChartMoney(Number(value), currency, locale)}
+              />
+              <Tooltip
+                cursor={{ fill: 'var(--color-row-selected)' }}
+                contentStyle={CHART_TOOLTIP_STYLE}
+                labelStyle={CHART_LABEL_STYLE}
+                itemStyle={CHART_ITEM_STYLE}
+                formatter={(value, key) => [
+                  budgetMoney(Number(value), currency, locale),
+                  t(key === 'limit' ? 'table.limit' : 'table.spent'),
+                ]}
+              />
+              <Bar dataKey="value" radius={[3, 3, 0, 0]} isAnimationActive={false}>
+                {rows.map((row) => (
+                  <Cell
+                    key={row.key}
+                    fill={
+                      row.over
+                        ? 'var(--color-warning)'
+                        : row.current
+                          ? 'var(--color-chart-primary)'
+                          : 'color-mix(in oklab, var(--color-chart-primary) 45%, transparent)'
+                    }
+                  />
+                ))}
+              </Bar>
+              {fixed !== null ? (
+                <ReferenceLine
+                  y={fixed}
+                  stroke="var(--color-muted-foreground)"
+                  strokeDasharray="4 4"
                 />
-              ))}
-            </Bar>
-          </BarChart>
-        </SafeChart>
+              ) : limits.length ? (
+                <Line
+                  dataKey="limit"
+                  type="step"
+                  stroke="var(--color-muted-foreground)"
+                  strokeDasharray="4 4"
+                  dot={{ r: 2 }}
+                  isAnimationActive={false}
+                />
+              ) : null}
+            </ComposedChart>
+          </SafeChart>
+        </div>
+      )}
+      <div className="text-muted-foreground mt-2 space-y-1 text-xs">
+        {known.length && limits.length ? (
+          <p>
+            {fixed !== null
+              ? t('pane.monthlyLimit', { amount: budgetMoney(fixed, currency, locale) })
+              : t('pane.variableLimits')}
+          </p>
+        ) : null}
+        {known.length && data.months.some((entry) => entry.reason === 'incomplete') ? (
+          <p>{t('pane.monthlyIncomplete')}</p>
+        ) : null}
+        {data.months.some((entry) => entry.reason === 'different_currency') ? (
+          <p>{t('pane.differentCurrency')}</p>
+        ) : null}
+        {data.months.some((entry) => entry.period !== 'monthly') ? (
+          <p>{t('pane.differentPeriod')}</p>
+        ) : null}
       </div>
       <MoneyChartTable
+        visible
         id={tableId}
         caption={t('pane.monthly')}
-        columns={[t('pane.month'), t('table.spent')]}
+        columns={[t('pane.month'), t('table.spent'), t('table.limit')]}
         rows={rows.map((row) => ({
           key: row.key,
-          cells: [monthLabel(row.key, locale, true), budgetMoney(row.value, currency, locale)],
+          cells: [
+            row.description,
+            budgetMoney(row.value, currency, locale),
+            budgetMoney(row.limit, currency, locale),
+          ],
         }))}
       />
-      {known.length < rows.length ? (
-        <p className="text-muted-foreground mt-2 text-xs">{t('pane.monthlyIncomplete')}</p>
-      ) : null}
     </>
   )
 }
@@ -183,7 +239,7 @@ function Fact({ label, value, tone }: { label: string; value: ReactNode; tone?: 
       <dt className="text-muted-foreground text-xs">{label}</dt>
       <dd
         className={cn(
-          'mt-0.5 text-sm font-medium whitespace-nowrap tabular-nums',
+          'mt-0.5 overflow-x-auto text-sm font-medium whitespace-nowrap tabular-nums',
           tone === 'warning' && 'text-warning'
         )}
       >
@@ -284,9 +340,18 @@ export function BudgetPane({
           <span className="sr-only">{t('visual.metadataLabel')}: </span>
           {metadata}
         </p>
+        {budget.limitSource.kind === 'revision' ? (
+          <p className="text-muted-foreground mt-1 text-xs">
+            {t(
+              budget.limitSource.provenance === 'upgrade_baseline'
+                ? 'pane.assumed'
+                : 'pane.recorded'
+            )}
+          </p>
+        ) : null}
 
         <p className="mt-5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span className="text-hero tabular-nums">{hero.value}</span>
+          <span className="text-hero max-w-full overflow-x-auto tabular-nums">{hero.value}</span>
           <span className={cn('text-sm', over ? 'text-warning' : 'text-muted-foreground')}>
             {hero.suffix}
           </span>
@@ -328,7 +393,13 @@ export function BudgetPane({
         {budget.comparison?.limitComparable === false ? (
           <p className="native-callout mt-3" data-tone="warning">
             <AlertTriangle aria-hidden="true" />
-            <span>{t('scoped.notComparable')}</span>
+            <span>
+              {t(
+                budget.comparison.reason === 'plan_period_changed_within_window'
+                  ? 'pane.periodChanged'
+                  : 'scoped.notComparable'
+              )}
+            </span>
           </p>
         ) : null}
         {budget.result && !budget.result.budgetUsage.complete ? (
@@ -394,16 +465,9 @@ export function BudgetPane({
         </dl>
 
         <section className="border-border mt-5 border-t pt-4" aria-labelledby={`${paneId}-monthly`}>
-          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <h3 id={`${paneId}-monthly`} className="text-sm font-semibold">
-              {t('pane.monthly')}
-            </h3>
-            {budget.period === 'monthly' ? (
-              <span className="text-muted-foreground text-xs">
-                {t('pane.monthlyLimit', { amount: budgetMoney(budget.amount, currency, locale) })}
-              </span>
-            ) : null}
-          </div>
+          <h3 id={`${paneId}-monthly`} className="mb-2 text-sm font-semibold">
+            {t('pane.monthly')}
+          </h3>
           {monthly.status === 'loading' ? (
             <div role="status" aria-busy="true">
               <span className="sr-only">{t('pane.monthlyLoading')}</span>
@@ -415,7 +479,7 @@ export function BudgetPane({
               <span>{t('pane.monthlyError', { message: monthly.message })}</span>
             </p>
           ) : (
-            <BudgetMonthlyChart budget={budget} data={monthly.data} />
+            <BudgetMonthlyChart data={monthly.data} />
           )}
         </section>
 

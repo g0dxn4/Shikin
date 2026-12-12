@@ -2416,6 +2416,7 @@ describe('CLI tool validation regressions', () => {
     mockGenerateId
       .mockReturnValueOnce('tx_test_123')
       .mockReturnValueOnce('audit-create')
+      .mockReturnValueOnce('budget-revision')
       .mockReturnValueOnce('audit-update')
       .mockReturnValueOnce('audit-delete')
     await createBudget.execute(

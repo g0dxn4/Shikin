@@ -1360,6 +1360,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "summary": {
               "activeCount": 0,
               "currencyNote": "Stored native plan currency; not a dated valuation.",
+              "historyNote": "Earlier periods may use earlier limits; use get-budget-status with asOf.",
               "totalsByCurrency": [],
             },
           },
@@ -2044,6 +2045,11 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "id": 24,
                 "name": "024_scoped_budgets",
               },
+              {
+                "applied_at": "2026-05-15T12:00:00.000Z",
+                "id": 25,
+                "name": "025_budget_history",
+              },
             ],
             "account_balance_history": [],
             "account_reconciliations": [],
@@ -2089,6 +2095,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
               },
             ],
             "budget_periods": [],
+            "budget_revisions": [],
             "budgets": [],
             "card_statement_payment_links": [],
             "cashflow_bucket_allocations": [],
@@ -2258,7 +2265,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "transfer_match_provenance": [],
           },
           "format": "json",
-          "message": "Exported 39 table(s) as JSON.",
+          "message": "Exported 40 table(s) as JSON.",
           "redacted": false,
           "skippedTables": [],
           "success": true,
@@ -2270,7 +2277,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "applied_at",
               ],
               "name": "_migrations",
-              "rowCount": 21,
+              "rowCount": 22,
               "skipped": false,
             },
             {
@@ -2450,6 +2457,26 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "updated_at",
               ],
               "name": "budgets",
+              "rowCount": 0,
+              "skipped": false,
+            },
+            {
+              "columns": [
+                "id",
+                "budget_id",
+                "superseded_on",
+                "amount",
+                "currency",
+                "period",
+                "basis",
+                "scope_json",
+                "category_id",
+                "origin",
+                "recorded_at",
+                "overridden_at",
+                "override_audit_id",
+              ],
+              "name": "budget_revisions",
               "rowCount": 0,
               "skipped": false,
             },
@@ -3055,6 +3082,11 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "id": 24,
                 "name": "024_scoped_budgets",
               },
+              {
+                "applied_at": "2026-05-15T12:00:00.000Z",
+                "id": 25,
+                "name": "025_budget_history",
+              },
             ],
             "account_balance_history": [],
             "account_reconciliations": [],
@@ -3100,6 +3132,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
               },
             ],
             "budget_periods": [],
+            "budget_revisions": [],
             "budgets": [],
             "card_statement_payment_links": [],
             "cashflow_bucket_allocations": [],
@@ -3268,7 +3301,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "transfer_match_provenance": [],
           },
           "format": "json",
-          "message": "Exported 39 table(s) as JSON.",
+          "message": "Exported 40 table(s) as JSON.",
           "redacted": true,
           "skippedTables": [],
           "success": true,
@@ -3280,7 +3313,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "applied_at",
               ],
               "name": "_migrations",
-              "rowCount": 21,
+              "rowCount": 22,
               "skipped": false,
             },
             {
@@ -3460,6 +3493,26 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "updated_at",
               ],
               "name": "budgets",
+              "rowCount": 0,
+              "skipped": false,
+            },
+            {
+              "columns": [
+                "id",
+                "budget_id",
+                "superseded_on",
+                "amount",
+                "currency",
+                "period",
+                "basis",
+                "scope_json",
+                "category_id",
+                "origin",
+                "recorded_at",
+                "overridden_at",
+                "override_audit_id",
+              ],
+              "name": "budget_revisions",
               "rowCount": 0,
               "skipped": false,
             },
@@ -3980,7 +4033,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
     21,021_backend_remediation_foundation,2026-05-15T12:00:00.000Z
     22,022_dated_fx,2026-05-15T12:00:00.000Z
     23,023_classification_types,2026-05-15T12:00:00.000Z
-    24,024_scoped_budgets,2026-05-15T12:00:00.000Z",
+    24,024_scoped_budgets,2026-05-15T12:00:00.000Z
+    25,025_budget_history,2026-05-15T12:00:00.000Z",
             "account_balance_history": "id,account_id,date,balance,created_at",
             "account_reconciliations": "id,account_id,reconciliation_date,actual_balance,stored_balance_before,ledger_balance_before,ledger_balance_after,adjustment_amount,adjustment_transaction_id,staging_batch_id,selection_mode,statement_start_date,statement_end_date,source,note,created_at",
             "accounts": "id,name,type,currency,balance,icon,color,is_archived,is_primary,credit_limit,statement_closing_day,payment_due_day,account_mode,valuation_mode,created_at,updated_at
@@ -3990,6 +4044,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "audit_log": "id,entity,entity_id,action,before_json,after_json,source,note,created_at
     audit,transaction,a,update,"{""description"":""private""}","{""amount"":1250}",fixture,note,2026-05-15T12:00:00.000Z",
             "budget_periods": "id,budget_id,start_date,end_date,spent,created_at",
+            "budget_revisions": "id,budget_id,superseded_on,amount,currency,period,basis,scope_json,category_id,origin,recorded_at,overridden_at,override_audit_id",
             "budgets": "id,currency,category_id,scope_json,basis,name,amount,period,is_active,created_at,updated_at",
             "card_statement_payment_links": "id,original_statement_id,original_transaction_id,statement_id,transaction_id,amount,mode,source,note,created_at,voided_at",
             "cashflow_bucket_allocations": "id,bucket_id,transaction_id,amount,currency,allocation_date,reverses_allocation_id,replaces_allocation_id,source,note,created_at",
@@ -4030,7 +4085,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "transfer_match_provenance": "id,source_transaction_id,mirror_transaction_id,source_before_json,mirror_before_json,matched_at,unmatched_at",
           },
           "format": "csv",
-          "message": "Exported 39 table(s) as CSV strings.",
+          "message": "Exported 40 table(s) as CSV strings.",
           "redacted": false,
           "skippedTables": [],
           "success": true,
@@ -4042,7 +4097,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "applied_at",
               ],
               "name": "_migrations",
-              "rowCount": 21,
+              "rowCount": 22,
               "skipped": false,
             },
             {
@@ -4222,6 +4277,26 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "updated_at",
               ],
               "name": "budgets",
+              "rowCount": 0,
+              "skipped": false,
+            },
+            {
+              "columns": [
+                "id",
+                "budget_id",
+                "superseded_on",
+                "amount",
+                "currency",
+                "period",
+                "basis",
+                "scope_json",
+                "category_id",
+                "origin",
+                "recorded_at",
+                "overridden_at",
+                "override_audit_id",
+              ],
+              "name": "budget_revisions",
               "rowCount": 0,
               "skipped": false,
             },
@@ -4742,7 +4817,8 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
     21,021_backend_remediation_foundation,2026-05-15T12:00:00.000Z
     22,022_dated_fx,2026-05-15T12:00:00.000Z
     23,023_classification_types,2026-05-15T12:00:00.000Z
-    24,024_scoped_budgets,2026-05-15T12:00:00.000Z",
+    24,024_scoped_budgets,2026-05-15T12:00:00.000Z
+    25,025_budget_history,2026-05-15T12:00:00.000Z",
             "account_balance_history": "id,account_id,date,balance,created_at",
             "account_reconciliations": "id,account_id,reconciliation_date,actual_balance,stored_balance_before,ledger_balance_before,ledger_balance_after,adjustment_amount,adjustment_transaction_id,staging_batch_id,selection_mode,statement_start_date,statement_end_date,source,note,created_at",
             "accounts": "id,name,type,currency,balance,icon,color,is_archived,is_primary,credit_limit,statement_closing_day,payment_due_day,account_mode,valuation_mode,created_at,updated_at
@@ -4752,6 +4828,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "audit_log": "id,entity,entity_id,action,before_json,after_json,source,note,created_at
     audit,transaction,a,update,[REDACTED],[REDACTED],[REDACTED],[REDACTED],2026-05-15T12:00:00.000Z",
             "budget_periods": "id,budget_id,start_date,end_date,spent,created_at",
+            "budget_revisions": "id,budget_id,superseded_on,amount,currency,period,basis,scope_json,category_id,origin,recorded_at,overridden_at,override_audit_id",
             "budgets": "id,currency,category_id,scope_json,basis,name,amount,period,is_active,created_at,updated_at",
             "card_statement_payment_links": "id,original_statement_id,original_transaction_id,statement_id,transaction_id,amount,mode,source,note,created_at,voided_at",
             "cashflow_bucket_allocations": "id,bucket_id,transaction_id,amount,currency,allocation_date,reverses_allocation_id,replaces_allocation_id,source,note,created_at",
@@ -4791,7 +4868,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "transfer_match_provenance": "id,source_transaction_id,mirror_transaction_id,source_before_json,mirror_before_json,matched_at,unmatched_at",
           },
           "format": "csv",
-          "message": "Exported 39 table(s) as CSV strings.",
+          "message": "Exported 40 table(s) as CSV strings.",
           "redacted": true,
           "skippedTables": [],
           "success": true,
@@ -4803,7 +4880,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "applied_at",
               ],
               "name": "_migrations",
-              "rowCount": 21,
+              "rowCount": 22,
               "skipped": false,
             },
             {
@@ -4983,6 +5060,26 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "updated_at",
               ],
               "name": "budgets",
+              "rowCount": 0,
+              "skipped": false,
+            },
+            {
+              "columns": [
+                "id",
+                "budget_id",
+                "superseded_on",
+                "amount",
+                "currency",
+                "period",
+                "basis",
+                "scope_json",
+                "category_id",
+                "origin",
+                "recorded_at",
+                "overridden_at",
+                "override_audit_id",
+              ],
+              "name": "budget_revisions",
               "rowCount": 0,
               "skipped": false,
             },
@@ -5510,6 +5607,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
     | 22 | 022_dated_fx | 2026-05-15T12:00:00.000Z |
     | 23 | 023_classification_types | 2026-05-15T12:00:00.000Z |
     | 24 | 024_scoped_budgets | 2026-05-15T12:00:00.000Z |
+    | 25 | 025_budget_history | 2026-05-15T12:00:00.000Z |
 
     ## accounts
 
@@ -5555,6 +5653,11 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
 
     | id | currency | category_id | scope_json | basis | name | amount | period | is_active | created_at | updated_at |
     | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+    ## budget_revisions
+
+    | id | budget_id | superseded_on | amount | currency | period | basis | scope_json | category_id | origin | recorded_at | overridden_at | override_audit_id |
+    | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
     ## budget_periods
 
@@ -5709,7 +5812,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
     | --- | --- | --- | --- |
     | 1 | partition-parent | 37 | 2026-05-15T12:00:00.000Z |",
           "format": "markdown",
-          "message": "Exported 39 table(s) as Markdown.",
+          "message": "Exported 40 table(s) as Markdown.",
           "redacted": false,
           "skippedTables": [],
           "success": true,
@@ -5721,7 +5824,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "applied_at",
               ],
               "name": "_migrations",
-              "rowCount": 21,
+              "rowCount": 22,
               "skipped": false,
             },
             {
@@ -5901,6 +6004,26 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "updated_at",
               ],
               "name": "budgets",
+              "rowCount": 0,
+              "skipped": false,
+            },
+            {
+              "columns": [
+                "id",
+                "budget_id",
+                "superseded_on",
+                "amount",
+                "currency",
+                "period",
+                "basis",
+                "scope_json",
+                "category_id",
+                "origin",
+                "recorded_at",
+                "overridden_at",
+                "override_audit_id",
+              ],
+              "name": "budget_revisions",
               "rowCount": 0,
               "skipped": false,
             },
@@ -6428,6 +6551,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
     | 22 | 022_dated_fx | 2026-05-15T12:00:00.000Z |
     | 23 | 023_classification_types | 2026-05-15T12:00:00.000Z |
     | 24 | 024_scoped_budgets | 2026-05-15T12:00:00.000Z |
+    | 25 | 025_budget_history | 2026-05-15T12:00:00.000Z |
 
     ## accounts
 
@@ -6473,6 +6597,11 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
 
     | id | currency | category_id | scope_json | basis | name | amount | period | is_active | created_at | updated_at |
     | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+    ## budget_revisions
+
+    | id | budget_id | superseded_on | amount | currency | period | basis | scope_json | category_id | origin | recorded_at | overridden_at | override_audit_id |
+    | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
     ## budget_periods
 
@@ -6627,7 +6756,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
     | --- | --- | --- | --- |
     | 1 | partition-parent | 37 | 2026-05-15T12:00:00.000Z |",
           "format": "markdown",
-          "message": "Exported 39 table(s) as Markdown.",
+          "message": "Exported 40 table(s) as Markdown.",
           "redacted": true,
           "skippedTables": [],
           "success": true,
@@ -6639,7 +6768,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "applied_at",
               ],
               "name": "_migrations",
-              "rowCount": 21,
+              "rowCount": 22,
               "skipped": false,
             },
             {
@@ -6819,6 +6948,26 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "updated_at",
               ],
               "name": "budgets",
+              "rowCount": 0,
+              "skipped": false,
+            },
+            {
+              "columns": [
+                "id",
+                "budget_id",
+                "superseded_on",
+                "amount",
+                "currency",
+                "period",
+                "basis",
+                "scope_json",
+                "category_id",
+                "origin",
+                "recorded_at",
+                "overridden_at",
+                "override_audit_id",
+              ],
+              "name": "budget_revisions",
               "rowCount": 0,
               "skipped": false,
             },
@@ -7421,6 +7570,11 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "id": 24,
                 "name": "024_scoped_budgets",
               },
+              {
+                "applied_at": "2026-05-15T12:00:00.000Z",
+                "id": 25,
+                "name": "025_budget_history",
+              },
             ],
             "account_balance_history": [],
             "account_reconciliations": [],
@@ -7466,6 +7620,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
               },
             ],
             "budget_periods": [],
+            "budget_revisions": [],
             "budgets": [],
             "card_statement_payment_links": [],
             "cashflow_bucket_allocations": [],
@@ -7635,7 +7790,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
             "transfer_match_provenance": [],
           },
           "format": "json",
-          "message": "Exported 39 table(s) as JSON; skipped 1 optional table(s).",
+          "message": "Exported 40 table(s) as JSON; skipped 1 optional table(s).",
           "redacted": false,
           "skippedTables": [
             {
@@ -7653,7 +7808,7 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "applied_at",
               ],
               "name": "_migrations",
-              "rowCount": 21,
+              "rowCount": 22,
               "skipped": false,
             },
             {
@@ -7833,6 +7988,26 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
                 "updated_at",
               ],
               "name": "budgets",
+              "rowCount": 0,
+              "skipped": false,
+            },
+            {
+              "columns": [
+                "id",
+                "budget_id",
+                "superseded_on",
+                "amount",
+                "currency",
+                "period",
+                "basis",
+                "scope_json",
+                "category_id",
+                "origin",
+                "recorded_at",
+                "overridden_at",
+                "override_audit_id",
+              ],
+              "name": "budget_revisions",
               "rowCount": 0,
               "skipped": false,
             },
@@ -8333,13 +8508,47 @@ it('pins parent query cursors, incomplete reports, context order, export bytes a
       },
     ]
   `)
-  // The pre-cut SQL witness is advanced only for U-89 (setup), U-28/U-50 (card dues),
-  // U-32 (holding cost), U-68 (exports), and U-49 (the shared repayment SQL's indentation).
-  // The SQLite rows still match the pre-cut parent.
-  expect(createHash('sha256').update(JSON.stringify(actual.trace)).digest('hex')).toBe(
+  // Check the two 025 read deltas explicitly. The rest of the ordered SQL trace must
+  // still match the previous witness, including its original arguments and boundaries.
+  const historyExportSql =
+    'SELECT id, budget_id, superseded_on, amount, currency, period, basis, scope_json, category_id, origin, recorded_at, overridden_at, override_audit_id FROM budget_revisions ORDER BY budget_id ASC, superseded_on ASC, id ASC'
+  const historyContextSql = `,
+            (SELECT MAX(superseded_on) FROM budget_revisions
+             WHERE budget_id = b.id AND overridden_at IS NULL AND origin = 'recorded') AS definition_changed_on,
+            (SELECT MAX(superseded_on) FROM budget_revisions
+             WHERE budget_id = b.id AND overridden_at IS NULL AND origin = 'upgrade_baseline') AS history_baseline_on`
+  const historyReads = []
+  const legacyTrace = []
+  for (const entry of actual.trace) {
+    if (Array.isArray(entry) && entry[0] === 'query' && typeof entry[1] === 'string') {
+      if (entry[1] === historyExportSql) {
+        historyReads.push(entry)
+        continue
+      }
+      if (entry[1].includes(historyContextSql)) {
+        historyReads.push(['context'])
+        legacyTrace.push(['query', entry[1].replace(historyContextSql, ''), entry[2]])
+        continue
+      }
+    }
+    legacyTrace.push(entry)
+  }
+  expect(historyReads).toEqual([
+    ['context'],
+    ...Array.from({ length: 7 }, () => ['query', historyExportSql, []]),
+  ])
+  expect(createHash('sha256').update(JSON.stringify(legacyTrace)).digest('hex')).toBe(
     '075400a1d408e24b47c005671ccfd4e99490ef228a048abbe7d182821367a3da'
   )
-  expect(createHash('sha256').update(JSON.stringify(actual.dump)).digest('hex')).toBe(
+  const { budget_revisions, _migrations, ...legacyTables } = actual.dump
+  expect(budget_revisions).toEqual([])
+  expect(_migrations.at(-1)).toEqual({
+    id: 25,
+    name: '025_budget_history',
+    applied_at: '2026-05-15T12:00:00.000Z',
+  })
+  const legacyDump = { _migrations: _migrations.slice(0, -1), ...legacyTables }
+  expect(createHash('sha256').update(JSON.stringify(legacyDump)).digest('hex')).toBe(
     'f336b6842f29095eee7606b48e639e1fdf38818f852f635e6fa077e7362fb19d'
   )
 })

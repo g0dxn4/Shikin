@@ -9,6 +9,7 @@ vi.mock('@/lib/scoped-report-read', async (original) => ({
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 import { readScopedSnapshot } from '@/lib/scoped-report-read'
+import { toast } from 'sonner'
 import { scopedFixture } from '@/test/scoped-fixture'
 import { BudgetDialog } from '../budget-dialog'
 import { useBudgetStore } from '@/stores/budget-store'
@@ -43,10 +44,24 @@ describe('BudgetDialog protections with authoritative inactive inspection', () =
     expect(screen.getByLabelText('Active budget')).not.toBeChecked()
     await user.click(screen.getByLabelText('Active budget'))
     await user.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() =>
-      expect(update).toHaveBeenCalledWith('budget', { isActive: true, categoryId: undefined })
-    )
+    await waitFor(() => expect(update).toHaveBeenCalledWith('budget', { isActive: true }))
     expect(useUIStore.getState().budgetDialogOpen).toBe(false)
+  })
+  it('protects a keyboard-only override draft and confirms applying it after save', async () => {
+    const user = userEvent.setup()
+    render(<BudgetDialog />)
+    const checkbox = await screen.findByRole('checkbox', { name: /apply this change/i })
+    screen.getByRole('button', { name: 'Save' }).focus()
+    await user.tab({ shift: true })
+    expect(checkbox).toHaveFocus()
+    await user.keyboard('[Space]{Escape}')
+    await screen.findByText('Discard changes?')
+    expect(update).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(checkbox).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(update).toHaveBeenCalledWith('budget', { applyToPastPeriods: true }))
+    expect(toast.success).toHaveBeenCalledWith('Applied to past months')
   })
   it('keeps the draft on failed save and requires dirty-discard confirmation', async () => {
     update.mockRejectedValue(new Error('Write rejected'))

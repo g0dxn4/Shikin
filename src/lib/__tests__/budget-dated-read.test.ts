@@ -279,20 +279,128 @@ describe('budget monthly spending read', () => {
       describe: ['expense', 'other-category', 'missing'],
     })
 
-    expect(result).toEqual({
-      currency: 'MXN',
-      months: [
-        { month: '2025-12-01', spentCentavos: 0 },
-        { month: '2026-01-01', spentCentavos: 25000 },
-        { month: '2026-02-01', spentCentavos: 4000 },
-        { month: '2026-03-01', spentCentavos: 0 },
-      ],
-      // Only requested IDs that carry a description.
-      descriptions: { expense: 'Market' },
-    })
+    expect(result.currency).toBe('MXN')
+    expect(result.months).toMatchObject([
+      { month: '2025-12-01', spentCentavos: 0, limitCentavos: 100000 },
+      { month: '2026-01-01', spentCentavos: 25000, limitCentavos: 100000 },
+      { month: '2026-02-01', spentCentavos: 4000, limitCentavos: 100000 },
+      { month: '2026-03-01', end: '2026-03-15', spentCentavos: 0, limitCentavos: 100000 },
+    ])
+    expect(result.descriptions).toEqual({ expense: 'Market' })
     const january = projectBudget(snapshot, budget, { asOf: '2026-01-31', timeZone: 'UTC' })
     const read = await readBudgetMonthlySpending(budget, { through: '2026-01-31', months: 1 })
-    expect(read.months).toEqual([{ month: '2026-01-01', spentCentavos: january.spent }])
+    expect(read.months).toMatchObject([
+      { month: '2026-01-01', spentCentavos: january.spent, limitCentavos: january.limitCentavos },
+    ])
+  })
+
+  it('resolves each month with its own limit and scope, leaving other currencies unconverted', async () => {
+    const snapshot = snapshotWith([
+      { id: 'other', date: '2026-01-05', category_id: 'other', amount: 2000 },
+      { id: 'feb', date: '2026-02-01', amount: 1000 },
+      { id: 'late', date: '2026-02-20', amount: 800 },
+    ])
+    const budget = snapshot.budgets[0]
+    const revision = {
+      ...budget,
+      id: 'old',
+      budget_id: budget.id,
+      superseded_on: '2026-02-15',
+      amount: 20000,
+      category_id: 'other',
+      origin: 'recorded' as const,
+      recorded_at: '2026-02-15T00:00:00Z',
+      overridden_at: null,
+      override_audit_id: null,
+    }
+    snapshot.budgetRevisions.set(budget.id, [
+      {
+        ...revision,
+        id: 'base',
+        currency: 'EUR',
+        origin: 'upgrade_baseline',
+        superseded_on: '2026-01-08',
+      },
+      revision,
+    ])
+    snapshotRead.mockResolvedValue(snapshot)
+    const result = await readBudgetMonthlySpending(budget, { through: '2026-02-03', months: 3 })
+    expect(result.months).toMatchObject([
+      {
+        month: '2025-12-01',
+        currency: 'EUR',
+        limitCentavos: null,
+        spentCentavos: null,
+        reason: 'different_currency',
+        limitSource: { provenance: 'upgrade_baseline' },
+      },
+      { month: '2026-01-01', limitCentavos: 20000, spentCentavos: 2000 },
+      { month: '2026-02-01', limitCentavos: 100000, spentCentavos: 1000 },
+    ])
+    budget.currency = 'USD'
+    const january = projectBudget(snapshot, budget, { asOf: '2026-01-20' })
+    const historical = await readBudgetMonthlySpending(january, {
+      through: '2026-01-20',
+      months: 1,
+    })
+    expect(historical).toMatchObject({
+      currency: 'MXN',
+      months: [{ limitCentavos: 20000, spentCentavos: 2000 }],
+    })
+  })
+
+  it('does not assign monthly limits to yearly or weekly usage', async () => {
+    const snapshot = snapshotWith([])
+    const budget = snapshot.budgets[0]
+    budget.period = 'weekly'
+    snapshot.budgetRevisions.set(budget.id, [
+      {
+        ...budget,
+        id: 'old',
+        budget_id: budget.id,
+        superseded_on: '2026-01-01',
+        period: 'yearly',
+        origin: 'recorded',
+        recorded_at: '2026-01-01T00:00:00Z',
+        overridden_at: null,
+        override_audit_id: null,
+      },
+    ])
+    snapshotRead.mockResolvedValue(snapshot)
+    const result = await readBudgetMonthlySpending(budget, { through: '2026-01-20', months: 2 })
+    expect(result.months).toMatchObject([
+      { period: 'yearly', spentCentavos: 0, limitCentavos: null },
+      { period: 'weekly', spentCentavos: 25000, limitCentavos: null },
+    ])
+  })
+
+  it('keeps a covered NET month when the earlier month lacks coverage', async () => {
+    const snapshot = snapshotWith([])
+    snapshot.budgets[0].basis = 'net_consumption'
+    snapshot.dataset.coverage = [
+      {
+        account_id: 'bank',
+        source_namespace: 'bank',
+        period_start: '2026-01-01',
+        period_end: '2026-01-20',
+        status: 'verified',
+      },
+    ]
+    snapshot.dataset.classifications = [
+      {
+        id: 'purchase',
+        transaction_id: 'expense',
+        split_id: null,
+        role: 'purchase',
+        referenced_purchase_id: null,
+      },
+    ]
+    snapshotRead.mockResolvedValue(snapshot)
+    const result = await readBudgetMonthlySpending(snapshot.budgets[0], {
+      through: '2026-01-20',
+      months: 2,
+    })
+    expect(result.months.map((entry) => entry.spentCentavos)).toEqual([null, 25000])
   })
 
   it('leaves only the month with unresolved FX unknown, never a partial zero', async () => {
@@ -306,9 +414,9 @@ describe('budget monthly spending read', () => {
       months: 2,
     })
 
-    expect(result.months).toEqual([
-      { month: '2026-01-01', spentCentavos: 25000 },
-      { month: '2026-02-01', spentCentavos: null },
+    expect(result.months).toMatchObject([
+      { month: '2026-01-01', spentCentavos: 25000, limitCentavos: 100000 },
+      { month: '2026-02-01', spentCentavos: null, limitCentavos: 100000, reason: 'incomplete' },
     ])
   })
 

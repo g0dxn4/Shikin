@@ -17,6 +17,7 @@ const IDS = {
   savings: `${PREFIX}-account-savings`,
   euro: `${PREFIX}-account-euro`,
   expenseCategory: `${PREFIX}-category-expense`,
+  budget: `${PREFIX}-budget`,
   incomeCategory: `${PREFIX}-category-income`,
   splitTransaction: `${PREFIX}-transaction-split`,
   recurring: `${PREFIX}-recurring-future`,
@@ -31,6 +32,7 @@ const PROTECTED_TABLES = [
   'recurring_rules',
   'subscriptions',
   'budgets',
+  'budget_revisions',
   'budget_periods',
   'goals',
   'investments',
@@ -50,6 +52,7 @@ async function cleanup() {
     `${PREFIX}%`,
   ])
   await execute('DELETE FROM recurring_rules WHERE id LIKE ?', [`${PREFIX}%`])
+  await execute('DELETE FROM budgets WHERE id = ?', [IDS.budget])
   await execute('DELETE FROM account_balance_history WHERE account_id LIKE ?', [`${PREFIX}%`])
   await execute('DELETE FROM accounts WHERE id LIKE ? OR name LIKE ?', [`${PREFIX}%`, `${PREFIX}%`])
   await execute('DELETE FROM categories WHERE id LIKE ? OR name LIKE ?', [
@@ -86,6 +89,30 @@ async function seedPreservationFixtures() {
      VALUES (?, ?, 'utensils', '#f97316', 'expense', 901, ?),
             (?, ?, 'banknote', '#22c55e', 'income', 902, ?)`,
     [IDS.expenseCategory, `${PREFIX} Expense`, now, IDS.incomeCategory, `${PREFIX} Income`, now]
+  )
+  await execute(
+    `INSERT INTO budgets (id, name, amount, currency, period, scope_json)
+     VALUES (?, ?, 10000, 'USD', 'monthly', ?)`,
+    [IDS.budget, `${PREFIX} Plan`, JSON.stringify({ categoryIds: [IDS.expenseCategory] })]
+  )
+  await execute(
+    `INSERT INTO budget_revisions
+       (id, budget_id, superseded_on, amount, currency, period, basis, scope_json,
+        origin, recorded_at, overridden_at, override_audit_id)
+     VALUES (?, ?, '2026-01-02', 9000, 'USD', 'monthly', 'gross_cashflow', '{}', 'recorded',
+             ?, NULL, NULL),
+            (?, ?, '2026-01-02', 8000, 'USD', 'monthly', 'gross_cashflow', '{}', 'recorded',
+             ?, ?, ?)`,
+    [
+      `${PREFIX}-revision-active`,
+      IDS.budget,
+      now,
+      `${PREFIX}-revision-overridden`,
+      IDS.budget,
+      now,
+      now,
+      `${PREFIX}-audit-reference`,
+    ]
   )
   for (let index = 0; index < 55; index += 1) {
     const id = `${PREFIX}-transaction-${String(index).padStart(3, '0')}`
@@ -196,6 +223,9 @@ async function captureProtectedState() {
     categories: await query('SELECT * FROM categories WHERE id LIKE ? ORDER BY id', [`${PREFIX}%`]),
     transactions: await query('SELECT * FROM transactions WHERE id LIKE ? ORDER BY id', [
       `${PREFIX}%`,
+    ]),
+    budgetRevisions: await query('SELECT * FROM budget_revisions WHERE budget_id = ? ORDER BY id', [
+      IDS.budget,
     ]),
     splits: await query('SELECT * FROM transaction_splits WHERE id LIKE ? ORDER BY id', [
       `${PREFIX}%`,

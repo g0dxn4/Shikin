@@ -81,6 +81,15 @@ function BudgetRow({
   const visual = budgetUsageVisual(budget)
   const currency = budget.currency
   const category = budgetCategoryLabel(t, budget)
+  const history =
+    budget.limitSource.kind === 'revision'
+      ? t(
+          budget.limitSource.provenance === 'upgrade_baseline'
+            ? 'pane.assumedShort'
+            : 'pane.recordedShort'
+        )
+      : null
+  const historyId = useId()
   const over = typeof budget.remaining === 'number' && budget.remaining < 0
   return (
     <li data-budget-plan={budget.id}>
@@ -91,6 +100,7 @@ function BudgetRow({
         data-budget-status={visual.status}
         aria-current={selected ? 'true' : undefined}
         aria-label={budgetUsageLabel(t, budget, locale)}
+        aria-describedby={history ? historyId : undefined}
         onClick={() => onSelect(budget.id)}
       >
         <span className="flex min-w-0 items-center gap-2.5">
@@ -113,6 +123,11 @@ function BudgetRow({
           ) : null}
         </span>
         <span className="order-last col-span-2 flex min-w-0 items-center gap-3 @2xl:order-none @2xl:col-span-1">
+          {history ? (
+            <span id={historyId} className="text-muted-foreground text-xs">
+              {history}
+            </span>
+          ) : null}
           <BudgetUsageBar visual={visual} pace={periodToDatePace(budget)} className="flex-1" />
           <span className="text-muted-foreground w-12 shrink-0 text-right text-xs tabular-nums">
             {visual.filled && visual.percent !== null ? `${visual.percent}%` : '—'}
@@ -245,7 +260,7 @@ export function BudgetTable({
         <div className="text-muted-foreground max-w-prose space-y-1 pb-1 text-xs leading-snug">
           <p>{t('scoped.budgetScope')}</p>
           <p>{t('scoped.nonAdditive')}</p>
-          <p>{t('scoped.currentDefinition')}</p>
+          <p>{t('scoped.historyDefinition')}</p>
         </div>
       </details>
       {plans.length === 0 ? (

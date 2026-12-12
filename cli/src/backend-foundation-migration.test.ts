@@ -1,13 +1,13 @@
-import { SCOPED_BUDGETS_MIGRATION } from '@shikin/finance-core/scoped-budgets-migration'
 // @vitest-environment node
 import { createHash } from 'node:crypto'
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BUDGET_HISTORY_MIGRATION } from '@shikin/finance-core/budget-history-migration'
+import { SCOPED_BUDGETS_MIGRATION } from '@shikin/finance-core/scoped-budgets-migration'
 import {
-  BACKEND_FOUNDATION_MIGRATION,
   CLASSIFICATION_TYPES_MIGRATION,
   CLASSIFICATION_TYPES_REVISION_TABLES,
   DATED_FX_MIGRATION,
@@ -28,7 +28,7 @@ function database(path: string | Buffer = ':memory:') {
 const hostedTemplates = new Map<number, Buffer>()
 
 function migratedDatabase(
-  version: NonNullable<Parameters<typeof runHostedTestMigrations>[1]> = 24
+  version: NonNullable<Parameters<typeof runHostedTestMigrations>[1]> = 25
 ) {
   let template = hostedTemplates.get(version)
   if (!template) {
@@ -194,13 +194,13 @@ afterEach(() => {
 })
 
 describe('021 backend remediation foundation', () => {
-  it.each([19, 20, 21, 22, 23, 24] as const)(
+  it.each([19, 20, 21, 22, 23, 24, 25] as const)(
     'keeps the synthetic schema %i boundary exact before upgrading',
     (version) => {
       const db = migratedDatabase(version)
       const markers = rows(db, 'SELECT id FROM _migrations ORDER BY id')
       expect(markers).toEqual(
-        [1, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+        [1, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
           .filter((id) => id <= version)
           .map((id) => ({ id }))
       )
@@ -210,6 +210,7 @@ describe('021 backend remediation foundation', () => {
       expect(budgetColumns.includes('currency')).toBe(version >= 22)
       expect(budgetColumns.includes('scope_json')).toBe(version >= 24)
       expect(budgetColumns.includes('basis')).toBe(version >= 24)
+      expect('budget_revisions' in snapshot(db)).toBe(version >= 25)
     }
   )
 
@@ -528,7 +529,7 @@ describe('021 backend remediation foundation', () => {
     }
   )
 
-  it('validates current native 024 without migration writes or persisted changes', async () => {
+  it('validates current native 025 without migration writes or persisted changes', async () => {
     const db = migratedDatabase()
     legacyEvidence(db)
     const before = snapshot(db)
@@ -572,9 +573,9 @@ describe('021 backend remediation foundation', () => {
       'initialize_runtime_identity',
     ])
     expect(rows(db, 'SELECT id FROM _migrations ORDER BY id')).toEqual(
-      [1, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24].map((id) => ({
-        id,
-      }))
+      [1, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25].map(
+        (id) => ({ id })
+      )
     )
     assertIntegrity(db)
   })
@@ -583,9 +584,10 @@ describe('021 backend remediation foundation', () => {
     const db = database()
     const { api } = await mockNative(db)
     await api.getDb()
-    expect(
-      rows(db, `SELECT name FROM _migrations WHERE name = '${BACKEND_FOUNDATION_MIGRATION}'`)
-    ).toHaveLength(1)
+    expect(rows(db, 'SELECT name FROM _migrations ORDER BY id DESC LIMIT 1')).toEqual([
+      { name: BUDGET_HISTORY_MIGRATION },
+    ])
+    expect(rows(db, 'SELECT * FROM budget_revisions')).toEqual([])
     expect(state(db)).toMatchObject({ data_revision: 0, last_financial_write_at: null })
   })
 
@@ -593,7 +595,7 @@ describe('021 backend remediation foundation', () => {
     'rejects future versions without changes in %s startup',
     async (engine) => {
       const db = migratedDatabase()
-      db.exec("INSERT INTO _migrations (id, name) VALUES (25, '025_future')")
+      db.exec("INSERT INTO _migrations (id, name) VALUES (26, '026_future')")
       const before = snapshot(db)
       if (engine === 'hosted') expect(() => runHostedTestMigrations(db)).toThrow(/newer/)
       else {
@@ -603,6 +605,162 @@ describe('021 backend remediation foundation', () => {
       expect(snapshot(db)).toEqual(before)
     }
   )
+})
+
+function seedBudgetHistoryUpgrade(db: Database.Database) {
+  // 022 leaves a pre-existing currency column as-is, including its original vocabulary.
+  db.exec(`
+    ALTER TABLE budgets DROP COLUMN currency;
+    ALTER TABLE budgets ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD';
+    INSERT INTO categories (id, name, type) VALUES ('food', 'Legacy food', 'expense');
+    INSERT INTO budgets
+      (id, name, amount, currency, period, basis, category_id, scope_json, is_active, created_at, updated_at)
+    VALUES
+      ('legacy-iso', 'Legacy ISO dates', -77, 'CHF', 'yearly', 'net_consumption', 'food',
+        '{ "categoryIds": ["food", "missing-category"], "tags": ["legacy"] }', 0,
+        '2019-10-01T01:02:03Z', '2020-01-01T07:08:09Z'),
+      ('legacy-sql', 'Legacy SQL dates', 90, 'MXN', 'weekly', 'gross_cashflow', NULL, '{}', 1,
+        '2019-10-01 01:02:03', '2020-04-01 07:08:09');
+    INSERT INTO budget_periods (id, budget_id, start_date, end_date, spent)
+      VALUES ('historic-usage', 'legacy-sql', '2019-10-01', '2019-10-07', 43);
+  `)
+}
+
+function expectBudgetHistoryBaseline(db: Database.Database) {
+  const fields = 'budget_id, amount, currency, period, basis, scope_json, category_id'
+  const revisions = rows(db, `SELECT ${fields} FROM budget_revisions ORDER BY budget_id`)
+  expect(revisions).toHaveLength(2)
+  expect(revisions).toEqual(
+    rows(db, `SELECT ${fields.replace('budget_id', 'id AS budget_id')} FROM budgets ORDER BY id`)
+  )
+  const markers = db
+    .prepare<[], { superseded_on: string; migration_day: string }>(
+      `SELECT id, origin, superseded_on, recorded_at, date(recorded_at, 'localtime') AS migration_day,
+              overridden_at, override_audit_id FROM budget_revisions ORDER BY budget_id`
+    )
+    .all()
+  for (const marker of markers) {
+    expect(marker).toMatchObject({
+      id: expect.stringMatching(/^[a-f0-9]{32}$/),
+      origin: 'upgrade_baseline',
+      superseded_on: marker.migration_day,
+      recorded_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
+      overridden_at: null,
+      override_audit_id: null,
+    })
+    expect(marker.superseded_on).not.toMatch(/^2020-/)
+  }
+}
+
+const abortBudgetHistoryMigration = `
+  CREATE TRIGGER inject_025 BEFORE INSERT ON _migrations WHEN NEW.id=25
+  BEGIN SELECT RAISE(ABORT,'late 025 failure'); END
+`
+
+const malformedBudgetHistory = [
+  {
+    name: 'missing table',
+    sql: 'DROP TABLE budget_revisions',
+    error: /missing required (Shikin )?tables: budget_revisions/i,
+  },
+  {
+    name: 'incompatible table',
+    sql: `ALTER TABLE budget_revisions RENAME TO backup_revisions;
+          CREATE TABLE budget_revisions AS SELECT * FROM backup_revisions;
+          DROP TABLE backup_revisions;`,
+    error: /025 schema object: budget_revisions/,
+  },
+  {
+    name: 'missing index',
+    sql: 'DROP INDEX idx_budget_revisions_budget',
+    error: /025 schema object: idx_budget_revisions_budget/,
+  },
+  {
+    name: 'incompatible active index',
+    sql: `DROP INDEX idx_budget_revisions_active;
+          CREATE INDEX idx_budget_revisions_active ON budget_revisions (budget_id, superseded_on);`,
+    error: /025 schema object: idx_budget_revisions_active/,
+  },
+] as const
+
+describe('025 budget definition history', () => {
+  async function migrate(db: Database.Database, engine: 'hosted' | 'native') {
+    if (engine === 'hosted') runHostedTestMigrations(db)
+    else await (await mockNative(db)).api.getDb()
+  }
+
+  it.each(['hosted', 'native'] as const)(
+    'captures the upgrade-day baseline without rewriting the ledger (%s)',
+    async (engine) => {
+      const db = migratedDatabase(24)
+      seedBudgetHistoryUpgrade(db)
+      const before = snapshot(db)
+      await migrate(db, engine)
+      assertPreserved(db, before)
+      expectBudgetHistoryBaseline(db)
+      const revisions = rows(db, 'SELECT * FROM budget_revisions ORDER BY budget_id')
+      await migrate(db, engine)
+      expect(rows(db, 'SELECT * FROM budget_revisions ORDER BY budget_id')).toEqual(revisions)
+
+      db.exec("DELETE FROM categories WHERE id='food'")
+      expect(rows(db, 'SELECT * FROM budget_revisions ORDER BY budget_id')).toEqual(revisions)
+      expect(rows(db, "SELECT category_id FROM budgets WHERE id='legacy-iso'")).toEqual([
+        { category_id: null },
+      ])
+      db.exec("DELETE FROM budgets WHERE id='legacy-iso'")
+      expect(rows(db, 'SELECT budget_id FROM budget_revisions')).toEqual([
+        { budget_id: 'legacy-sql' },
+      ])
+      assertIntegrity(db)
+    }
+  )
+
+  it.each(['hosted', 'native'] as const)('rolls back a late 025 failure (%s)', async (engine) => {
+    const db = migratedDatabase(24)
+    seedBudgetHistoryUpgrade(db)
+    db.exec(abortBudgetHistoryMigration)
+    const before = snapshot(db)
+    const schema = rows(db, 'SELECT * FROM sqlite_master ORDER BY name')
+    await expect(migrate(db, engine)).rejects.toThrow(/late 025 failure/)
+    expect(snapshot(db)).toEqual(before)
+    expect(rows(db, 'SELECT * FROM sqlite_master ORDER BY name')).toEqual(schema)
+  })
+
+  describe.each(['hosted', 'native'] as const)('%s readiness', (engine) => {
+    it.each(malformedBudgetHistory)('refuses $name without changes', async ({ sql, error }) => {
+      const db = migratedDatabase()
+      db.exec(sql)
+      const before = db.serialize()
+      await expect(migrate(db, engine)).rejects.toThrow(error)
+      expect(db.serialize()).toEqual(before)
+    })
+  })
+
+  it('enforces one active revision per day and keeps same-day overrides', () => {
+    const db = migratedDatabase()
+    db.exec("INSERT INTO budgets (id, name, amount, period) VALUES ('one', 'One', 100, 'monthly')")
+    const insert = db.prepare(`
+      INSERT INTO budget_revisions
+        (id, budget_id, superseded_on, amount, currency, period, basis, scope_json, origin, recorded_at,
+          overridden_at, override_audit_id)
+      VALUES (?, 'one', ?, 100, 'MXN', 'monthly', 'gross_cashflow', '{}', 'recorded',
+              '2020-01-01T00:00:00.000Z', ?, ?)
+    `)
+    const day = '2020-01-01'
+    const instant = '2020-01-01T12:00:00.000Z'
+    insert.run('first', day, null, null)
+    expect(() => insert.run('duplicate', day, null, null)).toThrow(/UNIQUE/)
+    expect(() => insert.run('without-audit', day, instant, null)).toThrow(/CHECK/)
+    expect(() => insert.run('bad-date', '2020-02-30', null, null)).toThrow(/CHECK/)
+    db.prepare(
+      "UPDATE budget_revisions SET overridden_at = ?, override_audit_id = 'audit' WHERE id = 'first'"
+    ).run(instant)
+    insert.run('replacement', day, null, null)
+    expect(rows(db, 'SELECT id, override_audit_id FROM budget_revisions ORDER BY id')).toEqual([
+      { id: 'first', override_audit_id: 'audit' },
+      { id: 'replacement', override_audit_id: null },
+    ])
+  })
 })
 
 describe('CLI staged restore and read-only readiness', { timeout: 20_000 }, () => {
@@ -620,6 +778,7 @@ describe('CLI staged restore and read-only readiness', { timeout: 20_000 }, () =
       const backup = database(source)
       runHostedTestMigrations(backup, version)
       legacyEvidence(backup)
+      if (version === 24) seedBudgetHistoryUpgrade(backup)
       const before = snapshot(backup)
       backup.close()
       const digest = () => createHash('sha256').update(readFileSync(source)).digest('hex')
@@ -635,6 +794,9 @@ describe('CLI staged restore and read-only readiness', { timeout: 20_000 }, () =
       expect(api.query('SELECT name FROM _migrations WHERE id = 24')).toEqual([
         { name: SCOPED_BUDGETS_MIGRATION },
       ])
+      expect(api.query('SELECT name FROM _migrations WHERE id = 25')).toEqual([
+        { name: BUDGET_HISTORY_MIGRATION },
+      ])
       api.close()
       const restored = database(api.getDatabasePath())
       // Restore metadata is an existing settings write, separate from the migration.
@@ -643,8 +805,55 @@ describe('CLI staged restore and read-only readiness', { timeout: 20_000 }, () =
       expect(rows(restored, "SELECT key FROM settings WHERE key <> 'database_backups'")).toEqual([])
       expect(rows(restored, 'SELECT * FROM manual_exchange_rates')).toEqual([])
       expect(rows(restored, 'SELECT * FROM transaction_fx_evidence')).toEqual([])
+      if (version === 24) expectBudgetHistoryBaseline(restored)
     }
   )
+
+  it.each([
+    ...malformedBudgetHistory.map(({ name, sql, error }) => ({
+      name,
+      version: 25 as const,
+      sql,
+      error,
+    })),
+    {
+      name: 'late migration failure',
+      version: 24 as const,
+      sql: abortBudgetHistoryMigration,
+      error: /late 025 failure/,
+    },
+  ])('rejects $name without promoting a staged backup', async ({ version, sql, error }) => {
+    const path = home()
+    const api = await cli(path)
+    const livePath = api.getDatabasePath()
+    mkdirSync(join(path, 'data', 'com.asf.shikin'), { recursive: true })
+    const live = migratedDatabase()
+    const liveBytes = live.serialize()
+    writeFileSync(livePath, liveBytes)
+
+    const backup = migratedDatabase(version)
+    if (version === 24) seedBudgetHistoryUpgrade(backup)
+    backup.exec(sql)
+    const source = join(path, 'backup.db')
+    const sourceBytes = backup.serialize()
+    writeFileSync(source, sourceBytes)
+
+    await expect(api.restoreDatabase({ sourcePath: source, dryRun: false })).rejects.toThrow(error)
+    expect(readFileSync(source)).toEqual(sourceBytes)
+    expect(readFileSync(livePath)).toEqual(liveBytes)
+    if (version === 25) {
+      // The same malformed database on the live path must also be refused by ordinary reads.
+      writeFileSync(livePath, sourceBytes)
+      expect(() => api.query('SELECT 1')).toThrow(
+        expect.objectContaining({
+          code: 'DATABASE_SCHEMA_NOT_READY',
+          message: expect.stringMatching(/budget_revisions.*Open the Shikin app/i),
+        })
+      )
+      expect(readFileSync(livePath)).toEqual(sourceBytes)
+    }
+    api.close()
+  })
 
   it('rejects failed staged migrations without promoting candidate or changing source/live evidence', async () => {
     const path = home()
@@ -677,20 +886,27 @@ describe('CLI staged restore and read-only readiness', { timeout: 20_000 }, () =
     api.close()
   })
 
-  it.each([19, 20, 21, 22, 23, 25] as const)(
+  it.each([19, 20, 21, 22, 23, 24, 26] as const)(
     'does not auto-migrate normal CLI reads for schema %i',
     async (version) => {
       const path = home()
       const api = await cli(path)
       mkdirSync(join(path, 'data', 'com.asf.shikin'), { recursive: true })
       const db = database(api.getDatabasePath())
-      runHostedTestMigrations(db, version === 25 ? 24 : version)
-      if (version === 25) db.exec("INSERT INTO _migrations (id, name) VALUES (25, '025_future')")
-      const before = snapshot(db)
+      runHostedTestMigrations(db, version === 26 ? 25 : version)
+      if (version === 26) db.exec("INSERT INTO _migrations (id, name) VALUES (26, '026_future')")
       db.close()
-      expect(() => api.query('SELECT 1')).toThrow(version === 25 ? /newer/ : /not ready/)
+      const before = readFileSync(api.getDatabasePath())
+      if (version === 26) expect(() => api.query('SELECT 1')).toThrow(/newer/)
+      else
+        expect(() => api.query('SELECT 1')).toThrow(
+          expect.objectContaining({
+            code: 'DATABASE_SCHEMA_NOT_READY',
+            message: expect.stringMatching(/025_budget_history.*Open the Shikin app/),
+          })
+        )
       api.close()
-      expect(snapshot(database(api.getDatabasePath()))).toEqual(before)
+      expect(readFileSync(api.getDatabasePath())).toEqual(before)
     }
   )
 
@@ -699,7 +915,7 @@ describe('CLI staged restore and read-only readiness', { timeout: 20_000 }, () =
     const source = join(path, 'future.db')
     const db = database(source)
     runHostedTestMigrations(db)
-    db.exec("INSERT INTO _migrations (id, name) VALUES (99, '099_future')")
+    db.exec("INSERT INTO _migrations (id, name) VALUES (26, '026_future')")
     db.close()
     const before = readFileSync(source)
     const api = await cli(path)
@@ -1267,7 +1483,7 @@ describe('024 staged restore validation', () => {
     live.close()
     const source = join(path, 'unsafe24.db')
     const backup = database(source)
-    runHostedTestMigrations(backup)
+    runHostedTestMigrations(backup, 24)
     backup.exec('DROP TRIGGER trg_scoped_budgets_category_delete')
     backup.close()
     const originalSource = readFileSync(source)

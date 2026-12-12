@@ -492,10 +492,10 @@ describe('CLI database readiness', { timeout: 20_000 }, () => {
     const homeDir = mkdtempSync(join(tmpdir(), 'shikin-db-'))
     tempHomes.add(homeDir)
     const dbPath = createCliDatabasePath(homeDir)
-    const candidatePath = join(homeDir, 'candidate-v023.db')
+    const candidatePath = join(homeDir, 'candidate-v024.db')
     seedCoreShikinSchema(dbPath)
     const previousSchemaDb = new Database(candidatePath)
-    runHostedTestMigrations(previousSchemaDb, 23)
+    runHostedTestMigrations(previousSchemaDb, 24)
     previousSchemaDb.exec(
       "INSERT INTO net_worth_snapshots (id, date, currency) VALUES ('snapshot-1', '2026-01-01', NULL)"
     )
@@ -511,10 +511,8 @@ describe('CLI database readiness', { timeout: 20_000 }, () => {
 
     const restoredDb = new Database(dbPath, { readonly: true, fileMustExist: true })
     expect(
-      restoredDb
-        .prepare("SELECT name FROM _migrations WHERE name = '020_quote_recurrence_import_identity'")
-        .get()
-    ).toEqual({ name: '020_quote_recurrence_import_identity' })
+      restoredDb.prepare('SELECT name FROM _migrations ORDER BY id DESC LIMIT 1').get()
+    ).toEqual({ name: '025_budget_history' })
     expect(restoredDb.prepare('SELECT name FROM accounts WHERE id = ?').get('acct-1')).toEqual({
       name: 'previous schema account',
     })

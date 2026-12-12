@@ -3625,6 +3625,10 @@
           "active": {
             "type": "boolean"
           },
+          "timeZone": {
+            "type": "string",
+            "description": "IANA time zone for the edit date; defaults to local"
+          },
           "dryRun": {
             "type": "boolean",
             "default": false
@@ -3760,9 +3764,24 @@
           "active": {
             "type": "boolean"
           },
+          "timeZone": {
+            "type": "string",
+            "description": "IANA time zone for the edit date; defaults to local"
+          },
           "dryRun": {
             "type": "boolean",
             "default": false
+          },
+          "applyToPastPeriods": {
+            "type": "boolean",
+            "default": false,
+            "description": "Use the saved definition for all earlier periods; keeps overridden history in audit"
+          },
+          "previewToken": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Optional token returned by a retroactive dry run; rejects changed or stale previews"
           }
         },
         "additionalProperties": false,
@@ -3778,7 +3797,7 @@
     },
     {
       "name": "get-budget-status",
-      "description": "Inspect current-definition budget usage in inclusive resolved windows. Card payments linked to a card statement are not counted as spending or income.",
+      "description": "Inspect budget usage using the definition in force for the plan period. Card payments linked to a card statement are not counted as spending or income.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3847,7 +3866,7 @@
     },
     {
       "name": "delete-budget",
-      "description": "Delete a budget and its budget periods. Use this when the user wants to remove a budget they no longer need. Previews by default; pass apply:true to delete. This cannot be undone.",
+      "description": "Delete a budget, its budget periods and definition history. Previews by default; pass apply:true to delete. This cannot be undone.",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -404,7 +404,7 @@ describe('dated CLI readers on schema 22 SQLite', () => {
           spentAmount: 100,
           mainComparison: {
             complete: true,
-            policy: 'current_plan_today_vs_transaction_date_spending',
+            policy: 'in_force_plan_today_rate_vs_transaction_date_spending',
             toCurrency: 'MXN',
             plan: expect.objectContaining({ totalCentavos: 180000 }),
             spending: expect.objectContaining({ expenseCentavos: 170000 }),

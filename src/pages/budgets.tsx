@@ -137,7 +137,7 @@ export function Budgets() {
             {/* The options name their period ("All periods", "Weekly"…); the label stays for
                 assistive technology so the row fits beside the tabs in every language. */}
             <label className="flex max-w-full shrink-0 items-center">
-              <span className="sr-only">{t('currentPeriodFilter')}</span>
+              <span className="sr-only">{t('periodFilter')}</span>
               <select
                 className="bg-background text-foreground border-input focus-visible:ring-ring min-h-11 max-w-full min-w-0 rounded-lg border px-3 text-sm focus-visible:ring-2 focus-visible:outline-none md:min-h-9"
                 value={period}
@@ -271,6 +271,11 @@ function BudgetPlans({
   const docked = useMediaQuery(BUDGET_DOCK_QUERY)
 
   const hasInitialLoadError = !!fetchError && budgets.length === 0
+  const asOf = budgets[0]?.result.window.asOf
+  const showAsOf = (date?: string) => {
+    const { timeZone, weekStartsOn } = windowOptions
+    setWindowOptions({ timeZone, weekStartsOn, asOf: date })
+  }
 
   const model = useMemo(
     () => budgetKpiModel(scopedBudgets, mainCurrency),
@@ -360,12 +365,46 @@ function BudgetPlans({
         }
       >
         <div className="flex min-w-0 flex-col gap-3 min-[1920px]:min-h-0 min-[1920px]:flex-1 min-[1920px]:overflow-y-auto min-[1920px]:overscroll-contain">
-          <WindowControls
-            budget
-            className="border-t-0"
-            value={windowOptions}
-            onChange={setWindowOptions}
-          />
+          <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1">
+            <WindowControls
+              budget
+              className="border-t-0 open:basis-full"
+              value={windowOptions}
+              onChange={setWindowOptions}
+            />
+            {asOf && !windowOptions.start && !windowOptions.end ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-h-11 md:min-h-9 md:self-center"
+                disabled={isLoading}
+                onClick={() => {
+                  const previous = new Date(`${asOf}T00:00:00Z`)
+                  previous.setUTCDate(0)
+                  showAsOf(previous.toISOString().slice(0, 10))
+                }}
+              >
+                {t('scoped.previousMonth')}
+              </Button>
+            ) : null}
+            {windowOptions.asOf || windowOptions.start || windowOptions.end ? (
+              <div className="flex min-h-11 flex-wrap items-center gap-2">
+                {windowOptions.asOf && !windowOptions.start && !windowOptions.end ? (
+                  <span className="text-muted-foreground text-xs tabular-nums" aria-live="polite">
+                    {t('scoped.asOf')} {windowOptions.asOf}
+                  </span>
+                ) : null}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={TOOLBAR_BUTTON}
+                  onClick={() => showAsOf()}
+                >
+                  {t('scoped.today')}
+                </Button>
+              </div>
+            ) : null}
+          </div>
           <ErrorBanner
             title={t('error.load')}
             message={displayError || (!hasInitialLoadError ? fetchError : null)}

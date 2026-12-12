@@ -15,8 +15,8 @@ const IDENTITY_FILE_NAME: &str = "runtime-identity.json";
 const DATABASE_FILE_NAME: &str = "shikin.db";
 const IDENTITY_VERSION: u8 = 1;
 const MAX_IDENTITY_BYTES: u64 = 1024;
-const CURRENT_SCHEMA_VERSION: i64 = 24;
-const CURRENT_SCHEMA_MIGRATION: &str = "024_scoped_budgets";
+const CURRENT_SCHEMA_VERSION: i64 = 25;
+const CURRENT_SCHEMA_MIGRATION: &str = "025_budget_history";
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -3,6 +3,7 @@ import {
   projectScopedRecurringEstimate,
   resolveBudgetScope,
   resolveReportWindow,
+  type BudgetRevision,
   type ScopedReportDataset,
   type ScopedEstimateDataset,
   type ReportWindowInput,
@@ -22,8 +23,32 @@ export function loadActiveReportPaymentLinks(): ScopedReportDataset['activePayme
   )
 }
 
+/** Load inside the same transaction as the budget row. */
+export function loadBudgetRevisions(budgetId: string, activeOnly = false) {
+  return query<BudgetRevision>(
+    `SELECT * FROM budget_revisions WHERE budget_id = $1${activeOnly ? ' AND overridden_at IS NULL' : ''}
+     ORDER BY superseded_on, id`,
+    [budgetId]
+  )
+}
+
+export function loadBudgetRevisionsByBudget(budgetIds: readonly string[]) {
+  const byBudget = new Map<string, BudgetRevision[]>()
+  for (const revision of query<BudgetRevision>(
+    'SELECT * FROM budget_revisions WHERE budget_id IN (SELECT value FROM json_each($1))',
+    [JSON.stringify(budgetIds)]
+  )) {
+    const revisions = byBudget.get(revision.budget_id)
+    if (revisions) revisions.push(revision)
+    else byBudget.set(revision.budget_id, [revision])
+  }
+  return byBudget
+}
+
 /** Call within the caller's synchronous snapshot transaction. Do not narrow evidence before validation. */
-export function loadScopedDataset(): ScopedReportDataset {
+export function loadScopedDataset(): Omit<ScopedReportDataset, 'categories'> & {
+  categories: { id: string; name: string }[]
+} {
   const evidence = readConsumptionEvidence()
   return {
     ...evidence,
@@ -58,6 +83,18 @@ export function storedBudgetScope(row: { scope_json: string | null; category_id:
     storedScope = row.scope_json // malformed input is never replaced with an unrestricted scope
   }
   return resolveBudgetScope({ storedScope, storedCategoryId: row.category_id }).scope
+}
+
+/** Let the report surface invalid stored scope as incomplete, never as unrestricted. */
+export function budgetReportScope<ScopeJson extends string | null>(row: {
+  scope_json: ScopeJson
+  category_id: string | null
+}) {
+  try {
+    return storedBudgetScope(row)
+  } catch {
+    return row.scope_json
+  }
 }
 
 export function scopedActual(input: {

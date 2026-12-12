@@ -62,7 +62,7 @@ describe('Budgets page scope', () => {
     expect(usage.compareDocumentPosition(actuals) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const independence = document.querySelector('[data-budget-independence]')
     expect(screen.getByText('visual.independent')).toBeInTheDocument()
-    expect(independence).toHaveTextContent('scoped.currentDefinition')
+    expect(independence).toHaveTextContent('scoped.historyDefinition')
     expect(independence).toHaveTextContent('scoped.nonAdditive')
     expect(independence).toHaveTextContent('scoped.budgetScope')
     expect(screen.queryByText('progress.title')).not.toBeInTheDocument()

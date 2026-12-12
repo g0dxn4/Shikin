@@ -32,7 +32,14 @@ export * from './023_classification_types.js'
 
 export * from './report-scope.js'
 export * from './budget-definition.js'
-export * from './report-window.js'
+export * from './budget-history.js'
+export {
+  resolveReportWindow,
+  type ReportPeriod,
+  type ReportWindow,
+  type ReportWindowInput,
+  type ScopedBudgetPeriod,
+} from './report-window.js'
 export * from './scoped-reporting.js'
 export * from './scoped-estimates.js'
 

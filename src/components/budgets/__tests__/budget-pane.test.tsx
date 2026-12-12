@@ -46,10 +46,20 @@ class InertResizeObserver {
 }
 vi.stubGlobal('ResizeObserver', InertResizeObserver)
 
-function months(values: Array<number | null>) {
+function months(values: Array<number | null>): BudgetMonthlySpendingRead['months'] {
   return values.map((spentCentavos, index) => ({
     month: MONTHS[index],
+    end:
+      index === MONTHS.length - 1
+        ? '2026-01-20'
+        : new Date(Date.parse(MONTHS[index + 1]) - 86400000).toISOString().slice(0, 10),
+    currency: 'USD',
+    period: 'monthly',
+    basis: 'gross_cashflow',
+    limitSource: { kind: 'current', supersededOn: null, provenance: 'recorded' },
+    limitCentavos: 100000,
     spentCentavos,
+    reason: spentCentavos === null ? 'incomplete' : null,
   }))
 }
 
@@ -259,6 +269,7 @@ describe('budget pane', () => {
       through: '2026-01-20',
       months: 6,
       timeZone: 'UTC',
+      weekStartsOn: 0,
       describe: ['expense', 'coffee'],
     })
     expect(await screen.findByText('Corner market')).toBeInTheDocument()
@@ -276,6 +287,34 @@ describe('budget pane', () => {
     ])
     await user.click(largest[0])
     expect(open).toHaveBeenCalledWith('expense')
+  })
+
+  it('shows exact historic limits and assumptions without presenting a single constant budget', async () => {
+    const history = months([null, 1000, 2000, 3000, 4000, 5000])
+    const assumed = {
+      kind: 'revision',
+      supersededOn: '2026-02-10',
+      provenance: 'upgrade_baseline',
+    } as const
+    history[0] = {
+      ...history[0],
+      currency: 'EUR',
+      limitCentavos: null,
+      reason: 'different_currency',
+    }
+    history[1] = { ...history[1], limitCentavos: null, period: 'weekly' }
+    history[2] = { ...history[2], limitCentavos: 34000, limitSource: assumed }
+    monthly.mockResolvedValueOnce({ currency: 'USD', months: history, descriptions: {} })
+    renderPane(budgetFixture({ limitSource: assumed }))
+    expect(screen.getByText(/Assumed plan for this period/)).toBeVisible()
+    const table = await screen.findByRole('table', { name: 'Spent per month' })
+    expect(table).toBeVisible()
+    expect(table).toHaveTextContent(/Aug 2025.*EUR——/)
+    expect(table).toHaveTextContent(/Sep 2025.*Weekly\$10.00—/)
+    expect(table).toHaveTextContent(/Oct 2025.*Assumed\$20.00\$340.00/)
+    expect(screen.queryByText(/Dashed line =/)).not.toBeInTheDocument()
+    expect(screen.getByText(/another currency/)).toBeVisible()
+    expect(screen.getByText(/Only monthly budgets/)).toBeVisible()
   })
 
   it('never names a largest row before its description is read', async () => {

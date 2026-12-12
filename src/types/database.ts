@@ -105,10 +105,10 @@ export interface TransactionSplitWithCategory extends TransactionSplit {
 }
 
 export interface Budget {
-  scope_json?: string
-  basis?: 'gross_cashflow' | 'net_consumption'
+  scope_json: string
+  basis: 'gross_cashflow' | 'net_consumption'
   /** Persisted denomination. Never infer or relabel from a display preference. */
-  currency?: CurrencyCode
+  currency: CurrencyCode
   id: ULID
   category_id: ULID | null
   name: string

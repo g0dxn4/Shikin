@@ -17,6 +17,7 @@ const snapshot: ScopedSnapshot = {
   categories,
   mainCurrency: 'MXN',
   budgets: [],
+  budgetRevisions: new Map(),
   estimates: { accounts, categories, rates: [], recurringRules: [], subscriptions: [] },
   dataset: {
     accounts,
@@ -108,6 +109,7 @@ function plan(id: string, overrides: Partial<Budget> = {}) {
       currency: 'EUR',
       scope_json: '{"accountIds":["euro"]}',
       period: 'monthly',
+      basis: 'gross_cashflow',
       is_active: 1,
       created_at: window.asOf,
       updated_at: window.asOf,

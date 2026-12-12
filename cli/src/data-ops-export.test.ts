@@ -1,5 +1,7 @@
 // @vitest-environment node
+import Database from 'better-sqlite3'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 
 const { mockQuery } = vi.hoisted(() => ({ mockQuery: vi.fn() }))
 
@@ -200,6 +202,64 @@ it('exports budget scope and basis with their original denomination', async () =
     exportData.schema.parse({ format: 'json', redacted: false })
   )
   expect(exported.data.budgets).toEqual([budget])
+})
+
+it('exports active and overridden budget definitions in deterministic order', async () => {
+  const db = new Database(':memory:')
+  try {
+    runHostedTestMigrations(db)
+    db.exec(`
+      INSERT INTO budgets (id, name, amount, period, currency)
+      VALUES ('a-budget', 'First', 4000, 'monthly', 'MXN'), ('b-budget', 'Second', 5000, 'monthly', 'USD');
+      INSERT INTO budget_revisions
+        (id, budget_id, superseded_on, amount, currency, period, basis, scope_json,
+         category_id, origin, recorded_at, overridden_at, override_audit_id)
+      VALUES
+        ('b-row', 'b-budget', '2025-01-01', 2500, 'USD', 'monthly', 'gross_cashflow', '{}',
+         NULL, 'recorded', '2025-01-01T00:00:00.000Z', NULL, NULL),
+        ('a-active', 'a-budget', '2025-02-01', 3000, 'MXN', 'monthly', 'gross_cashflow', '{}',
+         NULL, 'recorded', '2025-02-01T00:00:00.000Z', NULL, NULL),
+        ('a-overridden', 'a-budget', '2025-02-01', 2000, 'EUR', 'yearly', 'net_consumption',
+         '{"tags":["PRIVATE-HISTORY"]}', 'deleted-category', 'upgrade_baseline', '2025-02-01T00:00:00.000Z',
+         '2025-02-01T10:00:00.000Z', 'audit-id'),
+        ('a-earlier', 'a-budget', '2025-01-01', 1000, 'CAD', 'weekly', 'gross_cashflow', '{}',
+         NULL, 'recorded', '2025-01-01T00:00:00.000Z', NULL, NULL);
+    `)
+    mockQuery.mockImplementation((sql: string) => db.prepare(sql).all())
+    const json = await exportData.execute(exportData.schema.parse({ format: 'json' }))
+    expect(json.data.budget_revisions.map(({ id }: { id: string }) => id)).toEqual([
+      'a-earlier',
+      'a-active',
+      'a-overridden',
+      'b-row',
+    ])
+    expect(json.data.budget_revisions[2]).toEqual({
+      id: 'a-overridden',
+      budget_id: 'a-budget',
+      superseded_on: '2025-02-01',
+      amount: 2000,
+      currency: 'EUR',
+      period: 'yearly',
+      basis: 'net_consumption',
+      scope_json: '{"tags":["PRIVATE-HISTORY"]}',
+      category_id: 'deleted-category',
+      origin: 'upgrade_baseline',
+      recorded_at: '2025-02-01T00:00:00.000Z',
+      overridden_at: '2025-02-01T10:00:00.000Z',
+      override_audit_id: 'audit-id',
+    })
+    for (const format of ['csv', 'markdown'] as const) {
+      const plain = await exportData.execute(exportData.schema.parse({ format, redacted: false }))
+      const hidden = await exportData.execute(exportData.schema.parse({ format, redacted: true }))
+      const text = format === 'csv' ? hidden.files.budget_revisions : hidden.content
+      expect(JSON.stringify(plain)).toContain('PRIVATE-HISTORY')
+      expect(text).not.toContain('PRIVATE-HISTORY')
+      expect(text).toContain('[REDACTED]')
+      expect(text).toContain('audit-id')
+    }
+  } finally {
+    db.close()
+  }
 })
 
 it('redacts budget scope JSON in every export format while retaining unredacted scope and numeric fields', async () => {

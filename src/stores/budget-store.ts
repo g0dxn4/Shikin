@@ -1,12 +1,21 @@
 import {
+  budgetAuditSnapshot,
+  planBudgetHistoryWrite,
   resolveBudgetDefinition,
+  resolveReportWindow,
+  type BudgetRevision,
   type ReportScope,
   type ReportWindowInput,
   type ScopedActualBasis,
 } from '@shikin/finance-core'
 import { create } from 'zustand'
-import { execute, withTransaction, type TransactionClient } from '@/lib/database'
-import { readScopedSnapshot, projectBudget, type ScopedReferences } from '@/lib/scoped-report-read'
+import { withTransaction, type TransactionClient } from '@/lib/database'
+import {
+  readScopedSnapshot,
+  projectBudget,
+  storedBudgetScope,
+  type ScopedReferences,
+} from '@/lib/scoped-report-read'
 import { getErrorMessage } from '@/lib/errors'
 import { generateId } from '@/lib/ulid'
 import { toCentavos } from '@/lib/money'
@@ -22,6 +31,7 @@ export interface BudgetFormData {
   scope?: ReportScope
   basis?: ScopedActualBasis
   isActive?: boolean
+  applyToPastPeriods?: boolean
   /** Captured DB default; only checked when the user did not explicitly choose currency. */
   expectedMainCurrency?: string
 }
@@ -60,6 +70,59 @@ async function definition(tx: TransactionClient, data: Partial<BudgetFormData>, 
     },
   })
 }
+
+async function storedPlan(tx: TransactionClient, id: string) {
+  const [[stored], revisions] = await Promise.all([
+    tx.query<Budget>('SELECT * FROM budgets WHERE id = $1', [id]),
+    tx.query<BudgetRevision>(
+      'SELECT * FROM budget_revisions WHERE budget_id = $1 ORDER BY superseded_on, id',
+      [id]
+    ),
+  ])
+  if (!stored) throw new Error('Budget not found.')
+  return { stored, revisions }
+}
+
+async function writeBudgetRows(tx: TransactionClient, sql: string, params: unknown[], count = 1) {
+  const { rowsAffected } = await tx.execute(sql, params)
+  if (rowsAffected !== count) throw new Error('Budget history could not be saved.')
+}
+
+async function auditBudget(
+  tx: TransactionClient,
+  budget: Budget,
+  revisions: BudgetRevision[],
+  after: Budget | null
+) {
+  const categories =
+    budget.category_id || after?.category_id
+      ? await tx.query<{ id: string; name: string }>(
+          'SELECT id, name FROM categories WHERE id IN ($1, $2)',
+          [budget.category_id, after?.category_id ?? null]
+        )
+      : []
+  const snapshot = (row: Budget) =>
+    budgetAuditSnapshot(
+      row,
+      storedBudgetScope(row),
+      categories.find((category) => category.id === row.category_id)?.name
+    )
+  const id = generateId()
+  await writeBudgetRows(
+    tx,
+    `INSERT INTO audit_log (id, entity, entity_id, action, before_json, after_json)
+     VALUES ($1, 'budget', $2, $3, $4, $5)`,
+    [
+      id,
+      budget.id,
+      after ? 'update' : 'delete',
+      JSON.stringify({ budget: snapshot(budget), revisions }),
+      after ? JSON.stringify({ budget: snapshot(after), appliedToPastPeriods: true }) : null,
+    ]
+  )
+  return id
+}
+
 let request = 0
 export const useBudgetStore = create<BudgetState>((set, get) => ({
   references: { accounts: [], categories: [] },
@@ -125,12 +188,47 @@ export const useBudgetStore = create<BudgetState>((set, get) => ({
     set({ error: null })
     try {
       await withTransaction(async (tx) => {
-        const stored = (await tx.query<Budget>('SELECT * FROM budgets WHERE id = ?', [id]))[0]
-        if (!stored) throw new Error('Budget not found.')
+        const { stored, revisions } = await storedPlan(tx, id)
         const d = await definition(tx, data, stored)
-        if (Object.entries(d).every(([key, value]) => stored[key as keyof Budget] === value)) return
-        await tx.execute(
-          'UPDATE budgets SET name=?,category_id=?,amount=?,period=?,currency=?,basis=?,scope_json=?,is_active=?,updated_at=? WHERE id=?',
+        const now = new Date()
+        const timestamp = now.toISOString()
+        const { insert, override } = planBudgetHistoryWrite({
+          stored,
+          next: d,
+          revisions,
+          today: resolveReportWindow({ now }).asOf,
+          applyToPastPeriods: data.applyToPastPeriods,
+        })
+        if (
+          !override.length &&
+          Object.entries(d).every(([key, value]) => stored[key as keyof Budget] === value)
+        )
+          return
+        if (insert) {
+          await writeBudgetRows(
+            tx,
+            `INSERT INTO budget_revisions
+             (id, budget_id, superseded_on, amount, currency, period, basis, scope_json, category_id, origin, recorded_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+            [
+              generateId(),
+              id,
+              insert.superseded_on,
+              insert.amount,
+              insert.currency,
+              insert.period,
+              insert.basis,
+              insert.scope_json,
+              insert.category_id,
+              insert.origin,
+              timestamp,
+            ]
+          )
+        }
+        await writeBudgetRows(
+          tx,
+          `UPDATE budgets SET name=$1,category_id=$2,amount=$3,period=$4,currency=$5,basis=$6,
+           scope_json=$7,is_active=$8,updated_at=$9 WHERE id=$10`,
           [
             d.name,
             d.category_id,
@@ -140,10 +238,25 @@ export const useBudgetStore = create<BudgetState>((set, get) => ({
             d.basis,
             d.scope_json,
             d.is_active,
-            new Date().toISOString(),
+            timestamp,
             id,
           ]
         )
+        if (override.length) {
+          const auditId = await auditBudget(tx, stored, override, {
+            ...stored,
+            ...d,
+            updated_at: timestamp,
+          })
+          // The planner overrides every active row of this one budget, including the baseline.
+          await writeBudgetRows(
+            tx,
+            `UPDATE budget_revisions SET overridden_at=$1, override_audit_id=$2
+             WHERE budget_id=$3 AND overridden_at IS NULL`,
+            [timestamp, auditId, id],
+            override.length
+          )
+        }
       })
       await get()
         .fetch()
@@ -156,7 +269,11 @@ export const useBudgetStore = create<BudgetState>((set, get) => ({
   remove: async (id) => {
     set({ error: null })
     try {
-      await execute('DELETE FROM budgets WHERE id = ?', [id])
+      await withTransaction(async (tx) => {
+        const { stored, revisions } = await storedPlan(tx, id)
+        await auditBudget(tx, stored, revisions, null)
+        await writeBudgetRows(tx, 'DELETE FROM budgets WHERE id = $1', [id])
+      })
       await get()
         .fetch()
         .catch(() => {})

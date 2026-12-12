@@ -2,9 +2,14 @@ import { BACKEND_FOUNDATION_MIGRATION } from './021_backend_remediation_foundati
 import { DATED_FX_MIGRATION } from './022_dated_fx.js'
 import { CLASSIFICATION_TYPES_MIGRATION } from './023_classification_types.js'
 import { SCOPED_BUDGETS_MIGRATION } from './024_scoped_budgets.js'
+import {
+  BUDGET_HISTORY_MIGRATION,
+  BUDGET_HISTORY_SCHEMA,
+  BUDGET_HISTORY_VERSION,
+} from './025_budget_history.js'
 
 /** Current readiness metadata; historical generators retain their own vocabularies. */
-export const CURRENT_SCHEMA_VERSION = 24
+export const CURRENT_SCHEMA_VERSION = BUDGET_HISTORY_VERSION
 
 export const CURRENT_SHIKIN_MIGRATIONS = [
   '001_core_tables',
@@ -28,6 +33,7 @@ export const CURRENT_SHIKIN_MIGRATIONS = [
   DATED_FX_MIGRATION,
   CLASSIFICATION_TYPES_MIGRATION,
   SCOPED_BUDGETS_MIGRATION,
+  BUDGET_HISTORY_MIGRATION,
 ] as const
 
 export const CURRENT_SHIKIN_SCHEMA = {
@@ -76,6 +82,7 @@ export const CURRENT_SHIKIN_SCHEMA = {
   ],
   subscriptions: ['id', 'name', 'amount', 'billing_cycle', 'next_billing_date'],
   budgets: ['id', 'name', 'amount', 'period', 'currency', 'scope_json', 'basis'],
+  ...BUDGET_HISTORY_SCHEMA,
   budget_periods: ['id', 'budget_id', 'start_date', 'end_date', 'spent'],
   investments: ['id', 'symbol', 'name', 'type', 'shares'],
   stock_prices: ['id', 'symbol', 'price', 'currency', 'quote_currency', 'date'],

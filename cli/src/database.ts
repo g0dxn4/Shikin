@@ -1,4 +1,9 @@
 import {
+  BUDGET_HISTORY_MIGRATION,
+  budgetHistoryStatements,
+  assertBudgetHistoryReady,
+} from '@shikin/finance-core/budget-history-migration'
+import {
   SCOPED_BUDGETS_MIGRATION,
   scopedBudgetsStatements,
   assertScopedBudgetsReady,
@@ -664,6 +669,9 @@ function applyRestoreCompatibleMigrations(db: Database.Database): void {
     }))
       db.exec(statement)
   }
+  if (!applied.has(BUDGET_HISTORY_MIGRATION)) {
+    for (const statement of budgetHistoryStatements()) db.exec(statement)
+  }
   // Legacy tables have no column default; stamp markers only after their migrations succeed.
   db.exec(
     "UPDATE _migrations SET applied_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE applied_at IS NULL OR TRIM(applied_at) = ''"
@@ -1230,6 +1238,23 @@ export function assertShikinSchemaReady(db: Database.Database, dbPath = DB_PATH)
       sql: string | null
     }>
   )
+  const schemaObjects = db
+    .prepare<
+      [],
+      { name: string; sql: string | null }
+    >("SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index', 'trigger')")
+    .all()
+  const budgetHistoryColumns = { budget_revisions: [...getColumnNames(db, 'budget_revisions')] }
+  try {
+    assertBudgetHistoryReady(budgetHistoryColumns, schemaObjects)
+  } catch (error) {
+    throw new DatabaseInitializationError(
+      'DATABASE_SCHEMA_NOT_READY',
+      `Shikin database at ${dbPath} is not ready for CLI/MCP use. ${errorMessage(error)}. ` +
+        'Open the Shikin app to check the database, or restore a known-good backup.',
+      error
+    )
+  }
   assertClassificationTypesReady(
     Object.fromEntries(
       Object.keys(CLASSIFICATION_TYPES_SCHEMA).map((table) => [
@@ -1237,9 +1262,7 @@ export function assertShikinSchemaReady(db: Database.Database, dbPath = DB_PATH)
         [...getColumnNames(db, table)],
       ])
     ),
-    db
-      .prepare("SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index', 'trigger')")
-      .all() as Array<{ name: string; sql: string | null }>
+    schemaObjects
   )
   assertDatedFxReady(
     Object.fromEntries(

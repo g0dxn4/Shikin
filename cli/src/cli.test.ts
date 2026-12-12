@@ -74,6 +74,32 @@ describe('CLI input coercion', () => {
 })
 
 describe('CLI option registration', () => {
+  it.each([
+    [[], false],
+    [['--apply-to-past-periods'], true],
+  ])('passes upsert-budget retroactive intent explicitly for %j', async (flags, requested) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const budget = actualTools.find(({ name }) => name === 'upsert-budget')!
+    const execute = vi.fn(async () => ({ success: true }))
+    await createProgram([{ ...budget, execute }]).parseAsync([
+      'node',
+      'shikin',
+      'upsert-budget',
+      '--budget-id',
+      'plan',
+      '--time-zone',
+      'Pacific/Pago_Pago',
+      '--dry-run',
+      ...flags,
+    ])
+    expect(execute).toHaveBeenCalledExactlyOnceWith({
+      budgetId: 'plan',
+      timeZone: 'Pacific/Pago_Pago',
+      dryRun: true,
+      applyToPastPeriods: requested,
+    })
+  })
+
   it('registers defaulted booleans as flags (not value-taking)', () => {
     const schema = z.object({
       dryRun: z.boolean().default(false),
@@ -653,6 +679,8 @@ describe('CLI command execution', () => {
       'finance-sanity-check': ['redacted', 'limit'],
       'get-spending-recap': ['type', 'period'],
       'save-spending-recap': ['type', 'period'],
+      'create-budget': ['timeZone', 'dryRun'],
+      'upsert-budget': ['timeZone', 'dryRun', 'applyToPastPeriods', 'previewToken'],
       'correct-transaction-metadata': [
         'transactionId',
         'description',
@@ -763,6 +791,13 @@ describe('CLI command execution', () => {
     expect(recordCommand.options.map((option) => option.name)).toEqual(
       expect.arrayContaining(['strict', 'dryRun', 'allowDuplicate', 'source', 'note'])
     )
+    const createBudget = commandByName.get('create-budget') as { options: Array<{ name: string }> }
+    expect(createBudget.options.map(({ name }) => name)).not.toContain('applyToPastPeriods')
+    for (const name of ['upsert-budget', 'delete-budget']) {
+      expect(commandByName.get(name)).toMatchObject({
+        effects: { writesTo: expect.arrayContaining(['budget_revisions']) },
+      })
+    }
     expect((commandByName.get('get-spending-recap') as { effects?: unknown }).effects).toEqual({
       readOnly: true,
       writesTo: [],

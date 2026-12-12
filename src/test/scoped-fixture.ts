@@ -19,6 +19,7 @@ export function scopedFixture(): ScopedSnapshot {
     accounts,
     categories,
     mainCurrency: 'MXN',
+    budgetRevisions: new Map(),
     budgets: [
       {
         id: 'budget',

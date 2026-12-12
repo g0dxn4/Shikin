@@ -10,8 +10,9 @@ import {
 } from '@/components/ui/dialog'
 import { BudgetForm, type BudgetFormValues } from './budget-form'
 import { useUIStore } from '@/stores/ui-store'
-import { readScopedSnapshot, projectBudget } from '@/lib/scoped-report-read'
-import { useBudgetStore, type BudgetWithStatus } from '@/stores/budget-store'
+import { readScopedSnapshot, type ScopedSnapshot } from '@/lib/scoped-report-read'
+import { useBudgetStore } from '@/stores/budget-store'
+import type { Budget } from '@/types/database'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { getErrorMessage } from '@/lib/errors'
 
@@ -29,11 +30,8 @@ export function BudgetDialog() {
     setIsLoading(true)
     try {
       if (isEditing && editingBudgetId) {
-        await update(editingBudgetId, {
-          ...data,
-          categoryId: data.categoryId,
-        })
-        toast.success(t('toast.updated'))
+        await update(editingBudgetId, data)
+        toast.success(t(data.applyToPastPeriods ? 'toast.appliedToPastPeriods' : 'toast.updated'))
       } else {
         if (data.amount === undefined || data.name === undefined || data.period === undefined)
           throw new Error(t('scoped.amountRequired'))
@@ -114,7 +112,8 @@ function BudgetDialogForm({
 }) {
   const { t } = useTranslation('budgets')
   const [inspection, setInspection] = useState<{
-    budget?: BudgetWithStatus
+    budget?: { current: Budget }
+    snapshot?: ScopedSnapshot
     error?: string
   } | null>(null)
   useEffect(() => {
@@ -124,7 +123,7 @@ function BudgetDialogForm({
       .then((snapshot) => {
         const row = snapshot.budgets.find((b) => b.id === id)
         if (!row) throw new Error(t('scoped.budgetNotFound'))
-        if (!cancelled) setInspection({ budget: projectBudget(snapshot, row) })
+        if (!cancelled) setInspection({ budget: { current: row }, snapshot })
       })
       .catch((error) => {
         if (!cancelled) setInspection({ error: getErrorMessage(error) })
@@ -142,6 +141,7 @@ function BudgetDialogForm({
   return (
     <BudgetForm
       budget={inspection?.budget}
+      initialSnapshot={inspection?.snapshot}
       onSubmit={onSubmit}
       isLoading={isLoading}
       onDirtyChange={onDirtyChange}

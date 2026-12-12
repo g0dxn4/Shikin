@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
+import { BUDGET_HISTORY_OBJECTS } from '@shikin/finance-core/budget-history-migration'
 const state = vi.hoisted(() => ({
   db: null as Database.Database | null,
   readGate: null as Promise<void> | null,
@@ -40,11 +41,12 @@ beforeEach(() => {
       category_id TEXT, status TEXT, ledger_treatment TEXT, reporting_treatment TEXT, transaction_kind TEXT, is_archived INTEGER);
     CREATE TABLE transaction_splits (id TEXT, transaction_id TEXT, category_id TEXT, amount INTEGER);
     CREATE TABLE categories (id TEXT, name TEXT, color TEXT);
-    CREATE TABLE budgets (currency TEXT DEFAULT 'USD', id TEXT, category_id TEXT, name TEXT, amount INTEGER, period TEXT,
-      is_active INTEGER, created_at TEXT, updated_at TEXT);
+    CREATE TABLE budgets (currency TEXT DEFAULT 'USD', id TEXT PRIMARY KEY, category_id TEXT, name TEXT, amount INTEGER, period TEXT,
+      is_active INTEGER, created_at TEXT, updated_at TEXT, basis TEXT, scope_json TEXT);
+    ${BUDGET_HISTORY_OBJECTS.budget_revisions};
     INSERT INTO categories VALUES ('food', 'Food', '#fff'), ('other', 'Other Expenses', '#000');
     INSERT INTO budgets VALUES ('USD', 'food-budget', 'food', 'Food budget', 10000, 'monthly', 1,
-      '2026-06-01', '2026-06-01');
+      '2026-06-01', '2026-06-01', 'gross_cashflow', '{}');
     INSERT INTO transactions VALUES ('split', 'expense', 1001, 'USD', '2026-06-15', 'food', 'posted', NULL, NULL, NULL, 0),
       ('unsplit', 'expense', 199, 'USD', '2026-06-15', 'other', 'cleared', NULL, NULL, NULL, 0),
       ('staged', 'expense', 999999, '', '2026-06-15', 'food', 'posted', 'staged_no_balance_impact', NULL, NULL, 0);

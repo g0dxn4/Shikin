@@ -153,7 +153,7 @@ function removeMigrationTimestamps(db: Database.Database) {
     ALTER TABLE _migrations DROP COLUMN applied_at;
     CREATE TRIGGER backfill_only_after_upgrade
     BEFORE UPDATE OF applied_at ON _migrations
-    WHEN NOT EXISTS (SELECT 1 FROM _migrations WHERE name = '024_scoped_budgets')
+    WHEN NOT EXISTS (SELECT 1 FROM _migrations WHERE name = '025_budget_history')
     BEGIN
       SELECT RAISE(ABORT, 'timestamp backfill preceded pending migrations');
     END;
@@ -478,7 +478,7 @@ describe.each([
   ['hosted', runHostedTestMigrations],
   ['Tauri', migrateTauri],
 ] as const)('%s migration repair', (_adapter, migrate) => {
-  it.each([19, 24] as const)(
+  it.each([19, 24, 25] as const)(
     'backfills migration timestamps on a schema %i without applied_at',
     async (version) => {
       const db = database()

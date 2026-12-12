@@ -1,18 +1,25 @@
 import {
-  budgetWindowComparability,
+  budgetAuditSnapshot,
   BudgetDefinitionError,
   MAX_BUDGET_AMOUNT,
+  planBudgetHistoryWrite,
   resolveBudgetDefinition,
-  type BudgetDefinition,
-  type NormalizedReportScope,
+  resolveBudgetPlanWindow,
   resolveReportWindow,
+  type BudgetDefinition,
+  type DatedBudgetDefinition,
+  type NormalizedReportScope,
 } from '@shikin/finance-core'
+import { sha256Fingerprint } from '@shikin/finance-core/imports'
 import { getCurrencySettings } from '../fx-service.js'
 import { mainCurrencySetupNeeded, readCurrentAmounts } from '../dated-read.js'
 import {
+  budgetReportScope,
+  contributorInspection,
+  loadBudgetRevisions,
+  loadBudgetRevisionsByBudget,
   loadScopedDataset,
   scopedActual,
-  contributorInspection,
   storedBudgetScope,
 } from '../scoped-report-read.js'
 import { readMainOwnershipValuation } from '../valuation-read.js'
@@ -37,17 +44,9 @@ import {
   type ToolDefinition,
 } from './shared.js'
 
-type BudgetRow = {
+type BudgetRow = BudgetDefinition & {
   id: string
-  name: string
-  amount: number
-  currency: string
-  period: 'weekly' | 'monthly' | 'yearly'
-  category_id: string | null
   category_name: string | null
-  scope_json: string
-  basis: 'gross_cashflow' | 'net_consumption'
-  is_active: number
 }
 const budgetSelect = `SELECT b.*, c.name AS category_name FROM budgets b LEFT JOIN categories c ON c.id = b.category_id`
 const scopeSchema = z
@@ -73,26 +72,41 @@ const fields = {
   period: z.enum(['weekly', 'monthly', 'yearly']).optional(),
   name: boundedText('Budget name', 'Budget name', 120).optional(),
   active: z.boolean().optional(),
+  timeZone: z.string().optional().describe('IANA time zone for the edit date; defaults to local'),
   dryRun: z.boolean().optional().default(false),
 }
-type BudgetInput = z.infer<z.ZodObject<typeof fields>>
+const upsertFields = {
+  ...fields,
+  applyToPastPeriods: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe('Use the saved definition for all earlier periods; keeps overridden history in audit'),
+  previewToken: boundedText(
+    'Budget preview token',
+    'Optional token returned by a retroactive dry run; rejects changed or stale previews',
+    128
+  ).optional(),
+}
+type BudgetInput = z.infer<z.ZodObject<typeof fields>> &
+  Partial<Pick<z.infer<z.ZodObject<typeof upsertFields>>, 'applyToPastPeriods' | 'previewToken'>>
+
+function datedBudgetSnapshot(definition: DatedBudgetDefinition) {
+  return {
+    amount: fromCentavos(definition.amount),
+    amountCentavos: definition.amount,
+    currency: definition.currency,
+    period: definition.period,
+    categoryId: definition.category_id,
+    scope: budgetReportScope(definition),
+    basis: definition.basis,
+  }
+}
 function budgetSnapshot(
   row: BudgetRow,
   scope: NormalizedReportScope | string = storedBudgetScope(row)
 ) {
-  return {
-    id: row.id,
-    name: row.name,
-    amount: fromCentavos(row.amount),
-    amountCentavos: row.amount,
-    currency: row.currency,
-    period: row.period,
-    categoryId: row.category_id,
-    categoryName: row.category_name ?? null,
-    scope,
-    basis: row.basis,
-    isActive: row.is_active === 1,
-  }
+  return budgetAuditSnapshot(row, scope, row.category_name)
 }
 function findBudget(input: BudgetInput, categoryId: string | null): BudgetRow | null {
   if (input.budgetId)
@@ -116,20 +130,16 @@ function findBudget(input: BudgetInput, categoryId: string | null): BudgetRow | 
   }
   return null
 }
-function resolveCategory(input: BudgetInput) {
+function budgetCategoryId(input: BudgetInput, categories: readonly { id: string }[]) {
   if (input.categoryId !== undefined) {
-    if (input.categoryId === null) return { id: null, name: null }
-    const row = query<{ id: string; name: string }>(
-      'SELECT id, name FROM categories WHERE id = $1',
-      [input.categoryId]
-    )[0]
-    if (!row) throw new Error(`Category ${input.categoryId} not found.`)
-    return row
+    if (input.categoryId !== null && !categories.some(({ id }) => id === input.categoryId))
+      throw new Error(`Category ${input.categoryId} not found.`)
+    return input.categoryId
   }
-  if (!input.categoryName) return { id: null, name: null }
+  if (!input.categoryName) return null
   const result = resolveCategoryId(input.categoryName)
   if (!result.success) throw new Error(result.message)
-  return { id: result.id, name: result.name }
+  return result.id
 }
 function saveBudget(input: BudgetInput, mode: 'create' | 'upsert') {
   if (
@@ -146,13 +156,16 @@ function saveBudget(input: BudgetInput, mode: 'create' | 'upsert') {
         'Provide budgetId, name, categoryId, or categoryName so upsert-budget has a stable match key.',
     }
   }
+  const now = new Date()
+  const today = resolveReportWindow({ now, timeZone: input.timeZone }).asOf
   return transaction(() => {
-    const category = resolveCategory(input)
+    const categories = query<{ id: string; name: string }>('SELECT id, name FROM categories')
+    const categoryId = budgetCategoryId(input, categories)
     const existing =
       input.budgetId && mode === 'create'
         ? (query<BudgetRow>(`${budgetSelect} WHERE b.id = $1`, [input.budgetId])[0] ?? null)
         : mode === 'upsert'
-          ? findBudget(input, category.id)
+          ? findBudget(input, categoryId)
           : null
     let definition: BudgetDefinition
     try {
@@ -162,7 +175,7 @@ function saveBudget(input: BudgetInput, mode: 'create' | 'upsert') {
           ...input,
           ...(input.amount !== undefined ? { amountCentavos: toCentavos(input.amount) } : {}),
           ...(input.categoryId !== undefined || input.categoryName !== undefined
-            ? { categoryId: category.id }
+            ? { categoryId }
             : {}),
           ...(input.active !== undefined ? { isActive: input.active } : {}),
         },
@@ -171,7 +184,7 @@ function saveBudget(input: BudgetInput, mode: 'create' | 'upsert') {
             ?.value ?? null,
         references: {
           accounts: query<{ id: string }>('SELECT id FROM accounts'),
-          categories: query<{ id: string }>('SELECT id FROM categories'),
+          categories,
         },
       })
     } catch (error) {
@@ -192,7 +205,7 @@ function saveBudget(input: BudgetInput, mode: 'create' | 'upsert') {
       category_name:
         definition.category_id === existing?.category_id
           ? (existing?.category_name ?? null)
-          : category.name,
+          : (categories.find(({ id }) => id === definition.category_id)?.name ?? null),
     }
     let equal =
       existing !== null &&
@@ -213,7 +226,35 @@ function saveBudget(input: BudgetInput, mode: 'create' | 'upsert') {
         reason: 'budget_id_conflict',
         message: 'Budget ID exists with a different definition; use upsert-budget.',
       }
-    const changed = !equal
+    const applyToPastPeriods = mode === 'upsert' && input.applyToPastPeriods === true
+    const { insert, override } = planBudgetHistoryWrite({
+      stored: mode === 'upsert' ? existing : null,
+      next: after,
+      revisions: existing && mode === 'upsert' ? loadBudgetRevisions(existing.id, true) : [],
+      today,
+      applyToPastPeriods,
+    })
+    const previewToken =
+      applyToPastPeriods && (input.dryRun || input.previewToken !== undefined)
+        ? sha256Fingerprint(
+            JSON.stringify({
+              operation: 'upsert-budget-apply-to-past',
+              databaseId: query<{ database_id: string }>(
+                'SELECT database_id FROM app_data_state WHERE id = 1'
+              )[0].database_id,
+              existing,
+              next: { ...definition, id: input.budgetId ?? existing?.id ?? null },
+              override,
+            })
+          )
+        : undefined
+    if (input.previewToken !== undefined && input.previewToken !== previewToken)
+      return {
+        success: false,
+        reason: 'budget_preview_stale',
+        message: 'Changed or stale retroactive budget preview. Preview again; no writes applied.',
+      }
+    const changed = !equal || override.length > 0
     let beforeScope: NormalizedReportScope | string | undefined
     if (existing && mode === 'upsert' && input.scope !== undefined && (input.dryRun || changed)) {
       try {
@@ -227,7 +268,7 @@ function saveBudget(input: BudgetInput, mode: 'create' | 'upsert') {
     const matchedBy = input.budgetId
       ? 'budgetId'
       : existing
-        ? category.id
+        ? categoryId
           ? 'category'
           : 'name'
         : 'new'
@@ -246,9 +287,37 @@ function saveBudget(input: BudgetInput, mode: 'create' | 'upsert') {
               after: budgetSnapshot(after),
             }
           : undefined,
+        wouldRecordRevision: insert
+          ? { supersededOn: insert.superseded_on, superseded: datedBudgetSnapshot(insert) }
+          : null,
+        wouldOverrideRevisions: override.map((revision) => ({
+          supersededOn: revision.superseded_on,
+          origin: revision.origin,
+          definition: datedBudgetSnapshot(revision),
+        })),
+        ...(previewToken === undefined ? {} : { previewToken }),
         message: `Dry run: budget "${after.name}" would be ${action}.`,
       }
     if (changed) {
+      if (insert)
+        execute(
+          `INSERT INTO budget_revisions
+           (id, budget_id, superseded_on, amount, currency, period, basis, scope_json, category_id, origin, recorded_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [
+            generateId(),
+            after.id,
+            insert.superseded_on,
+            insert.amount,
+            insert.currency,
+            insert.period,
+            insert.basis,
+            insert.scope_json,
+            insert.category_id,
+            insert.origin,
+            now.toISOString(),
+          ]
+        )
       if (!existing)
         execute(
           `INSERT INTO budgets (id, name, amount, currency, period, category_id, scope_json, basis, is_active)
@@ -281,13 +350,30 @@ function saveBudget(input: BudgetInput, mode: 'create' | 'upsert') {
             after.id,
           ]
         )
-      writeAuditLog({
+      const audit = writeAuditLog({
         entity: 'budget',
         entityId: after.id,
         action: existing ? 'update' : 'create',
-        before: existing ? { budget: budgetSnapshot(existing, beforeScope) } : null,
-        after: { budget: budgetSnapshot(after) },
+        before: existing
+          ? {
+              budget: budgetSnapshot(existing, beforeScope),
+              ...(override.length ? { revisions: override } : {}),
+            }
+          : null,
+        after: {
+          budget: budgetSnapshot(after),
+          ...(override.length ? { appliedToPastPeriods: true } : {}),
+        },
       })
+      if (override.length) {
+        const result = execute(
+          `UPDATE budget_revisions SET overridden_at = $1, override_audit_id = $2
+           WHERE id IN (SELECT value FROM json_each($3)) AND overridden_at IS NULL`,
+          [audit.createdAt, audit.id, JSON.stringify(override.map((revision) => revision.id))]
+        )
+        if (result.rowsAffected !== override.length)
+          throw new Error(`Budget ${after.id} history changed before override; no writes applied.`)
+      }
     }
     return {
       success: true,
@@ -295,6 +381,11 @@ function saveBudget(input: BudgetInput, mode: 'create' | 'upsert') {
       changed,
       matchedBy,
       budget: budgetSnapshot(after),
+      revision: { recorded: insert !== null, supersededOn: insert?.superseded_on ?? null },
+      appliedToPastPeriods: {
+        requested: applyToPastPeriods,
+        overriddenRevisionCount: override.length,
+      },
       message: changed ? `${action} budget "${after.name}".` : `Budget "${after.name}" unchanged.`,
     }
   })
@@ -313,8 +404,11 @@ const createBudget: ToolDefinition = {
 const upsertBudget: ToolDefinition = {
   name: 'upsert-budget',
   description: 'Idempotently create or update a scoped budget.',
-  schema: z.object(fields),
-  effects: { idempotent: true, writesTo: ['budgets', 'audit_log', 'app_data_state'] },
+  schema: z.object(upsertFields),
+  effects: {
+    idempotent: true,
+    writesTo: ['budgets', 'budget_revisions', 'audit_log', 'app_data_state'],
+  },
   execute: async (input) => saveBudget(input, 'upsert'),
 }
 const SUMMARY_BUDGET_LIMIT = 25
@@ -344,7 +438,7 @@ function budgetPace(
 const getBudgetStatus: ToolDefinition = {
   name: 'get-budget-status',
   description:
-    'Inspect current-definition budget usage in inclusive resolved windows. Card payments linked to a card statement are not counted as spending or income.',
+    'Inspect budget usage using the definition in force for the plan period. Card payments linked to a card statement are not counted as spending or income.',
   schema: z.object({
     categoryId: z.string().optional(),
     budgetId: z.string().optional(),
@@ -369,52 +463,59 @@ const getBudgetStatus: ToolDefinition = {
     transaction(() => {
       const now = new Date()
       const reference = resolveReportWindow({ asOf: input.asOf, timeZone: input.timeZone, now })
-      const conditions = [
-        input.budgetId ? 'b.id = $1' : input.includeInactive ? '1=1' : 'b.is_active = 1',
-      ]
-      const params: unknown[] = input.budgetId ? [input.budgetId] : []
-      if (input.categoryId) {
-        params.push(input.categoryId)
-        conditions.push(`b.category_id = $${params.length}`)
-      }
+      const condition = input.budgetId
+        ? 'b.id = $1'
+        : input.includeInactive
+          ? '1=1'
+          : 'b.is_active = 1'
       const budgets = query<BudgetRow>(
-        `${budgetSelect} WHERE ${conditions.join(' AND ')} ORDER BY b.name,b.id`,
-        params
+        `${budgetSelect} WHERE ${condition} ORDER BY b.name,b.id`,
+        input.budgetId ? [input.budgetId] : []
       )
       if (!budgets.length) return { success: true, budgets: [], message: 'No budgets found.' }
+      const revisions = loadBudgetRevisionsByBudget(budgets.map(({ id }) => id))
+      const plans = budgets
+        .map((budget) => ({
+          current: budget,
+          ...resolveBudgetPlanWindow({
+            budget,
+            revisions: revisions.get(budget.id) ?? [],
+            window: {
+              period: input.period,
+              asOf: reference.asOf,
+              now,
+              start: input.start,
+              end: input.end,
+              through: input.through,
+              weekStartsOn: input.weekStartsOn,
+              timeZone: reference.timeZone,
+            },
+          }),
+        }))
+        .filter(({ definition }) => !input.categoryId || definition.category_id === input.categoryId)
+      if (!plans.length) return { success: true, budgets: [], message: 'No budgets found.' }
       const dataset = loadScopedDataset()
-      const statuses = budgets.map((budget) => {
-        const period =
-          input.period ??
-          ({ weekly: 'week', monthly: 'month', yearly: 'year' } as const)[budget.period]
-        const window = {
-          period,
-          asOf: reference.asOf,
-          now,
-          start: input.start,
-          end: input.end,
-          through: input.through,
-          weekStartsOn: input.weekStartsOn,
-          timeZone: reference.timeZone,
-        }
-        let scope: unknown
-        try {
-          scope = storedBudgetScope(budget)
-        } catch {
-          scope = budget.scope_json
+      const mainCurrency = getCurrencySettings().mainCurrency
+      const statuses = plans.map((planWindow) => {
+        const { current, definition, limitCentavos, comparison, limitSource, window } = planWindow
+        const budget: BudgetRow = {
+          ...current,
+          ...definition,
+          category_name:
+            definition.category_id === current.category_id
+              ? current.category_name
+              : (dataset.categories.find(({ id }) => id === definition.category_id)?.name ?? null),
         }
         const result = scopedActual({
           dataset,
-          scope,
-          currency: budget.currency,
-          basis: budget.basis,
+          scope: budgetReportScope(definition),
+          currency: definition.currency,
+          basis: definition.basis,
           window,
           groupBy: 'category',
         })
-        const comparison = budgetWindowComparability(result.window, budget.period)
         const spent = result.budgetUsage.amountCentavos
-        const remaining =
-          comparison.limitComparable && spent !== null ? budget.amount - spent : null
+        const remaining = limitCentavos === null || spent === null ? null : limitCentavos - spent
         const descriptor = {
           budgetId: budget.id,
           asOf: result.window.asOf,
@@ -425,7 +526,6 @@ const getBudgetStatus: ToolDefinition = {
           timeZone: result.window.timeZone,
           period: result.window.period,
         }
-        const mainCurrency = getCurrencySettings().mainCurrency
         const simpleScope =
           result.scope &&
           !result.scope.accountIds.length &&
@@ -435,9 +535,10 @@ const getBudgetStatus: ToolDefinition = {
           !result.scope.excludeTags.length &&
           result.scope.categoryIds.length === (budget.category_id ? 1 : 0) &&
           (!budget.category_id || result.scope.categoryIds[0] === budget.category_id)
-        const plan = readCurrentAmounts([
-          { id: budget.id, amountCentavos: budget.amount, currency: budget.currency },
-        ])
+        const plan = readCurrentAmounts(
+          [{ id: budget.id, amountCentavos: definition.amount, currency: definition.currency }],
+          mainCurrency
+        )
         const mainSpending =
           mainCurrency && simpleScope && budget.basis === 'gross_cashflow'
             ? scopedActual({
@@ -453,7 +554,11 @@ const getBudgetStatus: ToolDefinition = {
           comparison.limitComparable && plan.complete && mainSpending?.budgetUsage.complete
         )
         return {
-          ...budgetSnapshot({ ...budget, scope_json: JSON.stringify(result.scope ?? {}) }),
+          ...budgetSnapshot(budget, result.scope ?? budget.scope_json),
+          limitSource,
+          ...(limitSource.kind === 'revision'
+            ? { currentDefinition: budgetSnapshot(current, budgetReportScope(current)) }
+            : {}),
           categoryName:
             budget.category_name ??
             (result.scope?.categoryIds.length === 1 && result.scope.categoryIds[0] === null
@@ -462,20 +567,23 @@ const getBudgetStatus: ToolDefinition = {
                 ? null
                 : 'All categories'),
           complete: result.budgetUsage.complete,
-          budgetAmount: comparison.limitComparable ? fromCentavos(budget.amount) : null,
+          budgetAmount: limitCentavos === null ? null : fromCentavos(limitCentavos),
           spentAmount: spent === null ? null : fromCentavos(spent),
           knownSpentAmount: fromCentavos(result.budgetUsage.knownAmountCentavos ?? 0),
           remaining: remaining === null ? null : fromCentavos(remaining),
-          percentUsed: remaining === null ? null : Math.round((spent! / budget.amount) * 100),
+          percentUsed:
+            spent === null || limitCentavos === null || limitCentavos === 0
+              ? null
+              : Math.round((spent / limitCentavos) * 100),
           isOverBudget: remaining === null ? null : remaining < 0,
           periodStart: result.window.start,
           periodEnd: result.window.end,
           window: result.window,
           comparison,
-          definitionPolicy: result.definitionPolicy,
+          definitionPolicy: comparison.definitionPolicy,
           mainComparison: {
             complete: mainComplete,
-            policy: 'current_plan_today_vs_transaction_date_spending',
+            policy: 'in_force_plan_today_rate_vs_transaction_date_spending',
             toCurrency: plan.toCurrency,
             plan,
             spending: mainSpending
@@ -505,6 +613,7 @@ const getBudgetStatus: ToolDefinition = {
           periodEnd: row.periodEnd,
           asOf: row.window.asOf,
           currency: row.currency,
+          limitSource: row.limitSource,
           budgetAmount: row.budgetAmount,
           spentAmount: row.spentAmount,
           knownSpentAmount: row.knownSpentAmount,
@@ -597,10 +706,10 @@ const deleteBudget: ToolDefinition = {
   name: 'delete-budget',
   effects: {
     destructive: true,
-    writesTo: ['budgets', 'audit_log', 'budget_periods', 'app_data_state'],
+    writesTo: ['budgets', 'audit_log', 'budget_periods', 'budget_revisions', 'app_data_state'],
   },
   description:
-    'Delete a budget and its budget periods. Use this when the user wants to remove a budget they no longer need. Previews by default; pass apply:true to delete. This cannot be undone.',
+    'Delete a budget, its budget periods and definition history. Previews by default; pass apply:true to delete. This cannot be undone.',
   schema: z.object({
     budgetId: z.string().describe('The ID of the budget to delete'),
     ...applyGateFields('budget deletion'),
@@ -612,6 +721,7 @@ const deleteBudget: ToolDefinition = {
     return transaction(() => {
       const existing = query<BudgetRow>(`${budgetSelect} WHERE b.id = $1`, [budgetId])[0]
       if (!existing) return { success: false, message: `Budget ${budgetId} not found.` }
+      const revisions = loadBudgetRevisions(budgetId)
       if (!gate.apply) {
         const budgetPeriodCount =
           query<{ count: number }>(
@@ -621,7 +731,7 @@ const deleteBudget: ToolDefinition = {
         return {
           success: true,
           ...applyGatePreview(
-            `Dry run: budget "${existing.name}" and its ${budgetPeriodCount} budget period(s) would be deleted; no changes were written. This cannot be undone.`,
+            `Dry run: budget "${existing.name}", its ${budgetPeriodCount} budget period(s), and its ${revisions.length} definition revision(s) would be deleted; no changes were written. This cannot be undone.`,
             'delete it'
           ),
           wouldDelete: {
@@ -629,6 +739,9 @@ const deleteBudget: ToolDefinition = {
             name: existing.name,
             budget: budgetSnapshot(existing),
             budgetPeriodCount,
+            revisionCount: revisions.length,
+            overriddenRevisionCount: revisions.filter(({ overridden_at }) => overridden_at !== null)
+              .length,
           },
           undoSupport: 'unsupported_budget_undo',
         }
@@ -640,7 +753,7 @@ const deleteBudget: ToolDefinition = {
         entity: 'budget',
         entityId: budgetId,
         action: 'delete',
-        before: { budget: budgetSnapshot(existing) },
+        before: { budget: budgetSnapshot(existing), revisions },
         after: null,
       })
       return {
@@ -648,6 +761,7 @@ const deleteBudget: ToolDefinition = {
         message: `Deleted budget "${existing.name}".`,
         undoSupport: 'unsupported_budget_undo',
         budgetPeriods: 'deleted_by_foreign_key_cascade_not_restorable_by_generic_undo',
+        budgetRevisions: 'deleted_by_foreign_key_cascade_not_restorable_by_generic_undo',
       }
     })
   },

@@ -9,10 +9,10 @@
   "addBudget": "Add Budget",
   "editBudget": "Edit Budget",
   "deleteBudget": "Delete Budget",
-  "deleteConfirm": "Delete this budget and its saved period rows? Transactions are not deleted. This action cannot be undone.",
+  "deleteConfirm": "Delete this budget and its history? Transactions are not deleted. This action cannot be undone.",
   "dialog": {
     "addDescription": "Create a spending limit with its own currency and scope.",
-    "editDescription": "Update the current plan. Changing currency requires re-entering its amount."
+    "editDescription": "You're editing the current plan. Changes apply to this whole period and future periods unless you include past months."
   },
   "discard": {
     "title": "Discard changes?",
@@ -27,7 +27,9 @@
     "amount": "Budget Amount (USD)",
     "period": "Period",
     "categoriesError": "Categories couldn't be loaded",
-    "amountWithCurrency": "Budget Amount ({{currency}})"
+    "amountWithCurrency": "Budget Amount ({{currency}})",
+    "applyToPastPeriods": "Also apply this change to past months",
+    "historyImpact": "All past periods will use the limit, currency, period, scope and measure you save. Earlier limits stay in the history."
   },
   "periods": {
     "weekly": "Weekly",
@@ -54,7 +56,7 @@
     "incomplete": "Some spending in these budgets can't be valued yet. A budget's details show why.",
     "separateReason": "Plans use different periods",
     "separate": "{{currencies}} budgets use different periods, dates or measures, so they are listed below without a total. Choose a plan period to total them.",
-    "notComparable": "These dates span plan periods",
+    "notComparable": "No comparable limit for these dates",
     "overUnknown": "Some budgets can't be compared with their limit for these dates.",
     "ofBudgeted": "of {{amount}} budgeted",
     "daysLeft_one": "{{count}} day left in the period",
@@ -96,6 +98,15 @@
     "scope": "Scope",
     "monthly": "Spent per month",
     "monthlyLimit": "Dashed line = {{amount}} budget",
+    "variableLimits": "The dashed line shows each month’s limit.",
+    "differentCurrency": "Months in another currency are not plotted or converted.",
+    "differentPeriod": "Only monthly budgets have a monthly limit.",
+    "monthlyThrough": "Through {{date}} · {{currency}}",
+    "recorded": "Recorded plan for this period. Editing opens the current plan.",
+    "assumed": "Assumed plan for this period, based on the budget at upgrade.",
+    "assumedShort": "Assumed",
+    "recordedShort": "Recorded",
+    "periodChanged": "The budget period changed before this period ended. There is no comparable limit.",
     "month": "Month",
     "monthlyLoading": "Loading monthly spending",
     "monthlyError": "Monthly spending couldn't be read: {{message}}",
@@ -135,6 +146,7 @@
   "toast": {
     "created": "Budget created successfully",
     "updated": "Budget updated successfully",
+    "appliedToPastPeriods": "Applied to past months",
     "deleted": "Budget deleted successfully",
     "error": "Something went wrong"
   },
@@ -144,7 +156,7 @@
   },
   "scope": "Current configured periods · durable plan currencies · displayed in {{currency}}",
   "currentContext": "Current configured period · plan status (not the selected actual-spending range)",
-  "currentPeriodFilter": "Current plan period",
+  "periodFilter": "Plan period",
   "actual": {
     "title": "Category spending",
     "scope": "Gross actuals for active single-category plans, across all source accounts and tags. This independent view does not apply plan account/tag filters or net measures, and does not compare historical limits.",
@@ -191,6 +203,9 @@
     "deletedCategory": "Deleted category",
     "missingReference": "Missing reference",
     "window": "Dates & window",
+    "previousMonth": "Previous month",
+    "today": "Today",
+    "historyDefinition": "Each period uses the plan in effect at its end. Editing a plan keeps earlier periods unchanged unless you explicitly include them.",
     "asOf": "As of",
     "through": "Include through",
     "periodEnd": "Period end (including future posted rows)",
@@ -241,7 +256,7 @@
     "reportDescription": "Scoped actuals, classified consumption and separate recurring estimates",
     "refresh": "Refresh from database",
     "groupBy": "Group by",
-    "currentDefinition": "Current definitions applied to the selected dates; no historical plan versions are inferred.",
+    "currentDefinition": "This report applies the selected filters to the dates shown. It does not compare budget limits.",
     "loading": "Loading snapshot…",
     "nameRequired": "Enter a budget name.",
     "amountRequired": "Re-enter a positive amount.",

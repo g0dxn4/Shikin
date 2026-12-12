@@ -1,5 +1,10 @@
 import { setImmediate } from 'node:timers/promises'
 import {
+  BUDGET_HISTORY_MIGRATION,
+  BUDGET_HISTORY_SCHEMA,
+  BUDGET_HISTORY_OBJECTS,
+} from '@shikin/finance-core/budget-history-migration'
+import {
   SCOPED_BUDGETS_MIGRATION,
   SCOPED_BUDGETS_SCHEMA,
   SCOPED_BUDGETS_OBJECTS,
@@ -70,6 +75,7 @@ function mockTauriDatabaseModules() {
     DATED_FX_MIGRATION,
     CLASSIFICATION_TYPES_MIGRATION,
     SCOPED_BUDGETS_MIGRATION,
+    BUDGET_HISTORY_MIGRATION,
   ].map((name) => ({ name }))
   const tableRows = [
     '_migrations',
@@ -103,12 +109,14 @@ function mockTauriDatabaseModules() {
     ...Object.keys(DATED_FX_SCHEMA),
     ...Object.keys(CLASSIFICATION_TYPES_SCHEMA),
     ...Object.keys(SCOPED_BUDGETS_SCHEMA),
+    ...Object.keys(BUDGET_HISTORY_SCHEMA),
   ].map((name) => ({ name }))
   const columnRows = [
     ...Object.values(BACKEND_FOUNDATION_SCHEMA).flat(),
     ...Object.values(DATED_FX_SCHEMA).flat(),
     ...Object.values(CLASSIFICATION_TYPES_SCHEMA).flat(),
     ...Object.values(SCOPED_BUDGETS_SCHEMA).flat(),
+    ...Object.values(BUDGET_HISTORY_SCHEMA).flat(),
     'id',
     'name',
     'applied_at',
@@ -255,6 +263,7 @@ function mockTauriDatabaseModules() {
           ...DATED_FX_OBJECTS,
           ...CLASSIFICATION_TYPES_OBJECTS,
           ...SCOPED_BUDGETS_OBJECTS,
+          ...BUDGET_HISTORY_OBJECTS,
         }).map(([name, sql]) => ({ name, sql }))
       if (sql.includes("sqlite_master WHERE type = 'table'")) return tableRows
       if (sql.startsWith('PRAGMA table_info(')) return columnRows
@@ -408,8 +417,8 @@ describe('database browser transactions', () => {
             success: true,
             build: 'hosted-web',
             version: '1.1.0',
-            schemaVersion: 24,
-            schemaMigration: '024_classification_types',
+            schemaVersion: 25,
+            schemaMigration: '025_budget_history',
             databaseLineageId: 'lineage',
             localInstance: { status: 'available', id: 'instance' },
             dataRevision: 1,
@@ -877,7 +886,7 @@ describe('database Tauri initialization and restore', () => {
           const sql = args.statement.query as string
           if (sql === 'SELECT id, name FROM _migrations') {
             events.push('stage-version-check')
-            if (scenario === 'newer-candidate') return [{ id: 25, name: '025_future' }]
+            if (scenario === 'newer-candidate') return [{ id: 26, name: '026_future' }]
           }
           if (sql === 'SELECT * FROM app_data_state') events.push('stage-readiness-check')
           return select(sql)

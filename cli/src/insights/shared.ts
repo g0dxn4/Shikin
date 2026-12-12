@@ -1,9 +1,9 @@
 import {
-  budgetWindowComparability,
-  resolveReportWindow,
+  resolveBudgetPlanWindow,
+  type BudgetPlanWindow,
+  type DatedBudgetDefinition,
   type ReportWindow,
-  type ScopedActualBasis,
-  type ScopedBudgetPeriod,
+  type ReportWindowInput,
   type ScopedReportDataset,
   recurringEquivalentCentavos,
   subscriptionDailyRateCentavos,
@@ -14,7 +14,12 @@ import { readBudgetSpending } from '../reporting-read.js'
 import { readCurrentAmounts, readCurrentAmountsWithUnknown, sumCentavos } from '../dated-read.js'
 import { transaction } from '../database.js'
 import { getCurrencySettings } from '../fx-service.js'
-import { loadScopedDataset, scopedActual, storedBudgetScope } from '../scoped-report-read.js'
+import {
+  budgetReportScope,
+  loadBudgetRevisionsByBudget,
+  loadScopedDataset,
+  scopedActual,
+} from '../scoped-report-read.js'
 import dayjs from 'dayjs'
 import weekOfYear from 'dayjs/plugin/weekOfYear.js'
 import { query } from '../database.js'
@@ -87,15 +92,9 @@ export type RecapRecord = {
   currencyScope: 'all'
 }
 
-type BudgetScoreRow = {
-  currency: string
+type BudgetScoreRow = DatedBudgetDefinition & {
   name: string
   id: string
-  amount: number
-  category_id: string | null
-  period: ScopedBudgetPeriod
-  basis: ScopedActualBasis
-  scope_json: string | null
 }
 
 export type HealthSubscore = {
@@ -313,24 +312,18 @@ export function createSavingsRateSubscore(
   }
 }
 
-const budgetPeriods = { weekly: 'week', monthly: 'month', yearly: 'year' } as const
-
-/** Compare in the durable plan currency; the optional main view never decides adherence. */
+/** Compare in the dated plan currency; the optional main view never decides adherence. */
 function readInsightBudgetComparison(
-  budget: BudgetScoreRow,
-  window: ReportWindow,
+  id: string,
+  planWindow: BudgetPlanWindow,
   dataset: ScopedReportDataset,
   mainCurrency: string | null,
-  periodMismatch: boolean
+  isMonthlyRecap: boolean
 ) {
-  const comparison = budgetWindowComparability(window, budget.period)
-  const incompatibleReason = periodMismatch ? 'plan_period_mismatch' : comparison.reason
-  let scope: unknown
-  try {
-    scope = storedBudgetScope(budget)
-  } catch {
-    scope = budget.scope_json
-  }
+  const { definition: budget, comparison, window, limitCentavos, limitSource } = planWindow
+  const incompatibleReason =
+    isMonthlyRecap && budget.period !== 'monthly' ? 'plan_period_mismatch' : comparison.reason
+  const scope = budgetReportScope(budget)
   const native = incompatibleReason
     ? null
     : scopedActual({
@@ -347,7 +340,7 @@ function readInsightBudgetComparison(
     (issue?.code === 'fx' ? 'budget_currency_conversion_required' : issue?.code)
   const total = native?.budgetUsage.amountCentavos ?? null
   const plan = readCurrentAmounts(
-    [{ id: budget.id, amountCentavos: budget.amount, currency: budget.currency }],
+    [{ id, amountCentavos: budget.amount, currency: budget.currency }],
     mainCurrency
   )
 
@@ -401,9 +394,10 @@ function readInsightBudgetComparison(
   const mainTotal = main?.budgetUsage.amountCentavos ?? null
   const complete = plan.totalCentavos !== null && mainTotal !== null
   return {
-    id: budget.id,
+    id,
     currency: budget.currency,
     budgetCentavos: budget.amount,
+    limitSource,
     spending:
       total !== null
         ? { success: true as const, currency: budget.currency, total, report }
@@ -420,11 +414,11 @@ function readInsightBudgetComparison(
                 ? 'Budget spending is incomplete: direct dated rates into the original plan currency are required.'
                 : `Budget spending is incomplete: ${issue?.message}`,
           },
-    isOverBudget: total === null ? null : total > budget.amount,
+    isOverBudget: total === null || limitCentavos === null ? null : total > limitCentavos,
     mainComparison: {
       complete,
       toCurrency: plan.toCurrency,
-      policy: 'current_plan_today_vs_transaction_date_spending' as const,
+      policy: 'in_force_plan_today_rate_vs_transaction_date_spending' as const,
       plan,
       spending: mainSpending,
       remainingCentavos: complete ? sumCentavos([plan.totalCentavos!, -mainTotal!]) : null,
@@ -440,17 +434,35 @@ export function readInsightBudgetComparisons(asOf: string, recapWindow?: ReportW
     if (!budgets.length) return []
     const dataset = loadScopedDataset()
     const { mainCurrency } = getCurrencySettings()
-    const currentWindows = new Map<ScopedBudgetPeriod, ReportWindow>()
+    const revisions = loadBudgetRevisionsByBudget(budgets.map(({ id }) => id))
+    const now = new Date()
+    const window: ReportWindowInput = recapWindow
+      ? {
+          now,
+          asOf: recapWindow.asOf,
+          period: recapWindow.period,
+          start: recapWindow.requested.start ?? undefined,
+          end: recapWindow.requested.end ?? undefined,
+          through: recapWindow.through,
+          timeZone: recapWindow.timeZone,
+          weekStartsOn: recapWindow.weekStartsOn,
+        }
+      : { asOf, now }
     return budgets.map((budget) => {
-      let window = recapWindow ?? currentWindows.get(budget.period)
-      if (!window) {
-        window = resolveReportWindow({ asOf, period: budgetPeriods[budget.period] })
-        currentWindows.set(budget.period, window)
-      }
-      const periodMismatch = recapWindow !== undefined && budget.period !== 'monthly'
+      const plan = resolveBudgetPlanWindow({
+        budget,
+        revisions: revisions.get(budget.id) ?? [],
+        window,
+      })
       return {
         ...(recapWindow ? { name: budget.name } : {}),
-        ...readInsightBudgetComparison(budget, window, dataset, mainCurrency, periodMismatch),
+        ...readInsightBudgetComparison(
+          budget.id,
+          plan,
+          dataset,
+          mainCurrency,
+          recapWindow !== undefined
+        ),
       }
     })
   })

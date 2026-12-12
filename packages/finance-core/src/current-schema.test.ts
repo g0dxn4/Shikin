@@ -1,7 +1,9 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import Database from 'better-sqlite3'
 import { describe, expect, it } from 'vitest'
+import { assertBudgetHistoryReady, budgetHistoryStatements } from './025_budget_history.js'
 import {
   CURRENT_SCHEMA_VERSION,
   CURRENT_SHIKIN_MIGRATIONS,
@@ -33,6 +35,7 @@ const expectedMigrations = [
   '022_dated_fx',
   '023_classification_types',
   '024_scoped_budgets',
+  '025_budget_history',
 ]
 const expectedColumns = {
   _migrations: ['id', 'name', 'applied_at'],
@@ -80,6 +83,21 @@ const expectedColumns = {
   ],
   subscriptions: ['id', 'name', 'amount', 'billing_cycle', 'next_billing_date'],
   budgets: ['id', 'name', 'amount', 'period', 'currency', 'scope_json', 'basis'],
+  budget_revisions: [
+    'id',
+    'budget_id',
+    'superseded_on',
+    'amount',
+    'currency',
+    'period',
+    'basis',
+    'scope_json',
+    'category_id',
+    'origin',
+    'recorded_at',
+    'overridden_at',
+    'override_audit_id',
+  ],
   budget_periods: ['id', 'budget_id', 'start_date', 'end_date', 'spent'],
   investments: ['id', 'symbol', 'name', 'type', 'shares'],
   stock_prices: ['id', 'symbol', 'price', 'currency', 'quote_currency', 'date'],
@@ -208,8 +226,8 @@ const futureSchemaMessage =
 describe('current schema contract', () => {
   it('pins ordered migration markers and the supported version', () => {
     expect(CURRENT_SHIKIN_MIGRATIONS).toEqual(expectedMigrations)
-    expect(Number.parseInt(CURRENT_SHIKIN_MIGRATIONS.at(-1)!, 10)).toBe(24)
-    expect(CURRENT_SCHEMA_VERSION).toBe(24)
+    expect(Number.parseInt(CURRENT_SHIKIN_MIGRATIONS.at(-1)!, 10)).toBe(25)
+    expect(CURRENT_SCHEMA_VERSION).toBe(25)
   })
 
   it('pins the shared readiness table and column order', () => {
@@ -219,6 +237,8 @@ describe('current schema contract', () => {
   it.each(
     [
       [],
+      [{ id: 25, name: '025_budget_history' }],
+      [{ name: '025_budget_history' }],
       [{ id: 24, name: '024_scoped_budgets' }],
       [{ id: 19, name: '019_financial_semantics' }],
       [{ name: '024_scoped_budgets' }],
@@ -230,9 +250,9 @@ describe('current schema contract', () => {
 
   it.each(
     [
-      [{ id: 25, name: '024_scoped_budgets' }],
-      [{ id: 24, name: '025_future' }],
-      [{ name: '025_future' }],
+      [{ id: 26, name: '025_budget_history' }],
+      [{ id: 25, name: '026_future' }],
+      [{ name: '026_future' }],
       [
         { id: 24, name: '024_scoped_budgets' },
         { id: 99, name: '099_future' },
@@ -253,6 +273,85 @@ describe('current schema contract', () => {
     expect(rust.match(/const CURRENT_SCHEMA_MIGRATION: &str = "([^"]+)";/)?.[1]).toBe(
       CURRENT_SHIKIN_MIGRATIONS.at(-1)
     )
+  })
+})
+
+describe('budget history migration', () => {
+  it('backfills from the upgrade civil day without rewriting old evidence', () => {
+    const db = new Database(':memory:')
+    try {
+      db.exec(`
+        CREATE TABLE _migrations (id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE budgets (id TEXT PRIMARY KEY, amount INTEGER, currency TEXT, period TEXT,
+          basis TEXT, scope_json TEXT, category_id TEXT, updated_at TEXT);
+        INSERT INTO budgets VALUES
+          ('food', -1, ' mxn ', 'monthly', 'gross_cashflow', '{ "tags": [] }', 'gone', '2001-01-01 00:00:00'),
+          ('rent', 200, 'CHF', 'weekly', 'net_consumption', '{}', NULL, '2099-12-31T00:00:00Z');
+        CREATE TRIGGER untouched BEFORE UPDATE ON budgets BEGIN SELECT RAISE(ABORT, 'budget edited'); END;
+      `)
+      db.transaction(() => {
+        for (const statement of budgetHistoryStatements()) db.exec(statement)
+      })()
+      const rows = db.prepare(`
+        SELECT budget_id, amount, currency, period, basis, scope_json, category_id, origin,
+          superseded_on = date(recorded_at, 'localtime') AS upgraded
+        FROM budget_revisions ORDER BY budget_id
+      `).all()
+      expect(rows).toEqual([
+        {
+          budget_id: 'food',
+          amount: -1,
+          currency: ' mxn ',
+          period: 'monthly',
+          basis: 'gross_cashflow',
+          scope_json: '{ "tags": [] }',
+          category_id: 'gone',
+          origin: 'upgrade_baseline',
+          upgraded: 1,
+        },
+        {
+          budget_id: 'rent',
+          amount: 200,
+          currency: 'CHF',
+          period: 'weekly',
+          basis: 'net_consumption',
+          scope_json: '{}',
+          category_id: null,
+          origin: 'upgrade_baseline',
+          upgraded: 1,
+        },
+      ])
+      expect(() => db.exec("UPDATE budget_revisions SET superseded_on = '2026-02-29'")).toThrow(
+        /CHECK/
+      )
+      expect(() => db.exec("UPDATE budget_revisions SET override_audit_id = 'partial'")).toThrow(
+        /CHECK/
+      )
+      const replaceToday = db.prepare(`
+        INSERT INTO budget_revisions
+        SELECT 'replacement', budget_id, superseded_on, 100, 'EUR', period,
+          basis, scope_json, category_id, 'recorded', recorded_at, NULL, NULL
+        FROM budget_revisions WHERE budget_id = 'food'
+      `)
+      expect(() => replaceToday.run()).toThrow(/UNIQUE/)
+      db.exec(`UPDATE budget_revisions SET overridden_at = recorded_at,
+        override_audit_id = 'override' WHERE budget_id = 'food'`)
+      expect(replaceToday.run().changes).toBe(1)
+
+      const objects = db.prepare<[], { name: string; sql: string | null }>(
+        "SELECT name, sql FROM sqlite_master WHERE tbl_name = 'budget_revisions'"
+      )
+      assertBudgetHistoryReady(CURRENT_SHIKIN_SCHEMA, objects.all())
+      db.exec('DROP INDEX idx_budget_revisions_active')
+      db.exec(
+        'CREATE INDEX idx_budget_revisions_active ON budget_revisions (budget_id, superseded_on)'
+      )
+      expect(() => assertBudgetHistoryReady(CURRENT_SHIKIN_SCHEMA, objects.all())).toThrow(
+        /idx_budget_revisions_active/
+      )
+    } finally {
+      db.close()
+    }
   })
 })
 

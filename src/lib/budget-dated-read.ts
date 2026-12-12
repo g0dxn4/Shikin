@@ -1,4 +1,13 @@
-import { CASH_FLOW_SQL, projectScopedReport, resolveReportWindow } from '@shikin/finance-core'
+import {
+  CASH_FLOW_SQL,
+  projectScopedReport,
+  resolveBudgetPlanWindow,
+  resolveReportWindow,
+  type BudgetLimitSource,
+  type DatedBudgetDefinition,
+  type ScopedReportDataset,
+} from '@shikin/finance-core'
+import { consumptionCoverage } from '@shikin/finance-core/corrections'
 import {
   apportionConvertedAmount,
   convertDatedAmounts,
@@ -145,6 +154,14 @@ export async function readBudgetSpending(input: {
 export interface BudgetMonthSpend {
   /** First day of the calendar month, `YYYY-MM-01`. */
   month: string
+  end: string
+  currency: string
+  period: Budget['period']
+  basis: Budget['basis']
+  limitSource: BudgetLimitSource
+  /** Only a monthly plan in the chart's currency has a monthly limit. */
+  limitCentavos: number | null
+  reason: 'different_currency' | 'incomplete' | null
   /** The plan's usage measure in its own currency; null when any usage that month is unresolved. */
   spentCentavos: number | null
 }
@@ -165,47 +182,33 @@ function monthStart(date: string, monthsBack: number): string {
 /** The `YYYY-MM` of a valid calendar date in one of the requested months, else null. */
 function requestedMonthOf(
   date: string | null | undefined,
-  requested: ReadonlySet<string>
+  start: string,
+  end: string
 ): string | null {
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null
   const parsed = new Date(`${date}T00:00:00Z`)
   if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return null
-  const key = date.slice(0, 7)
-  return requested.has(key) ? key : null
+  return date >= start && date <= end ? date.slice(0, 7) : null
 }
 
-/**
- * The plan's own usage per calendar month: its stored scope, measure, currency and dated FX, the
- * same projection as its status, so the current month matches a monthly plan's usage. A month with
- * unresolved usage evidence is null, never a partial sum; evidence that cannot be dated (scope,
- * coverage) leaves every month null. Limits are not read here: they never become spending.
- */
-export async function readBudgetMonthlySpending(
-  budget: Budget,
-  input: { through: string; months: number; timeZone?: string; describe?: readonly string[] }
-): Promise<BudgetMonthlySpendingRead> {
-  if (!budget.currency) throw new Error(`Budget ${budget.id} has no durable currency`)
-  if (!Number.isInteger(input.months) || input.months < 1)
-    throw new RangeError('Monthly budget spending needs at least one month.')
-  const snapshot = await readScopedSnapshot()
+/** Project once per distinct spending definition. A limit-only change does not change actuals. */
+function measureMonths(
+  dataset: ScopedReportDataset,
+  definition: DatedBudgetDefinition,
+  months: BudgetMonthSpend[],
+  timeZone?: string
+) {
+  const start = months[0].month
+  const end = months[months.length - 1].end
   const result = projectScopedReport({
-    dataset: snapshot.dataset,
-    scope: storedBudgetScope(budget),
-    window: resolveReportWindow({
-      start: monthStart(input.through, input.months - 1),
-      end: input.through,
-      asOf: input.through,
-      timeZone: input.timeZone,
-    }),
-    currency: budget.currency,
-    basis: budget.basis ?? 'gross_cashflow',
+    dataset,
+    scope: storedBudgetScope(definition),
+    window: resolveReportWindow({ start, end, asOf: end, timeZone }),
+    currency: definition.currency,
+    basis: definition.basis,
     groupBy: 'month',
   })
   const { measure, issues } = result.budgetUsage
-  const monthStarts = Array.from({ length: input.months }, (_, index) =>
-    monthStart(input.through, input.months - 1 - index)
-  )
-  const requestedMonths = new Set(monthStarts.map((month) => month.slice(0, 7)))
   const usageIssues = new Set(issues)
   const datedIssues = new Set(result.contributors.flatMap((contributor) => contributor.issues))
   // An issue is dated only by a real calendar date inside a requested month; anything else
@@ -213,16 +216,89 @@ export async function readBudgetMonthlySpending(
   const unresolvedMonths = new Set(
     result.contributors
       .filter((contributor) => contributor.issues.some((issue) => usageIssues.has(issue)))
-      .map((contributor) => requestedMonthOf(contributor.date, requestedMonths))
+      .map((contributor) => requestedMonthOf(contributor.date, start, end))
   )
-  const undated = unresolvedMonths.has(null) || issues.some((issue) => !datedIssues.has(issue))
+  const undated =
+    unresolvedMonths.has(null) ||
+    issues.some((issue) => issue.code !== 'coverage' && !datedIssues.has(issue))
   const known = new Map(result.groups.map((group) => [group.key, group.known[measure]]))
-  const months = monthStarts.map((month) => {
-    const key = month.slice(0, 7)
-    // A month with no allocations is a settled zero; a recorded month keeps its own value.
-    const value = known.has(key) ? (known.get(key) ?? null) : 0
-    return { month, spentCentavos: undated || unresolvedMonths.has(key) ? null : value }
-  })
+  for (const entry of months) {
+    const key = entry.month.slice(0, 7)
+    const covered =
+      !result.coverage.required ||
+      result.coverage.complete ||
+      consumptionCoverage(
+        result.coverage.selectedAccountIds,
+        result.coverage.evidence,
+        entry.month,
+        entry.end,
+        dataset.transactions
+      ).coverageComplete
+    if (!undated && covered && !unresolvedMonths.has(key)) {
+      entry.spentCentavos = known.has(key) ? (known.get(key) ?? null) : 0
+    }
+    if (entry.spentCentavos === null) entry.reason = 'incomplete'
+  }
+}
+
+/** The selected plan supplies the chart denomination, not the scope or limits for other months. */
+export async function readBudgetMonthlySpending(
+  budget: Budget,
+  input: {
+    through: string
+    months: number
+    timeZone?: string
+    weekStartsOn?: number
+    describe?: readonly string[]
+  }
+): Promise<BudgetMonthlySpendingRead> {
+  if (!budget.currency) throw new Error(`Budget ${budget.id} has no durable currency`)
+  if (!Number.isInteger(input.months) || input.months < 1)
+    throw new RangeError('Monthly budget spending needs at least one month.')
+  const snapshot = await readScopedSnapshot()
+  const current = snapshot.budgets.find((row) => row.id === budget.id)
+  if (!current) throw new Error('Budget not found.')
+  const revisions = snapshot.budgetRevisions.get(budget.id) ?? []
+  const groups = new Map<
+    string,
+    { definition: DatedBudgetDefinition; months: BudgetMonthSpend[] }
+  >()
+  const months: BudgetMonthSpend[] = []
+  for (let back = input.months - 1; back >= 0; back--) {
+    const { window, definition, limitCentavos, limitSource } = resolveBudgetPlanWindow({
+      budget: current,
+      revisions,
+      window: {
+        asOf: back ? monthStart(input.through, back) : input.through,
+        period: 'month',
+        through: back ? 'period_end' : 'as_of',
+        timeZone: input.timeZone,
+        weekStartsOn: input.weekStartsOn,
+      },
+    })
+    const { currency, period, basis, scope_json, category_id } = definition
+    const sameCurrency = currency === budget.currency
+    const entry: BudgetMonthSpend = {
+      month: window.start,
+      end: window.end,
+      currency,
+      period,
+      basis,
+      limitSource,
+      limitCentavos: sameCurrency && period === 'monthly' ? limitCentavos : null,
+      spentCentavos: null,
+      reason: sameCurrency ? null : 'different_currency',
+    }
+    months.push(entry)
+    if (!sameCurrency) continue
+    const key = JSON.stringify([basis, scope_json, category_id])
+    const group = groups.get(key)
+    if (group) group.months.push(entry)
+    else groups.set(key, { definition, months: [entry] })
+  }
+  for (const group of groups.values()) {
+    measureMonths(snapshot.dataset, group.definition, group.months, input.timeZone)
+  }
 
   const wanted = new Set(input.describe ?? [])
   const descriptions: Record<string, string> = {}
@@ -230,5 +306,5 @@ export async function readBudgetMonthlySpending(
     const description = transaction.description?.trim()
     if (description && wanted.has(transaction.id)) descriptions[transaction.id] = description
   }
-  return { currency: result.currency, months, descriptions }
+  return { currency: budget.currency, months, descriptions }
 }

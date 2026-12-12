@@ -67,7 +67,7 @@ describe('budget table', () => {
     expect(independence).not.toHaveAttribute('open')
     expect(independence).toHaveTextContent(/Budgets may overlap/)
     expect(independence).toHaveTextContent(/does not sum limits/)
-    expect(independence).toHaveTextContent(/no historical plan versions/)
+    expect(independence).toHaveTextContent(/Each period uses the plan in effect at its end/)
 
     const usd = screen.getByRole('group', { name: 'USD · Monthly · Actual gross' })
     // The shared transaction counts once: 40000, not 65000; no combined limit.

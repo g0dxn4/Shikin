@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -34,17 +34,27 @@ const budgetSchema = (amountMessages: AmountInputMessages) =>
     currency: z.string().min(1),
     basis: z.enum(['gross_cashflow', 'net_consumption']),
     isActive: z.boolean(),
+    applyToPastPeriods: z.boolean().optional(),
   })
 type Fields = z.input<ReturnType<typeof budgetSchema>>
 type Values = z.output<ReturnType<typeof budgetSchema>>
 export type BudgetFormValues = Partial<BudgetFormData>
 interface BudgetFormProps {
-  budget?: BudgetWithStatus
+  budget?: Pick<BudgetWithStatus, 'current'>
+  initialSnapshot?: ScopedSnapshot
   onSubmit: (data: BudgetFormValues) => void
   isLoading?: boolean
   onDirtyChange?: (isDirty: boolean) => void
 }
-export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: BudgetFormProps) {
+export function BudgetForm({
+  budget: inspection,
+  initialSnapshot,
+  onSubmit,
+  isLoading,
+  onDirtyChange,
+}: BudgetFormProps) {
+  const budget = inspection?.current
+  const historyId = useId()
   const { t } = useTranslation('budgets')
   const { t: tCommon } = useTranslation('common')
   const amountMessages = useAmountInputMessages()
@@ -59,7 +69,7 @@ export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: Budge
   )
   const authorityMain = useCurrencyStore((state) => state.mainCurrency)
   const [initialAuthority] = useState(authorityMain)
-  const [snapshot, setSnapshot] = useState<ScopedSnapshot | null>(null)
+  const [snapshot, setSnapshot] = useState<ScopedSnapshot | null>(initialSnapshot ?? null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
   const [explicitCurrency, setExplicitCurrency] = useState(Boolean(budget))
@@ -89,6 +99,7 @@ export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: Budge
       currency: budget?.currency ?? '',
       basis: budget?.basis ?? 'gross_cashflow',
       isActive: budget ? budget.is_active === 1 : true,
+      ...(budget ? { applyToPastPeriods: false } : {}),
     },
   })
   // eslint-disable-next-line react-hooks/incompatible-library -- react-hook-form watch
@@ -96,6 +107,7 @@ export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: Budge
   const basis = watch('basis')
   const period = watch('period')
   useEffect(() => {
+    if (initialSnapshot) return
     let cancelled = false
     void readScopedSnapshot()
       .then((data) => {
@@ -110,7 +122,7 @@ export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: Budge
     return () => {
       cancelled = true
     }
-  }, [budget, retry, setValue])
+  }, [initialSnapshot, retry, setValue])
   useEffect(() => {
     onDirtyChange?.(isDirty || scopeDirty || (explicitCurrency && !budget))
   }, [isDirty, scopeDirty, explicitCurrency, budget, onDirtyChange])
@@ -157,6 +169,7 @@ export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: Budge
             ...(data.period !== budget.period ? { period: data.period } : {}),
             ...(data.basis !== budget.basis ? { basis: data.basis } : {}),
             ...(data.isActive !== (budget.is_active === 1) ? { isActive: data.isActive } : {}),
+            ...(data.applyToPastPeriods ? { applyToPastPeriods: true } : {}),
             ...(scopeChanged
               ? {
                   scope: Object.values(nextScope).every((values) => values.length === 0)
@@ -339,6 +352,26 @@ export function BudgetForm({ budget, onSubmit, isLoading, onDirtyChange }: Budge
         <p role="alert" className="text-warning text-xs [overflow-wrap:anywhere]">
           {t('scoped.resolveReferences')}: {scopeIssues.map((i) => i.id).join(', ')}
         </p>
+      )}
+      {budget && (
+        <div className="border-border border-t pt-2">
+          <label
+            htmlFor={historyId}
+            className="flex min-h-12 cursor-pointer items-center gap-2 text-sm font-medium"
+          >
+            <input
+              id={historyId}
+              type="checkbox"
+              className="accent-primary focus-visible:outline-ring size-5 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2"
+              aria-describedby={`${historyId}-help`}
+              {...register('applyToPastPeriods')}
+            />
+            {t('form.applyToPastPeriods')}
+          </label>
+          <p id={`${historyId}-help`} className="text-muted-foreground ms-7 mt-1 text-xs">
+            {t('form.historyImpact')}
+          </p>
+        </div>
       )}
       <Button
         type="submit"

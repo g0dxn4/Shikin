@@ -1,6 +1,15 @@
-import { loadScopedDataset, scopedActual, storedBudgetScope } from '../scoped-report-read.js'
+import {
+  budgetReportScope,
+  loadBudgetRevisions,
+  loadScopedDataset,
+  scopedActual,
+} from '../scoped-report-read.js'
 import { getCurrencySettings } from '../fx-service.js'
-import { normalizeReportScope } from '@shikin/finance-core'
+import {
+  normalizeReportScope,
+  resolveBudgetPlanWindow,
+  type DatedBudgetDefinition,
+} from '@shikin/finance-core'
 import {
   z,
   query,
@@ -261,16 +270,7 @@ export const queryTransactions: ToolDefinition = {
               message: 'Scoped contributor queries cannot combine legacy transaction filters.',
             }
           const budget = input.budgetId
-            ? query<{
-                id: string
-                currency: string
-                basis: 'gross_cashflow' | 'net_consumption'
-                period: 'weekly' | 'monthly' | 'yearly'
-                scope_json: string
-                category_id: string | null
-                amount: number
-                is_active: number
-              }>(
+            ? query<DatedBudgetDefinition & { id: string; is_active: number }>(
                 'SELECT id,currency,basis,period,scope_json,category_id,amount,is_active FROM budgets WHERE id=$1',
                 [input.budgetId]
               )[0]
@@ -286,54 +286,48 @@ export const queryTransactions: ToolDefinition = {
               reason: 'conflicting_definition',
               message: 'Budget contributor definition cannot be overridden.',
             }
-          const currency = budget?.currency ?? input.currency ?? getCurrencySettings().mainCurrency
+          const window = {
+            period: input.period,
+            asOf: input.asOf,
+            start: input.start,
+            end: input.end,
+            through: input.through,
+            weekStartsOn: input.weekStartsOn,
+            timeZone: input.timeZone,
+          }
+          const plan = budget
+            ? resolveBudgetPlanWindow({ budget, revisions: loadBudgetRevisions(budget.id), window })
+            : null
+          const currency =
+            plan?.definition.currency ?? input.currency ?? getCurrencySettings().mainCurrency
           if (!currency)
             return {
               success: false,
               reason: 'main_currency_unconfigured',
               message: 'Supply currency or configure main currency.',
             }
-          let scope: unknown = normalizeReportScope(input.scope)
-          if (budget) {
-            try {
-              scope = storedBudgetScope(budget)
-            } catch {
-              scope = budget.scope_json
-            }
-          }
-          const period =
-            input.period ??
-            (budget
-              ? ({ weekly: 'week', monthly: 'month', yearly: 'year' } as const)[budget.period]
-              : undefined)
           selection = scopedActual({
             dataset: loadScopedDataset(),
-            scope,
+            scope: plan ? budgetReportScope(plan.definition) : normalizeReportScope(input.scope),
             currency,
-            basis: budget?.basis ?? input.basis ?? 'gross_cashflow',
-            window: {
-              period,
-              asOf: input.asOf,
-              start: input.start,
-              end: input.end,
-              through: input.through,
-              weekStartsOn: input.weekStartsOn,
-              timeZone: input.timeZone,
-            },
+            basis: plan?.definition.basis ?? input.basis ?? 'gross_cashflow',
+            window: plan?.window ?? window,
           })
           scopedDefinition = {
-            budget: budget
-              ? {
-                  id: budget.id,
-                  scope: budget.scope_json,
-                  categoryId: budget.category_id,
-                  currency: budget.currency,
-                  basis: budget.basis,
-                  period: budget.period,
-                  amount: budget.amount,
-                  isActive: budget.is_active,
-                }
-              : null,
+            budget:
+              budget && plan
+                ? {
+                    id: budget.id,
+                    scope: plan.definition.scope_json,
+                    categoryId: plan.definition.category_id,
+                    currency: plan.definition.currency,
+                    basis: plan.definition.basis,
+                    period: plan.definition.period,
+                    amount: plan.definition.amount,
+                    isActive: budget.is_active,
+                    limitSource: plan.limitSource,
+                  }
+                : null,
             scope: selection.scope,
             currency: selection.currency,
             basis: selection.basis,
@@ -598,6 +592,7 @@ export const queryTransactions: ToolDefinition = {
           success: true,
           ...(selection
             ? {
+                ...(input.budgetId ? { scopedDefinition } : {}),
                 selection: {
                   basis: selection.basis,
                   currency: selection.currency,

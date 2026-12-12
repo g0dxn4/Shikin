@@ -9,10 +9,10 @@
   "addBudget": "Agregar Presupuesto",
   "editBudget": "Editar Presupuesto",
   "deleteBudget": "Eliminar Presupuesto",
-  "deleteConfirm": "¿Eliminar este presupuesto y sus registros de períodos guardados? Los movimientos no se eliminan. Esta acción no se puede deshacer.",
+  "deleteConfirm": "¿Eliminar este presupuesto y su historial? Los movimientos no se eliminan. Esta acción no se puede deshacer.",
   "dialog": {
     "addDescription": "Crea un límite de gasto con su propia moneda y alcance.",
-    "editDescription": "Actualiza el plan actual. Cambiar la moneda requiere introducir el importe de nuevo."
+    "editDescription": "Estás editando el plan actual. Los cambios se aplican a todo este período y a los siguientes, salvo que incluyas los meses anteriores."
   },
   "discard": {
     "title": "¿Descartar cambios?",
@@ -27,7 +27,9 @@
     "amount": "Monto del Presupuesto (USD)",
     "period": "Período",
     "categoriesError": "No se pudieron cargar las categorías",
-    "amountWithCurrency": "Importe del presupuesto ({{currency}})"
+    "amountWithCurrency": "Importe del presupuesto ({{currency}})",
+    "applyToPastPeriods": "Aplicar este cambio también a los meses anteriores",
+    "historyImpact": "En todos los períodos anteriores se usarán el límite, la moneda, el período, el alcance y la medida que guardes. Los límites anteriores se conservan en el historial."
   },
   "periods": {
     "weekly": "Semanal",
@@ -54,7 +56,7 @@
     "incomplete": "Parte del gasto de estos presupuestos aún no se puede valorar. Los detalles de cada presupuesto explican por qué.",
     "separateReason": "Los planes usan períodos distintos",
     "separate": "Los presupuestos en {{currencies}} usan períodos, fechas o medidas distintas, así que se listan abajo sin total. Elige un período del plan para totalizarlos.",
-    "notComparable": "Estas fechas abarcan varios períodos del plan",
+    "notComparable": "No hay un límite comparable para estas fechas",
     "overUnknown": "Algunos presupuestos no se pueden comparar con su límite en estas fechas.",
     "ofBudgeted": "de {{amount}} presupuestado",
     "daysLeft_one": "Queda {{count}} día del período",
@@ -96,6 +98,15 @@
     "scope": "Alcance",
     "monthly": "Gasto por mes",
     "monthlyLimit": "Línea discontinua = presupuesto de {{amount}}",
+    "variableLimits": "La línea discontinua indica el límite de cada mes.",
+    "differentCurrency": "Los meses en otra moneda no se muestran en el gráfico ni se convierten.",
+    "differentPeriod": "Solo los presupuestos mensuales tienen un límite mensual.",
+    "monthlyThrough": "Hasta el {{date}} · {{currency}}",
+    "recorded": "Plan registrado para este período. Al editar se abre el plan actual.",
+    "assumed": "Plan estimado para este período según el presupuesto al actualizar la aplicación.",
+    "assumedShort": "Estimado",
+    "recordedShort": "Registrado",
+    "periodChanged": "El período del presupuesto cambió antes de que terminara este período. No hay un límite comparable.",
     "month": "Mes",
     "monthlyLoading": "Cargando gasto mensual",
     "monthlyError": "No se pudo leer el gasto mensual: {{message}}",
@@ -135,6 +146,7 @@
   "toast": {
     "created": "Presupuesto creado exitosamente",
     "updated": "Presupuesto actualizado exitosamente",
+    "appliedToPastPeriods": "Aplicado a los meses anteriores",
     "deleted": "Presupuesto eliminado exitosamente",
     "error": "Algo salió mal"
   },
@@ -144,7 +156,7 @@
   },
   "scope": "Períodos configurados actuales · monedas duraderas del plan · mostrado en {{currency}}",
   "currentContext": "Período configurado actual · estado del plan (no del rango de gastos seleccionado)",
-  "currentPeriodFilter": "Período del plan actual",
+  "periodFilter": "Período del plan",
   "actual": {
     "title": "Gastos por categoría",
     "scope": "Gastos brutos reales de planes activos de una sola categoría, en todas las cuentas de origen y etiquetas. Esta vista independiente no aplica filtros de cuentas o etiquetas ni medidas netas del plan, y no compara límites históricos.",
@@ -191,6 +203,9 @@
     "deletedCategory": "Categoría eliminada",
     "missingReference": "Referencia inexistente",
     "window": "Fechas e intervalo",
+    "previousMonth": "Mes anterior",
+    "today": "Hoy",
+    "historyDefinition": "Cada período usa el plan vigente al finalizar ese período. Al editarlo, los períodos anteriores no cambian salvo que decidas incluirlos.",
     "asOf": "A fecha de",
     "through": "Incluir hasta",
     "periodEnd": "Fin del período (incluye movimientos futuros contabilizados)",
@@ -241,7 +256,7 @@
     "reportDescription": "Importes reales filtrados, consumo clasificado y estimaciones recurrentes separadas",
     "refresh": "Actualizar desde la base de datos",
     "groupBy": "Agrupar por",
-    "currentDefinition": "Definiciones actuales aplicadas a las fechas seleccionadas; no se infieren versiones históricas del plan.",
+    "currentDefinition": "Este informe aplica los filtros seleccionados a las fechas indicadas. No compara límites de presupuestos.",
     "loading": "Cargando instantánea…",
     "nameRequired": "Escribe un nombre para el presupuesto.",
     "amountRequired": "Introduce de nuevo un importe positivo.",

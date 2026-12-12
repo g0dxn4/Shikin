@@ -206,8 +206,8 @@ describe('data-server database import hardening', () => {
     expect(replacedDb.prepare('SELECT name FROM accounts WHERE id = ?').get('acct-1')).toEqual({
       name: 'imported account',
     })
-    expect(replacedDb.prepare('SELECT name FROM _migrations WHERE id = 24').get()).toEqual({
-      name: '024_scoped_budgets',
+    expect(replacedDb.prepare('SELECT name FROM _migrations WHERE id = 25').get()).toEqual({
+      name: '025_budget_history',
     })
     const rollback = new Database(backupPath, { readonly: true, fileMustExist: true })
     try {

@@ -173,6 +173,38 @@ describe('Budgets scoped page', () => {
     await waitFor(() => expect(pane()).not.toHaveAttribute('aria-busy'))
   })
 
+  it('steps to the last day of the prior month, labels assumed plans and returns to today', async () => {
+    const snapshot = scopedFixture()
+    snapshot.budgetRevisions.set('budget', [
+      {
+        ...snapshot.budgets[0],
+        id: 'baseline',
+        budget_id: 'budget',
+        origin: 'upgrade_baseline',
+        amount: 50000,
+        superseded_on: '2026-02-10',
+        recorded_at: '2026-02-10T12:00:00Z',
+        overridden_at: null,
+        override_audit_id: null,
+      },
+    ])
+    read.mockResolvedValue(snapshot)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByText('Food plan')
+    await user.click(screen.getByText('Dates & window'))
+    fireEvent.change(screen.getByLabelText('As of'), { target: { value: '2026-02-20' } })
+    await waitFor(() =>
+      expect(useBudgetStore.getState().budgets[0].result.window.asOf).toBe('2026-02-20')
+    )
+    await user.click(screen.getByText('Dates & window'))
+    await user.click(screen.getByRole('button', { name: 'Previous month' }))
+    const row = await screen.findByRole('button', { name: /^Food plan/, description: 'Assumed' })
+    expect(row).toHaveTextContent(formatMoney(25000, 'MXN', 'en'))
+    expect(useBudgetStore.getState().budgets[0].result.window.end).toBe('2026-01-31')
+    await user.click(screen.getByRole('button', { name: 'Today' }))
+    await waitFor(() => expect(useBudgetStore.getState().options.asOf).toBeUndefined())
+  })
   it('shows known January amounts and opens a contributing transaction', async () => {
     const user = userEvent.setup()
     renderPage()
@@ -236,10 +268,7 @@ describe('Budgets scoped page', () => {
     expect(screen.queryByRole('tab', { name: /Left/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Show 1 more' }))
     expect(screen.getByText('Plan 20')).toBeInTheDocument()
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: 'Current plan period' }),
-      'weekly'
-    )
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Plan period' }), 'weekly')
     expect(screen.queryByText('Plan 0')).not.toBeInTheDocument()
     expect(screen.getByText('No plans match this period.')).toBeInTheDocument()
     expect(screen.getByText('Independent plans')).toBeInTheDocument()
@@ -277,7 +306,7 @@ describe('Budgets and Goals tabs', () => {
     expect(within(goals).getByText('No savings goals yet')).toBeInTheDocument()
     expect(screen.queryByText('Food plan')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Add Budget' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('combobox', { name: 'Current plan period' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Plan period' })).not.toBeInTheDocument()
     // The toolbar action is outside the panel; the empty state offers its own.
     const toolbarAdd = screen
       .getAllByRole('button', { name: 'Add Goal' })

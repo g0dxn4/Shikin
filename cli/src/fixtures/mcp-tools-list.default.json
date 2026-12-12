@@ -1162,9 +1162,24 @@
           "active": {
             "type": "boolean"
           },
+          "timeZone": {
+            "type": "string",
+            "description": "IANA time zone for the edit date; defaults to local"
+          },
           "dryRun": {
             "type": "boolean",
             "default": false
+          },
+          "applyToPastPeriods": {
+            "type": "boolean",
+            "default": false,
+            "description": "Use the saved definition for all earlier periods; keeps overridden history in audit"
+          },
+          "previewToken": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Optional token returned by a retroactive dry run; rejects changed or stale previews"
           }
         },
         "additionalProperties": false,
@@ -1180,7 +1195,7 @@
     },
     {
       "name": "get-budget-status",
-      "description": "Inspect current-definition budget usage in inclusive resolved windows. Card payments linked to a card statement are not counted as spending or income.",
+      "description": "Inspect budget usage using the definition in force for the plan period. Card payments linked to a card statement are not counted as spending or income.",
       "inputSchema": {
         "type": "object",
         "properties": {

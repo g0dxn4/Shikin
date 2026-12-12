@@ -13,9 +13,10 @@ vi.mock('./database.js', () => ({
   transaction: (fn: () => unknown) => state.db.transaction(fn).immediate(),
 }))
 vi.mock('@/lib/database', () => {
-  const query = async (sql: string, params: unknown[] = []) => state.db.prepare(sql).all(...params)
+  const prepare = (sql: string) => state.db.prepare(sql.replace(/\$\d+/g, '?'))
+  const query = async (sql: string, params: unknown[] = []) => prepare(sql).all(...params)
   const execute = async (sql: string, params: unknown[] = []) => {
-    const result = state.db.prepare(sql).run(...params)
+    const result = prepare(sql).run(...params)
     return { rowsAffected: result.changes, lastInsertId: Number(result.lastInsertRowid) }
   }
   return {
@@ -38,6 +39,8 @@ import type { ScopedReportResult } from '@shikin/finance-core'
 import { builtInTools as tools } from './tools/index.js'
 // @ts-expect-error CLI tsconfig has no '@' alias; Vitest root config resolves this import.
 import { projectBudget, readScopedReport, readScopedSnapshot } from '@/lib/scoped-report-read'
+// @ts-expect-error CLI tsconfig has no '@' alias; Vitest root config resolves this import.
+import { useBudgetStore } from '@/stores/budget-store'
 
 const run = (name: string, input: Record<string, unknown> = {}) => {
   const tool = tools.find((item) => item.name === name)!
@@ -109,6 +112,33 @@ async function budgets(input: Record<string, unknown> = {}) {
   )
   expect(snapshot()).toEqual(before)
   return { cli, projected, before }
+}
+async function postExpense(date: string, description: string, amount: number, category = 'Pet') {
+  const result = await run('add-transaction', {
+    type: 'expense',
+    accountId: 'bank',
+    status: 'posted',
+    date,
+    description,
+    amount,
+    category,
+  })
+  expect(result).toMatchObject({ success: true, transaction: { status: 'posted' } })
+  return result.transaction.id as string
+}
+async function expectBudgetContributors(
+  query: Record<string, unknown>,
+  transactionId: string,
+  spentCentavos: number
+) {
+  const before = snapshot()
+  const result = await run('query-transactions', query)
+  expect(snapshot()).toEqual(before)
+  expect(result).toMatchObject({
+    success: true,
+    transactions: [{ id: transactionId }],
+    selection: { budgetUsage: { amountCentavos: spentCentavos } },
+  })
 }
 function expectActualParity(
   frontend: Awaited<ReturnType<typeof readScopedReport>>,
@@ -203,6 +233,118 @@ describe('scoped CLI/frontend adapter parity', () => {
       complete: true,
     })
   })
+
+  it.each(['CLI', 'app'])(
+    'keeps earlier monthly limits and filters until a retroactive %s edit',
+    async (writer) => {
+      const januaryPet = await postExpense('2026-01-08', 'January pet care', 80)
+      vi.setSystemTime(new Date('2026-02-18T18:00:00Z'))
+      const februaryEarlyPet = await postExpense('2026-02-05', 'Pet supplies', 125)
+      await postExpense('2026-02-06', 'February groceries', 90, 'Food')
+      await postExpense('2026-02-15', 'Pet medication', 45)
+      const ledger = snapshot()
+
+      const patch = { amount: 1400, scope: { categoryIds: ['pet'] } }
+      if (writer === 'CLI') {
+        expect(
+          await run('upsert-budget', { budgetId: 'plan', timeZone: context.timeZone, ...patch })
+        ).toMatchObject({ success: true, changed: true })
+      } else {
+        await useBudgetStore.getState().update('plan', patch)
+      }
+
+      const january = await budgets()
+      expectBudgetParity(january.projected, january.cli)
+      expect(january.projected).toMatchObject({
+        limitCentavos: 100000,
+        spent: 25000,
+        remaining: 75000,
+        limitSource: { kind: 'revision', provenance: 'recorded' },
+      })
+      expect(january.cli.budgets[0]).toMatchObject({
+        budgetAmount: 1000,
+        spentAmount: 250,
+        remaining: 750,
+        limitSource: january.projected.limitSource,
+      })
+      expect(january.projected.result.transactionIds).toEqual(['expense'])
+      await expectBudgetContributors(january.cli.budgets[0].contributorQuery, 'expense', 25000)
+
+      const earlyFebruary = await budgets({ asOf: '2026-02-10' })
+      expectBudgetParity(earlyFebruary.projected, earlyFebruary.cli)
+      expect(earlyFebruary.projected).toMatchObject({
+        limitCentavos: 140000,
+        spent: 12500,
+        remaining: 127500,
+      })
+      expect(earlyFebruary.cli.budgets[0]).toMatchObject({
+        budgetAmount: 1400,
+        spentAmount: 125,
+        remaining: 1275,
+      })
+      expect(earlyFebruary.projected.result.transactionIds).toEqual([februaryEarlyPet])
+      await expectBudgetContributors(
+        earlyFebruary.cli.budgets[0].contributorQuery,
+        februaryEarlyPet,
+        12500
+      )
+
+      const currentWindow = { asOf: '2026-02-22' }
+      vi.setSystemTime(new Date('2026-02-22T18:00:00Z'))
+      const february = await budgets(currentWindow)
+      expectBudgetParity(february.projected, february.cli)
+      expect(february.projected).toMatchObject({
+        limitCentavos: 140000,
+        spent: 17000,
+        remaining: 123000,
+      })
+      expect(february.cli.budgets[0]).toMatchObject({
+        budgetAmount: 1400,
+        spentAmount: 170,
+        remaining: 1230,
+      })
+
+      const override = { applyToPastPeriods: true }
+      if (writer === 'CLI') {
+        expect(
+          await run('upsert-budget', { budgetId: 'plan', timeZone: context.timeZone, ...override })
+        ).toMatchObject({ success: true, changed: true })
+      } else {
+        await useBudgetStore.getState().update('plan', override)
+      }
+      expect(snapshot()).toMatchObject({
+        accounts: ledger.accounts,
+        transactions: ledger.transactions,
+        transaction_splits: ledger.transaction_splits,
+      })
+
+      const retroactiveJanuary = await budgets()
+      expectBudgetParity(retroactiveJanuary.projected, retroactiveJanuary.cli)
+      expect(retroactiveJanuary.projected).toMatchObject({
+        limitCentavos: 140000,
+        spent: 8000,
+        remaining: 132000,
+        limitSource: { kind: 'current' },
+      })
+      expect(retroactiveJanuary.cli.budgets[0]).toMatchObject({
+        budgetAmount: 1400,
+        spentAmount: 80,
+        remaining: 1320,
+        limitSource: retroactiveJanuary.projected.limitSource,
+      })
+      expect(retroactiveJanuary.projected.result.transactionIds).toEqual([januaryPet])
+      await expectBudgetContributors(
+        retroactiveJanuary.cli.budgets[0].contributorQuery,
+        januaryPet,
+        8000
+      )
+
+      const retroactiveFebruary = await budgets(currentWindow)
+      expectBudgetParity(retroactiveFebruary.projected, retroactiveFebruary.cli)
+      expect(retroactiveFebruary.projected.result).toEqual(february.projected.result)
+      expect(retroactiveFebruary.projected.remaining).toBe(123000)
+    }
+  )
 
   it('applies account/category/tag duplicates and exclusions without inflating totals', async () => {
     state.db.exec(

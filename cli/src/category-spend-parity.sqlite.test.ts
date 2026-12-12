@@ -922,9 +922,10 @@ const expectedOutputs: Record<string, unknown> = {
     budgetComparisons: [
       {
         name: 'Fixture plan', id: 'plan', currency: 'MXN', budgetCentavos: 50000,
+        limitSource: { kind: 'current', provenance: 'recorded', supersededOn: null },
         spending: { success: true, currency: 'MXN', total: 20614, report: expectedJuneFoodConvertedCashFlow },
         isOverBudget: false,
-        mainComparison: { complete: true, toCurrency: 'MXN', policy: 'current_plan_today_vs_transaction_date_spending', plan: expectedFoodPlanConversion, spending: expectedJuneFoodConvertedCashFlow, remainingCentavos: 29386 },
+        mainComparison: { complete: true, toCurrency: 'MXN', policy: 'in_force_plan_today_rate_vs_transaction_date_spending', plan: expectedFoodPlanConversion, spending: expectedJuneFoodConvertedCashFlow, remainingCentavos: 29386 },
       },
     ],
     complete: true,
@@ -973,13 +974,14 @@ const expectedOutputs: Record<string, unknown> = {
     budgetComparisons: [
       {
         name: 'Fixture plan', id: 'plan', currency: 'MXN', budgetCentavos: 50000,
+        limitSource: { kind: 'current', provenance: 'recorded', supersededOn: null },
         spending: {
           success: false, complete: false, basis: 'gross_cashflow', reason: 'budget_currency_conversion_required',
           currency: 'MXN', report: expectedMayFoodConvertedCashFlow,
           message: 'Budget spending is incomplete: direct dated rates into the original plan currency are required.',
         },
         isOverBudget: null,
-        mainComparison: { complete: false, toCurrency: 'MXN', policy: 'current_plan_today_vs_transaction_date_spending', plan: expectedFoodPlanConversion, spending: expectedMayFoodConvertedCashFlow, remainingCentavos: null },
+        mainComparison: { complete: false, toCurrency: 'MXN', policy: 'in_force_plan_today_rate_vs_transaction_date_spending', plan: expectedFoodPlanConversion, spending: expectedMayFoodConvertedCashFlow, remainingCentavos: null },
       },
     ],
     complete: true,
@@ -1527,10 +1529,11 @@ const expectedOutputs: Record<string, unknown> = {
         knownSpentAmount: 126.13, remaining: 373.87, percentUsed: 25, isOverBudget: false, periodStart: '2026-06-01',
         periodEnd: '2026-06-18',
         window: { period: 'month', start: '2026-06-01', end: '2026-06-18', periodStart: '2026-06-01', periodEnd: '2026-06-30', asOf: '2026-06-18', through: 'as_of', weekStartsOn: 0, timeZone: localTimeZone, requested: { start: null, end: null } },
-        comparison: { limitComparable: true, planPeriodStart: '2026-06-01', planPeriodEnd: '2026-06-30', definitionPolicy: 'current_definition_as_of', reason: null },
-        definitionPolicy: 'current_definition_as_of',
+        comparison: { limitComparable: true, planPeriodStart: '2026-06-01', planPeriodEnd: '2026-06-30', definitionPolicy: 'definition_in_force_at_plan_period_end', reason: null },
+        definitionPolicy: 'definition_in_force_at_plan_period_end',
+        limitSource: { kind: 'current', provenance: 'recorded', supersededOn: null },
         mainComparison: {
-          complete: true, policy: 'current_plan_today_vs_transaction_date_spending', toCurrency: 'MXN',
+          complete: true, policy: 'in_force_plan_today_rate_vs_transaction_date_spending', toCurrency: 'MXN',
           plan: expectedFoodPlanConversion,
           spending: {
             basis: 'gross_cashflow', currency: 'MXN',

@@ -1,4 +1,9 @@
 import {
+  BUDGET_HISTORY_MIGRATION,
+  budgetHistoryStatements,
+  assertBudgetHistoryReady,
+} from '@shikin/finance-core/budget-history-migration'
+import {
   SCOPED_BUDGETS_MIGRATION,
   scopedBudgetsStatements,
   assertScopedBudgetsReady,
@@ -244,6 +249,13 @@ function validateCurrentDatabase(db) {
     { budgets: db.pragma('table_info(budgets)').map((column) => column.name) },
     db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'").all()
   )
+  const schemaObjects = db
+    .prepare("SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index', 'trigger')")
+    .all()
+  assertBudgetHistoryReady(
+    { budget_revisions: db.pragma('table_info(budget_revisions)').map((column) => column.name) },
+    schemaObjects
+  )
   assertClassificationTypesReady(
     Object.fromEntries(
       Object.keys(CLASSIFICATION_TYPES_SCHEMA).map((table) => [
@@ -254,9 +266,7 @@ function validateCurrentDatabase(db) {
           .map((column) => column.name),
       ])
     ),
-    db
-      .prepare("SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index', 'trigger')")
-      .all()
+    schemaObjects
   )
   assertDatedFxReady(
     Object.fromEntries(
@@ -348,7 +358,7 @@ function runMigrationsOnConnection(db) {
   )
 
   assertSupportedSchemaVersion(db.prepare('SELECT id, name FROM _migrations').all())
-  if (applied.has(SCOPED_BUDGETS_MIGRATION)) {
+  if (applied.has(SCOPED_BUDGETS_MIGRATION) || applied.has(BUDGET_HISTORY_MIGRATION)) {
     return runBackendFoundationUpgrade(db, applied)
   }
 
@@ -1130,7 +1140,7 @@ function runBackendFoundationUpgrade(db, applied) {
       })
       .immediate()
   }
-  if (applied.has(SCOPED_BUDGETS_MIGRATION)) {
+  if (applied.has(BUDGET_HISTORY_MIGRATION)) {
     repairImportIndexes(db)
     validateCurrentDatabase(db)
     return
@@ -1234,6 +1244,9 @@ function runBackendFoundationUpgrade(db, applied) {
         budgets: db.pragma('table_info(budgets)').map((column) => column.name),
       }))
         db.exec(statement)
+    }
+    if (!migrations.some((row) => row.name === BUDGET_HISTORY_MIGRATION)) {
+      for (const statement of budgetHistoryStatements()) db.exec(statement)
     }
     validateCurrentDatabase(db)
   }).immediate()

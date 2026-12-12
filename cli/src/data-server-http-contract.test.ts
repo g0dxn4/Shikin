@@ -1360,7 +1360,7 @@ describe('data-server authenticated contract', () => {
         expect(restoredDb.pragma('integrity_check', { simple: true })).toBe('ok')
         expect(
           restoredDb.prepare('SELECT name FROM _migrations ORDER BY id DESC LIMIT 1').get()
-        ).toEqual({ name: '024_scoped_budgets' })
+        ).toEqual({ name: '025_budget_history' })
         expect(
           restoredDb.prepare('SELECT id, balance FROM accounts WHERE id = ?').get(restoredAccountId)
         ).toEqual({
@@ -1616,8 +1616,8 @@ describe('dated FX browser restore boundary', () => {
           body: fixture.serialize(),
         })
         expect(response.status, await response.text()).toBe(200)
-        expect(await readRows('SELECT name FROM _migrations WHERE id = 24')).toEqual([
-          { name: '024_scoped_budgets' },
+        expect(await readRows('SELECT name FROM _migrations WHERE id = 25')).toEqual([
+          { name: '025_budget_history' },
         ])
         expect(await readRows("SELECT value FROM settings WHERE key = 'main_currency'")).toEqual(
           version >= 22 ? [{ value: 'MXN' }] : []
@@ -1647,7 +1647,63 @@ describe('dated FX browser restore boundary', () => {
       }
     }
   )
-  it.each([19, 20, 21, 25] as const)(
+  it('upgrades a 024 budget snapshot and preserves its revision on export and reimport', async () => {
+    const fixture = new Database(':memory:')
+    try {
+      runHostedTestMigrations(fixture, 24)
+      fixture.exec(`
+        INSERT INTO budgets (id, name, amount, currency, period, scope_json, updated_at)
+        VALUES ('old-budget', 'Old budget', 12345, 'CAD', 'monthly',
+                '{"categoryIds":["deleted-category"]}', '2020-01-01 12:34:56');
+      `)
+      const state = fixture.prepare('SELECT * FROM app_data_state').get() as {
+        database_id: string
+        data_revision: number
+        last_financial_write_at: string | null
+      }
+      const restore = await fetch(`${SERVER_URL}/api/db/import`, {
+        method: 'POST',
+        headers,
+        body: fixture.serialize(),
+      })
+      expect(restore.status, await restore.text()).toBe(200)
+      const diagnostics = await fetch(`${SERVER_URL}/api/runtime/diagnostics`, { headers })
+      expect(diagnostics.status).toBe(200)
+      expect(await diagnostics.json()).toMatchObject({
+        schemaVersion: 25,
+        schemaMigration: '025_budget_history',
+        databaseLineageId: state.database_id,
+        dataRevision: state.data_revision,
+        lastFinancialWriteAt: state.last_financial_write_at,
+      })
+      const revisions = await readRows('SELECT * FROM budget_revisions')
+      expect(revisions).toEqual([
+        expect.objectContaining({
+          budget_id: 'old-budget',
+          currency: 'CAD',
+          amount: 12345,
+          scope_json: '{"categoryIds":["deleted-category"]}',
+          origin: 'upgrade_baseline',
+        }),
+      ])
+
+      const exported = await fetch(`${SERVER_URL}/api/db/export`, { headers })
+      expect(exported.status).toBe(200)
+      const snapshot = await exported.arrayBuffer()
+      const reimport = await fetch(`${SERVER_URL}/api/db/import`, {
+        method: 'POST',
+        headers,
+        body: snapshot,
+      })
+      expect(reimport.status, await reimport.text()).toBe(200)
+      expect(await readRows('SELECT * FROM budget_revisions')).toEqual(revisions)
+      expect(await readRows('SELECT * FROM app_data_state')).toEqual([state])
+    } finally {
+      fixture.close()
+    }
+  })
+
+  it.each([19, 20, 21, 26] as const)(
     'restores original live data when schema%i import fails or is future',
     async (version) => {
       const before = await readRows('SELECT * FROM app_data_state')
@@ -1657,9 +1713,9 @@ describe('dated FX browser restore boundary', () => {
       const evidence = await readRows('SELECT * FROM transaction_fx_evidence')
       const fixture = new Database(':memory:')
       try {
-        runHostedTestMigrations(fixture, version === 25 ? 24 : version)
-        if (version === 25)
-          fixture.exec("INSERT INTO _migrations(id,name) VALUES (25,'025_future')")
+        runHostedTestMigrations(fixture, version === 26 ? 25 : version)
+        if (version === 26)
+          fixture.exec("INSERT INTO _migrations(id,name) VALUES (26,'026_future')")
         else fixture.exec('CREATE TABLE manual_exchange_rates (incompatible TEXT)')
         const response = await fetch(`${SERVER_URL}/api/db/import`, {
           method: 'POST',

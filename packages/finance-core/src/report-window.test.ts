@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { budgetWindowComparability, resolveReportWindow } from './report-window.js'
+import { resolveReportWindow } from './report-window.js'
 
 describe('strict shared inclusive report windows', () => {
   it('uses Sunday by default across a year boundary, not host locale', () => {
@@ -68,22 +68,5 @@ describe('strict shared inclusive report windows', () => {
     expect(() => resolveReportWindow({ timeZone: 'not/a-zone' })).toThrow()
     expect(() => resolveReportWindow({ timeZone: '+01:00' })).toThrow('IANA')
     expect(() => resolveReportWindow({ weekStartsOn: 7 })).toThrow()
-  })
-  it('only compares current limits within the same requested plan period', () => {
-    expect(
-      budgetWindowComparability(resolveReportWindow({ asOf: '2026-01-10' }), 'monthly')
-    ).toMatchObject({ limitComparable: true, definitionPolicy: 'current_definition_as_of' })
-    expect(
-      budgetWindowComparability(
-        resolveReportWindow({ asOf: '2026-01-10', start: '2026-01-01', end: '2026-02-10' }),
-        'monthly'
-      )
-    ).toMatchObject({ limitComparable: false, reason: 'cross_plan_period_window' })
-    expect(
-      budgetWindowComparability(
-        resolveReportWindow({ asOf: '2026-03-10', start: '2026-01-01', end: '2026-01-31' }),
-        'monthly'
-      ).limitComparable
-    ).toBe(true)
   })
 })

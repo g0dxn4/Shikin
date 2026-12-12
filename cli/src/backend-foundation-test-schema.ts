@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { Script } from 'node:vm'
 import type Database from 'better-sqlite3'
 import * as foundation from '@shikin/finance-core'
+import * as budgetHistory from '@shikin/finance-core/budget-history-migration'
 import * as scopedBudgets from '@shikin/finance-core/scoped-budgets-migration'
 import { runMigrations } from '../../scripts/data-server-migrations.mjs'
 
@@ -40,11 +41,11 @@ export function applyBackendFoundationTestSchema(
   }).immediate()
 }
 
-type HostedSchemaVersion = 19 | 20 | 21 | 22 | 23 | 24
+type HostedSchemaVersion = 19 | 20 | 21 | 22 | 23 | 24 | 25
 const legacyScripts = new Map<HostedSchemaVersion, Script>()
 let hostedMigrationSource: string | undefined
 
-function compileLegacyMigrations(through: Exclude<HostedSchemaVersion, 24>): Script {
+function compileLegacyMigrations(through: Exclude<HostedSchemaVersion, 25>): Script {
   const source = (hostedMigrationSource ??= readFileSync(
     new URL('../../scripts/data-server-migrations.mjs', import.meta.url),
     'utf8'
@@ -52,6 +53,8 @@ function compileLegacyMigrations(through: Exclude<HostedSchemaVersion, 24>): Scr
   let migrations = source
     .slice(source.indexOf('function tableHasColumn('))
     .replace('export function runMigrations(', 'function runMigrations(')
+    .replace(/ {2}assertBudgetHistoryReady\([\s\S]*?\n {2}\)/, '')
+    .replace('if (!migrations.some((row) => row.name === BUDGET_HISTORY_MIGRATION))', 'if (false)')
   if (through === 19)
     migrations = migrations.replace(
       "  if (!applied.has('020_quote_recurrence_import_identity')) {",
@@ -93,9 +96,9 @@ function compileLegacyMigrations(through: Exclude<HostedSchemaVersion, 24>): Scr
  */
 export function runHostedTestMigrations(
   db: Database.Database,
-  through: HostedSchemaVersion = 24
+  through: HostedSchemaVersion = 25
 ): void {
-  if (through === 24) {
+  if (through === 25) {
     runMigrations(db)
     return
   }
@@ -109,12 +112,17 @@ export function runHostedTestMigrations(
     db,
     ...foundation,
     ...scopedBudgets,
+    ...budgetHistory,
     CURRENT_SHIKIN_MIGRATIONS: foundation.CURRENT_SHIKIN_MIGRATIONS.filter(
       (name) => Number.parseInt(name, 10) <= through
     ),
-    // Old synthetic databases must use their own readiness floor, not today's budget columns.
+    // Old synthetic databases must use their own readiness floor.
     CURRENT_SHIKIN_SCHEMA: {
-      ...foundation.CURRENT_SHIKIN_SCHEMA,
+      ...Object.fromEntries(
+        Object.entries(foundation.CURRENT_SHIKIN_SCHEMA).filter(
+          ([table]) => table !== 'budget_revisions'
+        )
+      ),
       budgets:
         through <= 21
           ? ['id', 'name', 'amount', 'period']

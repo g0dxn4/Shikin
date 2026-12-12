@@ -8,10 +8,11 @@ vi.mock('@shikin/finance-core', async (importOriginal) => {
 })
 const state = vi.hoisted(() => ({ db: null as Database.Database | null, snapshots: 0, writes: 0 }))
 vi.mock('@/lib/database', () => {
-  const query = async (sql: string, params: unknown[] = []) => state.db!.prepare(sql).all(...params)
+  const prepare = (sql: string) => state.db!.prepare(sql.replace(/\$\d+/g, '?'))
+  const query = async (sql: string, params: unknown[] = []) => prepare(sql).all(...params)
   const execute = async (sql: string, params: unknown[] = []) => {
     state.writes++
-    return { rowsAffected: state.db!.prepare(sql).run(...params).changes }
+    return { rowsAffected: prepare(sql).run(...params).changes }
   }
   return {
     query,
@@ -39,7 +40,7 @@ import {
 } from '../scoped-report-read'
 import { budgetPeriodTotals } from '../budget-period-totals'
 import { scopedReportSeries } from '../scoped-report-series'
-import { useBudgetStore } from '@/stores/budget-store'
+import { useBudgetStore, type BudgetFormData } from '@/stores/budget-store'
 const projections = vi.mocked(financeCore.projectScopedReport)
 const window = { asOf: '2026-01-20', timeZone: 'UTC' }
 const report = (input: Partial<Parameters<typeof readScopedReport>[0]> = {}) =>
@@ -61,6 +62,180 @@ beforeEach(() => {
   useBudgetStore.setState({ budgets: [], options: window })
 })
 afterEach(() => state.db?.close())
+
+describe('budget history on disposable SQLite', () => {
+  const revisions = () =>
+    state
+      .db!.prepare("SELECT * FROM budget_revisions WHERE budget_id='plan' ORDER BY superseded_on")
+      .all()
+  const audits = () =>
+    state
+      .db!.prepare(
+        "SELECT * FROM audit_log WHERE entity='budget' AND entity_id='plan' ORDER BY rowid"
+      )
+      .all() as Array<{
+      id: string
+      action: string
+      before_json: string
+      after_json: string | null
+    }>
+  const update = (patch: Partial<BudgetFormData>) => useBudgetStore.getState().update('plan', patch)
+  const selected = () => useBudgetStore.getState().budgets[0]
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 1, 10, 0, 30))
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('keeps January in MXN with its old scope, then applies the saved plan to all periods on request', async () => {
+    const original = row()
+    await update({ amount: 350, currency: 'EUR', categoryId: 'other' })
+    await update({ amount: 375, name: 'Renamed' })
+    const saved = row()
+    expect(revisions()).toMatchObject([
+      {
+        superseded_on: '2026-02-10',
+        amount: 100000,
+        currency: 'MXN',
+        origin: 'recorded',
+        category_id: 'food',
+      },
+    ])
+    expect(selected()).toMatchObject({
+      name: 'Renamed',
+      amount: original.amount,
+      currency: 'MXN',
+      spent: 25000,
+      remaining: 75000,
+      categoryName: 'Food',
+      limitSource: { kind: 'revision', provenance: 'recorded' },
+      current: saved,
+    })
+    const before = revisions()
+    vi.setSystemTime(new Date(2026, 1, 10, 1))
+    await update({ applyToPastPeriods: true })
+    expect(row().updated_at).not.toBe(saved.updated_at)
+    const [audit] = audits()
+    expect(audit.action).toBe('update')
+    const snapshot = {
+      id: 'plan',
+      name: saved.name,
+      amount: 375,
+      amountCentavos: saved.amount,
+      currency: 'EUR',
+      categoryId: 'other',
+      categoryName: 'Other',
+      basis: 'gross_cashflow',
+      isActive: true,
+      period: 'monthly',
+      scope: JSON.parse(saved.scope_json as string),
+    }
+    expect(JSON.parse(audit.before_json)).toEqual({ budget: snapshot, revisions: before })
+    expect(JSON.parse(audit.after_json!)).toEqual({ budget: snapshot, appliedToPastPeriods: true })
+    expect(revisions()).toMatchObject([
+      { override_audit_id: audit.id, overridden_at: row().updated_at },
+    ])
+    expect(selected()).toMatchObject({
+      currency: 'EUR',
+      spent: 0,
+      remaining: 37500,
+      categoryName: 'Other',
+      limitSource: { kind: 'current' },
+    })
+    state.writes = 0
+    await update({ applyToPastPeriods: true })
+    expect(state.writes).toBe(0)
+    await update({ amount: 400 })
+    expect(selected().limitCentavos).toBe(37500)
+    const removed = revisions()
+    expect(removed).toHaveLength(2)
+    const budget = { ...snapshot, amount: 400, amountCentavos: 40000 }
+    await useBudgetStore.getState().remove('plan')
+    expect(row()).toBeUndefined()
+    expect(revisions()).toEqual([])
+    const deletion = audits()[1]
+    expect(deletion.action).toBe('delete')
+    expect(JSON.parse(deletion.before_json)).toEqual({ budget, revisions: removed })
+    expect(deletion.after_json).toBeNull()
+  })
+
+  it('keeps the upgrade assumption through a same-day edit, then overrides the baseline and later edits together', async () => {
+    state.db!.exec(`
+      INSERT INTO budget_revisions (id,budget_id,superseded_on,amount,currency,period,basis,scope_json,category_id,origin,recorded_at)
+      SELECT 'first',id,'2026-02-10',amount,currency,period,basis,scope_json,category_id,'upgrade_baseline',updated_at FROM budgets
+    `)
+    await update({ amount: 600 })
+    expect(selected()).toMatchObject({
+      amount: 100000,
+      limitSource: { provenance: 'upgrade_baseline' },
+      current: { amount: 60000 },
+    })
+    vi.setSystemTime(new Date(2026, 2, 15, 12))
+    await update({ amount: 700 })
+    await update({ amount: 800, basis: 'net_consumption', scope: {}, applyToPastPeriods: true })
+    const [audit] = audits()
+    expect(revisions()).toMatchObject([
+      { override_audit_id: audit.id, origin: 'upgrade_baseline' },
+      { override_audit_id: audit.id, amount: 60000 },
+    ])
+    expect(selected()).toMatchObject({
+      amount: 80000,
+      basis: 'net_consumption',
+      category_id: null,
+      spent: null,
+      limitSource: { kind: 'current', provenance: 'recorded' },
+    })
+  })
+
+  it('preserves dangling historical category evidence instead of widening a past scope', async () => {
+    await update({ scope: {} })
+    state.db!.exec("DELETE FROM categories WHERE id='food'")
+    state.writes = 0
+    await useBudgetStore.getState().fetch(window)
+    expect(selected()).toMatchObject({
+      category_id: 'food',
+      spent: null,
+      remaining: null,
+      complete: false,
+      current: { category_id: null },
+      result: { issues: [{ code: 'missing_category', id: 'food' }] },
+    })
+    expect(state.writes).toBe(0)
+  })
+
+  it('rolls back a recorded revision if the following budget write fails', async () => {
+    const before = row()
+    state.db!.exec(
+      `CREATE TRIGGER refuse BEFORE UPDATE ON budgets BEGIN SELECT RAISE(ABORT,'blocked'); END`
+    )
+    await expect(update({ amount: 250 })).rejects.toThrow('blocked')
+    expect(row()).toEqual(before)
+    expect(revisions()).toEqual([])
+  })
+
+  it.each(['audit', 'marking', 'delete'])(
+    'rolls back the budget and its history on %s failure',
+    async (stage) => {
+      await update({ amount: 450 })
+      const before = row()
+      const history = revisions()
+      state.db!.exec(
+        stage === 'marking'
+          ? `CREATE TRIGGER refuse BEFORE UPDATE ON budget_revisions BEGIN SELECT RAISE(IGNORE); END`
+          : `CREATE TRIGGER refuse BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT,'blocked'); END`
+      )
+      await expect(
+        stage === 'delete'
+          ? useBudgetStore.getState().remove('plan')
+          : update({ amount: 100, applyToPastPeriods: true })
+      ).rejects.toThrow()
+      expect(row()).toEqual(before)
+      expect(revisions()).toEqual(history)
+      expect(audits()).toEqual([])
+    }
+  )
+})
 describe('scoped frontend adapter on disposable SQLite', () => {
   it('reads coherent MXN 250/750 with no FX or writes and legacy category scope', async () => {
     const snapshot = await readScopedSnapshot()

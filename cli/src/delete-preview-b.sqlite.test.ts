@@ -32,6 +32,7 @@ const LEDGER_TABLES = [
   'transactions',
   'budgets',
   'budget_periods',
+  'budget_revisions',
   'cashflow_buckets',
   'cashflow_bucket_allocations',
   'credit_card_statements',
@@ -132,7 +133,13 @@ const cases: Case[] = [
     seed: seedBudget,
     preview: (result) =>
       expect(result).toMatchObject({
-        wouldDelete: { id: 'plan', name: 'Food', budgetPeriodCount: 2 },
+        wouldDelete: {
+          id: 'plan',
+          name: 'Food',
+          budgetPeriodCount: 2,
+          revisionCount: 0,
+          overriddenRevisionCount: 0,
+        },
         undoSupport: 'unsupported_budget_undo',
         message: expect.stringContaining('This cannot be undone.'),
       }),

@@ -29,6 +29,7 @@ export function useBudgetMonthlySpending(
       through: window.end,
       months: BUDGET_PANE_MONTHS,
       timeZone: window.timeZone,
+      weekStartsOn: window.weekStartsOn,
       describe: describeKey ? describeKey.split(',') : [],
     }).then(
       (data) => {

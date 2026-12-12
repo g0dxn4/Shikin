@@ -17,6 +17,11 @@
       "import": "./dist/024_scoped_budgets.js",
       "default": "./dist/024_scoped_budgets.js"
     },
+    "./budget-history-migration": {
+      "types": "./dist/025_budget_history.d.ts",
+      "import": "./dist/025_budget_history.js",
+      "default": "./dist/025_budget_history.js"
+    },
     "./cashflow-buckets": {
       "types": "./dist/cashflow-buckets.d.ts",
       "import": "./dist/cashflow-buckets.js",

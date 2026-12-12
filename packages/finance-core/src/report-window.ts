@@ -34,7 +34,11 @@ function iso(value: Date): string {
   assertFxDate(result)
   return result
 }
-function bounds(period: Exclude<ReportPeriod, 'custom'>, asOf: string, weekStartsOn: number) {
+export function reportPeriodBounds(
+  period: Exclude<ReportPeriod, 'custom'>,
+  asOf: string,
+  weekStartsOn: number
+) {
   const start = date(asOf)
   const end = date(asOf)
   if (period === 'week') {
@@ -52,19 +56,29 @@ function bounds(period: Exclude<ReportPeriod, 'custom'>, asOf: string, weekStart
 }
 /** Strict inclusive calendar windows; locale never determines week start. */
 export function resolveReportWindow(input: ReportWindowInput = {}): ReportWindow {
-  const captured = input.now ?? new Date()
+  return resolveCalendarWindow(input)
+}
+
+/** Resolve a plan's default period only after capturing the requested civil day. */
+export function resolveCalendarWindow(
+  input: ReportWindowInput,
+  defaultPeriod?: (asOf: string) => Exclude<ReportPeriod, 'custom'>
+): ReportWindow {
   if (input.timeZone?.startsWith('+') || input.timeZone?.startsWith('-'))
     throw new Error('timeZone must be an IANA zone, not an offset.')
-  const timeZone = new Intl.DateTimeFormat('en-US', { timeZone: input.timeZone }).resolvedOptions()
-    .timeZone
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: input.timeZone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(captured)
-  const part = (type: string) => parts.find((item) => item.type === type)!.value
-  const asOf = input.asOf ?? `${part('year').padStart(4, '0')}-${part('month')}-${part('day')}`
+  })
+  const { timeZone } = formatter.resolvedOptions()
+  let asOf = input.asOf
+  if (asOf === undefined) {
+    const parts = formatter.formatToParts(input.now ?? new Date())
+    const part = (type: string) => parts.find((item) => item.type === type)!.value
+    asOf = `${part('year').padStart(4, '0')}-${part('month')}-${part('day')}`
+  }
   assertFxDate(asOf)
   const weekStartsOn = input.weekStartsOn ?? 0
   if (!Number.isInteger(weekStartsOn) || weekStartsOn < 0 || weekStartsOn > 6)
@@ -73,7 +87,7 @@ export function resolveReportWindow(input: ReportWindowInput = {}): ReportWindow
   if (through !== 'as_of' && through !== 'period_end')
     throw new Error('Unsupported through policy.')
   const hasRange = input.start !== undefined || input.end !== undefined
-  const period = input.period ?? (hasRange ? 'custom' : 'month')
+  const period = input.period ?? (hasRange ? 'custom' : (defaultPeriod?.(asOf) ?? 'month'))
   if (!['week', 'month', 'year', 'custom'].includes(period))
     throw new Error('Unsupported report period.')
   if (hasRange && (input.start === undefined || input.end === undefined))
@@ -81,7 +95,7 @@ export function resolveReportWindow(input: ReportWindowInput = {}): ReportWindow
   if (period === 'custom' && !hasRange) throw new Error('Custom windows require start and end.')
   const calendar = hasRange
     ? { start: input.start!, end: input.end! }
-    : bounds(period as Exclude<ReportPeriod, 'custom'>, asOf, weekStartsOn)
+    : reportPeriodBounds(period as Exclude<ReportPeriod, 'custom'>, asOf, weekStartsOn)
   assertFxDate(calendar.start)
   assertFxDate(calendar.end)
   if (calendar.start > calendar.end) throw new Error('Window start must not follow end.')
@@ -99,23 +113,5 @@ export function resolveReportWindow(input: ReportWindowInput = {}): ReportWindow
     weekStartsOn,
     timeZone,
     requested: { start: input.start ?? null, end: input.end ?? null },
-  }
-}
-
-/** Current definition, not invented historical budget versions; partial same-period usage is comparable. */
-export function budgetWindowComparability(window: ReportWindow, planPeriod: ScopedBudgetPeriod) {
-  if (!['weekly', 'monthly', 'yearly'].includes(planPeriod))
-    throw new Error('Unsupported budget period.')
-  const reportPeriod =
-    planPeriod === 'weekly' ? 'week' : planPeriod === 'monthly' ? 'month' : 'year'
-  const plan = bounds(reportPeriod, window.start, window.weekStartsOn)
-  // Compare the requested span too: an asOf cutoff must not disguise a cross-period custom range.
-  const limitComparable = window.periodStart >= plan.start && window.periodEnd <= plan.end
-  return {
-    limitComparable,
-    planPeriodStart: plan.start,
-    planPeriodEnd: plan.end,
-    definitionPolicy: 'current_definition_as_of' as const,
-    reason: limitComparable ? null : ('cross_plan_period_window' as const),
   }
 }

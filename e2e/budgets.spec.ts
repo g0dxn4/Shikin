@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { executeE2eSql } from './fixtures/e2e-db'
 import { mockTauri } from './fixtures/tauri-mock'
+import { RouteReadSettlement } from './fixtures/route-read-settlement'
 
 const BUDGET_ID = 'e2e-budgets-selection'
 const BUDGET_NAME = 'QA Selection Budget'
@@ -24,7 +25,7 @@ test.describe('Budgets', () => {
     await expect(page.getByText('No budgets yet')).toBeVisible()
   })
   test('retains period filtering and the real budget form', async ({ page }) => {
-    const period = page.getByRole('combobox', { name: 'Current plan period', exact: true })
+    const period = page.getByRole('combobox', { name: 'Plan period', exact: true })
     await period.selectOption('weekly')
     await expect(period).toHaveValue('weekly')
     await page
@@ -72,6 +73,9 @@ test.describe('Budgets selection', () => {
 
   test.afterEach(async () => {
     await executeE2eSql('DELETE FROM budgets WHERE id = ?', [BUDGET_ID])
+    await executeE2eSql("DELETE FROM audit_log WHERE entity = 'budget' AND entity_id = ?", [
+      BUDGET_ID,
+    ])
   })
 
   test('shows totals and opens a plan row in a sheet below 1920px', async ({ page }) => {
@@ -92,6 +96,73 @@ test.describe('Budgets selection', () => {
     await expect(sheet.getByRole('button', { name: `Delete ${BUDGET_NAME}` })).toBeVisible()
     await expect(row).toHaveAttribute('aria-current', 'true')
   })
+
+  for (const width of [1366, 320]) {
+    test(`keeps the previous month's plan until an explicit history edit at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 768 })
+      const reads = new RouteReadSettlement(page)
+      try {
+        await page.goto('/budgets')
+        const row = page.locator(`[data-budget-row="${BUDGET_ID}"]`)
+        await row.click()
+        const sheet = page.getByRole('dialog', { name: BUDGET_NAME })
+        const trend = sheet.getByRole('table', { name: 'Spent per month' })
+        const edit = sheet.getByRole('button', { name: `Edit ${BUDGET_NAME}` })
+        const dialog = page.getByRole('dialog', { name: 'Edit Budget' })
+        const amount = dialog.getByRole('textbox', { name: 'Budget Amount (USD)' })
+        const history = dialog.getByRole('checkbox', {
+          name: 'Also apply this change to past months',
+        })
+        const save = dialog.getByRole('button', { name: 'Save' })
+        await expect(trend).toBeVisible()
+        await edit.click()
+        await expect(history).not.toBeChecked()
+        await expect(history).toHaveAccessibleDescription(/all past periods/i)
+        await amount.fill('725.50')
+        await save.click()
+        await expect(dialog).toBeHidden()
+        await expect(sheet.locator('[data-budget-amounts]')).toContainText('$725.50')
+        const months = trend.locator('tbody tr')
+        await expect(months.nth(4)).toContainText('$600.00')
+        await expect(months.last()).toContainText('$725.50')
+        await page.keyboard.press('Escape')
+        await expect(sheet).toBeHidden()
+        await page.getByRole('button', { name: 'Previous month', exact: true }).click()
+        await expect(row).toHaveAccessibleDescription('Recorded')
+        await row.click()
+        await expect(sheet.getByText(/Recorded plan for this period/)).toBeVisible()
+        await expect(sheet.locator('[data-budget-amounts]')).toContainText('$600.00')
+        await expect(months.last()).toContainText('$600.00')
+        await edit.click()
+        await expect(amount).toHaveValue('725.50')
+        await expect(history).not.toBeChecked()
+        await save.focus()
+        await page.keyboard.press('Shift+Tab')
+        await expect(history).toBeFocused()
+        await page.keyboard.press('Space')
+        await expect(history).toBeChecked()
+        expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
+          0
+        )
+        await save.click()
+        await expect(dialog).toBeHidden()
+        await expect(sheet.locator('[data-budget-amounts]')).toContainText('$725.50')
+        await expect(sheet.getByText(/Recorded plan for this period/)).toHaveCount(0)
+        await expect(months.last()).toContainText('$725.50')
+        await expect(trend).not.toContainText('$600.00')
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+          )
+        ).toBeLessThanOrEqual(0)
+        await reads.wait()
+      } finally {
+        reads.dispose()
+      }
+    })
+  }
 
   test('docks the selected plan beside the table at 1920px', async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 })

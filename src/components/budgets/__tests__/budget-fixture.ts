@@ -31,6 +31,7 @@ export function budgetFixture(
   const currency = plan.currency ?? 'USD'
   const categoryId = plan.category_id === undefined ? 'food' : plan.category_id
   return {
+    limitSource: { kind: 'current', provenance: 'recorded', supersededOn: null },
     id: 'food',
     name: 'Food plan',
     category_id: categoryId,
@@ -65,6 +66,7 @@ export function budgetFixture(
         ...window,
         asOf: window.end,
         timeZone: 'UTC',
+        weekStartsOn: 0,
         periodStart: planPeriod.start,
         periodEnd: planPeriod.end,
       },

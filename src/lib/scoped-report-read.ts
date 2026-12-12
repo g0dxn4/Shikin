@@ -5,7 +5,9 @@ import {
   resolveReportWindow,
   projectScopedReport,
   projectScopedRecurringEstimate,
-  budgetWindowComparability,
+  resolveBudgetPlanWindow,
+  type BudgetRevision,
+  type DatedBudgetDefinition,
   sumScopedCentavos,
   type ScopedReportDataset,
   type ScopedEstimateDataset,
@@ -25,6 +27,7 @@ export interface ScopedSnapshot extends ScopedReferences {
   dataset: ScopedReportDataset
   estimates: ScopedEstimateDataset
   budgets: Budget[]
+  budgetRevisions: Map<string, BudgetRevision[]>
   mainCurrency: string | null
 }
 
@@ -43,6 +46,7 @@ async function loadScopedSnapshot(tx: TransactionClient): Promise<ScopedSnapshot
     recurringRules,
     subscriptions,
     budgets,
+    revisions,
     settings,
   ] = await Promise.all([
     tx.query<ScopedReferences['accounts'][number]>('SELECT * FROM accounts'),
@@ -65,13 +69,21 @@ async function loadScopedSnapshot(tx: TransactionClient): Promise<ScopedSnapshot
     ),
     tx.query<ScopedEstimateDataset['subscriptions'][number]>('SELECT * FROM subscriptions'),
     tx.query<Budget>('SELECT * FROM budgets ORDER BY created_at DESC, id'),
+    tx.query<BudgetRevision>('SELECT * FROM budget_revisions'),
     tx.query<{ value: string }>("SELECT value FROM settings WHERE key = 'main_currency'"),
   ])
   const mainCurrency = settings[0]?.value.trim().toUpperCase() || null
+  const budgetRevisions = new Map<string, BudgetRevision[]>()
+  for (const revision of revisions) {
+    const rows = budgetRevisions.get(revision.budget_id)
+    if (rows) rows.push(revision)
+    else budgetRevisions.set(revision.budget_id, [revision])
+  }
   return {
     accounts,
     categories,
     budgets,
+    budgetRevisions,
     mainCurrency,
     dataset: {
       accounts,
@@ -92,7 +104,7 @@ export function readScopedSnapshot() {
 }
 
 /** Malformed stored JSON stays malformed: it must never become unrestricted. */
-export function storedBudgetScope(budget: Budget): unknown {
+export function storedBudgetScope(budget: DatedBudgetDefinition) {
   try {
     return resolveBudgetScope({
       storedScope: JSON.parse(budget.scope_json ?? '{}'),
@@ -107,21 +119,21 @@ export function projectBudget(
   budget: Budget,
   input: ReportWindowInput = {}
 ) {
-  if (!budget.currency) throw new Error(`Budget ${budget.id} has no durable currency`)
-  if (!Number.isSafeInteger(budget.amount) || budget.amount <= 0)
-    throw new Error(`Budget ${budget.id} has an invalid limit`)
-  const window = resolveReportWindow({
-    period: ({ weekly: 'week', monthly: 'month', yearly: 'year' } as const)[budget.period],
-    ...input,
+  const { definition, window, limitSource, comparison, limitCentavos } = resolveBudgetPlanWindow({
+    budget,
+    revisions: snapshot.budgetRevisions.get(budget.id) ?? [],
+    window: input,
   })
+  if (!definition.currency) throw new Error(`Budget ${budget.id} has no durable currency`)
+  if (!Number.isSafeInteger(definition.amount) || definition.amount <= 0)
+    throw new Error(`Budget ${budget.id} has an invalid limit`)
   const result = projectScopedReport({
     dataset: snapshot.dataset,
-    scope: storedBudgetScope(budget),
+    scope: storedBudgetScope(definition),
     window,
-    currency: budget.currency,
-    basis: budget.basis ?? 'gross_cashflow',
+    currency: definition.currency,
+    basis: definition.basis,
   })
-  const comparison = budgetWindowComparability(window, budget.period)
   const spent = result.budgetUsage.amountCentavos
   // The legacy single `category_id` is empty for several categories and for uncategorized only,
   // so the plan's category comes from its normalized scope.
@@ -130,23 +142,21 @@ export function projectBudget(
   const onlyCategory = snapshot.categories.find((c) => c.id === onlyCategoryId)
   return {
     ...budget,
-    currency: budget.currency,
+    ...definition,
+    current: budget,
+    limitSource,
     categoryName: onlyCategory?.name ?? onlyCategoryId ?? '',
     categoryColor: onlyCategory?.color ?? 'var(--muted-foreground)',
     result,
     comparison,
-    limitCentavos: comparison.limitComparable ? budget.amount : null,
+    limitCentavos,
     complete: result.budgetUsage.complete,
     spent,
     knownSpent: result.budgetUsage.knownAmountCentavos,
     remaining:
-      comparison.limitComparable && spent !== null
-        ? sumScopedCentavos([budget.amount, -spent])
-        : null,
+      limitCentavos !== null && spent !== null ? sumScopedCentavos([limitCentavos, -spent]) : null,
     percentUsed:
-      comparison.limitComparable && spent !== null && budget.amount > 0
-        ? Math.round((spent / budget.amount) * 100)
-        : null,
+      limitCentavos !== null && spent !== null ? Math.round((spent / limitCentavos) * 100) : null,
   }
 }
 export interface ScopedReadInput {

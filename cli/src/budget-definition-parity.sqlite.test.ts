@@ -13,9 +13,10 @@ vi.mock('./database.js', () => ({
   transaction: (fn: () => unknown) => state.db.transaction(fn).immediate(),
 }))
 vi.mock('@/lib/database', () => {
-  const query = async (sql: string, params: unknown[] = []) => state.db.prepare(sql).all(...params)
+  const query = async (sql: string, params: unknown[] = []) =>
+    state.db.prepare(sql.replace(/\$\d+/g, '?')).all(...params)
   const execute = async (sql: string, params: unknown[] = []) => ({
-    rowsAffected: state.db.prepare(sql).run(...params).changes,
+    rowsAffected: state.db.prepare(sql.replace(/\$\d+/g, '?')).run(...params).changes,
   })
   return {
     query,
@@ -45,6 +46,7 @@ const row = () =>
   state.db.prepare("SELECT * FROM budgets WHERE id='plan'").get() as Record<string, unknown>
 const snapshot = () => ({
   budgets: state.db.prepare('SELECT * FROM budgets ORDER BY id').all(),
+  revisions: state.db.prepare('SELECT * FROM budget_revisions ORDER BY id').all(),
   audits: state.db.prepare('SELECT * FROM audit_log ORDER BY id').all(),
   revision: state.db.prepare('SELECT * FROM app_data_state').all(),
 })

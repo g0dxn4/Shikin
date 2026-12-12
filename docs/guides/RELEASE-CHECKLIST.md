@@ -36,7 +36,7 @@ Use this checklist when preparing a release from reviewed changes on `main`.
   - Local Tauri private key exists at `~/.tauri/shikin.key` and password is available.
   - `src-tauri/tauri.conf.json` updater `pubkey` matches the private key pair.
   - GitHub Actions secrets are set: `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
-- Commit and push the release preparation, then require a successful `main` CI run for the exact commit being tagged, including E2E tests.
+- Commit and push the release preparation, then require a successful `main` CI run for the exact commit being tagged, including E2E tests. The release workflow reuses that run in place of its repeat lint, unit and CLI build only when it verifies every required job passed for that exact commit; otherwise it runs them again.
 - Run release preflight again as the last local gate, then create and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 - Verify the release workflow succeeds for all target platforms. It takes release notes from the matching changelog section.
 - Before publication, the workflow validates `latest.json` version, all four default updater targets, same-release artifact URLs, signature-file presence, and the CLI source archive/checksum files. This consistency check is not independent cryptographic signature verification.

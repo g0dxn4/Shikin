@@ -22,9 +22,11 @@ Do not attach databases, `.env` files, or real financial exports to issues or pu
 
 ## CI and releases
 
-- CI runs release preflight, `pnpm check`, the app build, and the packaged CLI smoke test. Playwright checks out and starts its own app independently.
-- `pnpm test:run` runs once in each of three time zones: UTC (canonical run, XDG isolation), Pacific/Kiritimati and Pacific/Pago_Pago (default storage settings).
+- CI runs release preflight, `pnpm check`, and the packaged CLI smoke test, which builds the app itself. Playwright runs as two isolated browser jobs, desktop and mobile, each with its own checkout and app.
+- On `main`, `pnpm test:run` runs in full in each of three time zones: UTC (canonical run, XDG isolation), Pacific/Kiritimati and Pacific/Pago_Pago (default storage settings). On pull requests the full suite runs in UTC; the two Pacific zones run only the date-sensitive suites, unless CI cannot classify the change, in which case they run in full.
+- A change that only edits `README.md` or the five README screenshots under `docs/images/` skips the full jobs and runs the local README reference check instead. Any other file in the change runs everything.
 - Create release tags only from `main` after `pnpm release:preflight` passes locally. Maintainers own tagging and GitHub Releases.
+- The release workflow always runs tag preflight and the signing and asset checks. It skips its repeat lint, unit and CLI build only when it can prove the exact tagged commit passed every required job of a complete CI run on `main`; otherwise it runs them in full.
 - The GitHub release workflow creates a draft release first and publishes it only after signed artifacts and `latest.json` finish uploading.
 
 ## Project guide

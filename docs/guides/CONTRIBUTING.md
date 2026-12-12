@@ -15,7 +15,7 @@ Before you begin, make sure you have these tools installed:
 | Rust      | Optional | Needed for Tauri desktop development/builds |
 | Tauri CLI | Optional | Needed for Tauri desktop development/builds |
 
-Source setup is best tested on **Node.js 24 LTS** and **pnpm 11.1.1**. Optional CLI/MCP is best tested on Node 24 LTS with npm. `better-sqlite3@12.8` supports Node 20, 22, 23, 24, and 25. Do not treat Node 18 as supported.
+Source setup is best tested on **Node.js 24 LTS** and **pnpm 11.1.1**. Optional CLI/MCP requires Node.js 22.13 or newer with npm (the minimum for the pinned pnpm); Node 24 LTS is recommended. The installers refuse older versions, so do not treat Node 18 or 20 as supported there. A Linux desktop install without the CLI does not need Node.
 
 The primary workflow is browser-first for day-to-day UI work, but Tauri desktop builds are current and supported. Install the Tauri system dependencies when you need to work on `src-tauri/` or produce desktop binaries.
 
@@ -276,11 +276,14 @@ It executes:
 
 - `pnpm release:preflight`
 - `pnpm check`
-- `pnpm test:run` in the default environment, in `Pacific/Kiritimati` and `Pacific/Pago_Pago`, and in UTC with the project's XDG isolation flags
-- `pnpm build`
-- `pnpm build:cli`
-- Playwright e2e tests
+- `pnpm test:run`: on `main`, in full in UTC (with the project's XDG isolation flags), `Pacific/Kiritimati` and `Pacific/Pago_Pago`. On pull requests, in full in UTC; the two Pacific zones run only date-sensitive suites (shared core, app date and data boundaries, CLI dated reports, FX, recurring and valuation), or the full suite when the change cannot be classified
+- `pnpm build:cli`, which also builds the web app, so there is no separate `pnpm build` step
+- Playwright e2e tests as two isolated jobs, `e2e (desktop)` and `e2e (mobile)`, each with its own checkout, one worker and its own report artifact
 - `cargo check --locked --all-targets` and `cargo test --locked` in `src-tauri` (Ubuntu 24.04, Rust 1.88.0). These use Tauri's development URL, not the release build's embedded `dist/`.
+
+A first `CI scope` job classifies each change. If the only differences are modifications to `README.md` or additions, edits or removals of the named README screenshots (`budgets-light`, `heatmap-dark`, `home-es-mobile`, `overview-light`, `transactions-dark` in `docs/images/`), CI skips the full jobs and runs `scripts/check-readme-links.py` for local README references. Any other path, an unusual file mode or a diff it cannot confirm runs full CI.
+
+The release workflow always runs `pnpm release:preflight` for the tag and keeps the signing and asset checks. It skips its repeat `pnpm check`, `pnpm test:run` and `pnpm build:cli` only when GitHub shows exactly one complete, successful `main` push CI run for the tagged commit with all seven required jobs (`checks`, `e2e (desktop)`, `e2e (mobile)`, `rust`, and the three `unit-tz` zones) successful. A missing, partial, forced, README-only or unverifiable run runs the full checks.
 
 ### Dependency advisories
 

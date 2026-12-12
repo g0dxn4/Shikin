@@ -2,7 +2,7 @@
 
 Shikin exposes the local finance engine through a CLI and an MCP server: every shared tool is also a CLI command, and the CLI adds built-ins (`diagnose`, `tools`, `validate`, `web`, `record`). `shikin tools --json` is the live catalog and the source for tool and command counts. Over MCP, an assistant is first shown a small set of everyday tools and opens the other groups itself (see [MCP Server](#mcp-server)). There is no built-in chat assistant.
 
-Best tested on **Node.js 24 LTS** with npm. `better-sqlite3@12.8` supports Node 20, 22, 23, 24, and 25.
+Requires **Node.js 22.13 or newer** with npm; **Node.js 24 LTS** is recommended. The installers refuse older versions. `better-sqlite3@12.8` supports Node 22, 23, 24, and 25 within that range.
 
 ## Install
 

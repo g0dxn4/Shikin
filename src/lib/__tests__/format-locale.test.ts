@@ -26,6 +26,21 @@ describe('formatLocale', () => {
   })
 })
 
+describe('negative figures', () => {
+  it('start with the true minus sign in money, numbers and percents, in either language', () => {
+    for (const locale of ['en', 'es']) {
+      expect(numberFormat(locale).format(-1234.5)).toBe('\u22121,234.5')
+      expect(numberFormat(locale, { style: 'percent' }).format(-0.1429)).toBe('\u221214%')
+      expect(currencyFormat(locale, 'USD').format(-5)).toMatch(/^\u2212/)
+      expect(currencyFormat(locale, 'USD').formatToParts(-5)[0]).toEqual({
+        type: 'minusSign',
+        value: '\u2212',
+      })
+    }
+    expect(numberFormat('en').format(1234.5)).toBe('1,234.5')
+  })
+})
+
 describe('Spanish formats', () => {
   it('groups thousands with a comma, including four-digit numbers, and marks decimals with a point', () => {
     expect(numberFormat('es', { minimumFractionDigits: 2 }).format(9409.6)).toBe('9,409.60')
@@ -48,7 +63,7 @@ describe('Spanish formats', () => {
 
   it('keeps the ISO code after the figure in every part of a money amount', () => {
     const format = currencyFormat('es-ES', 'MXN')
-    expect(format.format(-1234.5)).toBe('-1,234.50\u00a0MXN')
+    expect(format.format(-1234.5)).toBe('−1,234.50\u00a0MXN')
     const parts = format.formatToParts(-1234.5)
     expect(parts[parts.length - 1]).toEqual({ type: 'currency', value: 'MXN' })
     expect(currencyFormat('es', 'USD', { currencyDisplay: 'narrowSymbol' }).format(9409.6)).toBe(
@@ -58,6 +73,6 @@ describe('Spanish formats', () => {
 
   it('leaves English money as Intl writes it', () => {
     expect(currencyFormat('en', 'USD').format(9409.6)).toBe('$9,409.60')
-    expect(currencyFormat('en', 'MXN').format(-1234.5)).toBe('-MX$1,234.50')
+    expect(currencyFormat('en', 'MXN').format(-1234.5)).toBe('−MX$1,234.50')
   })
 })

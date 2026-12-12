@@ -626,7 +626,7 @@ describe('Accounts', () => {
     expect(within(kpi).queryByRole('tab', { name: 'groups.investments' })).not.toBeInTheDocument()
     expect(bankTab).toHaveAttribute('aria-selected', 'true')
     expect(bankTab).toHaveAccessibleDescription(/\$2,500\.00.*groups\.count/)
-    expect(cardsTab).toHaveAccessibleDescription(/-\$100\.00.*groups\.count/)
+    expect(cardsTab).toHaveAccessibleDescription(/−\$100\.00.*groups\.count/)
     expect(kpi).not.toHaveTextContent('$2,400.00')
     expect(await within(kpi).findByRole('img', { name: /kpi\.caption/ })).toBeInTheDocument()
 
@@ -636,7 +636,7 @@ describe('Accounts', () => {
     expect(within(bank).getByRole('link', { name: 'Checking' })).toHaveAccessibleDescription(
       /types.checking.*Jun 1, 2026.*\$2,500\.00.*USD/
     )
-    expect(within(cards).getByRole('link', { name: 'Travel Card' })).toHaveTextContent('-$100.00')
+    expect(within(cards).getByRole('link', { name: 'Travel Card' })).toHaveTextContent('−$100.00')
     expect(kpi.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     await user.click(within(kpi).getByRole('button', { name: 'range.1y' }))
@@ -707,7 +707,7 @@ describe('Accounts', () => {
     )
     expect(screen.queryByRole('link', { name: 'Daily Checking' })).not.toBeInTheDocument()
     const row = screen.getByRole('link', { name: 'Travel Card' })
-    expect(row).toHaveTextContent('-$25.00')
+    expect(row).toHaveTextContent('−$25.00')
     expect(mockQuery).toHaveBeenCalledTimes(1)
     row.focus()
     await user.keyboard('{Enter}')
@@ -1021,15 +1021,15 @@ describe('Accounts', () => {
 
     const card = await openAccount(user, 'Tarjeta MXN')
     expect(card.querySelector('p[data-account-balance]')?.parentElement).toHaveTextContent(
-      /^-1,000\.00MXN$/
+      /^−1,000\.00MXN$/
     )
     expect(within(card).getByText('credit.limit').nextElementSibling?.textContent).toBe(
       '27,000.00\u00a0MXN'
     )
-    const total = screen.getByText('-1,000.00 MXN', { selector: 'span.whitespace-nowrap' })
-    expect(total.parentElement).toHaveTextContent(/^-1,000\.00 MXN$/)
+    const total = screen.getByText('−1,000.00 MXN', { selector: 'span.whitespace-nowrap' })
+    expect(total.parentElement).toHaveTextContent(/^−1,000\.00 MXN$/)
     const row = document.querySelector('span[data-account-balance]')
-    expect(row?.parentElement).toHaveTextContent(/^-1,000\.00MXN$/)
+    expect(row?.parentElement).toHaveTextContent(/^−1,000\.00MXN$/)
     expect(document.body).not.toHaveTextContent(/MXN\s*MXN/)
   })
 
@@ -1401,7 +1401,7 @@ describe('Accounts', () => {
     expect(mockActivity).toHaveBeenCalledWith(
       expect.objectContaining({ account: 'acc-1', page: 1 })
     )
-    expect(outgoing).toHaveAccessibleDescription(/activity.transferTo Savings.*-\$12\.00.*USD/)
+    expect(outgoing).toHaveAccessibleDescription(/activity.transferTo Savings.*−\$12\.00.*USD/)
     expect(incoming).toHaveAccessibleDescription(
       /activity.transferFrom Savings.*activity.staged.*\+\$12\.00.*USD/
     )
@@ -1619,13 +1619,13 @@ describe('Accounts', () => {
 
     const card = await openAccount(user, 'Travel Card')
     const cardChart = await within(card).findByRole('img', { name: 'history.title Travel Card' })
-    expect(cardChart).toHaveTextContent('2026-09-18: -$1,582.77')
-    expect(cardChart).toHaveTextContent('2026-09-20: -$1,572.77')
+    expect(cardChart).toHaveTextContent('2026-09-18: −$1,582.77')
+    expect(cardChart).toHaveTextContent('2026-09-20: −$1,572.77')
     expect(cardChart.textContent ?? '').not.toMatch(/(^|\s)\$1,582\.77/)
     const cardAxis = within(card).getByTestId('y-axis')
     expect(cardAxis.getAttribute('data-domain') ?? '').toMatch(/^-/)
     expect(within(card).queryByTestId('zero-line')).not.toBeInTheDocument()
-    expect(card.querySelector('[data-account-balance]')).toHaveTextContent('-$1,572.77')
+    expect(card.querySelector('[data-account-balance]')).toHaveTextContent('−$1,572.77')
   })
 
   it('opens the target card statements dialog from the menu and refreshes after changes', async () => {

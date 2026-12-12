@@ -580,7 +580,7 @@ describe('Net worth tab', () => {
     expect(String(last(areaProps)?.fill)).not.toMatch(/url\(|gradient|violet|accent|primary/i)
     expect(document.querySelector('linearGradient')).not.toBeInTheDocument()
     expect(screen.getByRole('table', { name: 'netWorth.chartTableCaption' })).toHaveTextContent(
-      '-$50.00'
+      '−$50.00'
     )
     expect(screen.getByRole('table', { name: 'netWorth.chartTableCaption' })).toHaveTextContent(
       '$300.00'

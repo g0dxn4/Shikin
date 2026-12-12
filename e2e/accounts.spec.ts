@@ -154,7 +154,7 @@ test.describe('Accounts', () => {
       await detail.getByRole('button', { name: 'View exact data' }).click()
       const records = detail.getByRole('table', { name: /Exact recorded balances/ })
       const row = records.getByRole('row').filter({ hasText: previous })
-      await expect(row).toContainText('-$15.72 USD')
+      await expect(row).toContainText('−$15.72 USD')
 
       await page
         .getByRole('dialog', { name: 'Account details' })

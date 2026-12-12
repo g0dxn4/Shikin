@@ -523,9 +523,9 @@ describe('Dashboard', () => {
     )
     const cardCredit = balance.getByRole('button', { name: /groups\.cardCredit/ })
     expect(cardCredit).toHaveTextContent('$125.00')
-    expect(cardCredit).not.toHaveTextContent('-$125.00')
+    expect(cardCredit).not.toHaveTextContent('−$125.00')
     const liabilities = balance.getByRole('button', { name: /balance\.liabilities/ })
-    expect(liabilities).toHaveTextContent('-$250.00')
+    expect(liabilities).toHaveTextContent('−$250.00')
     expect(balance.queryByText('Checking')).not.toBeInTheDocument()
     expect(balance.getByRole('link')).toHaveAttribute('href', '/reports?tab=net-worth')
     expect(document.getElementById('overview-summary-recorded-snapshots')).toBeNull()
@@ -534,7 +534,7 @@ describe('Dashboard', () => {
     const debtList = screen.getByRole('dialog', { name: 'summarySupport.balance.liabilities' })
     const debtAccount = within(debtList).getByRole('link', { name: /Card/ })
     expect(debtAccount).toHaveAttribute('href', '/accounts?account=card')
-    expect(debtAccount).toHaveTextContent('-$250.00')
+    expect(debtAccount).toHaveTextContent('−$250.00')
     await user.keyboard('{Escape}')
     await waitFor(() => expect(liabilities).toHaveFocus())
 
@@ -547,7 +547,7 @@ describe('Dashboard', () => {
     })
     expect(creditAccount).toHaveAttribute('href', '/accounts?account=credit-plus')
     expect(creditAccount).toHaveTextContent('$125.00')
-    expect(creditAccount).not.toHaveTextContent('-$125.00')
+    expect(creditAccount).not.toHaveTextContent('−$125.00')
   })
 
   it('previews the shared Upcoming schedule for fourteen days without the transaction cache', () => {
@@ -934,7 +934,7 @@ describe('Dashboard', () => {
 
       mockNetWorth = -1250
       render(<Dashboard />)
-      expect(await screen.findByText('-$12.50')).toBeInTheDocument()
+      expect(await screen.findByText('−$12.50')).toBeInTheDocument()
     })
   })
 

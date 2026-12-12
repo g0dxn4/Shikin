@@ -5,11 +5,14 @@
  * dates. Spanish in any region is written the Mexican way ("9,409.60"); every other language keeps
  * the locale it asked for. Money in Spanish always carries its ISO code after the figure
  * ("158,469.18 MXN", "165 k USD"), because Mexican style writes pesos and dollars alike with "$".
+ * A negative figure always starts with the true minus sign (U+2212), the same one the hand-signed
+ * "+" / "−" amounts use, so a screen shows and a screen reader says one sign everywhere.
  */
 
 const SPANISH_FORMAT_LOCALE = 'es-MX'
 const FALLBACK_FORMAT_LOCALE = 'en'
 const CODE_SEPARATOR = '\u00a0'
+const MINUS_SIGN = '\u2212'
 
 interface LanguageSource {
   language?: string
@@ -49,12 +52,36 @@ type PlainNumberFormatOptions = Omit<Intl.NumberFormatOptions, 'style' | 'curren
   style?: 'decimal' | 'percent' | 'unit'
 }
 
+/** The parts of `Intl.NumberFormat` the interface's number and money formatting uses. */
+export interface NumberFormatter {
+  format(value: NumericInput): string
+  formatToParts(value: NumericInput): Intl.NumberFormatPart[]
+  resolvedOptions(): Intl.ResolvedNumberFormatOptions
+}
+
+/** Intl writes a negative with a hyphen-minus; the interface writes the true minus sign. */
+function trueMinus(parts: Intl.NumberFormatPart[]): Intl.NumberFormatPart[] {
+  return parts.map((part) =>
+    part.type === 'minusSign' && part.value !== MINUS_SIGN ? { ...part, value: MINUS_SIGN } : part
+  )
+}
+
+function joinParts(parts: Intl.NumberFormatPart[]): string {
+  return parts.map((part) => part.value).join('')
+}
+
 /** Numbers and percents in the interface language. Money goes through {@link currencyFormat}. */
 export function numberFormat(
   locale: string | undefined,
   options?: PlainNumberFormatOptions
-): Intl.NumberFormat {
-  return new Intl.NumberFormat(formatLocale(locale), options)
+): NumberFormatter {
+  const format = new Intl.NumberFormat(formatLocale(locale), options)
+  const formatToParts = (value: NumericInput) => trueMinus(format.formatToParts(value))
+  return {
+    format: (value) => joinParts(formatToParts(value)),
+    formatToParts,
+    resolvedOptions: () => format.resolvedOptions(),
+  }
 }
 
 /** Dates and times in the interface language. */
@@ -67,12 +94,7 @@ export function dateTimeFormat(
 
 type NumericInput = number | `${number}`
 
-/** The parts of `Intl.NumberFormat` money formatting uses. */
-export interface CurrencyFormat {
-  format(value: NumericInput): string
-  formatToParts(value: NumericInput): Intl.NumberFormatPart[]
-  resolvedOptions(): Intl.ResolvedNumberFormatOptions
-}
+export type CurrencyFormat = NumberFormatter
 
 /** `-MXN 1,234.50` as parts becomes `-1,234.50 MXN`: the code leaves its place and closes the figure. */
 function codeAfter(parts: Intl.NumberFormatPart[]): Intl.NumberFormatPart[] {
@@ -93,7 +115,8 @@ function codeAfter(parts: Intl.NumberFormatPart[]): Intl.NumberFormatPart[] {
 
 /**
  * Money in the interface language. Spanish writes the ISO code after the figure whatever
- * `currencyDisplay` asks for; other languages keep Intl's own currency display.
+ * `currencyDisplay` asks for; other languages keep Intl's own currency display. Either way the
+ * amount carries one currency marker and a true minus sign.
  */
 export function currencyFormat(
   locale: string | undefined,
@@ -102,21 +125,17 @@ export function currencyFormat(
 ): CurrencyFormat {
   const resolvedLocale = formatLocale(locale)
   // Only Spanish writes the ISO code after the figure instead of a currency symbol.
-  if (primaryLanguage(resolvedLocale) !== 'es') {
-    return new Intl.NumberFormat(resolvedLocale, { ...options, style: 'currency', currency })
-  }
+  const spanish = primaryLanguage(resolvedLocale) === 'es'
   const format = new Intl.NumberFormat(resolvedLocale, {
     ...options,
     style: 'currency',
     currency,
-    currencyDisplay: 'code',
+    ...(spanish && { currencyDisplay: 'code' as const }),
   })
-  const formatToParts = (value: NumericInput) => codeAfter(format.formatToParts(value))
+  const formatToParts = (value: NumericInput) =>
+    trueMinus(spanish ? codeAfter(format.formatToParts(value)) : format.formatToParts(value))
   return {
-    format: (value) =>
-      formatToParts(value)
-        .map((part) => part.value)
-        .join(''),
+    format: (value) => joinParts(formatToParts(value)),
     formatToParts,
     resolvedOptions: () => format.resolvedOptions(),
   }

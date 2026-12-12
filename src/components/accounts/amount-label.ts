@@ -10,7 +10,7 @@ export function formatAmountWithLabel(centavos: number, currency: string, locale
   const formatted = formatNativeMoney(centavos, currency, locale, 'separate')
   const suffixed = /^(.*\d)\s+(\D+)$/u.exec(formatted)
   if (suffixed) return { amount: suffixed[1], label: suffixed[2], named: true }
-  const prefixed = /^(-?)(\p{L}+)\s+(.*\d.*)$/u.exec(formatted)
+  const prefixed = /^([-\u2212]?)(\p{L}+)\s+(.*\d.*)$/u.exec(formatted)
   if (prefixed) return { amount: prefixed[1] + prefixed[3], label: prefixed[2], named: true }
   return { amount: formatted, label: currency, named: false }
 }

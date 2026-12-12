@@ -410,7 +410,7 @@ describe('OverviewAccountComparison', () => {
       })
     )
     expect(screen.getAllByText('€1,200.00').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('-€25.00').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('−€25.00').length).toBeGreaterThan(0)
     expect(screen.queryByText('€2,400.00')).not.toBeInTheDocument()
   })
 
@@ -604,7 +604,7 @@ describe('OverviewAccountComparison', () => {
     expect(screen.getByTestId('overview-comparison-plot')).toHaveAttribute('data-point-count', '3')
     const tooltip = screen.getByTestId('tooltip-binding')
     expect(tooltip).toHaveTextContent('Jan 1, 2026')
-    expect(tooltip).toHaveTextContent('-$200.00')
+    expect(tooltip).toHaveTextContent('−$200.00')
     expect(tooltip).not.toHaveTextContent('$0.00')
     expect(tooltip).not.toHaveTextContent('BBVA')
     expect(screen.getByText('overview.comparison.join')).toBeInTheDocument()
@@ -621,7 +621,7 @@ describe('OverviewAccountComparison', () => {
     const table = document.getElementById('overview-comparison-recorded-snapshots')
     expect(table?.closest('[role="img"]')).toBeNull()
     expect(within(table as HTMLElement).getAllByRole('row')[1]).toHaveTextContent('—')
-    expect(table).toHaveTextContent('-$200.00')
+    expect(table).toHaveTextContent('−$200.00')
     expect(table).toHaveTextContent('$2,400.00')
     expect(table).not.toHaveTextContent('$0.00')
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
@@ -639,7 +639,7 @@ describe('OverviewAccountComparison', () => {
     expect(screen.getByText(/overview.comparison.lastRecorded Mar 1, 2026/)).toBeInTheDocument()
     expect(screen.getByText(/overview.comparison.lastRecorded Apr 15, 2026/)).toBeInTheDocument()
     expect(document.getElementById('overview-comparison-recorded-snapshots')).toHaveTextContent(
-      '-$50.00'
+      '−$50.00'
     )
     expect(document.getElementById('overview-comparison-recorded-snapshots')).toHaveTextContent(
       '$2,000.00'

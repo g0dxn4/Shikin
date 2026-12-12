@@ -64,8 +64,8 @@ describe('KPI figures', () => {
     )
     expect(view).toEqual({
       kind: 'figure',
-      primary: { key: 'MXN', text: '-MX$21,408.95', unit: '' },
-      others: [{ key: 'USD', text: '-$61.97', unit: '' }],
+      primary: { key: 'MXN', text: '−MX$21,408.95', unit: '' },
+      others: [{ key: 'USD', text: '−$61.97', unit: '' }],
     })
     expect(JSON.stringify(view)).not.toMatch(/21,470|21,347/)
   })

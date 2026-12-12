@@ -945,7 +945,7 @@ describe('Overview history recorded chart', () => {
     expect(table?.closest('[role="img"]')).toBeNull()
     expect(table?.closest('details')).toBeTruthy()
     expect(table?.querySelector('time[datetime="2026-01-31"]')).toHaveTextContent('2026')
-    expect(table).toHaveTextContent('-$42,658.40')
+    expect(table).toHaveTextContent('−$42,658.40')
     expect(table).toHaveTextContent('$18,881.50')
     const tooltip = chart?.querySelector('[data-testid="tooltip-binding"]')
     expect(tooltip).toHaveTextContent('Jun 15, 2026')

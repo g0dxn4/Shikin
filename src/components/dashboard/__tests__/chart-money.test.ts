@@ -8,7 +8,7 @@ describe('formatCompactChartMoney', () => {
   })
 
   it('writes Spanish axis labels Mexican style with the ISO code after the figure', () => {
-    expect(formatCompactChartMoney(-1_250_000, 'EUR', 'es-ES')).toBe('-12.5\u00a0k\u00a0EUR')
+    expect(formatCompactChartMoney(-1_250_000, 'EUR', 'es-ES')).toBe('−12.5\u00a0k\u00a0EUR')
     expect(formatCompactChartMoney(16_500_000, 'MXN', 'es')).toBe('165\u00a0k\u00a0MXN')
     expect(formatCompactChartMoney(16_500_000, 'USD', 'es-MX')).not.toContain('$')
   })

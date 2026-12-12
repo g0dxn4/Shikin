@@ -286,7 +286,7 @@ describe('AccountHoldings', () => {
     const downGain = down.querySelector('[data-holding-gain]')
     expect(upGain).toHaveTextContent('+$20.00 (+25.00%)')
     expect(upGain).toHaveClass('text-income')
-    expect(downGain).toHaveTextContent('-$15.00 (-14.29%)')
+    expect(downGain).toHaveTextContent('−$15.00 (−14.29%)')
     expect(downGain).not.toHaveClass('text-income', 'text-destructive')
   })
 

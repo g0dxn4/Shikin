@@ -215,13 +215,13 @@ describe('account recorded history', () => {
     expect(screen.queryByTestId('zero-line')).not.toBeInTheDocument()
     expect(screen.queryByTestId('area-chart')).not.toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'Recorded balance QA Visa' })).toHaveTextContent(
-      '-€2,117.00'
+      '−€2,117.00'
     )
     expect(screen.getByRole('img', { name: 'Recorded balance QA Visa' })).toHaveTextContent('EUR')
     const latest = screen.getByText('Latest recorded').parentElement
     expect(latest).toHaveTextContent('Oct 18, 2026')
     expect(latest).not.toHaveTextContent('Oct 17')
-    expect(latest).toHaveTextContent('-€2,054.00')
+    expect(latest).toHaveTextContent('−€2,054.00')
     expect(latest).toHaveTextContent('EUR')
   })
 
@@ -290,7 +290,7 @@ describe('account recorded history', () => {
     expect(within(figure).queryByRole('table')).not.toBeInTheDocument()
     const table = screen.getByRole('table')
     expect(table).toHaveTextContent('2026-04-30')
-    expect(table).toHaveTextContent('-€2,117.00')
+    expect(table).toHaveTextContent('−€2,117.00')
     expect(table).toHaveTextContent('EUR')
     expect(table.querySelector('button')).toBeNull()
 
@@ -301,7 +301,7 @@ describe('account recorded history', () => {
     expect(selected).toHaveAttribute('data-source-index', '1')
     expect(selected?.querySelector('time')).toHaveAttribute('datetime', '2026-08-31')
     expect(selected).toHaveTextContent('Aug 31, 2026')
-    expect(selected).toHaveTextContent('-€2,013.00')
+    expect(selected).toHaveTextContent('−€2,013.00')
     expect(selected).not.toHaveTextContent('Aug 30')
     expect(table.querySelector('[data-source-index="1"]')).toHaveAttribute('data-selected', 'true')
 
@@ -403,7 +403,7 @@ describe('account recorded history', () => {
     renderHistory({ status: 'error', windowStart: null, points: VISA })
     expect(screen.getAllByText('History unavailable').length).toBeGreaterThan(0)
     expect(screen.queryByTestId('line-chart')).not.toBeInTheDocument()
-    expect(screen.queryByText('-€2,117.00')).not.toBeInTheDocument()
+    expect(screen.queryByText('−€2,117.00')).not.toBeInTheDocument()
     const root = screen.getByText('Recorded balance').closest('[data-account-history]')
     expect(root).toHaveAttribute('data-window-start', '')
     expect(root).toHaveAttribute('data-balances', '')

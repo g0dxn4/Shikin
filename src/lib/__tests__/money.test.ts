@@ -51,7 +51,7 @@ describe('money utilities', () => {
     })
 
     it('formats negative amounts', () => {
-      expect(formatMoney(-1250, 'USD', 'en-US')).toBe('-$12.50')
+      expect(formatMoney(-1250, 'USD', 'en-US')).toBe('−$12.50')
     })
 
     it('formats zero', () => {
@@ -67,21 +67,21 @@ describe('money utilities', () => {
       for (const spanish of ['es', 'es-ES', 'es-MX']) {
         expect(formatMoney(940960, 'USD', spanish)).toBe('9,409.60\u00a0USD')
         expect(formatMoney(15846918, 'MXN', spanish)).toBe('158,469.18\u00a0MXN')
-        expect(formatMoney(-1697605, 'MXN', spanish)).toBe('-16,976.05\u00a0MXN')
+        expect(formatMoney(-1697605, 'MXN', spanish)).toBe('−16,976.05\u00a0MXN')
       }
     })
 
     it('keeps stored fractions in zero-decimal currencies', () => {
       expect(formatMoney(1234, 'JPY', 'en-US')).toBe('¥12.34')
       expect(formatMoney(49, 'JPY', 'en-US')).toBe('¥0.49')
-      expect(formatMoney(-1234, 'JPY', 'en-US')).toBe('-¥12.34')
+      expect(formatMoney(-1234, 'JPY', 'en-US')).toBe('−¥12.34')
       expect(formatMoney(123400, 'JPY', 'en-US')).toBe('¥1,234')
       expect(formatMoney(1234, 'JPY', 'es-MX')).toBe('12.34\u00a0JPY')
     })
 
     it('renders asset codes without Intl currency style instead of throwing', () => {
       expect(formatMoney(1201, 'USDT', 'en-US')).toBe('12.01 USDT')
-      expect(formatMoney(-1201, 'USDT', 'es-ES')).toBe('-12.01 USDT')
+      expect(formatMoney(-1201, 'USDT', 'es-ES')).toBe('−12.01 USDT')
       expect(formatMoney(1200, 'USDT', 'en-US')).toBe('12.00 USDT')
     })
 
@@ -100,7 +100,7 @@ describe('money utilities', () => {
     })
 
     it('preserves asset codes and exact safe-integer centavos', () => {
-      expect(formatNativeMoney(-1201, 'USDT', 'en-US')).toBe('-12.01 USDT')
+      expect(formatNativeMoney(-1201, 'USDT', 'en-US')).toBe('−12.01 USDT')
       expect(formatNativeMoney(1201, 'USDT', 'es-ES')).toBe('12.01 USDT')
       expect(formatNativeMoney(Number.MAX_SAFE_INTEGER, 'USDT', 'en-US')).toBe(
         '90,071,992,547,409.91 USDT'

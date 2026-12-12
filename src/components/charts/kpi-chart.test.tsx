@@ -152,7 +152,7 @@ describe('KpiChart tabs', () => {
     const spending = screen.getByRole('tab', { name: 'Spending' })
     expect(spending).toHaveAttribute('aria-selected', 'true')
     // One currency mark per amount: the symbol names it, so no code is repeated.
-    expect(spending).toHaveAccessibleDescription(/^-MX\$21,408\.95 -\$61\.97 .*6% less/)
+    expect(spending).toHaveAccessibleDescription(/^−MX\$21,408\.95 −\$61\.97 .*6% less/)
     expect(screen.getByRole('tab', { name: 'Matching' })).toHaveAccessibleDescription(
       '74 transactions'
     )
@@ -195,7 +195,7 @@ describe('KpiChart figures', () => {
     renderChart()
     const figure = screen.getByRole('tab', { name: 'Spending' })
     const text = figure.textContent ?? ''
-    expect(text.indexOf('-MX$21,408.95')).toBeLessThan(text.indexOf('-$61.97'))
+    expect(text.indexOf('−MX$21,408.95')).toBeLessThan(text.indexOf('−$61.97'))
     expect(text).not.toMatch(/21,470|21,347/)
   })
 
@@ -204,7 +204,7 @@ describe('KpiChart figures', () => {
     const income = within(screen.getByRole('tab', { name: 'Income' })).getByText('+MX$57,000.00')
     expect(income.className).toContain('text-income')
     const spending = within(screen.getByRole('tab', { name: 'Spending' })).getByText(
-      '-MX$21,408.95'
+      '−MX$21,408.95'
     )
     expect(spending.className).toContain('text-foreground')
     expect(spending.className).not.toMatch(/destructive|expense/)
@@ -251,7 +251,7 @@ describe('KpiChart plot', () => {
     expect(screen.getByRole('img', { name: 'Cumulative spending · USD' })).toBeInTheDocument()
     expect(
       screen.getByRole('table', { name: /Cumulative spending · USD: exact values/ })
-    ).toHaveTextContent('-$61.97 USD')
+    ).toHaveTextContent('−$61.97 USD')
     expect(screen.queryByText(/1,000,000|10,000\.00 MXN/)).not.toBeInTheDocument()
   })
 
@@ -518,7 +518,7 @@ describe('KpiChart in Spanish', () => {
     expect(screen.getByRole('button', { name: 'Mostrar gráfico' })).toBeInTheDocument()
     expect(screen.getByRole('group', { name: 'Moneda del gráfico' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAccessibleDescription(
-      /^-21,408\.95\sMXN -61\.97\sUSD (?!USD)/
+      /^−21,408\.95\sMXN −61\.97\sUSD (?!USD)/
     )
   })
 
@@ -527,7 +527,7 @@ describe('KpiChart in Spanish', () => {
     i18n.language = 'en'
     const { unmount } = renderChart()
     expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAccessibleDescription(
-      /^-21,408\.95\sMXN -61\.97\sUSD /
+      /^−21,408\.95\sMXN −61\.97\sUSD /
     )
     unmount()
 
@@ -535,7 +535,7 @@ describe('KpiChart in Spanish', () => {
     i18n.language = ' es '
     renderChart()
     expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAccessibleDescription(
-      /^-21,408\.95\sMXN /
+      /^−21,408\.95\sMXN /
     )
   })
 
@@ -544,7 +544,7 @@ describe('KpiChart in Spanish', () => {
     i18n.language = ''
     renderChart()
     expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAccessibleDescription(
-      /^-MX\$21,408\.95 -\$61\.97 /
+      /^−MX\$21,408\.95 −\$61\.97 /
     )
   })
 })

@@ -34,6 +34,6 @@ describe('TransactionFxEvidenceDetails', () => {
     expect(screen.getByText('MX$170.00')).toBeInTheDocument()
     expect(screen.getByText('EUR->MXN · 17')).toBeInTheDocument()
     expect(screen.getByText('2026-09-14')).toBeInTheDocument()
-    expect(screen.getByText('-MX$170.00')).toBeInTheDocument()
+    expect(screen.getByText('−MX$170.00')).toBeInTheDocument()
   })
 })

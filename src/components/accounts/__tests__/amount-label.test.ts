@@ -14,7 +14,7 @@ describe('formatAmountWithLabel', () => {
       named: true,
     })
     expect(formatAmountWithLabel(-2_850_856, 'MXN', 'es')).toEqual({
-      amount: '-28,508.56',
+      amount: '−28,508.56',
       label: 'MXN',
       named: true,
     })
@@ -27,7 +27,7 @@ describe('formatAmountWithLabel', () => {
       named: false,
     })
     expect(formatAmountWithLabel(-462_801, 'USD', 'en')).toEqual({
-      amount: '-$4,628.01',
+      amount: '−$4,628.01',
       label: 'USD',
       named: false,
     })
@@ -40,7 +40,7 @@ describe('formatAmountWithLabel', () => {
       named: true,
     })
     expect(formatAmountWithLabel(-12_345, 'BTC', 'en')).toEqual({
-      amount: '-123.45',
+      amount: '−123.45',
       label: 'BTC',
       named: true,
     })

@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react'
+import { cleanup, render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { UpcomingAmount } from '@/components/transactions/upcoming-amount'
 
@@ -10,7 +10,9 @@ function amount(locale: string, currency: string, kind: 'income' | 'expense', ce
       unavailableLabel="Unavailable"
     />
   )
-  return container.textContent
+  const visible = container.cloneNode(true) as HTMLElement
+  visible.querySelectorAll('.sr-only').forEach((node) => node.remove())
+  return visible.textContent
 }
 
 describe('UpcomingAmount', () => {
@@ -21,6 +23,15 @@ describe('UpcomingAmount', () => {
 
   it('writes the Spanish code once, after the figure', () => {
     expect(amount('es', 'MXN', 'expense')).toBe('\u2212219.00\u00a0MXN')
+  })
+
+  it('keeps the code for screen readers behind a bare symbol, never in Spanish', () => {
+    amount('en', 'USD', 'expense')
+    expect(document.querySelector('.sr-only')).toHaveTextContent('USD')
+    expect(document.body).toHaveTextContent('\u2212$219.00USD')
+    cleanup()
+    amount('es', 'USD', 'expense')
+    expect(document.querySelector('.sr-only')).toBeNull()
   })
 
   it('signs income with a plus and keeps an asset code single', () => {

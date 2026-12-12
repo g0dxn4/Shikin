@@ -1001,7 +1001,9 @@ describe('Dashboard', () => {
       expect(income!.textContent).toContain('+')
       expect(expense).toHaveClass('text-foreground')
       expect(expense).not.toHaveClass('text-destructive')
-      expect(expense!.textContent).toContain('-')
+      expect(expense!.textContent).toMatch(/^\u2212\$/)
+      // One visible marker; the code is screen-reader text for the bare symbol.
+      expect(expense!.querySelector('.sr-only')).toHaveTextContent('USD')
     })
 
     it('"Add Transaction" button calls openTransactionDialog', async () => {

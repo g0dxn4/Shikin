@@ -101,7 +101,8 @@ describe('OverviewUpcoming', () => {
     expect(screen.getByText('5 due')).toBeInTheDocument()
     expect(screen.getByText('Next 14 days')).toBeInTheDocument()
     expect(items[1]).toHaveTextContent('−€65.00')
-    expect(items[1]).not.toHaveTextContent('EUR')
+    // The code is screen-reader text only; the visible figure carries one marker.
+    expect(items[1].querySelector('.sr-only')).toHaveTextContent('EUR')
     expect(items[2]).toHaveTextContent('−12.34 USDT')
     expect(items[3]).toHaveTextContent('Pending')
     expect(items[3]).toHaveTextContent('−$20.00')

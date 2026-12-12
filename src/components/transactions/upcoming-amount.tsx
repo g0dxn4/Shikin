@@ -1,10 +1,12 @@
 import { formatNativeMoney } from '@/lib/money'
 import type { UpcomingItem } from '@shikin/finance-core'
 import { cn } from '@/lib/utils'
+import { AssistiveCurrencyCode } from './assistive-currency-code'
 
 /**
  * Native signed amount: income green with +, outflows plain with −; unknown stays unknown. The
- * shared money formatter already carries the one currency marker every other figure shows.
+ * shared money formatter carries the one visible currency marker; a bare symbol gets its code as
+ * screen-reader text.
  */
 export function UpcomingAmount({
   item,
@@ -32,6 +34,7 @@ export function UpcomingAmount({
     >
       {income ? '+' : '−'}
       {formatted}
+      <AssistiveCurrencyCode formatted={formatted} currency={item.currency} />
     </span>
   )
 }

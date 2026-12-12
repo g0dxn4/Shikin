@@ -26,6 +26,7 @@ import {
   type TransactionSort,
   type TransactionSortDirection,
 } from '@/lib/transaction-query'
+import { AssistiveCurrencyCode } from './assistive-currency-code'
 import { transactionProtection } from './transaction-inspection-eligibility'
 import { formatLocale } from '@/lib/format-locale'
 
@@ -39,21 +40,20 @@ function useMoneyLocale(): string {
 }
 
 /**
- * The UI-language amount and, unless the formatter already wrote it, the native code: a symbol
- * alone ($, kr) does not identify the denomination, and a code is never written twice.
+ * The UI-language amount, carrying one visible currency marker like every other figure. A symbol
+ * alone ($, €) does not identify the denomination, so when the formatter did not write the code
+ * it follows as screen-reader text instead of a second visible marker.
  */
 function NativeAmountText({
   centavos,
   currency,
   sign,
   figureClassName,
-  codeClassName,
 }: {
   centavos: number
   currency: string
   sign: string
   figureClassName: string
-  codeClassName: string
 }) {
   const locale = useMoneyLocale()
   const formatted = formatNativeMoney(centavos, currency, locale)
@@ -62,7 +62,7 @@ function NativeAmountText({
       <span data-transaction-figure="" className={figureClassName}>
         {`${sign}${formatted}`}
       </span>
-      {formatted.includes(currency) ? null : <span className={codeClassName}>{currency}</span>}
+      <AssistiveCurrencyCode formatted={formatted} currency={currency} />
     </>
   )
 }
@@ -129,7 +129,6 @@ export function TransactionAmount({
           currency={transaction.currency}
           sign={sign}
           figureClassName={figureClassName}
-          codeClassName={codeClassName}
         />
       ) : (
         <>

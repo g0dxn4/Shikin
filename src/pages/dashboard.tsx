@@ -22,6 +22,7 @@ import { useCurrencyStore } from '@/stores/currency-store'
 import { useNetWorthStore } from '@/stores/net-worth-store'
 import type { TransactionWithDetails } from '@/stores/transaction-store'
 import { formatMoney } from '@/lib/money'
+import { AssistiveCurrencyCode } from '@/components/transactions/assistive-currency-code'
 import { getErrorMessage } from '@/lib/errors'
 import { buildDashboardAnalytics, type ConversionState } from '@/lib/dashboard-analytics'
 import { currencyAuthorityKey } from '@/stores/currency-authority'
@@ -635,6 +636,7 @@ function RecentTransactionRow({
   locale: string
   compact?: boolean
 }) {
+  const recentAmount = formatMoney(tx.amount, tx.currency, locale)
   return (
     <div className={cn('flex items-center gap-3', compact ? 'px-0 py-3' : 'px-4 py-3')}>
       {!compact &&
@@ -665,8 +667,9 @@ function RecentTransactionRow({
             tx.type === 'income' ? 'text-income' : 'text-foreground'
           )}
         >
-          {tx.type === 'income' ? '+' : '-'}
-          {formatMoney(tx.amount, tx.currency, locale)}
+          {tx.type === 'income' ? '+' : '−'}
+          {recentAmount}
+          <AssistiveCurrencyCode formatted={recentAmount} currency={tx.currency} />
         </span>
         <p className="text-muted-foreground text-xs tabular-nums">
           {formatCivilMonthDay(storedTransactionDate(tx.date), locale)}

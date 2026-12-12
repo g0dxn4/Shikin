@@ -934,6 +934,11 @@ describe('Transactions', () => {
     expect(cleared.querySelector('[data-transaction-figure]')).toHaveTextContent(
       `+${native(5000, 'MXN')}`
     )
+    // One visible currency marker; the code follows as screen-reader text for the bare symbol.
+    expect(cleared.querySelector('[data-transaction-figure]')?.textContent).toBe('+MX$50.00')
+    expect(cleared.querySelector('[data-transaction-money] .sr-only')).toHaveTextContent('MXN')
+    expect(clean.querySelector('[data-transaction-figure]')?.textContent).toBe('\u2212$12.34')
+    expect(clean.querySelector('[data-transaction-money] .sr-only')).toHaveTextContent('USD')
     // Cleared is the ordinary case: no chip.
     expect(cleared.querySelector('[data-transaction-flag]')).toBeNull()
     expect(cleared.querySelector('[data-transaction-flag="source"]')).toBeNull()

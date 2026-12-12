@@ -2,99 +2,105 @@
 
 <img src="src-tauri/icons/128x128.png" alt="Shikin" width="72" height="72">
 
-**Local-first personal finance for desktop and private web access.**
+**Local-first personal finance for your own computer.**
 
 [![CI](https://github.com/g0dxn4/Shikin/actions/workflows/ci.yml/badge.svg)](https://github.com/g0dxn4/Shikin/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/g0dxn4/Shikin)](https://github.com/g0dxn4/Shikin/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/g0dxn4/Shikin)](LICENSE)
 
-Shikin is a personal finance app you run yourself. Budgets, accounts, investments, and bills live in local SQLite — no mandatory cloud account. Use the desktop app, optional loopback web access, and optional CLI/MCP automation. There is no built-in chat assistant.
+Shikin is a desktop app for keeping track of your own money: accounts, spending, budgets, upcoming bills, savings goals, and investments. It is meant for one person who wants their financial records on their own machine rather than in someone else's cloud.
+
+Your records live in a local SQLite database. There is no sign-up and no mandatory cloud account. Shikin runs on Linux, macOS, and Windows, in English or Spanish, with light and dark appearance. If you want, you can also open it from your other devices over a private Tailscale network, or let an AI assistant read and update your ledger through the optional command line (CLI) and MCP support. There is no built-in chat assistant.
+
+**Contents:** [Get started](#get-started) · [Features](#features) · [Current limits](#current-limits) · [Backup, restore, and upgrades](#backup-restore-and-upgrades) · [Privacy and network](#privacy-and-network) · [CLI and MCP automation](#cli-and-mcp-automation-optional) · [Development](#development) · [Docs](#docs)
 
 ## See it
 
-![Shikin overview in native light appearance, with net worth, monthly cash flow, and spending categories](docs/images/overview-light.webp)
+![Shikin Home overview in light appearance, with net worth, monthly cash flow, and spending categories](docs/images/overview-light.webp)
 
-![Shikin transactions in native dark appearance, with search, filters, and a ledger](docs/images/transactions-dark.webp)
+![Shikin Transactions in dark appearance, with search, filters, and the ledger](docs/images/transactions-dark.webp)
+
+![Shikin Home in Spanish on a phone-width screen, with amounts in Mexican pesos written in Mexican number style](docs/images/home-es-mobile.webp)
 
 _Screenshots show synthetic demo data._
 
-## Features
+## Get started
 
-### Tracking
+1. Download the desktop app for your system from [GitHub Releases](https://github.com/g0dxn4/Shikin/releases/latest). No developer tools are needed.
 
-- Transactions with search, filters, splits, and OFX/QFX/QIF statement import (CSV import goes through the assistant)
-- Recurring rules for rent, pay, and utilities
-- Accounts: checking, savings, credit card, cash, investment, crypto, and other
+   | Platform      | Download                                              |
+   | ------------- | ----------------------------------------------------- |
+   | Linux (amd64) | `.deb`, `.rpm`, or AppImage                           |
+   | macOS         | `.dmg` for Apple silicon (`aarch64`) or Intel (`x64`) |
+   | Windows       | `.msi` or setup `.exe`                                |
 
-### Planning and insights
+2. Open Shikin. Pick your language and appearance in **Settings → General**, and your main currency in **Settings → Money**.
+3. Add your first account, then record transactions or import a bank file from **Transactions → Import a bank file**.
 
-- Category budgets with a Goals tab for savings goals, and upcoming bills with repeating rules
-- Home overview, and Reports with Overview, Net worth, and Heatmap tabs
-- Native light and dark appearance; English and Spanish
+That is all you need. The command line and MCP support below are optional.
 
-### Investments and currency
+The macOS and Windows packages are not code-signed by Apple or Microsoft, so your system may warn you the first time you open them. Updates are signed: the desktop app checks GitHub Releases when it starts and can install updates from **Settings**. Export a backup before you upgrade.
 
-- Holdings in each account's side panel, with optional quotes from Alpha Vantage, CoinGecko, or Finnhub, plus manual prices
-- Exchange rates as dated manual currency pairs you enter (no automatic online rate refresh)
-- Legacy holdings stay stored; they may need a verified price or valuation identity before converted totals appear
-
-### Automation (optional)
-
-- Every tool is also a CLI command on the same local database; over MCP, the assistant starts with about 20 everyday tools and opens the others by group (cards, goals, investments, backups, and more) when it needs them
-- Imports, reconciliation, payments, buckets, backup, audit, and diagnostics
-- `shikin tools --json` is the catalog; every built-in tool declares its effects (plugin tools may not; missing `effects` means unaudited, not read-only)
-- Connect Claude Desktop, Cursor, or any MCP client — Shikin does not ship a chat UI
-
-### Current limits
-
-- Recurring transfer rules are not supported yet (one-off transfers work)
-- Debt payoff, forecast, receivables, and spending insights have no screen; their tools stay available through the CLI and MCP. The debt payoff tool infers card APR as 0% because accounts do not store APR
-- Installment plans such as meses sin intereses are not first-class; record each installment as a recurring or monthly card transaction
-
-## Install
-
-Install a **released** desktop build from [GitHub Releases](https://github.com/g0dxn4/Shikin/releases/latest). Released packages do not need developer tools.
-
-| Platform      | Assets                      |
-| ------------- | --------------------------- |
-| Linux (amd64) | `.deb`, `.rpm`, or AppImage |
-| macOS         | `.dmg`                      |
-| Windows       | `.msi` or setup `.exe`      |
-
-**Linux helper** (amd64). Interactive by default: it recommends `.deb`, `.rpm`, or AppImage, then can install optional CLI/MCP support.
+**Linux helper** (amd64 only). It asks whether you want `.deb`, `.rpm`, or AppImage, then offers to install the optional CLI and MCP support:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/g0dxn4/Shikin/main/scripts/install-linux.sh | sh
 ```
 
-Native `.deb`/`.rpm` packages may need sudo; declining sudo falls back to AppImage. Other Linux architectures are not in the helper — use the release assets above or build from source. Advanced helper flags: [Linux desktop installer](cli/README.md#linux-desktop-installer).
+The `.deb` and `.rpm` packages may need sudo; if you decline, the helper installs the AppImage instead. For other Linux architectures, build from source. Helper flags: [Linux desktop installer](cli/README.md#linux-desktop-installer).
 
-**Optional CLI/MCP** (Linux and macOS), after the desktop app or later:
+## Features
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/g0dxn4/Shikin/main/scripts/install-cli.sh | sh
-```
+### Everyday tracking
 
-Best tested on **Node.js 24 LTS** with npm. `better-sqlite3@12.8` supports Node 20, 22, 23, 24, and 25. Portable AI skill installers and extra flags: [cli/README.md](cli/README.md).
+- Accounts: checking, savings, credit card, cash, investment, crypto, and other
+- Transactions with search, filters, splits, and undo through the assistant
+- Statement import for OFX, QFX, and QIF bank files, with a preview and duplicate review
+- Repeating rules for rent, pay, and utilities, with an Upcoming tab showing what is due in the next 30 days
+- Credit card statements and payments linked to them
 
-Desktop builds check GitHub Releases and can install **signed updates** from Settings. Export a backup before you upgrade.
+### Planning and reports
+
+- Budgets, with a Goals tab for savings goals
+- A Home overview of net worth, income, spending, and what is coming up
+- Reports with Overview, Net worth, and Heatmap tabs
+
+### Investments and currencies
+
+- Holdings in each account's side panel, with optional price quotes from Alpha Vantage, CoinGecko, or Finnhub, or prices you enter yourself
+- Several currencies side by side. Amounts in different currencies are added together only when exchange rates you entered cover them; rates are manual, dated currency pairs, with no automatic online rate refresh
+- When a figure cannot be worked out, such as a missing exchange rate or price, Shikin says why instead of showing 0
+
+### Language
+
+- English and Spanish. Spanish uses Mexican number style, for example `9,409.60 MXN`, with chart axes such as `165 k MXN`. In amount fields a point is always the decimal mark.
+
+## Current limits
+
+- Recurring transfers between your own accounts are not supported yet. One-off transfers work. A transfer rule from older data stays visible in Upcoming but can only be paused.
+- CSV files cannot be imported from the app. Import CSV through the CLI or an assistant (`import-transactions`).
+- Debt payoff plans, cash-flow forecasts, receivables, and spending insights have no screen; they are available through the CLI and MCP. The debt payoff plan treats card interest (APR) as 0% because accounts do not store it.
+- Installment plans such as meses sin intereses are not built in; record each installment as a repeating or monthly card transaction.
+- Shikin is built for one person on one computer. Hosted web access has no login (see [Privacy and network](#privacy-and-network)).
 
 ## Backup, restore, and upgrades
 
-- Export a SQLite snapshot from **Settings → Data**. Restoring that database snapshot is validated first, and a rollback copy of the current database is taken before replacement. CSV and statement imports are not full-database snapshots and do not use this restore/rollback path.
-- Keep app settings and filesystem notebooks separately when moving machines; a SQLite snapshot is not a full setup backup.
-- CLI/MCP restore previews by default. Review the preview before applying it.
-- Hosted web cannot restore the database — stop hosted access and restore from the desktop app.
-- Legacy holdings stay in the database; they may need a verified price or valuation identity before converted totals appear. Records are not discarded.
-- Import statements from **Transactions → Import a bank file** (OFX, QFX, or QIF; CSV goes through the assistant). Maintain coverage and history from **Accounts → Maintain history**. Automation details: [Automation Workflows](docs/reference/AUTOMATION-WORKFLOWS.md).
+- Export a database backup from **Settings → App & data → Data**. A backup is a copy of your SQLite database.
+- Restoring a backup asks for confirmation and replaces all current data. Shikin checks the file first, refuses a backup made by a newer version of Shikin, and keeps a copy of your current database, so an unusable file leaves your ledger untouched. An interrupted restore recovers on its own or tells you the next step.
+- App settings and notebooks are stored outside the database. Copy them separately when moving to another computer; a database backup is not a full setup backup.
+- CSV and bank-file imports add transactions; they are not backups and do not use the restore path.
+- Hosted web access cannot restore a backup. Stop hosted access and restore from the desktop app.
+- Through the CLI or MCP, a restore only shows a preview until you confirm it with `apply`.
 
 ## Privacy and network
 
-Finance records are stored locally (SQLite under the platform app-data directory). There is no mandatory cloud account.
+Your financial records are stored on your computer, in the platform's app-data folder. There is no mandatory cloud account.
 
-Shikin is not an offline-only app. Optional market quotes contact Alpha Vantage, CoinGecko, or Finnhub. Optional CLI/MCP clients and external AI tools follow their own privacy practices. Do not assume requests or data never leave the device.
+Shikin is not an offline-only app. The desktop app checks GitHub for updates, and optional market quotes contact Alpha Vantage, CoinGecko, or Finnhub. CLI/MCP clients and external AI tools you connect follow their own privacy practices. Do not assume that requests or data never leave the device.
 
-`shikin web` serves the production app on **127.0.0.1** only and, by default, answers only requests addressed to localhost. For private access from another machine on your tailnet, list your machine's Tailscale host name when you start it:
+### Hosted web access
+
+`shikin web`, or **Settings → Integrations & diagnostics → Hosted web access** in the desktop app, serves Shikin's web interface on **127.0.0.1** only. By default it answers only requests addressed to localhost. For private access from your other devices on your Tailscale network (tailnet), list your machine's Tailscale host name when you start it:
 
 ```bash
 SHIKIN_WEB_ALLOWED_HOSTS=my-machine.my-tailnet.ts.net shikin web --port 8480
@@ -102,17 +108,30 @@ SHIKIN_WEB_ALLOWED_HOSTS=my-machine.my-tailnet.ts.net shikin web --port 8480
 tailscale serve --bg http://127.0.0.1:8480
 ```
 
-`SHIKIN_WEB_ALLOWED_HOSTS` takes a comma-separated list of host names; `name` matches any port and `name:port` only that port (a port-less request matches `name:80`/`name:443`). Requests for any other host are refused. The desktop app's hosted web server reads the same variable from the environment the app was launched with. That is private tailnet access, not public SaaS, and it has no login: anyone who can reach the allowed host can use your data. Do not use Tailscale Funnel. Keep the app running (or in the tray) while Settings → General → Hosted web access is on.
+`SHIKIN_WEB_ALLOWED_HOSTS` takes a comma-separated list of host names. An entry such as `name` matches any port, and `name:port` matches only that port (a request without a port matches `name:80` or `name:443`). Requests for any other host are refused. The desktop app reads the same variable from the environment it was launched with, needs the CLI support and Node.js installed, and must stay running (or in the tray) while hosted access is on.
 
-## Automation example
+This is private tailnet access, not a public service, and **it has no login: anyone who can reach the allowed host can see and change your data.** Do not use Tailscale Funnel. Run `tailscale serve reset` to stop sharing.
+
+## CLI and MCP automation (optional)
+
+The CLI works on the same local database as the app, and every tool is also a CLI command. An MCP client such as Claude Desktop or Cursor can use the same tools; Shikin does not ship its own chat. Over MCP, an assistant starts with a small set of everyday tools and opens other groups (cards, goals, investments, backups, and more) when it needs them.
+
+Install it on Linux or macOS after the desktop app:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/g0dxn4/Shikin/main/scripts/install-cli.sh | sh
+```
+
+It needs Node.js and npm; Node.js 24 LTS is best tested, and Node 20, 22, 23, 24, and 25 are supported.
 
 ```bash
 shikin list-accounts
 shikin add-transaction --amount 12.50 --type expense --description "Lunch"
 shikin finance-sanity-check --days-ahead 14 --redacted
-shikin web --port 8480
 shikin mcp
 ```
+
+MCP client configuration:
 
 ```json
 {
@@ -125,20 +144,14 @@ shikin mcp
 }
 ```
 
-To let an assistant answer questions without being able to change anything, connect it with `--read-only` (or set `SHIKIN_MCP_READ_ONLY=1`). That connection serves only read tools and opens your ledger read-only:
+To let an assistant answer questions without being able to change anything, use `"args": ["mcp", "--read-only"]` (or set `SHIKIN_MCP_READ_ONLY=1`). That connection offers only tools that read and opens your ledger read-only.
 
-```json
-{
-  "mcpServers": {
-    "shikin": {
-      "command": "shikin",
-      "args": ["mcp", "--read-only"]
-    }
-  }
-}
-```
+Safety notes:
 
-`shikin tools --json` is the catalog. Every built-in tool declares its effects; a plugin tool without `effects` is unaudited, not read-only. Deletes and database restores preview by default and change nothing until you add `apply: true`; review the preview first. Other destructive tools may write immediately, so confirm first. Tools reject input keys they do not declare, and `get-spending-summary`, `get-budget-status`, `automation-context` and `get-forecasted-cash-flow` answer briefly unless you pass `detail: "full"`. More: [cli/README.md](cli/README.md) and [Automation Workflows](docs/reference/AUTOMATION-WORKFLOWS.md).
+- Deletes and database restores only show a preview until you add `apply: true` (`--apply` in a terminal). Review the preview first. Other destructive tools may write immediately, so confirm before running them.
+- `shikin tools --json` is the tool catalog. Every built-in tool declares what it reads and writes; a plugin tool without declared `effects` is unaudited, not read-only.
+
+Commands, environment variables, assistant skills, and answer formats: [cli/README.md](cli/README.md) and [Automation workflows](docs/reference/AUTOMATION-WORKFLOWS.md).
 
 ## Development
 
@@ -151,15 +164,15 @@ pnpm install
 pnpm dev          # http://localhost:1420  (isolated temp DB by default)
 ```
 
-Current development, CI, and releases use `main`. Create a feature branch from `main` and open the pull request against `main`. Install released versions rather than treating `main` as a stable install target. See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/guides/CONTRIBUTING.md](docs/guides/CONTRIBUTING.md).
+Development, CI, and releases use `main`. Create a feature branch from `main` and open the pull request against `main`. Install released versions rather than treating `main` as a stable build. See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/guides/CONTRIBUTING.md](docs/guides/CONTRIBUTING.md).
 
 ## Docs
 
 | Document                                                                    | Description                                |
 | --------------------------------------------------------------------------- | ------------------------------------------ |
 | [CLI and MCP](cli/README.md)                                                | Install, commands, hosted web, environment |
+| [Automation workflows](docs/reference/AUTOMATION-WORKFLOWS.md)              | Previews, effects, tool groups, imports    |
 | [Backend map](docs/reference/BACKEND-MAP.md)                                | CLI, MCP, bridge, and local backend        |
-| [Automation workflows](docs/reference/AUTOMATION-WORKFLOWS.md)              | Dry-run writes, provenance, smoke notes    |
 | [Frontend map](docs/reference/FRONTEND-MAP.md)                              | Routes, stores, dialogs                    |
 | [Database](docs/reference/DATABASE.md)                                      | SQLite schema and migrations               |
 | [Contributing](docs/guides/CONTRIBUTING.md)                                 | Setup and conventions                      |

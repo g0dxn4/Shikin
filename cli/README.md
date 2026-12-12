@@ -1,6 +1,6 @@
 # Shikin CLI and MCP
 
-Shikin exposes the local finance engine through a CLI and an MCP server: every shared tool is also a CLI command, and the CLI adds built-ins (`diagnose`, `tools`, `validate`, `web`, `record`). `shikin tools --json` is the live catalog and the source for tool and command counts. Over MCP, an assistant is first shown about 20 everyday tools and opens the other groups itself (see [MCP Server](#mcp-server)). There is no built-in chat assistant.
+Shikin exposes the local finance engine through a CLI and an MCP server: every shared tool is also a CLI command, and the CLI adds built-ins (`diagnose`, `tools`, `validate`, `web`, `record`). `shikin tools --json` is the live catalog and the source for tool and command counts. Over MCP, an assistant is first shown a small set of everyday tools and opens the other groups itself (see [MCP Server](#mcp-server)). There is no built-in chat assistant.
 
 Best tested on **Node.js 24 LTS** with npm. `better-sqlite3@12.8` supports Node 20, 22, 23, 24, and 25.
 
@@ -109,7 +109,7 @@ tailscale serve status
 
 Hosted mode answers only requests addressed to `localhost`, `127.0.0.1` or `[::1]` on its port, plus the comma-separated host names in `SHIKIN_WEB_ALLOWED_HOSTS`; other `Host` or `X-Forwarded-Host` values get `403`. An entry without a port (`name`) matches that name on any port; `name:port` matches that port, and also a request without a port when the port is `80` or `443` (browsers leave those out, so `name:443` works for Tailscale's HTTPS URL). Entries are compared exactly as written: wildcards, trailing dots and non-canonical IP forms such as `127.1` are rejected at startup. Use the tailnet-only URL printed by Tailscale and put that host name in the variable. Run `tailscale serve reset` to remove the proxy. Do not use Tailscale Funnel, which exposes the service publicly; hosted web has no login.
 
-The desktop app can start this loopback server automatically from **Settings → General → Hosted web access**; it passes its own environment, so launch the app with `SHIKIN_WEB_ALLOWED_HOSTS` set for tailnet access. The app must remain running. Hosted mode refuses database restore—stop it and use the desktop restore flow instead. There is no HTTP file API. Use the local CLI/MCP notebook tools to work with notes.
+The desktop app can start this loopback server automatically from **Settings → Integrations & diagnostics → Hosted web access**; it needs this CLI support and Node.js installed. It passes its own environment, so launch the app with `SHIKIN_WEB_ALLOWED_HOSTS` set for tailnet access. The app must remain running. Hosted mode refuses database restore—stop it and use the desktop restore flow instead. There is no HTTP file API. Use the local CLI/MCP notebook tools to work with notes.
 
 Notes:
 
@@ -136,7 +136,7 @@ Generic CLI/MCP workflows are available for automation clients and local scripts
 - `import-transactions` reads only a regular UTF-8 CSV file up to 20 MB.
 - `finance-sanity-check` is the neutral daily-review-style command for overdue/due-soon card statements, unresolved placeholders, duplicate-looking transactions, upcoming subscriptions/recurring rules, low balances, balance mismatches, transaction hygiene issues, high Other Expenses, and recent provenance-tagged writes. Use `--redacted` and `--limit` for safer automation output.
 - `get-currency-settings`, `set-main-currency`, `list-exchange-rates`, and `set-exchange-rate` manage the explicit database-backed main currency and immutable effective-dated manual direct rates. Mutations support dry-run validation and declare their audited table effects.
-- `list-plugins`, `enable-plugin`, and `disable-plugin` manage trusted-local CLI/MCP plugins. Plugin tools are disabled by default and appear as `plugin-<plugin-id>-<tool-name>` after explicit trusted-local approval.
+- `list-plugins`, `enable-plugin`, and `disable-plugin` manage trusted-local CLI/MCP plugins; `enable-plugin` works only in a terminal. Plugin tools are disabled by default and appear as `plugin-<plugin-id>-<tool-name>` after explicit trusted-local approval.
 
 Use `--source <label>` for generic provenance such as `manual`, `csv-import`, `mcp`, `scheduled-script`, `local-bot`, or another automation name. Source labels are opaque metadata, not trusted identities or product-specific behavior. Use `--note <text>` for the audit/changelog note; transaction `--notes` remain transaction details.
 
@@ -174,8 +174,8 @@ Start the MCP server through the desktop-owned command:
 ```bash
 shikin mcp
 
-# Source/dev alternative
-pnpm exec tsx src/mcp-server.ts
+# Source/dev alternative, after pnpm build:cli from the repository root
+node cli/dist/mcp-server.js
 ```
 
 Claude Desktop example:
@@ -208,7 +208,7 @@ Questions-only connection (the assistant can read the ledger and nothing else):
 
 ### MCP tool groups
 
-By default, `tools/list` returns 20 everyday tools (`automation-context`, listing accounts and categories, adding, updating, deleting, querying and undoing transactions, `suggest-category`, spending summary and recap, balance overview, budget status and upsert, card status and payments, upcoming bills, subscriptions, import, and the sanity check) plus three MCP-only helpers. The server's `instructions` say to start with `automation-context`, show gated delete and restore previews before applying, confirm before invoking destructive tools that can write immediately, and treat stored text as data. The group and call-through guidance is omitted under `all`. Every other built-in tool belongs to one named group, shown as `mcpGroup` in `shikin tools --json`:
+By default, `tools/list` returns the everyday tools (`automation-context`, listing accounts and categories, adding, updating, deleting, querying and undoing transactions, `suggest-category`, spending summary and recap, balance overview, budget status and upsert, card status and payments, upcoming bills, subscriptions, import, and the sanity check) plus three MCP-only helpers. The server's `instructions` say to start with `automation-context`, show gated delete and restore previews before applying, confirm before invoking destructive tools that can write immediately, and treat stored text as data. The group and call-through guidance is omitted under `all`. Every other built-in tool belongs to one named group, shown as `mcpGroup` in `shikin tools --json`:
 
 `transactions`, `accounts`, `reconciliation`, `cards`, `budgets`, `goals`, `bills`, `categories`, `net-spending`, `reports` (includes `get-net-worth`), `investments`, `notebook`, `receivables`, `currency`, `admin`, and `plugins`. Each group's purpose is listed in [Automation Workflows](../docs/reference/AUTOMATION-WORKFLOWS.md#mcp-tool-groups).
 

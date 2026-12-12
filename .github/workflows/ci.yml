@@ -13,7 +13,89 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: CI scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+    steps:
+      - name: Checkout commit and history for comparison
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify the checked-out diff
+        id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
+          NEW_OR_FORCED_PUSH: ${{ github.event.created || github.event.deleted || github.event.forced || false }}
+        run: |
+          classify() {
+            [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || return 1
+            case "$GITHUB_EVENT_NAME" in
+              push)
+                [[ "$GITHUB_REF" == refs/heads/main && "$NEW_OR_FORCED_PUSH" == false && "$EVENT_HEAD" == "$GITHUB_SHA" ]] || return 1
+                git merge-base --is-ancestor "$BASE_SHA" "$GITHUB_SHA" || return 1
+                ;;
+              pull_request)
+                # Compare the tree CI actually tests with its confirmed base parent.
+                [[ "$EVENT_HEAD" =~ ^[0-9a-f]{40}$ && "$(git show -s --format=%P HEAD)" == "$BASE_SHA $EVENT_HEAD" ]] || return 1
+                ;;
+              *) return 1 ;;
+            esac
+
+            local changes="$RUNNER_TEMP/shikin-changes" entry path
+            git diff --raw --no-renames --no-ext-diff --ignore-submodules=none -z \
+              "$BASE_SHA" "$GITHUB_SHA" -- > "$changes" || return 1
+            [[ -s "$changes" ]] || return 1
+
+            while IFS= read -r -d '' entry; do
+              IFS= read -r -d '' path || return 1
+              if [[ "$path" == README.md && "$entry" == ':100644 100644 '*" M" ]]; then
+                continue
+              fi
+              case "$path" in
+                docs/images/budgets-light.webp|docs/images/heatmap-dark.webp|\
+                docs/images/home-es-mobile.webp|docs/images/overview-light.webp|docs/images/transactions-dark.webp)
+                  case "$entry" in
+                    ':100644 100644 '*" M"|':000000 100644 '*" A"|':100644 000000 '*" D") continue ;;
+                  esac
+                  ;;
+              esac
+              echo changed
+              return
+            done < "$changes"
+            echo readme
+          }
+
+          mode=$(classify) || mode=unknown
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          case "$mode" in
+            readme)
+              echo "README and screenshots only; running local reference checks, not full CI." |
+                tee -a "$GITHUB_STEP_SUMMARY"
+              ;;
+            changed) echo "Other changes; running checks, unit, browser and Rust jobs." ;;
+            unknown) echo "Diff could not be classified; running full CI in all time zones." ;;
+          esac
+
+      - name: Setup Node for README checks
+        if: steps.scope.outputs.mode == 'readme'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+
+      - name: Verify local README references
+        if: steps.scope.outputs.mode == 'readme'
+        run: node scripts/check-readme-links.mjs
+
   checks:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mode != 'readme' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -38,16 +120,21 @@ jobs:
       - name: Lint, type check, and format check
         run: pnpm check
 
-      - name: Build
-        run: pnpm build
-
+      # The CLI prebuild also builds and packages the web app.
       - name: CLI build
         run: pnpm build:cli
 
   e2e:
+    name: e2e (${{ matrix.project }})
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mode != 'readme' }}
     # Playwright 1.58 cannot install Chromium on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [desktop, mobile]
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -68,19 +155,23 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Run E2E tests
-        run: pnpm exec playwright test
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: pnpm exec playwright test --project="$PROJECT" --workers=1
 
       - name: Upload test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.project }}
           path: |
             playwright-report/
             test-results/
           retention-days: 30
 
   rust:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mode != 'readme' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -102,6 +193,9 @@ jobs:
         working-directory: src-tauri
 
   unit-tz:
+    name: unit-tz (${{ matrix.tz }})
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mode != 'readme' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -127,4 +221,17 @@ jobs:
             echo "XDG_DATA_HOME=$RUNNER_TEMP/shikin-xdg"
             echo 'SHIKIN_MIGRATE_LEGACY_DATA=0'
           } >> "$GITHUB_ENV"
-      - run: pnpm test:run
+      - name: Full unit suite
+        if: matrix.tz == 'UTC' || github.event_name != 'pull_request' || needs.scope.outputs.mode != 'changed'
+        run: pnpm test:run
+      # Only classified PRs narrow the extra zones. Keep the shared core, app
+      # data/date boundaries, and CLI civil-date, recurring, FX and reporting cases.
+      - name: Date-sensitive unit suites in extra PR time zones
+        if: matrix.tz != 'UTC' && github.event_name == 'pull_request' && needs.scope.outputs.mode == 'changed'
+        run: |
+          pnpm build:finance-core
+          pnpm exec vitest run --maxWorkers=1 \
+            packages/finance-core/src/ src/lib/ src/stores/ src/hooks/ src/pages/ src/components/reports/ \
+            dated report budget category-spend scoped-adapter money-tools currency /fx transaction-fx \
+            recurring upcoming credit-card payment-links valuation investment-quote subscription-cost \
+            overview-account-comparison account-history net-worth

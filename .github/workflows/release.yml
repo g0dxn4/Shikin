@@ -35,6 +35,9 @@ jobs:
     needs: guard-main-tag
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -51,16 +54,28 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The tag-specific preflight always runs.
       - name: Release preflight
         run: pnpm release:preflight
 
+      # The checks below are skipped only when ci.yml already passed every
+      # required job on this exact commit as a main push; otherwise they run.
+      - name: Look for verified CI on this commit
+        id: ci-evidence
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release-ci-evidence.mjs "$(git rev-parse "$GITHUB_SHA^{commit}")"
+
       - name: Lint, type check, and format check
+        if: steps.ci-evidence.outputs.reuse != 'true'
         run: pnpm check
 
       - name: Unit tests
+        if: steps.ci-evidence.outputs.reuse != 'true'
         run: pnpm test:run
 
       - name: CLI build
+        if: steps.ci-evidence.outputs.reuse != 'true'
         run: pnpm build:cli
 
   build:

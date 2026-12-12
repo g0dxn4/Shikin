@@ -120,10 +120,11 @@ esac
 command_exists curl || die 'curl is required'
 command_exists head || die 'head is required'
 command_exists mktemp || die 'mktemp is required'
-command_exists node || die 'Node.js is required'
+if ! command_exists node \
+  || ! node -e "const [major, minor] = process.versions.node.split('.').map(Number); process.exit(major > 22 || (major === 22 && minor >= 13) ? 0 : 1)"; then
+  die 'Node.js >= 22.13 is required by the repository-pinned pnpm'
+fi
 command_exists npm || die 'npm is required as a fallback when Corepack is unavailable'
-node -e "const major = Number(process.versions.node.split('.')[0]); process.exit(Number.isFinite(major) && major >= 18 ? 0 : 1)" \
-  || die 'Node.js >= 18 is required'
 command_exists sed || die 'sed is required'
 if ! command_exists sha256sum && ! command_exists shasum; then
   die 'sha256sum or shasum is required'

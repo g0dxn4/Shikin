@@ -58,7 +58,7 @@ usage() {
   printf '%s\n' '  --deb        Force the Debian/Ubuntu .deb installer; may require sudo'
   printf '%s\n' '  --rpm        Force the RPM installer; may require sudo'
   printf '%s\n' '  --appimage   Force the portable AppImage installer; does not use sudo'
-  printf '%s\n' '  --with-cli   Also install CLI/MCP automation support; requires Node.js and npm'
+  printf '%s\n' '  --with-cli   Also install CLI/MCP automation support; requires Node.js >= 22.13 and npm'
   printf '%s\n' '  --no-cli     Skip the CLI/MCP support prompt'
   printf '%s\n' '  --no-sudo    Install the AppImage under your home directory; never calls sudo'
   printf '%s\n' '  --sudo       Allow sudo prompts for native packages (default)'
@@ -546,7 +546,7 @@ install_cli_support_or_warn() {
 has_cli_prerequisites() {
   command_exists node \
     && command_exists npm \
-    && node -e "const major = Number(process.versions.node.split('.')[0]); process.exit(Number.isFinite(major) && major >= 18 ? 0 : 1)" >/dev/null 2>&1
+    && node -e "const [major, minor] = process.versions.node.split('.').map(Number); process.exit(major > 22 || (major === 22 && minor >= 13) ? 0 : 1)" >/dev/null 2>&1
 }
 
 maybe_install_cli_support() {
@@ -555,7 +555,7 @@ maybe_install_cli_support() {
       if has_cli_prerequisites; then
         install_cli_support_or_warn
       else
-        warn "Node.js >= 18 and npm are required for CLI/MCP support. Skipping optional CLI install."
+        warn "Node.js >= 22.13 and npm are required for CLI/MCP support. Skipping optional CLI install."
       fi
       return
       ;;
@@ -566,15 +566,15 @@ maybe_install_cli_support() {
   esac
 
   if ! has_cli_prerequisites; then
-    info "Skipping CLI/MCP support prompt because Node.js >= 18 and npm are required."
-    info "Install Node.js >= 18 and npm, then run: curl -fsSL https://raw.githubusercontent.com/${REPO}/${CLI_INSTALLER_REF:-$RESOLVED_RELEASE_TAG}/scripts/install-cli.sh | sh"
+    info "Skipping CLI/MCP support prompt because Node.js >= 22.13 and npm are required."
+    info "Install Node.js >= 22.13 and npm, then run: curl -fsSL https://raw.githubusercontent.com/${REPO}/${CLI_INSTALLER_REF:-$RESOLVED_RELEASE_TAG}/scripts/install-cli.sh | sh"
     return
   fi
 
   printf '\n'
   printf '%sCLI/MCP automation support%s\n' "$BOLD" "$NC"
   printf 'This enables commands like %sshikin list-accounts%s and %sshikin mcp%s.\n' "$BOLD" "$NC" "$BOLD" "$NC"
-  printf 'It requires Node.js >= 18 and npm because the automation bridge runs on Node.\n'
+  printf 'It requires Node.js >= 22.13 and npm.\n'
   printf '\n'
 
   if ! read_terminal_answer 'Install CLI/MCP support too? [y/N] '; then

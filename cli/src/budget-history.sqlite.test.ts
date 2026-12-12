@@ -11,7 +11,9 @@ vi.mock('./database.js', () => ({
     rowsAffected: state.db.prepare(sql.replace(/\$\d+/g, '?')).run(...params).changes,
   }),
   transaction: (fn: () => unknown) => state.db.transaction(fn).immediate(),
+  close: vi.fn(),
 }))
+import { createProgram } from './cli.js'
 import { builtInTools as tools } from './tools/index.js'
 
 const run = (name: string, input: Record<string, unknown> = {}) => {
@@ -81,7 +83,10 @@ describe('dated budget tool operations', () => {
     })
     expect(await run('query-transactions', full.budgets[0].contributorQuery)).toMatchObject({
       transactions: [{ id: 'food-nov' }],
-      scopedDefinition: { budget: { currency: 'USD', limitSource: revisionSource }, scope: { categoryIds: ['food'] } },
+      scopedDefinition: {
+        budget: { amount: 30, amountCentavos: 3000, currency: 'USD', limitSource: revisionSource },
+        scope: { categoryIds: ['food'] },
+      },
     })
     expect(await run('get-budget-status', { categoryId: 'food', asOf: '2026-11-30' })).toMatchObject({
       budgets: [{ id: 'plan', remaining: -15 }],
@@ -139,6 +144,42 @@ describe('dated budget tool operations', () => {
     })
   })
 
+  it('does not compare a December window that started weekly and ends monthly against one limit', async () => {
+    vi.setSystemTime(new Date('2026-10-01T12:00:00Z'))
+    await run('create-budget', {
+      ...original,
+      budgetId: 'changing-period',
+      name: 'Changing period',
+      period: 'weekly',
+      timeZone: 'UTC',
+    })
+    vi.setSystemTime(new Date('2026-12-20T18:00:00Z'))
+    await run('upsert-budget', {
+      budgetId: 'changing-period',
+      period: 'monthly',
+      timeZone: 'UTC',
+    })
+    expect(
+      await run('get-budget-status', {
+        budgetId: 'changing-period',
+        start: '2026-12-01',
+        end: '2026-12-22',
+        asOf: '2026-12-22',
+        timeZone: 'UTC',
+        detail: 'full',
+      })
+    ).toMatchObject({
+      budgets: [
+        {
+          budgetAmount: null,
+          remaining: null,
+          comparison: { limitComparable: false, reason: 'plan_period_changed_within_window' },
+          mainComparison: { remainingCentavos: null },
+        },
+      ],
+    })
+  })
+
   it('keeps a deleted category in historical scope instead of reporting an unrestricted limit', async () => {
     await upsert(updated)
     state.db.exec("DELETE FROM categories WHERE id='food'")
@@ -147,6 +188,26 @@ describe('dated budget tool operations', () => {
         categoryId: 'food', currency: 'USD', scope: { categoryIds: ['food'] },
         complete: false, spentAmount: null, limitSource: revisionSource,
       }],
+    })
+  })
+
+  it('audits the original definition and explicit intent on the first retroactive edit', async () => {
+    expect(await upsert({ ...updated, applyToPastPeriods: true })).toMatchObject({
+      success: true,
+      changed: true,
+      revision: { recorded: false },
+      appliedToPastPeriods: { requested: true, overriddenRevisionCount: 0 },
+    })
+    expect(await run('audit-list', { entity: 'budget', entityId: 'plan', action: 'update' })).toMatchObject({
+      rows: [
+        {
+          before: { budget: original, revisions: [] },
+          after: { budget: updated, appliedToPastPeriods: true },
+        },
+      ],
+    })
+    expect(await status()).toMatchObject({
+      budgets: [{ budgetAmount: 90, remaining: 70, limitSource: currentSource }],
     })
   })
 
@@ -210,6 +271,29 @@ describe('dated budget tool operations', () => {
     expect(await status()).toMatchObject({
       budgets: [{ budgetAmount: 30, limitSource: { ...revisionSource, provenance: 'upgrade_baseline' } }],
     })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      const budgetTool = tools.find(({ name }) => name === 'get-budget-status')!
+      await createProgram([budgetTool]).parseAsync([
+        'node',
+        'shikin',
+        'get-budget-status',
+        '--budget-id',
+        'plan',
+        '--as-of',
+        '2026-11-30',
+        '--redacted',
+        '--json',
+      ])
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+        detail: 'summary',
+        budgets: [
+          { limitSource: { ...revisionSource, provenance: 'upgrade_baseline' } },
+        ],
+      })
+    } finally {
+      log.mockRestore()
+    }
     expect(await run('automation-context')).toMatchObject({
       budgets: { active: [{ definitionChangedOn: null, historyBaselineOn: '2026-12-20' }] },
     })

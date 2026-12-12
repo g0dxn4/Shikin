@@ -350,6 +350,7 @@ function saveBudget(input: BudgetInput, mode: 'create' | 'upsert') {
             after.id,
           ]
         )
+      const rewritesPast = existing !== null && applyToPastPeriods
       const audit = writeAuditLog({
         entity: 'budget',
         entityId: after.id,
@@ -357,12 +358,12 @@ function saveBudget(input: BudgetInput, mode: 'create' | 'upsert') {
         before: existing
           ? {
               budget: budgetSnapshot(existing, beforeScope),
-              ...(override.length ? { revisions: override } : {}),
+              ...(rewritesPast ? { revisions: override } : {}),
             }
           : null,
         after: {
           budget: budgetSnapshot(after),
-          ...(override.length ? { appliedToPastPeriods: true } : {}),
+          ...(rewritesPast ? { appliedToPastPeriods: true } : {}),
         },
       })
       if (override.length) {

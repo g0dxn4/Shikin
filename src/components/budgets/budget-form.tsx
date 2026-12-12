@@ -42,6 +42,7 @@ export type BudgetFormValues = Partial<BudgetFormData>
 interface BudgetFormProps {
   budget?: Pick<BudgetWithStatus, 'current'>
   initialSnapshot?: ScopedSnapshot
+  stale?: boolean
   onSubmit: (data: BudgetFormValues) => void
   isLoading?: boolean
   onDirtyChange?: (isDirty: boolean) => void
@@ -49,6 +50,7 @@ interface BudgetFormProps {
 export function BudgetForm({
   budget: inspection,
   initialSnapshot,
+  stale,
   onSubmit,
   isLoading,
   onDirtyChange,
@@ -147,7 +149,7 @@ export function BudgetForm({
     <form
       className="min-w-0 space-y-5"
       onSubmit={handleSubmit((data) => {
-        if (!scope || !snapshot || mismatch) return
+        if (!scope || !snapshot || mismatch || stale) return
         if (budget) {
           const nextScope = normalizeReportScope(scope)
           let scopeChanged = scopeDirty
@@ -373,11 +375,22 @@ export function BudgetForm({
           </p>
         </div>
       )}
+      {stale && (
+        <p role="alert" className="text-warning text-sm">
+          {t('scoped.planChanged')}
+        </p>
+      )}
       <Button
         type="submit"
         className="w-full"
         disabled={
-          isLoading || !snapshot || !currency || !scope || !!mismatch || scopeIssues.length > 0
+          stale ||
+          isLoading ||
+          !snapshot ||
+          !currency ||
+          !scope ||
+          !!mismatch ||
+          scopeIssues.length > 0
         }
         aria-busy={isLoading}
       >

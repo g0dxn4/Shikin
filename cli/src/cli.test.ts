@@ -468,6 +468,58 @@ describe('CLI command execution', () => {
     expect(close).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps only typed budget limit provenance through the global redactor', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const program = createProgram([
+      {
+        name: 'redaction-fixture',
+        description: 'Redaction fixture',
+        schema: z.object({}),
+        execute: async () => ({
+          source: 'private origin',
+          report: [
+            {
+              limitSource: {
+                kind: 'revision',
+                provenance: 'upgrade_baseline',
+                supersededOn: '2026-12-20',
+                extra: 'private extension field',
+              },
+              source: { provenance: 'private source detail' },
+            },
+            {
+              limitSource: {
+                kind: 'revision',
+                provenance: 'recorded',
+                supersededOn: 'private free text',
+              },
+            },
+            {
+              limitSource: { kind: 'current', provenance: 'recorded', supersededOn: null },
+            },
+          ],
+        }),
+      },
+    ])
+    await program.parseAsync(['node', 'shikin', 'redaction-fixture', '--redacted', '--json'])
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual({
+      success: true,
+      source: '[REDACTED]',
+      report: [
+        {
+          limitSource: {
+            kind: 'revision',
+            provenance: 'upgrade_baseline',
+            supersededOn: '2026-12-20',
+          },
+          source: '[REDACTED]',
+        },
+        { limitSource: '[REDACTED]' },
+        { limitSource: { kind: 'current', provenance: 'recorded', supersededOn: null } },
+      ],
+    })
+  })
+
   it('returns machine-readable command discovery metadata', async () => {
     const tool = {
       name: 'catalog-demo',

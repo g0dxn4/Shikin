@@ -161,15 +161,25 @@ export function resolveBudgetPlanWindow(input: {
     calendarPeriod === window.period
       ? { start: window.periodStart, end: window.periodEnd }
       : reportPeriodBounds(calendarPeriod, window.start, window.weekStartsOn)
+  // Cover the requested span even if clipped, and the full plan end for partial usage.
+  // A snapshot superseded on the start date governs no day in this interval. Every
+  // later boundary contributes its preceding definition, even for a switch and back.
+  const crossesPeriods = window.periodEnd > plan.end
+  const end = crossesPeriods ? window.periodEnd : plan.end
+  const last = selected && selected.superseded_on <= end ? revisionAt(revisions, end) : selected
+  const changedPeriod =
+    (last ?? budget).period !== period ||
+    revisions.some(
+      (row) =>
+        row.overridden_at === null &&
+        row.period !== period &&
+        row.superseded_on > window.start &&
+        row.superseded_on <= end
+    )
   let reason: BudgetPlanWindow['comparison']['reason'] = null
-  // The cutoff must not disguise a request spanning multiple plan periods.
-  if (window.periodStart < plan.start || window.periodEnd > plan.end) {
-    reason = 'cross_plan_period_window'
-  } else if (selected && selected.superseded_on <= plan.end) {
-    const last = revisionAt(revisions, plan.end)
-    if ((last ?? budget).period === period) selected = last
-    else reason = 'plan_period_changed_within_window'
-  }
+  if (changedPeriod) reason = 'plan_period_changed_within_window'
+  else if (crossesPeriods) reason = 'cross_plan_period_window'
+  else selected = last
   const definition = datedFields(selected ?? budget)
   return {
     window,

@@ -374,6 +374,79 @@ describe('budget monthly spending read', () => {
     ])
   })
 
+  function weeklySnapshot() {
+    const snapshot = snapshotWith([
+      { id: 'old-week', date: '2026-11-27', amount: 1000 },
+      { id: 'old-week-travel', category_id: 'other', date: '2026-11-28', amount: 9000 },
+      { id: 'sunday', category_id: 'other', date: '2026-11-29', amount: 500 },
+      { id: 'monday-food', date: '2026-11-30', amount: 8000 },
+      { id: 'monday', category_id: 'other', date: '2026-11-30', amount: 1500 },
+      { id: 'tuesday', category_id: 'other', date: '2026-12-01', amount: 300 },
+      { id: 'after-cutoff', category_id: 'other', date: '2026-12-02', amount: 600 },
+    ])
+    const budget = snapshot.budgets[0]
+    budget.period = 'weekly'
+    const previous = {
+      ...budget,
+      id: 'food-week',
+      budget_id: budget.id,
+      superseded_on: '2026-12-02',
+      origin: 'recorded' as const,
+      recorded_at: '2026-12-02T00:00:00Z',
+      overridden_at: null,
+      override_audit_id: null,
+    }
+    budget.category_id = 'other'
+    snapshot.budgetRevisions.set(budget.id, [previous])
+    snapshotRead.mockResolvedValue(snapshot)
+    return { snapshot, budget, previous }
+  }
+
+  it.each([
+    [0, 3000],
+    [1, 2500],
+  ])(
+    'uses whole weeks starting on %i before splitting spending by calendar month',
+    async (weekStartsOn, november) => {
+      const { snapshot, budget } = weeklySnapshot()
+      const result = await readBudgetMonthlySpending(budget, {
+        through: '2026-12-01',
+        months: 2,
+        weekStartsOn,
+      })
+      expect(result.months).toMatchObject([
+        { spentCentavos: november, limitCentavos: null },
+        { spentCentavos: 300, limitCentavos: null },
+      ])
+      const status = projectBudget(snapshot, budget, { asOf: '2026-11-30', weekStartsOn })
+      expect(status.spent).toBe(november - 1000)
+    }
+  )
+
+  it.each([
+    { currency: 'EUR' },
+    { basis: 'net_consumption' as const },
+    { period: 'monthly' as const, superseded_on: '2026-11-29' },
+  ])('leaves a gap instead of combining incompatible weekly changes: %j', async (patch) => {
+    const { budget, previous } = weeklySnapshot()
+    Object.assign(previous, patch)
+    const result = await readBudgetMonthlySpending(budget, { through: '2026-12-01', months: 2 })
+    expect(result.months).toMatchObject([
+      { spentCentavos: null, limitCentavos: null, reason: 'mixed_definitions' },
+      { spentCentavos: 300, limitCentavos: null, reason: null },
+    ])
+  })
+
+  it('never substitutes zero for unresolved FX inside a clipped weekly scope', async () => {
+    const { snapshot, budget } = weeklySnapshot()
+    snapshot.dataset.transactions.find((row) => row.id === 'monday')!.currency = 'EUR'
+    const result = await readBudgetMonthlySpending(budget, { through: '2026-12-01', months: 2 })
+    expect(result.months).toMatchObject([
+      { spentCentavos: null, reason: 'incomplete' },
+      { spentCentavos: 300, reason: null },
+    ])
+  })
+
   it('keeps a covered NET month when the earlier month lacks coverage', async () => {
     const snapshot = snapshotWith([])
     snapshot.budgets[0].basis = 'net_consumption'

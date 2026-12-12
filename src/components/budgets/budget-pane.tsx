@@ -81,21 +81,26 @@ function BudgetMonthlyChart({ data }: { data: BudgetMonthlySpendingRead }) {
   const rows = data.months.map((entry, index) => ({
     key: entry.month,
     label: monthLabel(entry.month, locale),
-    description: [
-      monthLabel(entry.month, locale, true),
-      entry.reason === 'different_currency' ? entry.currency : null,
-      entry.period !== 'monthly' ? t(`periods.${entry.period}`) : null,
-      entry.basis !== data.months[data.months.length - 1].basis ? t(`scoped.${entry.basis}`) : null,
-      entry.limitSource.kind === 'revision'
-        ? t(
-            entry.limitSource.provenance === 'upgrade_baseline'
-              ? 'pane.assumedShort'
-              : 'pane.recordedShort'
-          )
-        : null,
-    ]
-      .filter(Boolean)
-      .join(' · '),
+    description:
+      entry.reason === 'mixed_definitions'
+        ? `${monthLabel(entry.month, locale, true)} · ${t('pane.mixedShort')}`
+        : [
+            monthLabel(entry.month, locale, true),
+            entry.reason === 'different_currency' ? entry.currency : null,
+            entry.period !== 'monthly' ? t(`periods.${entry.period}`) : null,
+            entry.basis !== data.months[data.months.length - 1].basis
+              ? t(`scoped.${entry.basis}`)
+              : null,
+            entry.limitSource.kind === 'revision'
+              ? t(
+                  entry.limitSource.provenance === 'upgrade_baseline'
+                    ? 'pane.assumedShort'
+                    : 'pane.recordedShort'
+                )
+              : null,
+          ]
+            .filter(Boolean)
+            .join(' · '),
     value: entry.spentCentavos,
     limit: entry.limitCentavos,
     current: index === data.months.length - 1,
@@ -180,16 +185,18 @@ function BudgetMonthlyChart({ data }: { data: BudgetMonthlySpendingRead }) {
               {fixed !== null ? (
                 <ReferenceLine
                   y={fixed}
-                  stroke="var(--color-muted-foreground)"
+                  stroke="var(--color-foreground)"
+                  strokeWidth={1.5}
                   strokeDasharray="4 4"
                 />
               ) : limits.length ? (
                 <Line
                   dataKey="limit"
                   type="step"
-                  stroke="var(--color-muted-foreground)"
+                  stroke="var(--color-foreground)"
+                  strokeWidth={1.5}
                   strokeDasharray="4 4"
-                  dot={{ r: 2 }}
+                  dot={{ r: 3, fill: 'var(--color-surface)' }}
                   isAnimationActive={false}
                 />
               ) : null}
@@ -211,35 +218,40 @@ function BudgetMonthlyChart({ data }: { data: BudgetMonthlySpendingRead }) {
         {data.months.some((entry) => entry.reason === 'different_currency') ? (
           <p>{t('pane.differentCurrency')}</p>
         ) : null}
+        {data.months.some((entry) => entry.reason === 'mixed_definitions') ? (
+          <p>{t('pane.mixedDefinitions')}</p>
+        ) : null}
         {data.months.some((entry) => entry.period !== 'monthly') ? (
           <p>{t('pane.differentPeriod')}</p>
         ) : null}
       </div>
-      <MoneyChartTable
-        visible
-        id={tableId}
-        caption={t('pane.monthly')}
-        columns={[t('pane.month'), t('table.spent'), t('table.limit')]}
-        rows={rows.map((row) => ({
-          key: row.key,
-          cells: [
-            row.description,
-            budgetMoney(row.value, currency, locale),
-            budgetMoney(row.limit, currency, locale),
-          ],
-        }))}
-      />
+      <div className="[&_td]:px-1 [&_td]:text-right [&_th]:px-1 [&_th:not(:first-child)]:text-right [&_tr>:first-child]:pl-0 [&_tr>:last-child]:pr-0 [&>div]:max-h-none">
+        <MoneyChartTable
+          visible
+          id={tableId}
+          caption={t('pane.monthly')}
+          columns={[t('pane.month'), t('table.spent'), t('table.limit')]}
+          rows={rows.map((row) => ({
+            key: row.key,
+            cells: [
+              row.description,
+              budgetMoney(row.value, currency, locale),
+              budgetMoney(row.limit, currency, locale),
+            ],
+          }))}
+        />
+      </div>
     </>
   )
 }
 
 function Fact({ label, value, tone }: { label: string; value: ReactNode; tone?: 'warning' }) {
   return (
-    <div className="min-w-0">
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 @sm:block">
       <dt className="text-muted-foreground text-xs">{label}</dt>
       <dd
         className={cn(
-          'mt-0.5 overflow-x-auto text-sm font-medium whitespace-nowrap tabular-nums',
+          'ml-auto max-w-full overflow-x-auto text-sm font-medium whitespace-nowrap tabular-nums @sm:mt-0.5',
           tone === 'warning' && 'text-warning'
         )}
       >
@@ -331,7 +343,7 @@ export function BudgetPane({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col" data-budget-pane={budget.id}>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-5 pb-4 sm:px-6">
+      <div className="@container min-h-0 flex-1 overflow-y-auto px-5 pt-5 pb-4 sm:px-6">
         {title}
         <p
           data-budget-plan-meta=""
@@ -351,8 +363,21 @@ export function BudgetPane({
         ) : null}
 
         <p className="mt-5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span className="text-hero max-w-full overflow-x-auto tabular-nums">{hero.value}</span>
-          <span className={cn('text-sm', over ? 'text-warning' : 'text-muted-foreground')}>
+          <span
+            className="text-hero max-w-full overflow-x-auto whitespace-nowrap tabular-nums"
+            // As in transaction details, allow about 0.62em per tabular character.
+            style={{
+              fontSize: `clamp(1.5rem, 100cqi / ${(hero.value.length * 0.62).toFixed(2)}, var(--text-hero))`,
+            }}
+          >
+            {hero.value}
+          </span>
+          <span
+            className={cn(
+              'max-w-full overflow-x-auto text-sm',
+              over ? 'text-warning' : 'text-muted-foreground'
+            )}
+          >
             {hero.suffix}
           </span>
         </p>
@@ -411,7 +436,7 @@ export function BudgetPane({
 
         <dl
           data-budget-amounts=""
-          className="border-border mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-4"
+          className="border-border mt-5 grid grid-cols-1 gap-x-4 gap-y-2 border-t pt-4 @sm:grid-cols-2 @sm:gap-y-3"
         >
           <Fact label={t('table.spent')} value={budgetMoney(budget.spent, currency, locale)} />
           <Fact
@@ -448,7 +473,7 @@ export function BudgetPane({
               }
             />
           ) : null}
-          <div className="col-span-2 min-w-0">
+          <div className="col-span-full min-w-0">
             <dt className="text-muted-foreground text-xs">{t('pane.scope')}</dt>
             <dd className="mt-0.5">
               {budget.result ? (

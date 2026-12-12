@@ -103,6 +103,17 @@ export function readScopedSnapshot() {
   return withTransaction(loadScopedSnapshot)
 }
 
+/** Keep the exact current row and all live definitions seen when the editor opened. */
+export function inspectBudgetPlan(snapshot: ScopedSnapshot, id: string) {
+  const current = snapshot.budgets.find((row) => row.id === id)
+  if (!current) return
+  const active = new Map<string, BudgetRevision>()
+  for (const row of snapshot.budgetRevisions.get(id) ?? []) {
+    if (row.overridden_at === null) active.set(row.id, row)
+  }
+  return { current, active }
+}
+
 /** Malformed stored JSON stays malformed: it must never become unrestricted. */
 export function storedBudgetScope(budget: DatedBudgetDefinition) {
   try {

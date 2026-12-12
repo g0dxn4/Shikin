@@ -38,7 +38,7 @@ vi.mock('@/lib/database', () => {
 import type { ScopedReportResult } from '@shikin/finance-core'
 import { builtInTools as tools } from './tools/index.js'
 // @ts-expect-error CLI tsconfig has no '@' alias; Vitest root config resolves this import.
-import { projectBudget, readScopedReport, readScopedSnapshot } from '@/lib/scoped-report-read'
+import { inspectBudgetPlan, projectBudget, readScopedReport, readScopedSnapshot } from '@/lib/scoped-report-read'
 // @ts-expect-error CLI tsconfig has no '@' alias; Vitest root config resolves this import.
 import { useBudgetStore } from '@/stores/budget-store'
 
@@ -112,6 +112,12 @@ async function budgets(input: Record<string, unknown> = {}) {
   )
   expect(snapshot()).toEqual(before)
   return { cli, projected, before }
+}
+async function inspectPlan() {
+  const before = snapshot()
+  const expectedPlan = inspectBudgetPlan(await readScopedSnapshot(), 'plan')
+  expect(snapshot()).toEqual(before)
+  return expectedPlan
 }
 async function postExpense(date: string, description: string, amount: number, category = 'Pet') {
   const result = await run('add-transaction', {
@@ -310,7 +316,10 @@ describe('scoped CLI/frontend adapter parity', () => {
           await run('upsert-budget', { budgetId: 'plan', timeZone: context.timeZone, ...override })
         ).toMatchObject({ success: true, changed: true })
       } else {
-        await useBudgetStore.getState().update('plan', override)
+        await useBudgetStore.getState().update('plan', {
+          ...override,
+          expectedPlan: await inspectPlan(),
+        })
       }
       expect(snapshot()).toMatchObject({
         accounts: ledger.accounts,
@@ -345,6 +354,31 @@ describe('scoped CLI/frontend adapter parity', () => {
       expect(retroactiveFebruary.projected.remaining).toBe(123000)
     }
   )
+
+  it('rejects an app override after a same-day CLI currency change', async () => {
+    vi.setSystemTime(new Date('2026-02-18T18:00:00Z'))
+    const budget = { budgetId: 'plan', timeZone: context.timeZone }
+    expect(await run('upsert-budget', { ...budget, amount: 1200 })).toMatchObject({
+      success: true,
+      revision: { recorded: true },
+    })
+    const expectedPlan = await inspectPlan()
+    expect(await run('upsert-budget', { ...budget, amount: 180, currency: 'USD' })).toMatchObject({
+      success: true,
+      budget: { amountCentavos: 18000, currency: 'USD' },
+      revision: { recorded: false },
+    })
+    const beforeOverride = snapshot()
+    await expect(
+      useBudgetStore.getState().update('plan', { applyToPastPeriods: true, expectedPlan })
+    ).rejects.toThrow(/budget.*changed/i)
+    expect(snapshot()).toEqual(beforeOverride)
+
+    const january = await budgets()
+    expectBudgetParity(january.projected, january.cli)
+    expect(january.projected).toMatchObject({ currency: 'MXN', spent: 25000, remaining: 75000 })
+    expect(january.cli.budgets[0]).toMatchObject({ currency: 'MXN', spentAmount: 250, remaining: 750 })
+  })
 
   it('applies account/category/tag duplicates and exclusions without inflating totals', async () => {
     state.db.exec(

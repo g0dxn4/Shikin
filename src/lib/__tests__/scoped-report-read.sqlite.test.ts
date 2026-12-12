@@ -33,6 +33,7 @@ vi.mock('@/lib/database', () => {
 })
 import * as financeCore from '@shikin/finance-core'
 import {
+  inspectBudgetPlan,
   readCategoryActuals,
   readScopedReport,
   readScopedSnapshot,
@@ -80,6 +81,12 @@ describe('budget history on disposable SQLite', () => {
       after_json: string | null
     }>
   const update = (patch: Partial<BudgetFormData>) => useBudgetStore.getState().update('plan', patch)
+  const applyToPast = async (patch: Partial<BudgetFormData> = {}) =>
+    update({
+      ...patch,
+      applyToPastPeriods: true,
+      expectedPlan: inspectBudgetPlan(await readScopedSnapshot(), 'plan'),
+    })
   const selected = () => useBudgetStore.getState().budgets[0]
 
   beforeEach(() => {
@@ -87,6 +94,42 @@ describe('budget history on disposable SQLite', () => {
     vi.setSystemTime(new Date(2026, 1, 10, 0, 30))
   })
   afterEach(() => vi.useRealTimers())
+
+  it('audits the first retroactive change even without an existing revision', async () => {
+    await applyToPast({ amount: 700, currency: 'EUR', scope: {} })
+    const [audit] = audits()
+    expect(JSON.parse(audit.before_json)).toMatchObject({
+      budget: { amount: 1000, currency: 'MXN', scope: { categoryIds: ['food'] } },
+      revisions: [],
+    })
+    expect(JSON.parse(audit.after_json!)).toMatchObject({
+      budget: { amount: 700, currency: 'EUR', scope: { categoryIds: [] } },
+      appliedToPastPeriods: true,
+    })
+    expect(revisions()).toHaveLength(0)
+  })
+
+  it.each(['currency', 'history', 'uninspected'])(
+    'refuses an unseen %s change before any write',
+    async (change) => {
+      if (change === 'history') await update({ amount: 200 })
+      const expectedPlan =
+        change === 'uninspected' ? undefined : inspectBudgetPlan(await readScopedSnapshot(), 'plan')
+      if (change === 'currency') state.db!.exec("UPDATE budgets SET currency='EUR' WHERE id='plan'")
+      if (change === 'history')
+        state.db!.exec("UPDATE budget_revisions SET amount=40000 WHERE budget_id='plan'")
+      const before = row()
+      const history = revisions()
+      state.writes = 0
+      await expect(update({ amount: 150, applyToPastPeriods: true, expectedPlan })).rejects.toThrow(
+        /budget.*changed/i
+      )
+      expect(row()).toEqual(before)
+      expect(revisions()).toEqual(history)
+      expect(audits()).toEqual([])
+      expect(state.writes).toBe(0)
+    }
+  )
 
   it('keeps January in MXN with its old scope, then applies the saved plan to all periods on request', async () => {
     const original = row()
@@ -114,7 +157,7 @@ describe('budget history on disposable SQLite', () => {
     })
     const before = revisions()
     vi.setSystemTime(new Date(2026, 1, 10, 1))
-    await update({ applyToPastPeriods: true })
+    await applyToPast()
     expect(row().updated_at).not.toBe(saved.updated_at)
     const [audit] = audits()
     expect(audit.action).toBe('update')
@@ -144,7 +187,7 @@ describe('budget history on disposable SQLite', () => {
       limitSource: { kind: 'current' },
     })
     state.writes = 0
-    await update({ applyToPastPeriods: true })
+    await applyToPast()
     expect(state.writes).toBe(0)
     await update({ amount: 400 })
     expect(selected().limitCentavos).toBe(37500)
@@ -173,7 +216,7 @@ describe('budget history on disposable SQLite', () => {
     })
     vi.setSystemTime(new Date(2026, 2, 15, 12))
     await update({ amount: 700 })
-    await update({ amount: 800, basis: 'net_consumption', scope: {}, applyToPastPeriods: true })
+    await applyToPast({ amount: 800, basis: 'net_consumption', scope: {} })
     const [audit] = audits()
     expect(revisions()).toMatchObject([
       { override_audit_id: audit.id, origin: 'upgrade_baseline' },
@@ -226,9 +269,7 @@ describe('budget history on disposable SQLite', () => {
           : `CREATE TRIGGER refuse BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT,'blocked'); END`
       )
       await expect(
-        stage === 'delete'
-          ? useBudgetStore.getState().remove('plan')
-          : update({ amount: 100, applyToPastPeriods: true })
+        stage === 'delete' ? useBudgetStore.getState().remove('plan') : applyToPast({ amount: 100 })
       ).rejects.toThrow()
       expect(row()).toEqual(before)
       expect(revisions()).toEqual(history)

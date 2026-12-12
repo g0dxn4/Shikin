@@ -14,6 +14,7 @@ import {
   readScopedSnapshot,
   projectBudget,
   storedBudgetScope,
+  type inspectBudgetPlan,
   type ScopedReferences,
 } from '@/lib/scoped-report-read'
 import { getErrorMessage } from '@/lib/errors'
@@ -32,6 +33,7 @@ export interface BudgetFormData {
   basis?: ScopedActualBasis
   isActive?: boolean
   applyToPastPeriods?: boolean
+  expectedPlan?: ReturnType<typeof inspectBudgetPlan>
   /** Captured DB default; only checked when the user did not explicitly choose currency. */
   expectedMainCurrency?: string
 }
@@ -71,7 +73,34 @@ async function definition(tx: TransactionClient, data: Partial<BudgetFormData>, 
   })
 }
 
-async function storedPlan(tx: TransactionClient, id: string) {
+export class BudgetPlanChangedError extends Error {
+  constructor() {
+    super('The budget or its history changed. Reopen the editor to review the latest plan.')
+  }
+}
+
+function sameRow<T extends object>(expected: T | undefined, actual: T | undefined) {
+  if (!expected || !actual) return false
+  for (const key in actual) if (actual[key] !== expected[key]) return false
+  return true
+}
+
+function checkInspection(
+  expected: BudgetFormData['expectedPlan'],
+  stored: Budget | undefined,
+  revisions: BudgetRevision[]
+) {
+  if (!expected || !sameRow(expected.current, stored)) throw new BudgetPlanChangedError()
+  let active = 0
+  for (const revision of revisions) {
+    if (revision.overridden_at !== null) continue
+    if (!sameRow(expected.active.get(revision.id), revision)) throw new BudgetPlanChangedError()
+    active++
+  }
+  if (active !== expected.active.size) throw new BudgetPlanChangedError()
+}
+
+async function storedPlan(tx: TransactionClient, id: string, edit?: Partial<BudgetFormData>) {
   const [[stored], revisions] = await Promise.all([
     tx.query<Budget>('SELECT * FROM budgets WHERE id = $1', [id]),
     tx.query<BudgetRevision>(
@@ -79,6 +108,7 @@ async function storedPlan(tx: TransactionClient, id: string) {
       [id]
     ),
   ])
+  if (edit?.applyToPastPeriods) checkInspection(edit.expectedPlan, stored, revisions)
   if (!stored) throw new Error('Budget not found.')
   return { stored, revisions }
 }
@@ -188,7 +218,7 @@ export const useBudgetStore = create<BudgetState>((set, get) => ({
     set({ error: null })
     try {
       await withTransaction(async (tx) => {
-        const { stored, revisions } = await storedPlan(tx, id)
+        const { stored, revisions } = await storedPlan(tx, id, data)
         const d = await definition(tx, data, stored)
         const now = new Date()
         const timestamp = now.toISOString()
@@ -242,12 +272,13 @@ export const useBudgetStore = create<BudgetState>((set, get) => ({
             id,
           ]
         )
-        if (override.length) {
+        if (data.applyToPastPeriods) {
           const auditId = await auditBudget(tx, stored, override, {
             ...stored,
             ...d,
             updated_at: timestamp,
           })
+          if (!override.length) return
           // The planner overrides every active row of this one budget, including the baseline.
           await writeBudgetRows(
             tx,

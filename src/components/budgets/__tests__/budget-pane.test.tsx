@@ -304,6 +304,12 @@ describe('budget pane', () => {
     }
     history[1] = { ...history[1], limitCentavos: null, period: 'weekly' }
     history[2] = { ...history[2], limitCentavos: 34000, limitSource: assumed }
+    history[3] = {
+      ...history[3],
+      spentCentavos: null,
+      limitCentavos: null,
+      reason: 'mixed_definitions',
+    }
     monthly.mockResolvedValueOnce({ currency: 'USD', months: history, descriptions: {} })
     renderPane(budgetFixture({ limitSource: assumed }))
     expect(screen.getByText(/Assumed plan for this period/)).toBeVisible()
@@ -312,6 +318,10 @@ describe('budget pane', () => {
     expect(table).toHaveTextContent(/Aug 2025.*EUR——/)
     expect(table).toHaveTextContent(/Sep 2025.*Weekly\$10.00—/)
     expect(table).toHaveTextContent(/Oct 2025.*Assumed\$20.00\$340.00/)
+    expect(table).toHaveTextContent(/Nov 2025.*Mixed——/)
+    expect(
+      screen.getByText(/different budget periods, currencies or spending measures/)
+    ).toBeVisible()
     expect(screen.queryByText(/Dashed line =/)).not.toBeInTheDocument()
     expect(screen.getByText(/another currency/)).toBeVisible()
     expect(screen.getByText(/Only monthly budgets/)).toBeVisible()

@@ -35,7 +35,10 @@ function revision(day: string, patch: Partial<BudgetRevision> = {}): BudgetRevis
   }
 }
 const baseline = revision('2026-11-15', { origin: 'upgrade_baseline' })
-const overridden = revision(today, { overridden_at: '2026-12-20T16:00:00Z', override_audit_id: 'a' })
+const overridden = revision(today, {
+  overridden_at: '2026-12-20T16:00:00Z',
+  override_audit_id: 'a',
+})
 
 describe('planning a budget edit', () => {
   it('records both money units and dangling scope in audit evidence without relabeling', () => {
@@ -86,7 +89,9 @@ describe('planning a budget edit', () => {
     const east = resolveReportWindow({ now, timeZone: 'Pacific/Kiritimati' }).asOf
     const west = resolveReportWindow({ now, timeZone: 'Pacific/Pago_Pago' }).asOf
     expect([east, west]).toEqual(['2026-12-02', '2026-11-30'])
-    expect(planBudgetHistoryWrite({ ...edit, today: east }).insert?.superseded_on).toBe('2026-12-02')
+    expect(planBudgetHistoryWrite({ ...edit, today: east }).insert?.superseded_on).toBe(
+      '2026-12-02'
+    )
     const revisions = [revision(east), baseline]
     expect(planBudgetHistoryWrite({ stored, next, revisions, today: east }).insert).toBeNull()
     expect(planBudgetHistoryWrite({ stored, next, revisions, today: west }).insert).toBeNull()
@@ -169,7 +174,11 @@ describe('resolving one budget plan for a report', () => {
       limitCentavos: 18_000,
       limitSource: { kind: 'current', supersededOn: null, provenance: 'recorded' },
     })
-    const replaced = { ...baseline, overridden_at: overridden.overridden_at, override_audit_id: 'a' }
+    const replaced = {
+      ...baseline,
+      overridden_at: overridden.overridden_at,
+      override_audit_id: 'a',
+    }
     expect(plan({ asOf: '2026-10-31' }, [replaced, overridden])).toMatchObject({
       definition: next,
       limitSource: { kind: 'current', provenance: 'recorded' },
@@ -253,8 +262,59 @@ describe('resolving one budget plan for a report', () => {
     expect(plan({ ...input, through: 'period_end' }, revisions, yearly)).toMatchObject({
       definition: yearly,
       window: { period: 'week', end: today },
-      comparison: { planPeriodEnd: '2026-12-31' },
+      comparison: { reason: 'plan_period_changed_within_window', planPeriodEnd: '2026-12-31' },
+      limitCentavos: null,
+    })
+  })
+
+  it.each(['2026-12-10', '2026-12-20', '2026-12-22'])(
+    'refuses a window spanning a weekly to monthly switch with cutoff %s',
+    (asOf) => {
+      const revisions = [revision(today, { period: 'weekly' })]
+      const window = { start: '2026-12-01', end: '2026-12-22', asOf }
+      expect(plan(window, revisions)).toMatchObject({
+        window: { end: asOf },
+        definition: { period: asOf < today ? 'weekly' : 'monthly' },
+        limitCentavos: null,
+        comparison: { limitComparable: false, reason: 'plan_period_changed_within_window' },
+      })
+    }
+  )
+
+  it('includes the day a cadence starts but not the prior plan on that same day', () => {
+    const revisions = [revision(today, { period: 'weekly' })]
+    expect(plan({ start: '2026-12-19', end: today, asOf: today }, revisions)).toMatchObject({
+      limitCentavos: null,
+      comparison: { reason: 'plan_period_changed_within_window' },
+    })
+    expect(plan({ start: today, end: '2026-12-22', asOf: '2026-12-22' }, revisions)).toMatchObject({
+      definition: next,
       limitCentavos: 18_000,
+      comparison: { limitComparable: true, reason: null },
+    })
+  })
+
+  it.each(['2026-12-01', '2026-12-31'])(
+    'detects a temporary cadence even when both endpoints have the same period (cutoff %s)',
+    (asOf) => {
+      const revisions = [
+        revision(today, { period: 'weekly' }),
+        revision('2026-12-10'),
+        revision('2026-12-22', { amount: 15_000 }),
+      ]
+      expect(plan({ asOf }, revisions)).toMatchObject({
+        limitCentavos: null,
+        comparison: { reason: 'plan_period_changed_within_window' },
+      })
+    }
+  )
+
+  it('ignores overridden cadence changes while applying later edits across the full month', () => {
+    const revisions = [{ ...overridden, period: 'weekly' as const }, revision('2026-12-15')]
+    expect(plan({ asOf: '2026-12-01' }, revisions)).toMatchObject({
+      definition: next,
+      limitCentavos: 18_000,
+      comparison: { reason: null },
     })
   })
 

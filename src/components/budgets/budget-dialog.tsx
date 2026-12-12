@@ -10,9 +10,12 @@ import {
 } from '@/components/ui/dialog'
 import { BudgetForm, type BudgetFormValues } from './budget-form'
 import { useUIStore } from '@/stores/ui-store'
-import { readScopedSnapshot, type ScopedSnapshot } from '@/lib/scoped-report-read'
-import { useBudgetStore } from '@/stores/budget-store'
-import type { Budget } from '@/types/database'
+import {
+  inspectBudgetPlan,
+  readScopedSnapshot,
+  type ScopedSnapshot,
+} from '@/lib/scoped-report-read'
+import { BudgetPlanChangedError, useBudgetStore } from '@/stores/budget-store'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { getErrorMessage } from '@/lib/errors'
 
@@ -26,7 +29,7 @@ export function BudgetDialog() {
   const { add, update } = useBudgetStore()
   const isEditing = !!editingBudgetId
 
-  const handleSubmit = async (data: BudgetFormValues) => {
+  const handleSubmit = async (data: BudgetFormValues, onStale: () => void) => {
     setIsLoading(true)
     try {
       if (isEditing && editingBudgetId) {
@@ -46,7 +49,8 @@ export function BudgetDialog() {
       }
       closeBudgetDialog()
     } catch (error) {
-      toast.error(getErrorMessage(error, t('toast.error')))
+      if (error instanceof BudgetPlanChangedError) onStale()
+      else toast.error(getErrorMessage(error, t('toast.error')))
     } finally {
       setIsLoading(false)
     }
@@ -106,13 +110,14 @@ function BudgetDialogForm({
   onDirtyChange,
 }: {
   id: string | null
-  onSubmit: (data: BudgetFormValues) => void
+  onSubmit: (data: BudgetFormValues, onStale: () => void) => void
   isLoading: boolean
   onDirtyChange: (dirty: boolean) => void
 }) {
   const { t } = useTranslation('budgets')
+  const [stale, setStale] = useState(false)
   const [inspection, setInspection] = useState<{
-    budget?: { current: Budget }
+    budget?: ReturnType<typeof inspectBudgetPlan>
     snapshot?: ScopedSnapshot
     error?: string
   } | null>(null)
@@ -121,9 +126,7 @@ function BudgetDialogForm({
     let cancelled = false
     void readScopedSnapshot()
       .then((snapshot) => {
-        const row = snapshot.budgets.find((b) => b.id === id)
-        if (!row) throw new Error(t('scoped.budgetNotFound'))
-        if (!cancelled) setInspection({ budget: { current: row }, snapshot })
+        if (!cancelled) setInspection({ budget: inspectBudgetPlan(snapshot, id), snapshot })
       })
       .catch((error) => {
         if (!cancelled) setInspection({ error: getErrorMessage(error) })
@@ -131,18 +134,21 @@ function BudgetDialogForm({
     return () => {
       cancelled = true
     }
-  }, [id, t])
+  }, [id])
+  if (id && !inspection) return <p role="status">{t('scoped.loading')}</p>
   if (id && !inspection?.budget)
-    return (
-      <p role={inspection?.error ? 'alert' : 'status'}>
-        {inspection?.error ?? t('scoped.loading')}
-      </p>
-    )
+    return <p role="alert">{inspection?.error ?? t('scoped.budgetNotFound')}</p>
   return (
     <BudgetForm
       budget={inspection?.budget}
       initialSnapshot={inspection?.snapshot}
-      onSubmit={onSubmit}
+      stale={stale}
+      onSubmit={(data) =>
+        onSubmit(
+          data.applyToPastPeriods ? { ...data, expectedPlan: inspection?.budget } : data,
+          () => setStale(true)
+        )
+      }
       isLoading={isLoading}
       onDirtyChange={onDirtyChange}
     />

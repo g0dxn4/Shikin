@@ -12,7 +12,7 @@ import { readScopedSnapshot } from '@/lib/scoped-report-read'
 import { toast } from 'sonner'
 import { scopedFixture } from '@/test/scoped-fixture'
 import { BudgetDialog } from '../budget-dialog'
-import { useBudgetStore } from '@/stores/budget-store'
+import { BudgetPlanChangedError, useBudgetStore } from '@/stores/budget-store'
 import { useUIStore } from '@/stores/ui-store'
 import { useCurrencyStore } from '@/stores/currency-store'
 const update = vi.fn()
@@ -60,8 +60,34 @@ describe('BudgetDialog protections with authoritative inactive inspection', () =
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(checkbox).toBeChecked()
     await user.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(update).toHaveBeenCalledWith('budget', { applyToPastPeriods: true }))
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith('budget', {
+        applyToPastPeriods: true,
+        expectedPlan: {
+          current: expect.objectContaining({ id: 'budget', is_active: 0 }),
+          active: new Map(),
+        },
+      })
+    )
     expect(toast.success).toHaveBeenCalledWith('Applied to past months')
+  })
+  it('explains stale history in the editor and keeps the draft for review', async () => {
+    update.mockRejectedValue(new BudgetPlanChangedError())
+    const user = userEvent.setup()
+    render(<BudgetDialog />)
+    const name = await screen.findByDisplayValue('Food plan')
+    await user.type(name, ' changed')
+    const checkbox = screen.getByRole('checkbox', { name: /apply this change/i })
+    await user.click(checkbox)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /history changed.*nothing was saved/i
+    )
+    expect(name).toHaveValue('Food plan changed')
+    expect(checkbox).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    await user.keyboard('{Escape}')
+    await screen.findByText('Discard changes?')
   })
   it('keeps the draft on failed save and requires dirty-discard confirmation', async () => {
     update.mockRejectedValue(new Error('Write rejected'))

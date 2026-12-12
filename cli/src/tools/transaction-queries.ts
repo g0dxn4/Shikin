@@ -323,7 +323,8 @@ export const queryTransactions: ToolDefinition = {
                     currency: plan.definition.currency,
                     basis: plan.definition.basis,
                     period: plan.definition.period,
-                    amount: plan.definition.amount,
+                    amount: fromCentavos(plan.definition.amount),
+                    amountCentavos: plan.definition.amount,
                     isActive: budget.is_active,
                     limitSource: plan.limitSource,
                   }

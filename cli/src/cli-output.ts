@@ -66,6 +66,20 @@ export const OUTPUT_OPTION_KEYS = new Set(OUTPUT_OPTIONS.map((option) => option.
 const SENSITIVE_KEY_PATTERN =
   /(?:account[_-]?number|routing[_-]?number|card[_-]?number|iban|swift|secret|token|password|private[_-]?key|payer|project[_-]?reference|invoice[_-]?reference|notes?|description|source|account[_-]?name)/i
 
+// Expose only recognized budget provenance, not arbitrary data under a source key.
+const publicBudgetLimitSource = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('current'),
+    supersededOn: z.null(),
+    provenance: z.literal('recorded'),
+  }),
+  z.object({
+    kind: z.literal('revision'),
+    supersededOn: z.iso.date(),
+    provenance: z.enum(['recorded', 'upgrade_baseline']),
+  }),
+])
+
 export function addOutputOptions(cmd: Command, options: { includeRedacted?: boolean } = {}): Command {
   for (const option of OUTPUT_OPTIONS) {
     if (options.includeRedacted === false && option.name === 'redacted') continue
@@ -157,10 +171,11 @@ function redactSensitiveFields(value: unknown): unknown {
   if (typeof value !== 'object' || value === null) return value
 
   return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>).map(([key, nestedValue]) => [
-      key,
-      SENSITIVE_KEY_PATTERN.test(key) ? '[REDACTED]' : redactSensitiveFields(nestedValue),
-    ])
+    Object.entries(value as Record<string, unknown>).map(([key, nestedValue]) => {
+      if (key === 'limitSource')
+        return [key, publicBudgetLimitSource.safeParse(nestedValue).data ?? '[REDACTED]']
+      return [key, SENSITIVE_KEY_PATTERN.test(key) ? '[REDACTED]' : redactSensitiveFields(nestedValue)]
+    })
   )
 }
 

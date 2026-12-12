@@ -4,6 +4,8 @@ import {
   resolveBudgetPlanWindow,
   resolveReportWindow,
   type BudgetLimitSource,
+  type BudgetRevision,
+  type ReportWindow,
   type DatedBudgetDefinition,
   type ScopedReportDataset,
 } from '@shikin/finance-core'
@@ -161,7 +163,7 @@ export interface BudgetMonthSpend {
   limitSource: BudgetLimitSource
   /** Only a monthly plan in the chart's currency has a monthly limit. */
   limitCentavos: number | null
-  reason: 'different_currency' | 'incomplete' | null
+  reason: 'different_currency' | 'mixed_definitions' | 'incomplete' | null
   /** The plan's usage measure in its own currency; null when any usage that month is unresolved. */
   spentCentavos: number | null
 }
@@ -241,6 +243,75 @@ function measureMonths(
   }
 }
 
+interface WeeklyRun {
+  start: string
+  end: string
+  definition: DatedBudgetDefinition
+  limitSource: BudgetLimitSource
+}
+
+/** Split on plan weeks, not edit dates. A December edit can govern the last days of November. */
+function weeklyRuns(budget: Budget, revisions: BudgetRevision[], window: ReportWindow) {
+  const runs: WeeklyRun[] = []
+  let start = window.start
+  while (start <= window.end) {
+    const { comparison, definition, limitSource } = resolveBudgetPlanWindow({
+      budget,
+      revisions,
+      window: {
+        start,
+        end: start,
+        asOf: start,
+        timeZone: window.timeZone,
+        weekStartsOn: window.weekStartsOn,
+      },
+    })
+    const previous = runs[runs.length - 1]
+    if (
+      !comparison.limitComparable ||
+      definition.period !== 'weekly' ||
+      (previous &&
+        (definition.currency !== previous.definition.currency ||
+          definition.basis !== previous.definition.basis))
+    )
+      return null
+
+    const end = comparison.planPeriodEnd < window.end ? comparison.planPeriodEnd : window.end
+    if (
+      previous &&
+      previous.definition.scope_json === definition.scope_json &&
+      previous.definition.category_id === definition.category_id
+    ) {
+      previous.end = end
+    } else {
+      runs.push({ start, end, definition, limitSource })
+    }
+    if (end === window.end) break
+    const next = new Date(`${end}T00:00:00Z`)
+    next.setUTCDate(next.getUTCDate() + 1)
+    start = next.toISOString().slice(0, 10)
+  }
+  return runs
+}
+
+/** Only months with multiple effective weekly scopes need separate clipped projections. */
+function measureWeeklyRuns(dataset: ScopedReportDataset, runs: WeeklyRun[], timeZone: string) {
+  const amounts: number[] = []
+  for (const { definition, start, end } of runs) {
+    const { budgetUsage } = projectScopedReport({
+      dataset,
+      scope: storedBudgetScope(definition),
+      window: resolveReportWindow({ start, end, asOf: end, timeZone }),
+      currency: definition.currency,
+      basis: definition.basis,
+      groupBy: 'none',
+    })
+    if (budgetUsage.amountCentavos === null) return null
+    amounts.push(budgetUsage.amountCentavos)
+  }
+  return safeSum(amounts)
+}
+
 /** The selected plan supplies the chart denomination, not the scope or limits for other months. */
 export async function readBudgetMonthlySpending(
   budget: Budget,
@@ -258,14 +329,15 @@ export async function readBudgetMonthlySpending(
   const snapshot = await readScopedSnapshot()
   const current = snapshot.budgets.find((row) => row.id === budget.id)
   if (!current) throw new Error('Budget not found.')
-  const revisions = snapshot.budgetRevisions.get(budget.id) ?? []
+  const revisions =
+    snapshot.budgetRevisions.get(budget.id)?.filter((row) => row.overridden_at === null) ?? []
   const groups = new Map<
     string,
     { definition: DatedBudgetDefinition; months: BudgetMonthSpend[] }
   >()
   const months: BudgetMonthSpend[] = []
   for (let back = input.months - 1; back >= 0; back--) {
-    const { window, definition, limitCentavos, limitSource } = resolveBudgetPlanWindow({
+    const plan = resolveBudgetPlanWindow({
       budget: current,
       revisions,
       window: {
@@ -276,6 +348,13 @@ export async function readBudgetMonthlySpending(
         weekStartsOn: input.weekStartsOn,
       },
     })
+    const { window, comparison, limitCentavos } = plan
+    const changedPeriod = comparison.reason === 'plan_period_changed_within_window'
+    const runs =
+      !changedPeriod && revisions.length && plan.definition.period === 'weekly'
+        ? weeklyRuns(current, revisions, window)
+        : undefined
+    const definition = runs?.[0].definition ?? plan.definition
     const { currency, period, basis, scope_json, category_id } = definition
     const sameCurrency = currency === budget.currency
     const entry: BudgetMonthSpend = {
@@ -284,13 +363,23 @@ export async function readBudgetMonthlySpending(
       currency,
       period,
       basis,
-      limitSource,
+      limitSource: runs?.[0].limitSource ?? plan.limitSource,
       limitCentavos: sameCurrency && period === 'monthly' ? limitCentavos : null,
       spentCentavos: null,
-      reason: sameCurrency ? null : 'different_currency',
+      reason:
+        changedPeriod || runs === null
+          ? 'mixed_definitions'
+          : !sameCurrency
+            ? 'different_currency'
+            : null,
     }
     months.push(entry)
-    if (!sameCurrency) continue
+    if (entry.reason) continue
+    if (runs && runs.length > 1) {
+      entry.spentCentavos = measureWeeklyRuns(snapshot.dataset, runs, window.timeZone)
+      if (entry.spentCentavos === null) entry.reason = 'incomplete'
+      continue
+    }
     const key = JSON.stringify([basis, scope_json, category_id])
     const group = groups.get(key)
     if (group) group.months.push(entry)

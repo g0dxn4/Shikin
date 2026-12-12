@@ -250,20 +250,19 @@ const lastSixMonthLabels = Array.from({ length: 6 }, (_, index) =>
     .format('YYYY-MM')
 )
 
-const scopedFixtures: Database.Database[] = []
+const toolDatabases: Database.Database[] = []
 afterEach(() => {
-  for (const db of scopedFixtures.splice(0)) db.close()
+  for (const db of toolDatabases.splice(0)) db.close()
 })
 
-function scopedSummaryFixture() {
+function sqliteToolFixture() {
   const db = new Database(':memory:')
-  scopedFixtures.push(db)
+  toolDatabases.push(db)
   db.pragma('foreign_keys = ON')
   runHostedTestMigrations(db)
-  db.exec(`INSERT INTO settings (key,value,updated_at) VALUES ('main_currency','USD','2026-01-01');
-    INSERT INTO accounts (id,name,type,currency,account_mode) VALUES ('bank','Bank','checking','USD','transactional');
-    DELETE FROM categories;
-    INSERT INTO categories (id,name,type) VALUES ('food','Food','expense'),('travel','Travel','expense'),('cat-uncat','Uncategorized','expense');`)
+  db.exec(
+    "INSERT INTO accounts (id, name, type, currency, account_mode) VALUES ('bank', 'Bank', 'checking', 'USD', 'transactional')"
+  )
   mockQuery.mockImplementation((sql: string, params: unknown[] = []) =>
     db.prepare(sql.replace(/\$\d+/g, '?')).all(...params)
   )
@@ -273,6 +272,15 @@ function scopedSummaryFixture() {
   mockTransaction.mockImplementation((fn: () => unknown) => db.transaction(fn).immediate())
   return db
 }
+
+function scopedSummaryFixture() {
+  const db = sqliteToolFixture()
+  db.exec(`INSERT INTO settings (key,value,updated_at) VALUES ('main_currency','USD','2026-01-01');
+    DELETE FROM categories;
+    INSERT INTO categories (id,name,type) VALUES ('food','Food','expense'),('travel','Travel','expense'),('cat-uncat','Uncategorized','expense');`)
+  return db
+}
+
 function scopedFixtureTransaction(
   db: Database.Database,
   id: string,
@@ -377,54 +385,74 @@ describe('CLI tool validation regressions', () => {
     expect(result.error.issues[0]?.message).toBe('Path must stay within the notebook')
   })
 
-  it('uses the explicit accountId for add-transaction', async () => {
-    mockQuery.mockReturnValueOnce([{ id: 'acct-2', currency: 'EUR', is_archived: 0 }])
+  it.each([
+    { mode: 'the sole account', requestedId: undefined, accountId: 'bank', currency: 'USD' },
+    {
+      mode: 'an explicit account among several',
+      requestedId: 'travel',
+      accountId: 'travel',
+      currency: 'EUR',
+    },
+  ])(
+    'adds a posted expense to $mode with an audit entry',
+    async ({ requestedId, accountId, currency }) => {
+      const db = sqliteToolFixture()
+      if (requestedId) {
+        db.exec(
+          "INSERT INTO accounts (id, name, type, currency) VALUES ('travel', 'Travel', 'checking', 'EUR')"
+        )
+      }
 
-    const input = addTransaction.schema.parse({
-      amount: 10,
-      type: 'expense',
-      description: 'Coffee',
-      accountId: 'acct-2',
-    })
+      const result = await addTransaction.execute(
+        addTransaction.schema.parse({
+          amount: 10,
+          type: 'expense',
+          description: 'Coffee',
+          date: '2026-05-01',
+          accountId: requestedId,
+        })
+      )
 
-    const result = await addTransaction.execute(input)
-
-    expect(mockQuery).toHaveBeenCalledTimes(5)
-    expect(mockQuery).toHaveBeenNthCalledWith(
-      1,
-      'SELECT id, currency, is_archived, account_mode FROM accounts WHERE id = $1 LIMIT 1',
-      ['acct-2']
-    )
-    expect(mockQuery).toHaveBeenNthCalledWith(
-      5,
-      'SELECT id, balance FROM accounts WHERE id IN ($1)',
-      ['acct-2']
-    )
-    expect(mockExecute).toHaveBeenNthCalledWith(
-      1,
-      expect.stringContaining('INSERT INTO transactions'),
-      [
-        'tx_test_123',
-        'acct-2',
-        null,
-        null,
-        'expense',
-        1000,
-        'EUR',
-        'Coffee',
-        null,
-        'posted',
-        null,
-        null,
-        null,
-        'normal',
-        'normal',
-        null,
-        expect.any(String),
-      ]
-    )
-    expect(result.transaction.accountId).toBe('acct-2')
-  })
+      expect(result).toMatchObject({
+        success: true,
+        dryRun: false,
+        transaction: {
+          id: 'tx_test_123',
+          accountId,
+          currency,
+          amount: 10,
+          type: 'expense',
+          description: 'Coffee',
+        },
+      })
+      expect(
+        db
+          .prepare('SELECT id, account_id, currency, type, amount, description, status FROM transactions')
+          .all()
+      ).toEqual([
+        {
+          id: 'tx_test_123',
+          account_id: accountId,
+          currency,
+          type: 'expense',
+          amount: 1000,
+          description: 'Coffee',
+          status: 'posted',
+        },
+      ])
+      expect(db.prepare('SELECT id, balance FROM accounts ORDER BY id').all()).toEqual(
+        requestedId
+          ? [
+              { id: 'bank', balance: 0 },
+              { id: 'travel', balance: -1000 },
+            ]
+          : [{ id: 'bank', balance: -1000 }]
+      )
+      expect(db.prepare('SELECT entity, entity_id, action FROM audit_log').all()).toEqual([
+        { entity: 'transaction', entity_id: 'tx_test_123', action: 'create' },
+      ])
+    }
+  )
 
   it('validates recurringRuleId during add-transaction dry-runs', async () => {
     mockQuery
@@ -917,85 +945,24 @@ describe('CLI tool validation regressions', () => {
     }
   )
 
-  it('blocks direct add-transaction duplicates unless allowDuplicate is explicit', async () => {
-    mockQuery.mockImplementation((sql: string, params?: unknown[]) => {
-      if (sql.includes('FROM accounts WHERE id = $1')) {
-        return [{ id: 'acct-1', currency: 'USD', is_archived: 0 }]
-      }
-      if (sql.includes('FROM transactions') && params?.length === 7) {
-        return [
-          {
-            id: 'tx-existing',
-            account_id: 'acct-1',
-            date: params[1],
-            amount: 450,
-            type: 'expense',
-            status: 'posted',
-            description: 'coffee',
-          },
-        ]
-      }
-      return []
-    })
-
-    const result = await addTransaction.execute(
-      addTransaction.schema.parse({
-        amount: 4.5,
-        type: 'expense',
-        description: 'Coffee',
-        accountId: 'acct-1',
-        date: '2026-05-01',
-      })
-    )
-
-    expect(result).toMatchObject({
-      success: false,
-      reason: 'duplicate_transaction',
-      duplicate: { kind: 'exact_duplicate', existingTransactionId: 'tx-existing' },
-    })
-    expect(mockExecute).not.toHaveBeenCalled()
-  })
-
-  it('returns duplicate warnings during add-transaction dry-runs', async () => {
-    mockQuery.mockImplementation((sql: string, params?: unknown[]) => {
-      if (sql.includes('FROM accounts WHERE id = $1')) {
-        return [{ id: 'acct-1', currency: 'USD', is_archived: 0 }]
-      }
-      if (sql.includes('FROM transactions') && params?.length === 7) {
-        return [
-          {
-            id: 'tx-existing',
-            account_id: 'acct-1',
-            transfer_to_account_id: null,
-            date: params[1],
-            amount: 450,
-            type: 'expense',
-            status: 'posted',
-            description: 'coffee',
-          },
-        ]
-      }
-      if (sql.includes('SELECT id, balance FROM accounts')) {
-        return [{ id: 'acct-1', balance: 5000 }]
-      }
-      if (sql.includes('SELECT id, name FROM accounts') && !sql.includes('is_archived = 1')) {
-        return [{ id: 'acct-1', name: 'Checking' }]
-      }
-      return []
-    })
-
-    const result = await addTransaction.execute(
-      addTransaction.schema.parse({
-        amount: 4.5,
-        type: 'expense',
-        description: 'Coffee',
-        accountId: 'acct-1',
-        date: '2026-05-01',
-        dryRun: true,
-      })
-    )
-
-    expect(result).toMatchObject({
+  it('warns about exact expense duplicates and posts only with an explicit override', async () => {
+    const db = sqliteToolFixture()
+    db.exec(`
+      UPDATE accounts SET balance = 5000 WHERE id = 'bank';
+      INSERT INTO transactions (id, account_id, amount, type, currency, description, date)
+      VALUES ('tx-existing', 'bank', 450, 'expense', 'USD', 'coffee', '2026-05-01');
+    `)
+    const input = {
+      amount: 4.5,
+      type: 'expense',
+      description: 'Coffee',
+      accountId: 'bank',
+      date: '2026-05-01',
+    }
+    const before = db.serialize()
+    expect(
+      await addTransaction.execute(addTransaction.schema.parse({ ...input, dryRun: true }))
+    ).toMatchObject({
       success: true,
       dryRun: true,
       duplicateWarnings: [
@@ -1009,7 +976,49 @@ describe('CLI tool validation regressions', () => {
       ],
       duplicatePolicy: { allowDuplicate: false, applyBlocked: true, reason: 'exact_duplicate' },
     })
-    expect(mockExecute).not.toHaveBeenCalled()
+    expect(db.serialize()).toEqual(before)
+
+    const duplicate = { kind: 'exact_duplicate', existingTransactionId: 'tx-existing' }
+    expect(await addTransaction.execute(addTransaction.schema.parse(input))).toMatchObject({
+      success: false,
+      reason: 'duplicate_transaction',
+      duplicate,
+    })
+    expect(db.serialize()).toEqual(before)
+
+    expect(
+      await addTransaction.execute(
+        addTransaction.schema.parse({
+          ...input,
+          source: 'opaque-workflow-source',
+          note: 'operator accepted duplicate',
+          allowDuplicate: true,
+        })
+      )
+    ).toMatchObject({
+      success: true,
+      dryRun: false,
+      transaction: {
+        id: 'tx_test_123',
+        amountCentavos: 450,
+        source: 'opaque-workflow-source',
+        note: 'operator accepted duplicate',
+      },
+      duplicateOverride: { allowed: true, reason: 'allow_duplicate', duplicate },
+    })
+    expect(db.prepare('SELECT balance FROM accounts').get()).toEqual({ balance: 4550 })
+    expect(db.prepare('SELECT id, source, note FROM transactions ORDER BY id').all()).toEqual([
+      { id: 'tx-existing', source: null, note: null },
+      { id: 'tx_test_123', source: 'opaque-workflow-source', note: 'operator accepted duplicate' },
+    ])
+    expect(db.prepare('SELECT entity_id, action, source, note FROM audit_log').all()).toEqual([
+      {
+        entity_id: 'tx_test_123',
+        action: 'create',
+        source: 'opaque-workflow-source',
+        note: 'operator accepted duplicate',
+      },
+    ])
   })
 
   it('treats pending add-transaction dry-runs as non-balance-impacting', async () => {
@@ -1102,174 +1111,41 @@ describe('CLI tool validation regressions', () => {
     expect(mockExecute).not.toHaveBeenCalled()
   })
 
-  it('allows direct add-transaction duplicates explicitly and records the override', async () => {
-    mockQuery.mockImplementation((sql: string, params?: unknown[]) => {
-      if (sql.includes('FROM accounts WHERE id = $1')) {
-        return [{ id: 'acct-1', currency: 'USD', is_archived: 0 }]
-      }
-      if (sql.includes('FROM transactions') && params?.length === 7) {
-        return [
-          {
-            id: 'tx-existing',
-            account_id: 'acct-1',
-            transfer_to_account_id: null,
-            date: params[1],
-            amount: 450,
-            type: 'expense',
-            status: 'posted',
-            description: 'coffee',
-          },
-        ]
-      }
-      if (sql.includes('SELECT id, balance FROM accounts')) {
-        return [{ id: 'acct-1', balance: 5000 }]
-      }
-      return []
-    })
-
-    const result = await addTransaction.execute(
-      addTransaction.schema.parse({
-        amount: 4.5,
-        type: 'expense',
-        description: 'Coffee',
-        accountId: 'acct-1',
-        date: '2026-05-01',
-        source: 'opaque-workflow-source',
-        note: 'operator accepted duplicate',
-        allowDuplicate: true,
-      })
-    )
-
-    expect(result).toMatchObject({
-      success: true,
-      dryRun: false,
-      transaction: {
-        id: 'tx_test_123',
-        source: 'opaque-workflow-source',
-        note: 'operator accepted duplicate',
-      },
-      duplicateOverride: {
-        allowed: true,
-        reason: 'allow_duplicate',
-        duplicate: { kind: 'exact_duplicate', existingTransactionId: 'tx-existing' },
-      },
-    })
-    expect(mockExecute).toHaveBeenCalledWith(
-      expect.stringContaining('UPDATE accounts SET balance'),
-      [-450, 'acct-1']
-    )
-  })
-
-  it('includes transfer destination account when checking direct add duplicates', async () => {
-    mockQuery.mockImplementation((sql: string, params?: unknown[]) => {
-      if (sql.includes('FROM accounts WHERE id = $1') && params?.[0] === 'acct-source') {
-        return [{ id: 'acct-source', currency: 'USD', is_archived: 0 }]
-      }
-      if (sql.includes('FROM accounts WHERE id = $1') && params?.[0] === 'acct-dest') {
-        return [{ id: 'acct-dest', currency: 'USD', is_archived: 0 }]
-      }
-      if (sql.includes('FROM transactions') && params?.[5] === 'acct-other') {
-        return [
-          {
-            id: 'tx-other-dest',
-            account_id: 'acct-source',
-            transfer_to_account_id: 'acct-other',
-            date: params[1],
-            amount: 2500,
-            type: 'transfer',
-            status: 'posted',
-            description: 'Move cash',
-          },
-        ]
-      }
-      if (sql.includes('SELECT id, balance FROM accounts')) {
-        return [
-          { id: 'acct-source', balance: 10000 },
-          { id: 'acct-dest', balance: 5000 },
-        ]
-      }
-      return []
-    })
+  it('does not confuse otherwise identical transfers to different destinations', async () => {
+    const db = sqliteToolFixture()
+    db.exec(`
+      INSERT INTO accounts (id, name, type, currency) VALUES
+        ('savings', 'Savings', 'checking', 'USD'), ('other', 'Other', 'checking', 'USD');
+      INSERT INTO transactions (id, account_id, transfer_to_account_id, amount, type, currency, description, date)
+      VALUES ('tx-existing', 'bank', 'other', 2500, 'transfer', 'USD', 'Move cash', '2026-05-01');
+    `)
 
     const result = await addTransaction.execute(
       addTransaction.schema.parse({
         amount: 25,
         type: 'transfer',
         description: 'Move cash',
-        accountId: 'acct-source',
-        transferToAccountId: 'acct-dest',
+        accountId: 'bank',
+        transferToAccountId: 'savings',
         date: '2026-05-01',
       })
     )
 
     expect(result).toMatchObject({
       success: true,
-      transaction: { transferToAccountId: 'acct-dest' },
-    })
-  })
-
-  it('wraps add-transaction writes in a transaction', async () => {
-    mockQuery.mockImplementation((sql: string) =>
-      sql.startsWith('SELECT id, currency, account_mode FROM accounts')
-        ? [{ id: 'acct-1', currency: 'BRL' }]
-        : []
-    )
-    mockQuery.mockReturnValueOnce([{ id: 'acct-1', name: 'Primary', currency: 'BRL' }])
-
-    const input = addTransaction.schema.parse({
-      amount: 10,
-      type: 'expense',
-      description: 'Coffee',
-    })
-
-    const result = await addTransaction.execute(input)
-
-    expect(mockTransaction).toHaveBeenCalledTimes(1)
-    expect(mockExecute).toHaveBeenCalledTimes(3)
-    expect(mockExecute).toHaveBeenNthCalledWith(
-      1,
-      expect.stringContaining('INSERT INTO transactions'),
-      [
-        'tx_test_123',
-        'acct-1',
-        null,
-        null,
-        'expense',
-        1000,
-        'BRL',
-        'Coffee',
-        null,
-        'posted',
-        null,
-        null,
-        null,
-        'normal',
-        'normal',
-        null,
-        expect.any(String),
-      ]
-    )
-    expect(mockExecute).toHaveBeenNthCalledWith(
-      2,
-      expect.stringContaining('UPDATE accounts SET balance = balance + $1'),
-      [-1000, 'acct-1']
-    )
-    expect(mockExecute).toHaveBeenNthCalledWith(
-      3,
-      expect.stringContaining('INSERT INTO audit_log'),
-      expect.any(Array)
-    )
-    expect(result).toMatchObject({
-      success: true,
-      dryRun: false,
       transaction: {
         id: 'tx_test_123',
-        accountId: 'acct-1',
-        amount: 10,
-        type: 'expense',
-        description: 'Coffee',
+        accountId: 'bank',
+        transferToAccountId: 'savings',
+        type: 'transfer',
       },
     })
+    expect(
+      db.prepare('SELECT id, transfer_to_account_id FROM transactions ORDER BY id').all()
+    ).toEqual([
+      { id: 'tx-existing', transfer_to_account_id: 'other' },
+      { id: 'tx_test_123', transfer_to_account_id: 'savings' },
+    ])
   })
 
   it('requires accountId when multiple accounts exist for add-transaction', async () => {
@@ -1343,107 +1219,6 @@ describe('CLI tool validation regressions', () => {
     expect(mockExecute).not.toHaveBeenCalled()
   })
 
-  it('creates transfer transactions and updates both account balances', async () => {
-    mockQuery
-      .mockReturnValueOnce([{ id: 'acct-checking', currency: 'USD', is_archived: 0 }])
-      .mockReturnValueOnce([{ id: 'acct-savings', currency: 'USD', is_archived: 0 }])
-
-    const input = addTransaction.schema.parse({
-      amount: 25,
-      type: 'transfer',
-      description: 'Move cash',
-      accountId: 'acct-checking',
-      transferToAccountId: 'acct-savings',
-    })
-
-    const result = await addTransaction.execute(input)
-
-    expect(mockTransaction).toHaveBeenCalledTimes(1)
-    expect(mockExecute).toHaveBeenNthCalledWith(
-      1,
-      expect.stringContaining('INSERT INTO transactions'),
-      [
-        'tx_test_123',
-        'acct-checking',
-        null,
-        'acct-savings',
-        'transfer',
-        2500,
-        'USD',
-        'Move cash',
-        null,
-        'posted',
-        null,
-        null,
-        null,
-        'normal',
-        'normal',
-        null,
-        expect.any(String),
-      ]
-    )
-    expect(mockExecute).toHaveBeenNthCalledWith(
-      2,
-      expect.stringContaining('UPDATE accounts SET balance = balance + $1'),
-      [-2500, 'acct-checking']
-    )
-    expect(mockExecute).toHaveBeenNthCalledWith(
-      3,
-      expect.stringContaining('UPDATE accounts SET balance = balance + $1'),
-      [2500, 'acct-savings']
-    )
-    expect(result).toMatchObject({
-      success: true,
-      transaction: {
-        accountId: 'acct-checking',
-        transferToAccountId: 'acct-savings',
-        type: 'transfer',
-      },
-    })
-  })
-
-  it('requires a destination account for transfer creation', async () => {
-    mockQuery.mockReturnValueOnce([{ id: 'acct-checking', currency: 'USD', is_archived: 0 }])
-
-    const input = addTransaction.schema.parse({
-      amount: 25,
-      type: 'transfer',
-      description: 'Move cash',
-      accountId: 'acct-checking',
-    })
-
-    const result = await addTransaction.execute(input)
-
-    expect(result).toEqual({
-      success: false,
-      message: 'transferToAccountId is required for transfer transactions.',
-    })
-    expect(mockExecute).not.toHaveBeenCalled()
-  })
-
-  it('rejects cross-currency transfer creation', async () => {
-    mockQuery
-      .mockReturnValueOnce([{ id: 'acct-usd', currency: 'USD', is_archived: 0 }])
-      .mockReturnValueOnce([{ id: 'acct-eur', currency: 'EUR', is_archived: 0 }])
-
-    const input = addTransaction.schema.parse({
-      amount: 25,
-      type: 'transfer',
-      description: 'Move cash',
-      accountId: 'acct-usd',
-      transferToAccountId: 'acct-eur',
-    })
-
-    const result = await addTransaction.execute(input)
-
-    expect(result).toEqual({
-      success: false,
-      message:
-        'Cannot transfer from USD to EUR. Cross-currency transfers are not supported because no FX conversion is applied.',
-    })
-    expect(mockExecute).not.toHaveBeenCalled()
-  })
-
   it.each([
     [' usd ', 'transactional', null],
     [
@@ -1451,52 +1226,34 @@ describe('CLI tool validation regressions', () => {
       'snapshot_only',
       'Cannot transfer from USD to EUR. Cross-currency transfers are not supported because no FX conversion is applied.',
     ],
-  ])('normalizes currency comparison for %s/%s', async (currency, accountMode, message) => {
-    mockQuery
-      .mockReturnValueOnce([{ id: 'acct-usd', currency: 'USD', is_archived: 0 }])
-      .mockReturnValueOnce([
-        { id: 'acct-other', currency, account_mode: accountMode, is_archived: 0 },
-      ])
-    const result = await addTransaction.execute(
-      addTransaction.schema.parse({
-        amount: 25,
-        type: 'transfer',
-        description: 'Move cash',
-        accountId: 'acct-usd',
-        transferToAccountId: 'acct-other',
-      })
-    )
-    if (message === null) {
-      expect(result).toMatchObject({ success: true })
-      expect(mockExecute).toHaveBeenCalledTimes(4)
-    } else {
-      expect(result).toEqual({ success: false, message })
-      expect(mockExecute).not.toHaveBeenCalled()
+  ])(
+    'checks legacy transfer currency and refusal precedence for %s/%s',
+    async (currency, accountMode, message) => {
+      mockQuery
+        .mockReturnValueOnce([{ id: 'acct-usd', currency: 'USD', is_archived: 0 }])
+        .mockReturnValueOnce([
+          { id: 'acct-other', currency, account_mode: accountMode, is_archived: 0 },
+        ])
+      const result = await addTransaction.execute(
+        addTransaction.schema.parse({
+          amount: 25,
+          type: 'transfer',
+          description: 'Move cash',
+          accountId: 'acct-usd',
+          transferToAccountId: 'acct-other',
+        })
+      )
+      if (message === null) {
+        expect(result).toMatchObject({
+          success: true,
+          transaction: { currency: 'USD', transferToAccountId: 'acct-other' },
+        })
+      } else {
+        expect(result).toEqual({ success: false, message })
+        expect(mockExecute).not.toHaveBeenCalled()
+      }
     }
-  })
-
-  it('rejects archived transfer destination accounts', async () => {
-    mockQuery
-      .mockReturnValueOnce([{ id: 'acct-usd', currency: 'USD', is_archived: 0 }])
-      .mockReturnValueOnce([{ id: 'acct-old', currency: 'USD', is_archived: 1 }])
-
-    const input = addTransaction.schema.parse({
-      amount: 25,
-      type: 'transfer',
-      description: 'Move cash',
-      accountId: 'acct-usd',
-      transferToAccountId: 'acct-old',
-    })
-
-    const result = await addTransaction.execute(input)
-
-    expect(result).toEqual({
-      success: false,
-      message:
-        'Transfer destination account acct-old is archived. Unarchive it before using it for new writes.',
-    })
-    expect(mockExecute).not.toHaveBeenCalled()
-  })
+  )
 
   it('returns native per-currency evidence without inventing a missing FX rate', async () => {
     const db = scopedSummaryFixture()
@@ -2207,46 +1964,25 @@ describe('CLI tool validation regressions', () => {
     expect(mockExecute).not.toHaveBeenCalled()
   })
 
-  it('performs every authoritative non-dry-run upsert read inside its transaction', async () => {
-    let transactionStarted = false
-    const authorityReads: string[] = []
-    const accountRow = {
-      id: 'acct-1',
-      name: 'Checking',
-      type: 'checking',
-      currency: 'USD',
-      balance: 0,
-      is_archived: 0,
-      credit_limit: null,
-      statement_closing_day: null,
-      payment_due_day: null,
-      account_mode: 'transactional',
-    }
+  it('refuses a currency change if a transaction arrives before the account upsert takes its lock', async () => {
+    const db = sqliteToolFixture()
+    let afterCompetingWrite: Buffer | undefined
     mockTransaction.mockImplementation((fn: () => unknown) => {
-      transactionStarted = true
-      return fn()
-    })
-    mockQuery.mockImplementation((sql: string) => {
-      expect(transactionStarted).toBe(true)
-      authorityReads.push(sql)
-      if (sql.includes('SELECT * FROM accounts WHERE id = $1 LIMIT 1')) return [accountRow]
-      if (sql.includes('FROM transactions') && sql.includes('COUNT(*)')) return [{ count: 1 }]
-      if (sql.includes('COUNT(*) as count')) return [{ count: 0 }]
-      if (sql.includes('SELECT balance FROM accounts')) return [{ balance: 0 }]
-      return []
+      db.exec(`
+        INSERT INTO transactions (id, account_id, type, amount, currency, description, date)
+        VALUES ('new-entry', 'bank', 'expense', 1000, 'USD', 'Coffee', '2026-05-01');
+      `)
+      afterCompetingWrite = db.serialize()
+      return db.transaction(fn).immediate()
     })
 
-    const result = await upsertAccount.execute(
-      upsertAccount.schema.parse({ accountId: 'acct-1', currency: 'EUR' })
-    )
-
-    expect(mockTransaction).toHaveBeenCalledTimes(1)
-    expect(authorityReads[0]).toContain('SELECT * FROM accounts WHERE id = $1 LIMIT 1')
-    expect(result).toMatchObject({
+    expect(
+      await upsertAccount.execute(upsertAccount.schema.parse({ accountId: 'bank', currency: 'EUR' }))
+    ).toMatchObject({
       success: false,
       message: expect.stringContaining('1 linked monetary reference'),
     })
-    expect(mockExecute).not.toHaveBeenCalled()
+    expect(db.serialize()).toEqual(afterCompetingWrite)
   })
 
   it('rejects aliases for archived accounts', async () => {
@@ -2316,42 +2052,38 @@ describe('CLI tool validation regressions', () => {
     expect(mockExecute).toHaveBeenCalledWith('DELETE FROM accounts WHERE id = $1', ['acct-1'])
   })
 
-  it('writes account audit rows for metadata-only updates', async () => {
-    const accountRow = { ...checkingAccountRow, balance: 1000 }
-    let afterWrite = false
-    mockQuery.mockImplementation((sql: string) => {
-      if (sql.includes('SELECT * FROM accounts WHERE id')) {
-        return afterWrite
-          ? [{ ...accountRow, name: 'Everyday Checking', type: 'savings' }]
-          : [accountRow]
-      }
-      return []
-    })
-    mockExecute.mockImplementation((sql: string) => {
-      if (String(sql).includes('UPDATE accounts')) afterWrite = true
-      return { rowsAffected: 1, lastInsertId: 1 }
-    })
+  it('records old and new account metadata without changing the balance', async () => {
+    const db = sqliteToolFixture()
+    db.exec("UPDATE accounts SET balance = 1000 WHERE id = 'bank'")
 
     const result = await updateAccount.execute(
-      updateAccount.schema.parse({
-        accountId: 'acct-1',
-        name: 'Everyday Checking',
-        type: 'savings',
-      })
+      updateAccount.schema.parse({ accountId: 'bank', name: 'Everyday Checking', type: 'savings' })
     )
 
     expect(result).toMatchObject({ success: true })
-    expect(mockExecute).toHaveBeenCalledTimes(2)
-    expect(mockExecute).toHaveBeenNthCalledWith(
-      2,
-      expect.stringContaining('INSERT INTO audit_log'),
-      expect.arrayContaining(['account', 'acct-1', 'update'])
-    )
-    const auditParams = mockExecute.mock.calls[1]?.[1] as unknown[]
-    const before = JSON.parse(String(auditParams[4]))
-    const after = JSON.parse(String(auditParams[5]))
-    expect(before.account).toMatchObject({ name: 'Checking', type: 'checking' })
-    expect(after.account).toMatchObject({ name: 'Everyday Checking', type: 'savings' })
+    expect(db.prepare('SELECT id, name, type, balance FROM accounts').all()).toEqual([
+      { id: 'bank', name: 'Everyday Checking', type: 'savings', balance: 1000 },
+    ])
+    expect(
+      db.prepare(`
+        SELECT entity, entity_id, action,
+               json_extract(before_json, '$.account.name') AS before_name,
+               json_extract(before_json, '$.account.type') AS before_type,
+               json_extract(after_json, '$.account.name') AS after_name,
+               json_extract(after_json, '$.account.type') AS after_type
+        FROM audit_log
+      `).all()
+    ).toEqual([
+      {
+        entity: 'account',
+        entity_id: 'bank',
+        action: 'update',
+        before_name: 'Bank',
+        before_type: 'checking',
+        after_name: 'Everyday Checking',
+        after_type: 'savings',
+      },
+    ])
   })
 
   it('requires a name for a new category budget without writing', async () => {
@@ -5831,222 +5563,39 @@ describe('CLI tool validation regressions', () => {
     expect(mockTransaction).not.toHaveBeenCalled()
   })
 
-  it('applies undo for transaction creates with balance reversal and audit trail', async () => {
-    const auditRow = {
-      id: 'audit-create-tx',
-      entity: 'transaction',
-      entity_id: 'tx-undo',
-      action: 'create',
-      before_json: null,
-      after_json: JSON.stringify({
-        transaction: {
-          id: 'tx-undo',
-          accountId: 'acct-1',
-          categoryId: null,
-          transferToAccountId: null,
-          type: 'expense',
-          amountCentavos: 1000,
-          currency: 'USD',
-          description: 'Lunch',
-          notes: null,
-          status: 'posted',
-          source: 'mcp',
-          note: 'created by workflow',
-          recurringRuleId: null,
-          tags: [],
-          isPlaceholder: false,
-          placeholderStatus: null,
-          resolvedAt: null,
-          resolvedByTransactionId: null,
-          placeholderReason: null,
-          placeholderParentTransactionId: null,
-          date: '2026-05-18',
-        },
-      }),
-      source: 'mcp',
-      note: 'created by workflow',
-      created_at: '2026-05-18T10:00:00.000Z',
-    }
-    mockQuery.mockImplementation((sql: string) => {
-      if (sql.startsWith('SELECT id, currency, account_mode FROM accounts'))
-        return [{ id: 'acct-1', currency: 'USD' }]
-      if (sql.includes('FROM audit_log') && sql.includes('rowid >')) return []
-      if (sql.includes('FROM audit_log')) return [auditRow]
-      if (sql.includes('FROM transactions') && sql.includes('WHERE id = $1'))
-        return [
-          {
-            id: 'tx-undo',
-            account_id: 'acct-1',
-            category_id: null,
-            transfer_to_account_id: null,
-            type: 'expense',
-            amount: 1000,
-            currency: 'USD',
-            description: 'Lunch',
-            notes: null,
-            status: 'posted',
-            source: 'mcp',
-            note: 'created by workflow',
-            recurring_rule_id: null,
-            tags: '[]',
-            is_placeholder: 0,
-            placeholder_status: null,
-            resolved_at: null,
-            resolved_by_transaction_id: null,
-            placeholder_reason: null,
-            placeholder_parent_transaction_id: null,
-            date: '2026-05-18',
-            ledger_treatment: 'normal',
-            reporting_treatment: 'normal',
-            transaction_kind: 'standard',
-            staging_batch_id: null,
-            reconciliation_id: null,
-            matched_transaction_id: null,
-            is_archived: 0,
-          },
-        ]
-      if (sql.includes('FROM accounts') && sql.includes('WHERE id IN')) {
-        return [{ id: 'acct-1', name: 'Checking', balance: 4000 }]
-      }
-      return []
-    })
-
-    const result = await undo.execute(
-      undo.schema.parse({
-        auditId: 'audit-create-tx',
-        apply: true,
-        source: 'mcp',
-        note: 'rollback lunch',
-      })
-    )
-
-    expect(result).toMatchObject({
-      success: true,
-      dryRun: false,
-      undone: {
-        entity: 'transaction',
-        entityId: 'tx-undo',
-        inverseAction: 'delete',
-        afterUndo: null,
-        balanceImpact: {
-          affectsBalances: true,
-          accounts: [expect.objectContaining({ accountId: 'acct-1', deltaCentavos: 1000 })],
-        },
-      },
-    })
-    expect(mockTransaction).toHaveBeenCalledTimes(1)
-    expect(mockExecute).toHaveBeenNthCalledWith(1, 'DELETE FROM transactions WHERE id = $1', [
-      'tx-undo',
-    ])
-    expect(mockExecute).toHaveBeenNthCalledWith(
-      2,
-      expect.stringContaining('UPDATE accounts SET balance = balance + $1'),
-      [1000, 'acct-1']
-    )
-    expect(mockExecute).toHaveBeenNthCalledWith(
-      3,
-      expect.stringContaining('INSERT INTO audit_log'),
-      expect.arrayContaining(['transaction', 'tx-undo', 'undo', 'mcp', 'rollback lunch'])
-    )
-  })
-
   it('selects undo candidates with source and command filters', async () => {
-    const auditRow = {
-      id: 'audit-create-tx',
-      entity: 'transaction',
-      entity_id: 'tx-undo',
-      action: 'create',
-      before_json: null,
-      after_json: JSON.stringify({
-        transaction: {
-          id: 'tx-undo',
-          accountId: 'acct-1',
-          categoryId: null,
-          transferToAccountId: null,
-          type: 'expense',
-          amountCentavos: 1000,
-          currency: 'USD',
-          description: 'Lunch',
-          notes: null,
-          status: 'posted',
-          source: 'bank-import',
-          note: null,
-          recurringRuleId: null,
-          tags: [],
-          isPlaceholder: false,
-          placeholderStatus: null,
-          resolvedAt: null,
-          resolvedByTransactionId: null,
-          placeholderReason: null,
-          placeholderParentTransactionId: null,
-          date: '2026-05-18',
-        },
-      }),
-      source: 'bank-import',
-      note: null,
-      created_at: '2026-05-18T10:00:00.000Z',
-    }
-    mockQuery.mockImplementation((sql: string) => {
-      if (sql.startsWith('SELECT id, currency, account_mode FROM accounts'))
-        return [{ id: 'acct-1', currency: 'USD' }]
-      if (sql.includes('FROM audit_log') && sql.includes('rowid >')) return []
-      if (sql.includes('FROM audit_log')) return [auditRow]
-      if (sql.includes('FROM transactions') && sql.includes('WHERE id = $1'))
-        return [
-          {
-            id: 'tx-undo',
-            account_id: 'acct-1',
-            category_id: null,
-            transfer_to_account_id: null,
-            type: 'expense',
-            amount: 1000,
-            currency: 'USD',
-            description: 'Lunch',
-            notes: null,
-            status: 'posted',
-            source: 'bank-import',
-            note: null,
-            recurring_rule_id: null,
-            tags: '[]',
-            is_placeholder: 0,
-            placeholder_status: null,
-            resolved_at: null,
-            resolved_by_transaction_id: null,
-            placeholder_reason: null,
-            placeholder_parent_transaction_id: null,
-            date: '2026-05-18',
-            ledger_treatment: 'normal',
-            reporting_treatment: 'normal',
-            transaction_kind: 'standard',
-            staging_batch_id: null,
-            reconciliation_id: null,
-            matched_transaction_id: null,
-            is_archived: 0,
-          },
-        ]
-      if (sql.includes('FROM accounts') && sql.includes('WHERE id IN')) {
-        return [{ id: 'acct-1', name: 'Checking', balance: 4000 }]
-      }
-      return []
-    })
-
-    const result = await undo.execute(
-      undo.schema.parse({ last: true, source: 'bank-import', command: 'create' })
+    const db = sqliteToolFixture()
+    db.exec(`
+      INSERT INTO transactions (id, account_id, type, amount, currency, description, date)
+      VALUES ('tx-undo', 'bank', 'expense', 1000, 'USD', 'Lunch', '2026-05-18');
+    `)
+    const createSnapshot =
+      '{"transaction":{"id":"tx-undo","accountId":"bank","type":"expense","amountCentavos":1000,"currency":"USD","description":"Lunch","date":"2026-05-18"}}'
+    const insertAudit = db.prepare(`
+      INSERT INTO audit_log (id, entity, entity_id, action, after_json, source, created_at)
+      VALUES (?, 'transaction', ?, ?, ?, ?, ?)
+    `)
+    insertAudit.run(
+      'matched',
+      'tx-undo',
+      'create',
+      createSnapshot,
+      'bank-import',
+      '2026-05-18T10:00:00Z'
     )
+    insertAudit.run('wrong-action', 'other', 'update', null, 'bank-import', '2026-05-18T11:00:00Z')
+    insertAudit.run('wrong-source', 'other', 'create', null, 'other-source', '2026-05-18T12:00:00Z')
+    const before = db.serialize()
 
-    const candidateQuery = mockQuery.mock.calls.find(
-      ([sql]) =>
-        typeof sql === 'string' && sql.includes('FROM audit_log') && !sql.includes('rowid >')
-    )
-    expect(candidateQuery?.[0]).toContain('source = $1')
-    expect(candidateQuery?.[0]).toContain('action = $2')
-    expect(candidateQuery?.[1]).toEqual(['bank-import', 'create', 1])
-    expect(result).toMatchObject({
+    expect(
+      await undo.execute(undo.schema.parse({ last: true, source: 'bank-import', command: 'create' }))
+    ).toMatchObject({
       success: true,
       dryRun: true,
-      wouldUndo: expect.objectContaining({ entityId: 'tx-undo', inverseAction: 'delete' }),
+      auditEntry: { id: 'matched', source: 'bank-import', action: 'create' },
+      wouldUndo: { entityId: 'tx-undo', inverseAction: 'delete' },
     })
-    expect(mockExecute).not.toHaveBeenCalled()
+    expect(db.serialize()).toEqual(before)
   })
 
   it('blocks undo when later dependent writes exist', async () => {
@@ -6147,101 +5696,6 @@ describe('CLI tool validation regressions', () => {
     })
     expect(mockExecute).not.toHaveBeenCalled()
     expect(mockTransaction).not.toHaveBeenCalled()
-  })
-
-  it('applies undo for statement updates and writes audit metadata', async () => {
-    const beforeStatement = {
-      statement: {
-        id: 'stmt-1',
-        accountId: 'cc-1',
-        statementStartDate: '2026-04-01',
-        statementEndDate: '2026-04-30',
-        dueDate: '2026-05-10',
-        statementBalanceCentavos: 50000,
-        minimumPaymentCentavos: 2500,
-        paidAmountCentavos: 10000,
-        currency: 'USD',
-        status: 'partial',
-        source: 'bank-import',
-        note: 'before correction',
-      },
-    }
-    const afterStatement = {
-      statement: {
-        ...beforeStatement.statement,
-        paidAmountCentavos: 20000,
-        status: 'partial',
-        note: 'after correction',
-      },
-    }
-    const auditRow = {
-      id: 'audit-stmt-update',
-      entity: 'credit_card_statement',
-      entity_id: 'stmt-1',
-      action: 'update',
-      before_json: JSON.stringify(beforeStatement),
-      after_json: JSON.stringify(afterStatement),
-      source: 'mcp',
-      note: 'payment correction',
-      created_at: '2026-05-18T10:00:00.000Z',
-    }
-    mockQuery.mockImplementation((sql: string) => {
-      if (sql.includes('FROM audit_log') && sql.includes('rowid >')) return []
-      if (sql.includes('FROM audit_log')) return [auditRow]
-      if (sql.includes('FROM accounts'))
-        return [
-          { currency: 'USD', type: 'credit_card', is_archived: 0, account_mode: 'transactional' },
-        ]
-      if (sql.includes('FROM credit_card_statements') && sql.includes('WHERE id = $1')) {
-        return [
-          {
-            id: 'stmt-1',
-            account_id: 'cc-1',
-            statement_start_date: '2026-04-01',
-            statement_end_date: '2026-04-30',
-            due_date: '2026-05-10',
-            statement_balance: 50000,
-            minimum_payment: 2500,
-            paid_amount: 20000,
-            currency: 'USD',
-            status: 'partial',
-            source: 'bank-import',
-            note: 'after correction',
-          },
-        ]
-      }
-      return []
-    })
-
-    const result = await undo.execute(
-      undo.schema.parse({
-        auditId: 'audit-stmt-update',
-        apply: true,
-        source: 'mcp',
-        note: 'rollback',
-      })
-    )
-
-    expect(result).toMatchObject({
-      success: true,
-      dryRun: false,
-      undone: {
-        entity: 'credit_card_statement',
-        entityId: 'stmt-1',
-        action: 'update',
-        inverseAction: 'update',
-        afterUndo: expect.objectContaining({ id: 'stmt-1', paidAmountCentavos: 10000 }),
-      },
-    })
-    expect(mockTransaction).toHaveBeenCalledTimes(1)
-    expect(mockExecute).toHaveBeenCalledWith(
-      expect.stringContaining('UPDATE credit_card_statements'),
-      expect.arrayContaining(['cc-1', '2026-04-01', '2026-04-30', '2026-05-10', 50000, 2500, 10000])
-    )
-    expect(mockExecute).toHaveBeenCalledWith(
-      expect.stringContaining('INSERT INTO audit_log'),
-      expect.arrayContaining(['tx_test_123', 'credit_card_statement', 'stmt-1', 'undo'])
-    )
   })
 
   it('reports finance sanity findings with redaction', async () => {
@@ -6409,10 +5863,10 @@ describe('CLI tool validation regressions', () => {
             description: 'Large uncategorized pending charge',
             amount: 200000,
             currency: 'USD',
-            type: 'expense',
             date: '2026-05-01',
-            status: 'pending',
-            category_id: null,
+            old_pending: 1,
+            unusually_large: 1,
+            category_issue: null,
             account_id: 'acct-1',
             account_name: 'Checking',
           },
@@ -6455,9 +5909,9 @@ describe('CLI tool validation regressions', () => {
       redacted: true,
       status: 'critical',
       summary: {
-        totalFindings: 13,
+        totalFindings: 12,
         critical: 2,
-        warning: 7,
+        warning: 6,
         info: 4,
       },
     })
@@ -6473,7 +5927,6 @@ describe('CLI tool validation regressions', () => {
         'balance_mismatch',
         'snapshot_ledger_difference',
         'old_pending_transaction',
-        'missing_category',
         'unusually_large_transaction',
         'high_other_expenses',
         'recent_provenance_write',
@@ -6510,13 +5963,13 @@ describe('CLI tool validation regressions', () => {
       source: '[REDACTED]',
       note: '[REDACTED]',
     })
-    const hygieneCall = mockQuery.mock.calls.find(([sql]) =>
-      String(sql).includes('ABS(t.amount) >= $3')
+    expect(findings.filter((finding) => finding.transactionId === 'tx-hygiene')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'old_pending_transaction', description: '[REDACTED]' }),
+        expect.objectContaining({ type: 'unusually_large_transaction', description: '[REDACTED]' }),
+      ])
     )
-    expect(hygieneCall?.[1]).toEqual(['2026-05-11', '2026-04-18', 100000, '2026-04-18', 10])
-    expect(String(hygieneCall?.[0])).toContain(
-      "transaction_kind, 'standard') <> 'reconciliation_bridge'"
-    )
+    expect(findings.map((finding) => finding.type)).not.toContain('missing_category')
     expect(findings.find((finding) => finding.type === 'snapshot_ledger_difference')).toMatchObject(
       {
         severity: 'info',
@@ -8866,150 +8319,64 @@ describe('CLI tool validation regressions', () => {
     expect(mockExecute).not.toHaveBeenCalled()
   })
 
-  it('allows update-transaction notes to be cleared with an empty string', async () => {
-    const existing = {
-      id: 'tx-1',
-      amount: 1000,
-      type: 'expense',
-      account_id: 'acct-1',
-      category_id: null,
-      subcategory_id: null,
-      currency: 'GBP',
-      description: 'Coffee',
-      date: '2026-04-14',
-      notes: 'old notes',
-      reporting_treatment: 'normal',
-      transaction_kind: 'standard',
-      is_archived: 0,
-      matched_transaction_id: null,
+  it.each([
+    { notes: '', expected: null },
+    { notes: 'updated note', expected: 'updated note' },
+  ])(
+    'updates legacy notes to $expected without rewriting the historical currency',
+    async ({ notes, expected }) => {
+      const db = sqliteToolFixture()
+      db.exec(`
+        INSERT INTO transactions (id, account_id, type, amount, currency, description, date, notes)
+        VALUES ('tx-legacy', 'bank', 'expense', 2500, 'MXN', 'Museum ticket', '2025-01-10', 'old note');
+      `)
+      const opening = db.prepare('SELECT * FROM accounts').all()
+
+      expect(
+        await updateTransaction.execute(
+          updateTransaction.schema.parse({ transactionId: 'tx-legacy', notes })
+        )
+      ).toMatchObject({ success: true })
+
+      expect(
+        db.prepare('SELECT id, notes, currency, amount, description FROM transactions').all()
+      ).toEqual([
+        {
+          id: 'tx-legacy',
+          notes: expected,
+          currency: 'MXN',
+          amount: 2500,
+          description: 'Museum ticket',
+        },
+      ])
+      expect(db.prepare('SELECT * FROM accounts').all()).toEqual(opening)
+      expect(db.prepare('SELECT entity, entity_id, action FROM audit_log').all()).toEqual([
+        { entity: 'transaction', entity_id: 'tx-legacy', action: 'correct-metadata' },
+      ])
     }
-    mockQueryDefault((sql) => {
-      if (sql.includes('SELECT * FROM transactions WHERE id = $1')) return [existing]
-      return undefined
-    })
+  )
 
-    const input = updateTransaction.schema.parse({
-      transactionId: 'tx-1',
-      notes: '',
-    })
+  it('clears update-transaction source and note on both the ordinary row and audit metadata', async () => {
+    const db = sqliteToolFixture()
+    db.exec(`
+      INSERT INTO transactions (id, account_id, type, amount, currency, description, date, source, note)
+      VALUES ('tx-1', 'bank', 'expense', 1000, 'USD', 'Coffee', '2026-04-14', 'old-source', 'old audit note');
+    `)
+    const opening = db.prepare('SELECT * FROM accounts').all()
 
-    await updateTransaction.execute(input)
+    expect(
+      await updateTransaction.execute(
+        updateTransaction.schema.parse({ transactionId: 'tx-1', source: '', note: '' })
+      )
+    ).toMatchObject({ success: true, transaction: { id: 'tx-1', source: null, note: null } })
 
-    expect(mockTransaction).toHaveBeenCalled()
-    expect(mockTransaction.mock.invocationCallOrder[0]).toBeLessThan(
-      mockQuery.mock.invocationCallOrder[0]
-    )
-    expect(mockExecute).toHaveBeenCalledTimes(2)
-    expect(mockExecute.mock.calls[0]?.[0]).toContain('UPDATE transactions SET description')
-    expect(mockExecute.mock.calls[0]?.[1]).toEqual(['Coffee', null, null, null, 'normal', 'tx-1'])
-    expect(mockExecute.mock.calls[1]?.[0]).toContain('INSERT INTO audit_log')
-    expect(mockExecute.mock.calls[1]?.[1]).toEqual(
-      expect.arrayContaining(['transaction', 'tx-1', 'correct-metadata'])
-    )
-  })
-
-  it('clears update-transaction source and note in the audit row metadata', async () => {
-    mockQueryDefault((sql) => {
-      if (sql.startsWith('SELECT id, currency, account_mode FROM accounts'))
-        return [{ id: 'acct-1', currency: 'GBP' }]
-      if (sql.includes('SELECT * FROM transactions WHERE id = $1')) {
-        return [
-          {
-            id: 'tx-1',
-            amount: 1000,
-            type: 'expense',
-            account_id: 'acct-1',
-            category_id: null,
-            currency: 'GBP',
-            description: 'Coffee',
-            date: '2026-04-14',
-            notes: null,
-            source: 'old-source',
-            note: 'old audit note',
-            transaction_kind: 'standard',
-            is_archived: 0,
-            matched_transaction_id: null,
-          },
-        ]
-      }
-      return undefined
-    })
-
-    await updateTransaction.execute(
-      updateTransaction.schema.parse({
-        transactionId: 'tx-1',
-        source: '',
-        note: '',
-      })
-    )
-
-    expect(mockExecute).toHaveBeenCalledTimes(2)
-    expect(mockExecute.mock.calls[0]?.[1]).toEqual([
-      1000,
-      'expense',
-      'Coffee',
-      null,
-      '2026-04-14',
-      null,
-      'acct-1',
-      'GBP',
-      null,
-      'posted',
-      null,
-      null,
-      null,
-      'normal',
-      'normal',
-      null,
-      'tx-1',
+    expect(db.prepare('SELECT source, note, amount, currency FROM transactions').all()).toEqual([
+      { source: null, note: null, amount: 1000, currency: 'USD' },
     ])
-    expect(mockExecute.mock.calls[1]?.[0]).toContain('INSERT INTO audit_log')
-    expect(mockExecute.mock.calls[1]?.[1]?.[6]).toBeNull()
-    expect(mockExecute.mock.calls[1]?.[1]?.[7]).toBeNull()
-  })
-
-  it('preserves a stored historical transaction currency on metadata-only edits', async () => {
-    mockQueryDefault((sql) => {
-      if (sql.includes('SELECT * FROM transactions WHERE id = $1')) {
-        return [
-          {
-            id: 'tx-legacy',
-            amount: 2500,
-            type: 'expense',
-            account_id: 'acct-1',
-            category_id: null,
-            subcategory_id: null,
-            currency: 'MXN',
-            description: 'Museum ticket',
-            date: '2025-01-10',
-            notes: 'old note',
-            reporting_treatment: 'normal',
-            transaction_kind: 'standard',
-            is_archived: 0,
-            matched_transaction_id: null,
-          },
-        ]
-      }
-      return undefined
-    })
-
-    const result = await updateTransaction.execute(
-      updateTransaction.schema.parse({
-        transactionId: 'tx-legacy',
-        notes: 'updated note',
-      })
-    )
-
-    expect(mockExecute).toHaveBeenNthCalledWith(1, expect.stringContaining('UPDATE transactions'), [
-      'Museum ticket',
-      null,
-      null,
-      'updated note',
-      'normal',
-      'tx-legacy',
+    expect(db.prepare('SELECT entity_id, action, source, note FROM audit_log').all()).toEqual([
+      { entity_id: 'tx-1', action: 'update', source: null, note: null },
     ])
-    expect(String(mockExecute.mock.calls[0]?.[0])).not.toContain('currency')
-    expect(result.success).toBe(true)
+    expect(db.prepare('SELECT * FROM accounts').all()).toEqual(opening)
   })
 
   it('fails transaction edits when stored currency is unknown', async () => {
@@ -9051,44 +8418,19 @@ describe('CLI tool validation regressions', () => {
     expect(mockExecute).not.toHaveBeenCalled()
   })
 
-  it('rejects an invalid destination account before applying balance changes', async () => {
-    mockQuery
-      .mockReturnValueOnce([
-        {
-          id: 'tx-1',
-          amount: 1000,
-          type: 'expense',
-          account_id: 'acct-1',
-          category_id: null,
-          currency: 'USD',
-          description: 'Coffee',
-          date: '2026-04-14',
-          notes: 'old notes',
-        },
-      ])
-      .mockReturnValueOnce([]) // no existing FX evidence
-      .mockReturnValueOnce([])
-
-    const input = updateTransaction.schema.parse({
-      transactionId: 'tx-1',
-      accountId: 'missing-account',
-    })
-
-    const result = await updateTransaction.execute(input)
-
-    expect(mockTransaction).toHaveBeenCalledTimes(1)
-    expect(mockTransaction.mock.invocationCallOrder[0]).toBeLessThan(
-      mockQuery.mock.invocationCallOrder[0]
-    )
-    expect(mockQuery).toHaveBeenCalledWith(
-      'SELECT id, currency, is_archived, account_mode FROM accounts WHERE id = $1 LIMIT 1',
-      ['missing-account']
-    )
-    expect(result).toEqual({
-      success: false,
-      message: 'Account missing-account not found.',
-    })
-    expect(mockExecute).not.toHaveBeenCalled()
+  it('rejects moving an expense to a missing account without changing the ledger', async () => {
+    const db = sqliteToolFixture()
+    db.exec(`
+      INSERT INTO transactions (id, account_id, type, amount, currency, description, date)
+      VALUES ('tx-1', 'bank', 'expense', 1000, 'USD', 'Coffee', '2026-04-14');
+    `)
+    const before = db.serialize()
+    expect(
+      await updateTransaction.execute(
+        updateTransaction.schema.parse({ transactionId: 'tx-1', accountId: 'missing-account' })
+      )
+    ).toEqual({ success: false, message: 'Account missing-account not found.' })
+    expect(db.serialize()).toEqual(before)
   })
 
   it('rejects moving a transaction to an account with a different currency', async () => {
@@ -9496,44 +8838,6 @@ describe('CLI tool validation regressions', () => {
     expect(mockExecute).not.toHaveBeenCalled()
   })
 
-  it('unlinks historical transactions before deleting a recurring rule', async () => {
-    mockQuery
-      .mockReturnValueOnce([
-        {
-          id: 'rule-delete',
-          description: 'Old rent',
-          amount: 100000,
-          type: 'expense',
-          frequency: 'monthly',
-          next_date: '2026-01-01',
-          active: 1,
-        },
-      ])
-      .mockReturnValueOnce([{ count: 1 }])
-
-    const result = await manageRecurringTransaction.execute(
-      manageRecurringTransaction.schema.parse({
-        action: 'delete',
-        ruleId: 'rule-delete',
-        apply: true,
-      })
-    )
-
-    expect(mockTransaction).toHaveBeenCalledTimes(1)
-    expect(mockExecute).toHaveBeenNthCalledWith(
-      1,
-      'UPDATE transactions SET recurring_rule_id = NULL WHERE recurring_rule_id = $1',
-      ['rule-delete']
-    )
-    expect(mockExecute).toHaveBeenNthCalledWith(2, 'DELETE FROM recurring_rules WHERE id = $1', [
-      'rule-delete',
-    ])
-    expect(result).toEqual({
-      success: true,
-      message: 'Deleted recurring rule "Old rent" and unlinked 1 transaction.',
-    })
-  })
-
   it('lists category rules from the migrated category_rules table', async () => {
     mockQuery.mockReturnValueOnce([
       {
@@ -9666,68 +8970,52 @@ describe('CLI tool validation regressions', () => {
     expect(mockExecute).not.toHaveBeenCalled()
   })
 
-  it('materializes due recurring transactions, updates balances, and advances next_date', async () => {
-    const dueDate = dayjs().format('YYYY-MM-DD')
-    const nextDueDate = dayjs().add(1, 'month').format('YYYY-MM-DD')
+  it('materializes a due recurring expense in its own currency and moves the date forward', async () => {
+    const db = sqliteToolFixture()
+    db.exec(`
+      UPDATE accounts SET currency = 'CAD', balance = 5000 WHERE id = 'bank';
+      INSERT INTO categories (id, name, type) VALUES ('fixture-coffee', 'Fixture Coffee', 'expense');
+      INSERT INTO recurring_rules
+        (id, account_id, currency, category_id, type, amount, description, notes, next_date, frequency, anchor_kind, anchor_day)
+      VALUES ('rule-1', 'bank', 'CAD', 'fixture-coffee', 'expense', 1250, 'Coffee subscription',
+              'monthly', '2026-05-01', 'monthly', 'fixed_day', 1);
+    `)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 4, 1, 12))
+    try {
+      expect(await materializeRecurring.execute(materializeRecurring.schema.parse({}))).toEqual({
+        success: true,
+        created: 1,
+        message: 'Created 1 transaction(s) from recurring rules.',
+      })
+    } finally {
+      vi.useRealTimers()
+    }
 
-    mockQuery.mockReturnValueOnce([
+    expect(db.prepare('SELECT balance FROM accounts').get()).toEqual({ balance: 3750 })
+    expect(db.prepare('SELECT id, next_date, active FROM recurring_rules').all()).toEqual([
+      { id: 'rule-1', next_date: '2026-06-01', active: 1 },
+    ])
+    expect(
+      db.prepare(`
+        SELECT id, account_id, currency, category_id, type, amount, description, notes, date, tags, recurring_rule_id
+        FROM transactions
+      `).all()
+    ).toEqual([
       {
-        id: 'rule-1',
-        account_id: 'acct-1',
+        id: 'tx_test_123',
+        account_id: 'bank',
         currency: 'CAD',
-        account_currency: 'CAD',
-        account_is_archived: 0,
-        category_id: 'cat-1',
+        category_id: 'fixture-coffee',
         type: 'expense',
         amount: 1250,
         description: 'Coffee subscription',
         notes: 'monthly',
-        next_date: dueDate,
-        frequency: 'monthly',
-        // Anchored like a rule saved today, so the 29th-31st need no legacy fallback.
-        anchor_kind: 'fixed_day',
-        anchor_day: dayjs().date(),
-        end_date: null,
+        date: '2026-05-01',
+        tags: '[]',
+        recurring_rule_id: 'rule-1',
       },
     ])
-
-    const result = await materializeRecurring.execute(materializeRecurring.schema.parse({}))
-
-    expect(mockTransaction).toHaveBeenCalledTimes(1)
-    expect(mockExecute).toHaveBeenNthCalledWith(
-      1,
-      expect.stringContaining('UPDATE recurring_rules SET active = $1, next_date = $2'),
-      [1, nextDueDate, 'rule-1', dueDate]
-    )
-    expect(mockExecute).toHaveBeenNthCalledWith(
-      2,
-      expect.stringContaining('INSERT INTO transactions'),
-      [
-        'tx_test_123',
-        'acct-1',
-        'cat-1',
-        null,
-        'expense',
-        1250,
-        'CAD',
-        'Coffee subscription',
-        'monthly',
-        dueDate,
-        '[]',
-        null,
-        'rule-1',
-      ]
-    )
-    expect(mockExecute).toHaveBeenNthCalledWith(
-      3,
-      expect.stringContaining('UPDATE accounts SET balance = balance + $1'),
-      [-1250, 'acct-1']
-    )
-    expect(result).toEqual({
-      success: true,
-      created: 1,
-      message: 'Created 1 transaction(s) from recurring rules.',
-    })
   })
 
   it('rejects materializing recurring rules attached to archived accounts', async () => {

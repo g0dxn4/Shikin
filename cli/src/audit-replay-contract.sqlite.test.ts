@@ -7,30 +7,18 @@ const state = vi.hoisted(() => ({
   db: null as Database.Database | null,
   id: 0,
   beforeBegin: null as (() => void) | null,
-  failSql: null as string | null,
-  trace: [] as unknown[],
 }))
 vi.mock('./database.js', () => ({
   query: (sql: string, params: unknown[] = []) =>
     state.db!.prepare(sql.replace(/\$\d+/g, '?')).all(...params),
-  execute: (sql: string, params: unknown[] = []) => {
-    state.trace.push(['execute', sql, params])
-    if (state.failSql && sql.includes(state.failSql)) throw new Error('injected inverse failure')
-    return { rowsAffected: state.db!.prepare(sql.replace(/\$\d+/g, '?')).run(...params).changes }
-  },
+  execute: (sql: string, params: unknown[] = []) => ({
+    rowsAffected: state.db!.prepare(sql.replace(/\$\d+/g, '?')).run(...params).changes,
+  }),
   transaction: (fn: () => unknown) => {
     const beforeBegin = state.beforeBegin
     state.beforeBegin = null
     beforeBegin?.()
-    state.trace.push(['begin'])
-    try {
-      const result = state.db!.transaction(fn).immediate()
-      state.trace.push(['commit'])
-      return result
-    } catch (error) {
-      state.trace.push(['rollback'])
-      throw error
-    }
+    return state.db!.transaction(fn).immediate()
   },
   DATABASE_BACKUP_SETTING_KEY: 'database_backups',
 }))
@@ -60,9 +48,39 @@ function resetDatabase() {
   )
   state.id = 0
   state.beforeBegin = null
-  state.failSql = null
-  state.trace = []
 }
+
+const inverseWrites = ['remove transaction', 'restore balance', 'append audit'] as const
+type InverseWrite = (typeof inverseWrites)[number]
+
+function observeInverseWrites(failAt?: InverseWrite) {
+  const db = state.db!
+  const writes: string[] = []
+  // Keep the observation outside the transaction so a rollback cannot erase it.
+  db.function('observe_inverse_write', (write: string) => {
+    expect(db.inTransaction).toBe(true)
+    writes.push(write)
+    return write === failAt ? 1 : 0
+  })
+  db.exec(`
+    CREATE TEMP TRIGGER watch_inverse_transaction AFTER DELETE ON transactions BEGIN
+      SELECT CASE WHEN observe_inverse_write('remove transaction')
+        THEN RAISE(ABORT, 'injected inverse failure') END;
+    END;
+    CREATE TEMP TRIGGER watch_inverse_balance AFTER UPDATE ON accounts
+      WHEN OLD.balance <> NEW.balance BEGIN
+      SELECT CASE WHEN observe_inverse_write('restore balance')
+        THEN RAISE(ABORT, 'injected inverse failure') END;
+    END;
+    CREATE TEMP TRIGGER watch_inverse_audit AFTER INSERT ON audit_log
+      WHEN NEW.action = 'undo' BEGIN
+      SELECT CASE WHEN observe_inverse_write('append audit')
+        THEN RAISE(ABORT, 'injected inverse failure') END;
+    END;
+  `)
+  return writes
+}
+
 function dump() {
   return (
     state.db!.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as {
@@ -462,7 +480,8 @@ describe('public audit replay protocol', () => {
     `)
   })
 
-  it('pins complete producer audit bytes and transaction inverse write ordering', async () => {
+  it('persists exact transaction producer and undo evidence in mutation order', async () => {
+    const opening = financialRows()
     await run('add-transaction', {
       accountId: 'a',
       type: 'expense',
@@ -472,7 +491,8 @@ describe('public audit replay protocol', () => {
       source: 'test',
       note: 'memo',
     })
-    expect(state.db!.prepare('SELECT * FROM audit_log').all()).toMatchInlineSnapshot(`
+    const createdAudit = state.db!.prepare('SELECT * FROM audit_log').all()
+    expect(createdAudit).toMatchInlineSnapshot(`
       [
         {
           "action": "create",
@@ -487,8 +507,8 @@ describe('public audit replay protocol', () => {
         },
       ]
     `)
-    state.trace = []
-    expect(await run('undo', { auditId: 'fixed-2', apply: true, note: 'revert' }))
+    const writes = observeInverseWrites()
+    expect(await run('undo', { auditId: 'fixed-2', apply: true, source: 'test', note: 'revert' }))
       .toMatchInlineSnapshot(`
         {
           "auditEntry": {
@@ -624,50 +644,34 @@ describe('public audit replay protocol', () => {
           },
         }
       `)
-    expect(state.trace).toMatchInlineSnapshot(`
-      [
-        [
-          "begin",
-        ],
-        [
-          "execute",
-          "DELETE FROM transactions WHERE id = $1",
-          [
-            "fixed-1",
-          ],
-        ],
-        [
-          "execute",
-          "UPDATE accounts SET balance = balance + $1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = $2",
-          [
-            100,
-            "a",
-          ],
-        ],
-        [
-          "execute",
-          "INSERT INTO audit_log (id, entity, entity_id, action, before_json, after_json, source, note, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-          [
-            "fixed-3",
-            "transaction",
-            "fixed-1",
-            "undo",
-            "{"auditEntryId":"fixed-2","originalAction":"create","beforeUndo":{"id":"fixed-1","accountId":"a","categoryId":null,"subcategoryId":null,"transferToAccountId":null,"type":"expense","amountCentavos":100,"currency":"USD","description":"Meal","notes":null,"status":"posted","source":"test","note":"memo","recurringRuleId":null,"tags":[],"isPlaceholder":false,"placeholderStatus":null,"resolvedAt":null,"resolvedByTransactionId":null,"placeholderReason":null,"placeholderParentTransactionId":null,"date":"2026-01-10","amount":1}}",
-            "{"auditEntryId":"fixed-2","undoAction":"delete","afterUndo":null,"balanceImpact":{"affectsBalances":true,"accounts":[{"accountId":"a","accountName":"Bank","previousBalance":9,"newBalance":10,"delta":1,"previousBalanceCentavos":900,"newBalanceCentavos":1000,"deltaCentavos":100}],"deltas":[{"accountId":"a","accountName":"Bank","previousBalance":9,"newBalance":10,"delta":1,"previousBalanceCentavos":900,"newBalanceCentavos":1000,"deltaCentavos":100}]}}",
-            "undo",
-            "revert",
-            "2026-01-15T12:00:00.000Z",
-          ],
-        ],
-        [
-          "commit",
-        ],
-      ]
-    `)
-    expect(JSON.stringify(financialRows())).toMatchInlineSnapshot(
-      `"{"transactions":[],"credit_card_statements":[],"accounts":[{"id":"a","name":"Bank","type":"checking","currency":"USD","balance":1000,"icon":null,"color":null,"is_archived":0,"is_primary":0,"created_at":"2026-01-15T12:00:00.000Z","updated_at":"2026-01-15T12:00:00.000Z","credit_limit":null,"statement_closing_day":null,"payment_due_day":null,"account_mode":"transactional","valuation_mode":"unresolved"},{"id":"b","name":"Card","type":"credit_card","currency":"USD","balance":2000,"icon":null,"color":null,"is_archived":0,"is_primary":0,"created_at":"2026-01-15T12:00:00.000Z","updated_at":"2026-01-15T12:00:00.000Z","credit_limit":null,"statement_closing_day":null,"payment_due_day":null,"account_mode":"transactional","valuation_mode":"unresolved"}],"audit_log":[{"id":"fixed-2","entity":"transaction","entity_id":"fixed-1","action":"create","before_json":"null","after_json":"{\\"transaction\\":{\\"id\\":\\"fixed-1\\",\\"accountId\\":\\"a\\",\\"categoryId\\":null,\\"subcategoryId\\":null,\\"transferToAccountId\\":null,\\"type\\":\\"expense\\",\\"amount\\":1,\\"amountCentavos\\":100,\\"currency\\":\\"USD\\",\\"description\\":\\"Meal\\",\\"notes\\":null,\\"status\\":\\"posted\\",\\"source\\":\\"test\\",\\"note\\":\\"memo\\",\\"recurringRuleId\\":null,\\"ledgerTreatment\\":\\"normal\\",\\"reportingTreatment\\":\\"normal\\",\\"transactionKind\\":\\"standard\\",\\"stagingBatchId\\":null,\\"finalizationId\\":null,\\"importSource\\":null,\\"importExternalId\\":null,\\"importFingerprint\\":null,\\"importContentFingerprint\\":null,\\"reconciliationId\\":null,\\"matchedTransactionId\\":null,\\"isArchived\\":false,\\"tags\\":[],\\"tagDetails\\":[],\\"isPlaceholder\\":false,\\"placeholderStatus\\":null,\\"resolvedAt\\":null,\\"resolvedByTransactionId\\":null,\\"placeholderReason\\":null,\\"placeholderParentTransactionId\\":null,\\"date\\":\\"2026-01-10\\"},\\"fxEvidence\\":null,\\"balanceChanges\\":[{\\"accountId\\":\\"a\\",\\"deltaCentavos\\":-100,\\"previousBalanceCentavos\\":1000,\\"newBalanceCentavos\\":900,\\"previousBalance\\":10,\\"newBalance\\":9}],\\"balances\\":[{\\"accountId\\":\\"a\\",\\"balanceCentavos\\":900,\\"balance\\":9}]}","source":"test","note":"memo","created_at":"2026-01-15T12:00:00.000Z"},{"id":"fixed-3","entity":"transaction","entity_id":"fixed-1","action":"undo","before_json":"{\\"auditEntryId\\":\\"fixed-2\\",\\"originalAction\\":\\"create\\",\\"beforeUndo\\":{\\"id\\":\\"fixed-1\\",\\"accountId\\":\\"a\\",\\"categoryId\\":null,\\"subcategoryId\\":null,\\"transferToAccountId\\":null,\\"type\\":\\"expense\\",\\"amountCentavos\\":100,\\"currency\\":\\"USD\\",\\"description\\":\\"Meal\\",\\"notes\\":null,\\"status\\":\\"posted\\",\\"source\\":\\"test\\",\\"note\\":\\"memo\\",\\"recurringRuleId\\":null,\\"tags\\":[],\\"isPlaceholder\\":false,\\"placeholderStatus\\":null,\\"resolvedAt\\":null,\\"resolvedByTransactionId\\":null,\\"placeholderReason\\":null,\\"placeholderParentTransactionId\\":null,\\"date\\":\\"2026-01-10\\",\\"amount\\":1}}","after_json":"{\\"auditEntryId\\":\\"fixed-2\\",\\"undoAction\\":\\"delete\\",\\"afterUndo\\":null,\\"balanceImpact\\":{\\"affectsBalances\\":true,\\"accounts\\":[{\\"accountId\\":\\"a\\",\\"accountName\\":\\"Bank\\",\\"previousBalance\\":9,\\"newBalance\\":10,\\"delta\\":1,\\"previousBalanceCentavos\\":900,\\"newBalanceCentavos\\":1000,\\"deltaCentavos\\":100}],\\"deltas\\":[{\\"accountId\\":\\"a\\",\\"accountName\\":\\"Bank\\",\\"previousBalance\\":9,\\"newBalance\\":10,\\"delta\\":1,\\"previousBalanceCentavos\\":900,\\"newBalanceCentavos\\":1000,\\"deltaCentavos\\":100}]}}","source":"undo","note":"revert","created_at":"2026-01-15T12:00:00.000Z"}],"app_data_state":[{"id":1,"database_id":"00000000000000000000000000000000","data_revision":6,"last_financial_write_at":"2026-01-15T12:00:00.000Z"}]}"`
-    )
+    expect(writes).toEqual(inverseWrites)
+    expect(financialRows()).toEqual({
+      ...opening,
+      audit_log: [
+        ...createdAudit,
+        {
+          id: 'fixed-3',
+          entity: 'transaction',
+          entity_id: 'fixed-1',
+          action: 'undo',
+          before_json:
+            '{"auditEntryId":"fixed-2","originalAction":"create","beforeUndo":{"id":"fixed-1","accountId":"a","categoryId":null,"subcategoryId":null,"transferToAccountId":null,"type":"expense","amountCentavos":100,"currency":"USD","description":"Meal","notes":null,"status":"posted","source":"test","note":"memo","recurringRuleId":null,"tags":[],"isPlaceholder":false,"placeholderStatus":null,"resolvedAt":null,"resolvedByTransactionId":null,"placeholderReason":null,"placeholderParentTransactionId":null,"date":"2026-01-10","amount":1}}',
+          after_json:
+            '{"auditEntryId":"fixed-2","undoAction":"delete","afterUndo":null,"balanceImpact":{"affectsBalances":true,"accounts":[{"accountId":"a","accountName":"Bank","previousBalance":9,"newBalance":10,"delta":1,"previousBalanceCentavos":900,"newBalanceCentavos":1000,"deltaCentavos":100}],"deltas":[{"accountId":"a","accountName":"Bank","previousBalance":9,"newBalance":10,"delta":1,"previousBalanceCentavos":900,"newBalanceCentavos":1000,"deltaCentavos":100}]}}',
+          source: 'test',
+          note: 'revert',
+          created_at: stamp,
+        },
+      ],
+      app_data_state: [
+        {
+          id: 1,
+          database_id: '00000000000000000000000000000000',
+          data_revision: 6,
+          last_financial_write_at: stamp,
+        },
+      ],
+    })
   })
 
   it('pins complete display-derived statement producer audit bytes', async () => {
@@ -776,6 +780,61 @@ describe('public audit replay protocol', () => {
     )
   })
 
+  it('restores the prior statement period, baseline and provenance on undo', async () => {
+    const before = statement({
+      statementStartDate: '2025-12-11',
+      paidAmountCentavos: 100,
+      status: 'partial',
+      source: 'bank',
+      note: 'before correction',
+    })
+    const after = { ...before, paidAmountCentavos: 200, note: 'after correction' }
+    liveStatement(after)
+    audit('credit_card_statement', 'update', { statement: before }, { statement: after })
+    const balances = financialRows().accounts
+
+    expect(
+      await run('undo', { auditId: 'audit', apply: true, source: 'fixture', note: 'rollback' })
+    ).toMatchObject({
+      success: true,
+      dryRun: false,
+      undone: { entityId: 's', inverseAction: 'update', afterUndo: before },
+    })
+    expect(
+      state.db!
+        .prepare(
+          `SELECT id, account_id, statement_start_date, statement_end_date, due_date, statement_balance,
+                  minimum_payment, paid_amount, unattributed_paid_amount, currency, status, source, note
+           FROM credit_card_statements`
+        )
+        .all()
+    ).toEqual([
+      {
+        id: 's',
+        account_id: 'b',
+        statement_start_date: '2025-12-11',
+        statement_end_date: '2026-01-10',
+        due_date: '2026-02-10',
+        statement_balance: 1000,
+        minimum_payment: 100,
+        paid_amount: 100,
+        unattributed_paid_amount: 100,
+        currency: 'USD',
+        status: 'partial',
+        source: 'bank',
+        note: 'before correction',
+      },
+    ])
+    expect(financialRows().accounts).toEqual(balances)
+    expect(
+      state.db!
+        .prepare("SELECT entity, entity_id, source, note FROM audit_log WHERE action = 'undo'")
+        .all()
+    ).toEqual([
+      { entity: 'credit_card_statement', entity_id: 's', source: 'fixture', note: 'rollback' },
+    ])
+  })
+
   it.each([
     'ledgerTreatment',
     'reportingTreatment',
@@ -855,6 +914,7 @@ describe('public audit replay protocol', () => {
   it('keeps statement current-state checks apply-only', async () => {
     liveStatement(statement({ paidAmountCentavos: 50 }))
     audit('credit_card_statement', 'create', null, { statement: statement() })
+    const before = dump()
     expect(await run('undo', { auditId: 'audit' })).toMatchInlineSnapshot(`
       {
         "auditEntry": {
@@ -920,7 +980,7 @@ describe('public audit replay protocol', () => {
         },
       }
     `)
-    const before = dump()
+    expect(dump()).toEqual(before)
     await expect(run('undo', { auditId: 'audit', apply: true })).rejects.toThrow(
       'Statement s changed after audit entry audit; refresh the undo preview.'
     )
@@ -1007,18 +1067,17 @@ describe('public audit replay protocol', () => {
     expect(state.db!.prepare('SELECT id FROM transactions').all()).toEqual([{ id: 't' }])
   })
 
-  it.each(['DELETE FROM transactions', 'UPDATE accounts SET balance', 'INSERT INTO audit_log'])(
-    'rolls back entity, balances, revisions and audit on %s failure',
-    async (sql) => {
-      liveTransaction()
-      audit('transaction', 'create', null, { transaction: tx() })
-      const before = dump()
-      state.failSql = sql
-      await expect(run('undo', { auditId: 'audit', apply: true })).rejects.toThrow(
-        'injected inverse failure'
-      )
-      expect(dump()).toEqual(before)
-      expect(state.trace.at(-1)).toEqual(['rollback'])
-    }
-  )
+  it.each(inverseWrites)('rolls back the entire ledger if it cannot %s', async (failAt) => {
+    liveTransaction()
+    audit('transaction', 'create', null, { transaction: tx() })
+    const writes = observeInverseWrites(failAt)
+    const before = dump()
+
+    await expect(run('undo', { auditId: 'audit', apply: true })).rejects.toThrow(
+      'injected inverse failure'
+    )
+    expect(writes).toEqual(inverseWrites.slice(0, inverseWrites.indexOf(failAt) + 1))
+    expect(state.db!.inTransaction).toBe(false)
+    expect(dump()).toEqual(before)
+  })
 })

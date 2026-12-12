@@ -114,7 +114,22 @@ function tx(overrides: Record<string, unknown> = {}) {
     ...overrides,
   }
 }
-function statement(overrides: Record<string, unknown> = {}) {
+type StatementFixture = {
+  id: string
+  accountId: string
+  statementStartDate: string | null
+  statementEndDate: string
+  dueDate: string
+  statementBalanceCentavos: number
+  minimumPaymentCentavos: number
+  paidAmountCentavos: number
+  currency: string
+  status: string
+  source: string | null
+  note: string | null
+}
+
+function statement(overrides: Partial<StatementFixture> = {}): StatementFixture {
   return {
     id: 's',
     accountId: 'b',

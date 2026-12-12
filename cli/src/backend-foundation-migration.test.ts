@@ -214,6 +214,15 @@ describe('021 backend remediation foundation', () => {
     }
   )
 
+  it('rejects later schema in a reopened legacy fixture even when its markers match', () => {
+    const db = migratedDatabase(19)
+    runHostedTestMigrations(db, 24)
+    runHostedTestMigrations(db, 24)
+
+    db.exec('CREATE TABLE budget_revisions (id TEXT PRIMARY KEY)')
+    expect(() => runHostedTestMigrations(db, 24)).toThrow(/24.*budget_revisions/)
+  })
+
   it('initializes fresh hosted schema once, with unknown last-write and independent random lineage', () => {
     const db = database()
     runHostedTestMigrations(db)

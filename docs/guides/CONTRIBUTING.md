@@ -276,12 +276,12 @@ It executes:
 
 - `pnpm release:preflight`
 - `pnpm check`
-- `pnpm test:run`: on `main`, in full in UTC (with the project's XDG isolation flags), `Pacific/Kiritimati` and `Pacific/Pago_Pago`. On pull requests, in full in UTC; the two Pacific zones run only date-sensitive suites (shared core, app date and data boundaries, CLI dated reports, FX, recurring and valuation), or the full suite when the change cannot be classified
+- `pnpm test:run`: on `main`, in full in UTC (with the project's XDG isolation flags), `Pacific/Kiritimati` and `Pacific/Pago_Pago`. On pull requests, in full in UTC; the two Pacific zones run a subset (all shared-core and CLI tests plus the relevant app areas), or the full suite when the change cannot be classified
 - `pnpm build:cli`, which also builds the web app, so there is no separate `pnpm build` step
 - Playwright e2e tests as two isolated jobs, `e2e (desktop)` and `e2e (mobile)`, each with its own checkout, one worker and its own report artifact
 - `cargo check --locked --all-targets` and `cargo test --locked` in `src-tauri` (Ubuntu 24.04, Rust 1.88.0). These use Tauri's development URL, not the release build's embedded `dist/`.
 
-A first `CI scope` job classifies each change. If the only differences are modifications to `README.md` or additions, edits or removals of the named README screenshots (`budgets-light`, `heatmap-dark`, `home-es-mobile`, `overview-light`, `transactions-dark` in `docs/images/`), CI skips the full jobs and runs `scripts/check-readme-links.py` for local README references. Any other path, an unusual file mode or a diff it cannot confirm runs full CI.
+A first `CI scope` job classifies each change. If the only differences are modifications to `README.md` or additions, edits or removals of the named README screenshots (`budgets-light`, `heatmap-dark`, `home-es-mobile`, `overview-light`, `transactions-dark` in `docs/images/`), CI skips the full jobs and runs the local README reference check. On a pull request that is enough. On `main`, the shortcut applies only when the preceding commit has a successful full CI run, so a README commit cannot cancel an untested earlier run; otherwise full CI runs. Any other path, an unusual file mode or a diff it cannot confirm runs full CI.
 
 The release workflow always runs `pnpm release:preflight` for the tag and keeps the signing and asset checks. It skips its repeat `pnpm check`, `pnpm test:run` and `pnpm build:cli` only when GitHub shows exactly one complete, successful `main` push CI run for the tagged commit with all seven required jobs (`checks`, `e2e (desktop)`, `e2e (mobile)`, `rust`, and the three `unit-tz` zones) successful. A missing, partial, forced, README-only or unverifiable run runs the full checks.
 

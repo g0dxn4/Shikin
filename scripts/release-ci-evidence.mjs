@@ -88,8 +88,8 @@ async function main(sha) {
   }
   console.log(
     runId === null
-      ? 'No verified full CI run; running full release checks.'
-      : `Reusing full CI run ${runId} for release commit ${sha}.`
+      ? `No verified full CI run for commit ${sha}.`
+      : `Verified full CI run ${runId} for commit ${sha}.`
   )
   if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `reuse=${runId !== null}\n`)
 }

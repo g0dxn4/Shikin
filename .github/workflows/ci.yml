@@ -17,6 +17,9 @@ jobs:
     name: CI scope
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
     steps:
@@ -27,7 +30,7 @@ jobs:
           persist-credentials: false
 
       - name: Classify the checked-out diff
-        id: scope
+        id: diff
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -74,23 +77,46 @@ jobs:
 
           mode=$(classify) || mode=unknown
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
-          case "$mode" in
+
+      - name: Setup Node for README checks
+        if: steps.diff.outputs.mode == 'readme'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+
+      # A new main push cancels an older run. Do not skip coverage the
+      # previous commit has not already passed.
+      - name: Verify prior main CI for README-only push
+        id: prior-ci
+        if: github.event_name == 'push' && steps.diff.outputs.mode == 'readme'
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release-ci-evidence.mjs "$BASE_SHA"
+
+      - name: Select checks
+        id: scope
+        env:
+          MODE: ${{ steps.diff.outputs.mode }}
+          REUSE_PRIOR_CI: ${{ steps.prior-ci.outputs.reuse }}
+        run: |
+          if [[ "$MODE" == readme && "$GITHUB_EVENT_NAME" == push && "$REUSE_PRIOR_CI" != true ]]; then
+            MODE=unknown
+            echo "Prior main commit lacks verified full CI; running full CI."
+          fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          case "$MODE" in
             readme)
               echo "README and screenshots only; running local reference checks, not full CI." |
                 tee -a "$GITHUB_STEP_SUMMARY"
               ;;
             changed) echo "Other changes; running checks, unit, browser and Rust jobs." ;;
-            unknown) echo "Diff could not be classified; running full CI in all time zones." ;;
+            unknown) echo "Running full CI in all time zones." ;;
           esac
 
-      - name: Setup Node for README checks
-        if: steps.scope.outputs.mode == 'readme'
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-
       - name: Verify local README references
-        if: steps.scope.outputs.mode == 'readme'
+        if: steps.diff.outputs.mode == 'readme'
         run: node scripts/check-readme-links.mjs
 
   checks:
@@ -224,14 +250,13 @@ jobs:
       - name: Full unit suite
         if: matrix.tz == 'UTC' || github.event_name != 'pull_request' || needs.scope.outputs.mode != 'changed'
         run: pnpm test:run
-      # Only classified PRs narrow the extra zones. Keep the shared core, app
-      # data/date boundaries, and CLI civil-date, recurring, FX and reporting cases.
+      # Only classified PRs narrow the extra zones. Keep the full ledger and
+      # CLI, plus app adapters, state, and calendar-facing views.
       - name: Date-sensitive unit suites in extra PR time zones
         if: matrix.tz != 'UTC' && github.event_name == 'pull_request' && needs.scope.outputs.mode == 'changed'
         run: |
           pnpm build:finance-core
           pnpm exec vitest run --maxWorkers=1 \
-            packages/finance-core/src/ src/lib/ src/stores/ src/hooks/ src/pages/ src/components/reports/ \
-            dated report budget category-spend scoped-adapter money-tools currency /fx transaction-fx \
-            recurring upcoming credit-card payment-links valuation investment-quote subscription-cost \
-            overview-account-comparison account-history net-worth
+            cli/src/ packages/finance-core/src/ src/lib/ src/stores/ src/hooks/ src/pages/ \
+            src/components/accounts/ src/components/budgets/ src/components/dashboard/ \
+            src/components/net-worth/ src/components/reports/ src/components/transactions/

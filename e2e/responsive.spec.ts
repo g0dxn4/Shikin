@@ -46,7 +46,7 @@ test.describe('mobile viewport', () => {
       await expect(page).toHaveURL(path)
       if (path === '/accounts') {
         await expect(
-          main.getByRole('heading', { level: 2, name: 'Accounts', exact: true }),
+          main.getByRole('heading', { level: 2, name: 'Accounts', exact: true })
         ).toBeVisible()
       }
       await routeReads.wait()

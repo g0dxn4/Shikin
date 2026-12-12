@@ -427,7 +427,9 @@ describe('CLI tool validation regressions', () => {
       })
       expect(
         db
-          .prepare('SELECT id, account_id, currency, type, amount, description, status FROM transactions')
+          .prepare(
+            'SELECT id, account_id, currency, type, amount, description, status FROM transactions'
+          )
           .all()
       ).toEqual([
         {
@@ -1977,7 +1979,9 @@ describe('CLI tool validation regressions', () => {
     })
 
     expect(
-      await upsertAccount.execute(upsertAccount.schema.parse({ accountId: 'bank', currency: 'EUR' }))
+      await upsertAccount.execute(
+        upsertAccount.schema.parse({ accountId: 'bank', currency: 'EUR' })
+      )
     ).toMatchObject({
       success: false,
       message: expect.stringContaining('1 linked monetary reference'),
@@ -2065,14 +2069,18 @@ describe('CLI tool validation regressions', () => {
       { id: 'bank', name: 'Everyday Checking', type: 'savings', balance: 1000 },
     ])
     expect(
-      db.prepare(`
+      db
+        .prepare(
+          `
         SELECT entity, entity_id, action,
                json_extract(before_json, '$.account.name') AS before_name,
                json_extract(before_json, '$.account.type') AS before_type,
                json_extract(after_json, '$.account.name') AS after_name,
                json_extract(after_json, '$.account.type') AS after_type
         FROM audit_log
-      `).all()
+      `
+        )
+        .all()
     ).toEqual([
       {
         entity: 'account',
@@ -5588,7 +5596,9 @@ describe('CLI tool validation regressions', () => {
     const before = db.serialize()
 
     expect(
-      await undo.execute(undo.schema.parse({ last: true, source: 'bank-import', command: 'create' }))
+      await undo.execute(
+        undo.schema.parse({ last: true, source: 'bank-import', command: 'create' })
+      )
     ).toMatchObject({
       success: true,
       dryRun: true,
@@ -8997,10 +9007,14 @@ describe('CLI tool validation regressions', () => {
       { id: 'rule-1', next_date: '2026-06-01', active: 1 },
     ])
     expect(
-      db.prepare(`
+      db
+        .prepare(
+          `
         SELECT id, account_id, currency, category_id, type, amount, description, notes, date, tags, recurring_rule_id
         FROM transactions
-      `).all()
+      `
+        )
+        .all()
     ).toEqual([
       {
         id: 'tx_test_123',

@@ -801,8 +801,8 @@ describe('public audit replay protocol', () => {
       undone: { entityId: 's', inverseAction: 'update', afterUndo: before },
     })
     expect(
-      state.db!
-        .prepare(
+      state
+        .db!.prepare(
           `SELECT id, account_id, statement_start_date, statement_end_date, due_date, statement_balance,
                   minimum_payment, paid_amount, unattributed_paid_amount, currency, status, source, note
            FROM credit_card_statements`
@@ -827,8 +827,8 @@ describe('public audit replay protocol', () => {
     ])
     expect(financialRows().accounts).toEqual(balances)
     expect(
-      state.db!
-        .prepare("SELECT entity, entity_id, source, note FROM audit_log WHERE action = 'undo'")
+      state
+        .db!.prepare("SELECT entity, entity_id, source, note FROM audit_log WHERE action = 'undo'")
         .all()
     ).toEqual([
       { entity: 'credit_card_statement', entity_id: 's', source: 'fixture', note: 'rollback' },

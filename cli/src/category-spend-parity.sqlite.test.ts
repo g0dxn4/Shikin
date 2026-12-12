@@ -1609,7 +1609,9 @@ describe('C: edge cases and open reporting questions', () => {
       repayments: [ { transactionId: 'card-payment', linkIds: [ 'link' ], status: 'excluded_full_parent' } ], budget: 10,
     })
     state.db.exec("UPDATE transactions SET category_id = NULL WHERE id = 'card-payment'")
-    expect((await sanity()).findings.filter((row: { type: string }) => row.type === 'missing_category')).toStrictEqual([])
+    expect(
+      (await sanity()).findings.filter((row: { type: string }) => row.type === 'missing_category')
+    ).toStrictEqual([])
   })
 
   it('F2: labels a dangling category as its own complete Deleted category line everywhere', async () => {
@@ -1802,9 +1804,17 @@ describe('C: edge cases and open reporting questions', () => {
       top: recap.totalsByCurrency[0].topCategories,
       missing: (await sanity()).findings
         .filter((row: { type: string }) => row.type === 'missing_category')
-        .map(({ transactionId, message, amountCentavos }: {
-          transactionId: string; message: string; amountCentavos: number
-        }) => ({ transactionId, message, amountCentavos })),
+        .map(
+          ({
+            transactionId,
+            message,
+            amountCentavos,
+          }: {
+            transactionId: string
+            message: string
+            amountCentavos: number
+          }) => ({ transactionId, message, amountCentavos })
+        ),
     }).toStrictEqual({
       biggestExpense: { description: 'split-parent', amount: 60.01, category: 'Split expense' },
       top: [
@@ -1813,11 +1823,14 @@ describe('C: edge cases and open reporting questions', () => {
         { category: 'Deleted category', total: 2, count: 1 },
         { category: 'Uncategorized', total: 0, count: 1 },
       ],
-      missing: [{
-        transactionId: 'split-with-deleted-category',
-        message: 'Expense transaction split-with-deleted-category has a split with a missing or deleted category.',
-        amountCentavos: 500,
-      }],
+      missing: [
+        {
+          transactionId: 'split-with-deleted-category',
+          message:
+            'Expense transaction split-with-deleted-category has a split with a missing or deleted category.',
+          amountCentavos: 500,
+        },
+      ],
     })
     expect(changes.get()).toBe(before)
   })
@@ -1825,28 +1838,52 @@ describe('C: edge cases and open reporting questions', () => {
   it('keeps pending and large findings independent and limits matching rows before redaction', async () => {
     tx('pending-large', 100000, '2026-06-11', null)
     tx('pending-new', 100, '2026-06-12', null)
+    tx('pending-bridge', 125000, '2026-06-09', null)
     tx('staged-new', 200, today, null)
     tx('excluded-large', 120000, '2026-06-10', null)
     tx('cleared-on-boundary', 150, '2026-05-19', null)
     tx('older-uncategorized', 150, '2026-05-18', null)
     state.db.exec(`
       UPDATE transactions SET status = 'pending' WHERE id LIKE 'pending-%';
+      UPDATE transactions SET transaction_kind = 'reconciliation_bridge' WHERE id = 'pending-bridge';
       UPDATE transactions SET status = 'cleared' WHERE id = 'cleared-on-boundary';
       UPDATE transactions SET ledger_treatment = 'staged_no_balance_impact' WHERE id = 'staged-new';
       UPDATE transactions SET reporting_treatment = 'exclude_from_cashflow' WHERE id = 'excluded-large';
     `)
-    const hygieneTypes = ['missing_category', 'old_pending_transaction', 'unusually_large_transaction']
+    const hygieneTypes = [
+      'missing_category',
+      'old_pending_transaction',
+      'unusually_large_transaction',
+    ]
     const full = await sanity()
-    expect(full.findings.filter(({ type }: { type: string }) => hygieneTypes.includes(type))).toMatchObject([
+    expect(
+      full.findings.filter(({ type }: { type: string }) => hygieneTypes.includes(type))
+    ).toMatchObject([
       { type: 'old_pending_transaction', transactionId: 'pending-large' },
-      { type: 'unusually_large_transaction', transactionId: 'pending-large', amountCentavos: 100000 },
+      {
+        type: 'unusually_large_transaction',
+        transactionId: 'pending-large',
+        amountCentavos: 100000,
+      },
       { type: 'unusually_large_transaction', transactionId: 'excluded-large' },
       { type: 'missing_category', transactionId: 'cleared-on-boundary' },
     ])
     const limited = await run('finance-sanity-check', { asOf: today, redacted: true, limit: 1 })
-    expect(limited.findings.filter(({ type }: { type: string }) => hygieneTypes.includes(type))).toMatchObject([
-      { type: 'old_pending_transaction', transactionId: 'pending-large', accountName: '[REDACTED]', description: '[REDACTED]' },
-      { type: 'unusually_large_transaction', transactionId: 'pending-large', accountName: '[REDACTED]', description: '[REDACTED]' },
+    expect(
+      limited.findings.filter(({ type }: { type: string }) => hygieneTypes.includes(type))
+    ).toMatchObject([
+      {
+        type: 'old_pending_transaction',
+        transactionId: 'pending-large',
+        accountName: '[REDACTED]',
+        description: '[REDACTED]',
+      },
+      {
+        type: 'unusually_large_transaction',
+        transactionId: 'pending-large',
+        accountName: '[REDACTED]',
+        description: '[REDACTED]',
+      },
     ])
   })
 
@@ -1869,8 +1906,18 @@ describe('C: edge cases and open reporting questions', () => {
     tx('june-null', 2100, today, null)
     tx('june-literal', 3000, today, 'uncategorized')
     expect(anomalySpikes(await anomalies())).toStrictEqual([
-      { title: 'Uncategorized spending spike', amount: 21, description: 'Current pace projects MX$35.00 this month, about 3400% above the recent average.' },
-      { title: 'Literal id spending spike', amount: 30, description: 'Current pace projects MX$50.00 this month, about 150% above the recent average.' },
+      {
+        title: 'Uncategorized spending spike',
+        amount: 21,
+        description:
+          'Current pace projects MX$35.00 this month, about 3400% above the recent average.',
+      },
+      {
+        title: 'Literal id spending spike',
+        amount: 30,
+        description:
+          'Current pace projects MX$50.00 this month, about 150% above the recent average.',
+      },
     ])
   })
 

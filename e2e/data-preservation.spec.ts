@@ -34,6 +34,8 @@ const PROTECTED_TABLES = [
   'budget_revisions',
   'budget_periods',
   'exchange_rates',
+  'manual_exchange_rates',
+  'transaction_fx_evidence',
   'goals',
   'investments',
   'receivables',

@@ -73,10 +73,11 @@ function assertLegacyBoundary(
     .prepare<[], { id: number; name: string }>('SELECT id, name FROM _migrations ORDER BY id')
     .all()
   if (
-    markers.at(-1)?.id !== through ||
+    markers[markers.length - 1]?.id !== through ||
     markers.length !== expectedMigrations.length ||
     markers.some(
-      ({ id, name }, index) => name !== expectedMigrations[index] || id !== Number.parseInt(name, 10)
+      ({ id, name }, index) =>
+        name !== expectedMigrations[index] || id !== Number.parseInt(name, 10)
     )
   ) {
     const actual = markers.map(({ id, name }) => `${id}: ${name}`).join(', ')
@@ -103,7 +104,11 @@ function assertLegacyBoundary(
   for (const [table, requiredColumns] of Object.entries(legacyColumnVersions)) {
     const columns = db.prepare<[], { name: string }>(`PRAGMA table_info(${table})`).all()
     for (const [column, introduced] of Object.entries(requiredColumns))
-      assertPresence(`${table}.${column}`, introduced, columns.some(({ name }) => name === column))
+      assertPresence(
+        `${table}.${column}`,
+        introduced,
+        columns.some(({ name }) => name === column)
+      )
   }
 }
 

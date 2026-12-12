@@ -185,7 +185,7 @@ function normalizeGenerated(value: unknown): unknown {
   return visit(value)
 }
 
-// Block A: complete public results on the original SQL, including array order.
+// Block A: complete public results, including array order.
 describe('A: public characterization', () => {
   beforeEach(seedCategoryLedger)
 
@@ -952,7 +952,7 @@ const expectedOutputs: Record<string, unknown> = {
         currency: 'USD', totalExpenses: 1, totalIncome: 0, previousExpenses: 1.01, previousIncome: 0, expenseChange: '-1%',
         incomeChange: '0%', savings: -1, savingsRate: 0,
         topCategories: [ { category: 'Coffee', total: 0.34, count: 1 }, { category: 'Food', total: 0.33, count: 1 }, { category: 'Transport', total: 0.33, count: 1 } ],
-        biggestExpense: { description: 'usd-split', amount: 1, category: 'Other Expenses' },
+        biggestExpense: { description: 'usd-split', amount: 1, category: 'Split expense' },
       },
     ],
     message: 'Generated monthly recap with per-currency totals. See totalsByCurrency for exact figures; no FX conversion was applied.',
@@ -1096,7 +1096,7 @@ const expectedOutputs: Record<string, unknown> = {
         currency: 'USD', totalExpenses: 1, totalIncome: 0, previousExpenses: 0, previousIncome: 0, expenseChange: '+100%',
         incomeChange: '0%', savings: undefined, savingsRate: undefined,
         topCategories: [ { category: 'Coffee', total: 0.34, count: 1 }, { category: 'Food', total: 0.33, count: 1 }, { category: 'Transport', total: 0.33, count: 1 } ],
-        biggestExpense: { description: 'usd-split', amount: 1, category: 'Other Expenses' },
+        biggestExpense: { description: 'usd-split', amount: 1, category: 'Split expense' },
       },
     ],
     message: 'Generated weekly recap with per-currency totals. See totalsByCurrency for exact figures; no FX conversion was applied.',
@@ -1276,7 +1276,7 @@ const expectedOutputs: Record<string, unknown> = {
   },
   'sanity-today': {
     success: true, complete: true, asOf: '2026-06-18', daysAhead: 30, cutoffDate: '2026-07-18', redacted: false,
-    status: 'critical', summary: { totalFindings: 14, critical: 2, warning: 10, info: 2 },
+    status: 'critical', summary: { totalFindings: 10, critical: 2, warning: 6, info: 2 },
     findings: [
       expectedDuplicateCoffeeFinding,
       {
@@ -1300,27 +1300,7 @@ const expectedOutputs: Record<string, unknown> = {
         date: '2026-06-17', amount: 3.5, amountCentavos: 350, currency: 'MXN',
       },
       {
-        severity: 'warning', type: 'missing_category', message: 'Expense transaction mxn-split is missing a category.',
-        transactionId: 'mxn-split', accountId: 'mxn', accountName: 'Peso cash', description: 'mxn-split', date: '2026-06-15',
-        amount: 60.01, amountCentavos: 6001, currency: 'MXN',
-      },
-      {
-        severity: 'warning', type: 'missing_category', message: 'Expense transaction excluded is missing a category.',
-        transactionId: 'excluded', accountId: 'mxn', accountName: 'Peso cash', description: 'excluded', date: '2026-06-12',
-        amount: 100, amountCentavos: 10000, currency: 'MXN',
-      },
-      {
-        severity: 'warning', type: 'missing_category', message: 'Expense transaction staged is missing a category.',
-        transactionId: 'staged', accountId: 'mxn', accountName: 'Peso cash', description: 'staged', date: '2026-06-11',
-        amount: 100, amountCentavos: 10000, currency: 'MXN',
-      },
-      {
         severity: 'warning', type: 'old_pending_transaction', message: 'Pending transaction pending is older than 7 days.',
-        transactionId: 'pending', accountId: 'mxn', accountName: 'Peso cash', description: 'pending', date: '2026-06-10',
-        amount: 100, amountCentavos: 10000, currency: 'MXN',
-      },
-      {
-        severity: 'warning', type: 'missing_category', message: 'Expense transaction pending is missing a category.',
         transactionId: 'pending', accountId: 'mxn', accountName: 'Peso cash', description: 'pending', date: '2026-06-10',
         amount: 100, amountCentavos: 10000, currency: 'MXN',
       },
@@ -1347,11 +1327,11 @@ const expectedOutputs: Record<string, unknown> = {
         createdAt: '<ISO timestamp>', message: 'Recent provenance-tagged write <generated id 2> from cli.',
       },
     ],
-    message: 'Finance sanity check found 14 finding(s): 2 critical, 10 warning, 2 info.',
+    message: 'Finance sanity check found 10 finding(s): 2 critical, 6 warning, 2 info.',
   },
   'sanity-end': {
     success: true, complete: true, asOf: '2026-06-30', daysAhead: 30, cutoffDate: '2026-07-30', redacted: false,
-    status: 'critical', summary: { totalFindings: 12, critical: 2, warning: 10, info: 0 },
+    status: 'critical', summary: { totalFindings: 8, critical: 2, warning: 6, info: 0 },
     findings: [
       expectedDuplicateCoffeeFinding,
       {
@@ -1375,27 +1355,7 @@ const expectedOutputs: Record<string, unknown> = {
         date: '2026-06-17', amount: 3.5, amountCentavos: 350, currency: 'MXN',
       },
       {
-        severity: 'warning', type: 'missing_category', message: 'Expense transaction mxn-split is missing a category.',
-        transactionId: 'mxn-split', accountId: 'mxn', accountName: 'Peso cash', description: 'mxn-split', date: '2026-06-15',
-        amount: 60.01, amountCentavos: 6001, currency: 'MXN',
-      },
-      {
-        severity: 'warning', type: 'missing_category', message: 'Expense transaction excluded is missing a category.',
-        transactionId: 'excluded', accountId: 'mxn', accountName: 'Peso cash', description: 'excluded', date: '2026-06-12',
-        amount: 100, amountCentavos: 10000, currency: 'MXN',
-      },
-      {
-        severity: 'warning', type: 'missing_category', message: 'Expense transaction staged is missing a category.',
-        transactionId: 'staged', accountId: 'mxn', accountName: 'Peso cash', description: 'staged', date: '2026-06-11',
-        amount: 100, amountCentavos: 10000, currency: 'MXN',
-      },
-      {
         severity: 'warning', type: 'old_pending_transaction', message: 'Pending transaction pending is older than 7 days.',
-        transactionId: 'pending', accountId: 'mxn', accountName: 'Peso cash', description: 'pending', date: '2026-06-10',
-        amount: 100, amountCentavos: 10000, currency: 'MXN',
-      },
-      {
-        severity: 'warning', type: 'missing_category', message: 'Expense transaction pending is missing a category.',
         transactionId: 'pending', accountId: 'mxn', accountName: 'Peso cash', description: 'pending', date: '2026-06-10',
         amount: 100, amountCentavos: 10000, currency: 'MXN',
       },
@@ -1412,7 +1372,7 @@ const expectedOutputs: Record<string, unknown> = {
         message: 'Other Expenses are above the configured threshold for the current month.',
       },
     ],
-    message: 'Finance sanity check found 12 finding(s): 2 critical, 10 warning, 0 info.',
+    message: 'Finance sanity check found 8 finding(s): 2 critical, 6 warning, 0 info.',
   },
   'summary-today': {
     success: true, reason: null, detail: 'full', basis: 'gross_cashflow', currency: 'MXN',
@@ -1596,7 +1556,7 @@ const expectedOutputs: Record<string, unknown> = {
   },
 }
 
-// Block C: intentional differences and existing bugs, not desired behavior.
+// Block C: intentional differences and edge cases.
 const monthly = () => run('get-spending-recap', { type: 'monthly' })
 const trends = () => run('analyze-spending-trends', { months: 3 })
 const anomalies = () => run('get-spending-anomalies')
@@ -1614,7 +1574,7 @@ function otherFindings(result: { findings: Array<{ type: string; categoryId: str
     .map(({ categoryId, amountCentavos }) => [categoryId, amountCentavos])
 }
 
-describe('C: current behavior, not desired behavior (open questions and known bugs)', () => {
+describe('C: edge cases and open reporting questions', () => {
   it('F1: excludes a fully linked card payment from every all-accounts spending figure', async () => {
     budget('a-other')
     tx('may-other', 500, '2026-05-20', 'a-other')
@@ -1648,6 +1608,8 @@ describe('C: current behavior, not desired behavior (open questions and known bu
       summary: [ { currency: 'MXN', categoryId: 'a-other', category: 'Other', categoryKey: 'a-other', amount: 10, transactionCount: 1, percentage: 100 } ],
       repayments: [ { transactionId: 'card-payment', linkIds: [ 'link' ], status: 'excluded_full_parent' } ], budget: 10,
     })
+    state.db.exec("UPDATE transactions SET category_id = NULL WHERE id = 'card-payment'")
+    expect((await sanity()).findings.filter((row: { type: string }) => row.type === 'missing_category')).toStrictEqual([])
   })
 
   it('F2: labels a dangling category as its own complete Deleted category line everywhere', async () => {
@@ -1805,13 +1767,25 @@ describe('C: current behavior, not desired behavior (open questions and known bu
     })
   })
 
-  it('bugs 2 and 3: uses the largest parent category and flags split, pending, staged and excluded rows', async () => {
+  it('uses split categories for posted spending and labels the largest split as a whole expense', async () => {
     tx('split-parent', 6001, today, null)
     split('food-allocation', 'split-parent', 'food', 4001)
     split('transport-allocation', 'split-parent', 'transport', 2000)
+    tx('split-with-deleted-category', 500, today, 'food')
+    split('known-allocation', 'split-with-deleted-category', 'transport', 300)
+    split('deleted-allocation', 'split-with-deleted-category', 'gone', 200)
+    // Preserve a dangling legacy allocation that still points to a deleted category.
+    state.db.pragma('foreign_keys = OFF')
+    try {
+      state.db.exec("DELETE FROM categories WHERE id = 'gone'")
+    } finally {
+      state.db.pragma('foreign_keys = ON')
+    }
     tx('pending', 100, today, null)
     tx('staged', 200, today, null)
     tx('excluded', 300, today, null)
+    tx('zero', 0, today, null)
+    tx('income', 400, today, null, 'mxn', 'income')
     state.db.exec(`
       UPDATE transactions SET status = 'pending' WHERE id = 'pending';
       UPDATE transactions SET ledger_treatment = 'staged_no_balance_impact' WHERE id = 'staged';
@@ -1819,12 +1793,61 @@ describe('C: current behavior, not desired behavior (open questions and known bu
     `)
     rate()
     tx('small-usd', 100, today, 'food', 'usd')
+    const changes = state.db.prepare('SELECT total_changes()').pluck()
+    const before = changes.get()
+
     const recap = await monthly()
     expect({
       biggestExpense: recap.totalsByCurrency[0].biggestExpense,
       top: recap.totalsByCurrency[0].topCategories,
-      missing: (await sanity()).findings.filter((row: { type: string }) => row.type === 'missing_category').map((row: { transactionId: string }) => row.transactionId),
-    }).toStrictEqual({ biggestExpense: { description: 'split-parent', amount: 60.01, category: 'Uncategorized' }, top: [ { category: 'Food', total: 40.01, count: 1 }, { category: 'Transport', total: 20, count: 1 } ], missing: [ 'staged', 'split-parent', 'pending', 'excluded' ] })
+      missing: (await sanity()).findings
+        .filter((row: { type: string }) => row.type === 'missing_category')
+        .map(({ transactionId, message, amountCentavos }: {
+          transactionId: string; message: string; amountCentavos: number
+        }) => ({ transactionId, message, amountCentavos })),
+    }).toStrictEqual({
+      biggestExpense: { description: 'split-parent', amount: 60.01, category: 'Split expense' },
+      top: [
+        { category: 'Food', total: 40.01, count: 1 },
+        { category: 'Transport', total: 23, count: 2 },
+        { category: 'Deleted category', total: 2, count: 1 },
+        { category: 'Uncategorized', total: 0, count: 1 },
+      ],
+      missing: [{
+        transactionId: 'split-with-deleted-category',
+        message: 'Expense transaction split-with-deleted-category has a split with a missing or deleted category.',
+        amountCentavos: 500,
+      }],
+    })
+    expect(changes.get()).toBe(before)
+  })
+
+  it('keeps pending and large findings independent and limits matching rows before redaction', async () => {
+    tx('pending-large', 100000, '2026-06-11', null)
+    tx('pending-new', 100, '2026-06-12', null)
+    tx('staged-new', 200, today, null)
+    tx('excluded-large', 120000, '2026-06-10', null)
+    tx('cleared-on-boundary', 150, '2026-05-19', null)
+    tx('older-uncategorized', 150, '2026-05-18', null)
+    state.db.exec(`
+      UPDATE transactions SET status = 'pending' WHERE id LIKE 'pending-%';
+      UPDATE transactions SET status = 'cleared' WHERE id = 'cleared-on-boundary';
+      UPDATE transactions SET ledger_treatment = 'staged_no_balance_impact' WHERE id = 'staged-new';
+      UPDATE transactions SET reporting_treatment = 'exclude_from_cashflow' WHERE id = 'excluded-large';
+    `)
+    const hygieneTypes = ['missing_category', 'old_pending_transaction', 'unusually_large_transaction']
+    const full = await sanity()
+    expect(full.findings.filter(({ type }: { type: string }) => hygieneTypes.includes(type))).toMatchObject([
+      { type: 'old_pending_transaction', transactionId: 'pending-large' },
+      { type: 'unusually_large_transaction', transactionId: 'pending-large', amountCentavos: 100000 },
+      { type: 'unusually_large_transaction', transactionId: 'excluded-large' },
+      { type: 'missing_category', transactionId: 'cleared-on-boundary' },
+    ])
+    const limited = await run('finance-sanity-check', { asOf: today, redacted: true, limit: 1 })
+    expect(limited.findings.filter(({ type }: { type: string }) => hygieneTypes.includes(type))).toMatchObject([
+      { type: 'old_pending_transaction', transactionId: 'pending-large', accountName: '[REDACTED]', description: '[REDACTED]' },
+      { type: 'unusually_large_transaction', transactionId: 'pending-large', accountName: '[REDACTED]', description: '[REDACTED]' },
+    ])
   })
 
   it('applies the same budget account scope in recap, health and budget status', async () => {
@@ -1839,15 +1862,15 @@ describe('C: current behavior, not desired behavior (open questions and known bu
     }).toStrictEqual({ recap: 1000, health: 1000, budget: 10 })
   })
 
-  it('bug 5: a literal uncategorized id overwrites the null-category spike baseline', async () => {
+  it('compares the null category and a category with literal ID uncategorized to their own histories', async () => {
     state.db.exec("INSERT INTO categories (id, name, type) VALUES ('uncategorized', 'Literal id', 'expense')")
     tx('may-null', 300, '2026-05-20', null)
     tx('may-literal', 6000, '2026-05-20', 'uncategorized')
     tx('june-null', 2100, today, null)
     tx('june-literal', 3000, today, 'uncategorized')
     expect(anomalySpikes(await anomalies())).toStrictEqual([
+      { title: 'Uncategorized spending spike', amount: 21, description: 'Current pace projects MX$35.00 this month, about 3400% above the recent average.' },
       { title: 'Literal id spending spike', amount: 30, description: 'Current pace projects MX$50.00 this month, about 150% above the recent average.' },
-      { title: 'Uncategorized spending spike', amount: 21, description: 'Current pace projects MX$35.00 this month, about 75% above the recent average.' },
     ])
   })
 

@@ -149,13 +149,17 @@ export async function detectSpendingAnomaliesSummary(largeTransactionThreshold: 
     historicalEnd,
     'group_order'
   )
-  const averagesByCategory = new Map<string, number>()
+  const averagesByCurrency = new Map<string, Map<string | null, number>>()
   for (const row of historicalCategorySpend) {
-    averagesByCategory.set(`${row.currency}:${row.category_id ?? 'uncategorized'}`, row.total / 3)
+    let averagesByCategory = averagesByCurrency.get(row.currency)
+    if (!averagesByCategory) {
+      averagesByCategory = new Map()
+      averagesByCurrency.set(row.currency, averagesByCategory)
+    }
+    averagesByCategory.set(row.category_id, row.total / 3)
   }
   for (const row of currentCategorySpend) {
-    const key = `${row.currency}:${row.category_id ?? 'uncategorized'}`
-    const averageMonthly = averagesByCategory.get(key)
+    const averageMonthly = averagesByCurrency.get(row.currency)?.get(row.category_id)
     if (!averageMonthly) continue
     const projected = row.total * projectionFactor
     const ratio = projected / averageMonthly

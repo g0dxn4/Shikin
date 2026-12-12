@@ -1,4 +1,8 @@
-import { reportingReadFailure, readNativeCategorySpend } from '../reporting-read.js'
+import {
+  REPORTED_CASH_FLOW_SQL,
+  reportingReadFailure,
+  readNativeCategorySpend,
+} from '../reporting-read.js'
 import { z, query, fromCentavos, dayjs, isoDate, type ToolDefinition } from './shared.js'
 import { findTransactionDuplicate, transactionDuplicateReason } from '../duplicate-detection.js'
 import { paymentAmounts, effectiveStatementStatus } from '../statement-read.js'
@@ -451,28 +455,40 @@ function getTransactionHygieneFindings(input: {
     description: string
     amount: number
     currency: string | null
-    type: string
     date: string
-    status: string | null
-    category_id: string | null
-    category_row_id: string | null
     account_id: string
     account_name: string | null
+    old_pending: number
+    unusually_large: number
+    category_issue: 'missing' | 'deleted' | 'split_missing' | null
   }>(
-    `SELECT t.id, t.description, t.amount, t.currency, t.type, t.date, t.status,
-            t.category_id, c.id AS category_row_id, t.account_id, a.name AS account_name
-     FROM transactions t
-     LEFT JOIN accounts a ON a.id = t.account_id
-     LEFT JOIN categories c ON c.id = t.category_id
-      WHERE (
-        (COALESCE(NULLIF(TRIM(t.status), ''), 'posted') = 'pending' AND t.date <= $1)
-        OR (t.type = 'expense' AND c.id IS NULL AND t.date >= $2)
-        OR (ABS(t.amount) >= $3 AND t.date >= $4)
-      )
-        AND COALESCE(t.is_archived, 0) = 0
-        AND COALESCE(t.transaction_kind, 'standard') <> 'reconciliation_bridge'
-      ORDER BY t.date DESC, t.id DESC
-      LIMIT $5`,
+    `WITH hygiene AS (
+       SELECT t.id, t.description, t.amount, t.currency, t.date, t.account_id,
+              a.name AS account_name,
+              (t.status IS 'pending' AND t.date <= $1) AS old_pending,
+              (t.date >= $2 AND ABS(t.amount) >= $3) AS unusually_large,
+              CASE WHEN t.date >= $4 AND t.type = 'expense' AND t.amount > 0
+                         AND ${REPORTED_CASH_FLOW_SQL}
+              THEN CASE
+                WHEN EXISTS (
+                  SELECT 1 FROM transaction_splits s
+                  LEFT JOIN categories sc ON sc.id = s.category_id
+                  WHERE s.transaction_id = t.id AND sc.id IS NULL
+                ) THEN 'split_missing'
+                WHEN c.id IS NULL AND NOT EXISTS (
+                  SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id
+                ) THEN CASE WHEN t.category_id IS NULL THEN 'missing' ELSE 'deleted' END
+              END END AS category_issue
+       FROM transactions t
+       LEFT JOIN accounts a ON a.id = t.account_id
+       LEFT JOIN categories c ON c.id = t.category_id
+       WHERE COALESCE(t.is_archived, 0) = 0
+         AND COALESCE(t.transaction_kind, 'standard') <> 'reconciliation_bridge'
+     )
+     SELECT * FROM hygiene
+     WHERE old_pending OR unusually_large OR category_issue IS NOT NULL
+     ORDER BY date DESC, id DESC
+     LIMIT $5`,
     [staleDate, recentDate, input.largeAmountCentavos, recentDate, input.limit]
   )
   const findings: FinanceSanityFinding[] = []
@@ -487,7 +503,7 @@ function getTransactionHygieneFindings(input: {
       amountCentavos: row.amount,
       currency: row.currency,
     }
-    if ((row.status ?? 'posted') === 'pending' && row.date <= staleDate) {
+    if (row.old_pending) {
       addFinding(
         findings,
         'warning',
@@ -496,26 +512,22 @@ function getTransactionHygieneFindings(input: {
         base
       )
     }
-    if (row.type === 'expense' && row.date >= recentDate) {
-      if (row.category_id === null)
-        addFinding(
-          findings,
-          'warning',
-          'missing_category',
-          `Expense transaction ${row.id} is missing a category.`,
-          base
-        )
-      else if (row.category_row_id === null)
-        // Recategorise it: its own "Deleted category" line in every report until then.
-        addFinding(
-          findings,
-          'warning',
-          'missing_category',
-          `Expense transaction ${row.id} points to a deleted category.`,
-          base
-        )
+    if (row.category_issue) {
+      const reason =
+        row.category_issue === 'missing'
+          ? 'is missing a category'
+          : row.category_issue === 'deleted'
+            ? 'points to a deleted category'
+            : 'has a split with a missing or deleted category'
+      addFinding(
+        findings,
+        'warning',
+        'missing_category',
+        `Expense transaction ${row.id} ${reason}.`,
+        base
+      )
     }
-    if (Math.abs(row.amount) >= input.largeAmountCentavos && row.date >= recentDate) {
+    if (row.unusually_large) {
       addFinding(
         findings,
         'info',

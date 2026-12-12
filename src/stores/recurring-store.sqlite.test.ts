@@ -33,7 +33,7 @@ vi.mock('./transaction-store', () => ({
   useTransactionStore: { getState: () => ({ fetch: async () => {} }) },
 }))
 
-import { useRecurringStore } from './recurring-store'
+import { RecurringRuleStaleError, useRecurringStore } from './recurring-store'
 
 const count = (sql: string) => (state.db!.prepare(sql).pluck().get() as number) ?? 0
 
@@ -66,7 +66,7 @@ describe('removing a recurring rule on real SQLite', () => {
         .sort()
     ).toEqual(['rule-1', 'rule-2'])
 
-    await useRecurringStore.getState().remove('rule-1')
+    await useRecurringStore.getState().remove(useRecurringStore.getState().getById('rule-1')!)
 
     expect(count("SELECT COUNT(*) FROM recurring_rules WHERE id = 'rule-1'")).toBe(0)
     expect(count("SELECT COUNT(*) FROM recurring_rules WHERE id = 'rule-2'")).toBe(1)
@@ -81,5 +81,89 @@ describe('removing a recurring rule on real SQLite', () => {
     // The list drops the row at once and consumers of the schedule are told to read again.
     expect(useRecurringStore.getState().rules.map((rule) => rule.id)).toEqual(['rule-2'])
     expect(useRecurringStore.getState().revision).toBe(1)
+  })
+
+  it('deletes a legacy rule with blank timestamps when it is unchanged', async () => {
+    state.db!.exec(
+      "UPDATE recurring_rules SET created_at = '', updated_at = '' WHERE id = 'rule-2'"
+    )
+    await useRecurringStore.getState().fetch()
+    const reviewed = useRecurringStore.getState().getById('rule-2')!
+
+    await useRecurringStore.getState().remove(reviewed)
+
+    expect(count("SELECT COUNT(*) FROM recurring_rules WHERE id = 'rule-2'")).toBe(0)
+    expect(
+      count("SELECT COUNT(*) FROM transactions WHERE id = 't3' AND recurring_rule_id IS NULL")
+    ).toBe(1)
+  })
+
+  describe('refuses a rule that is not the one that was reviewed', () => {
+    const untouched = () => {
+      expect(count('SELECT COUNT(*) FROM recurring_rules')).toBe(2)
+      expect(count('SELECT COUNT(*) FROM transactions WHERE recurring_rule_id IS NOT NULL')).toBe(3)
+      expect(useRecurringStore.getState().revision).toBe(0)
+    }
+
+    it('after another client edited it, even in the same second and with a blank timestamp', async () => {
+      state.db!.exec("UPDATE recurring_rules SET updated_at = '' WHERE id = 'rule-1'")
+      await useRecurringStore.getState().fetch()
+      const reviewed = useRecurringStore.getState().getById('rule-1')!
+      state.db!.exec("UPDATE recurring_rules SET amount = '999' WHERE id = 'rule-1'")
+
+      const failure = await useRecurringStore
+        .getState()
+        .remove(reviewed)
+        .catch((error: unknown) => error)
+
+      expect(failure).toBeInstanceOf(RecurringRuleStaleError)
+      expect((failure as RecurringRuleStaleError).reason).toBe('changed')
+      untouched()
+      // The list now shows the rule as it is stored.
+      expect(useRecurringStore.getState().getById('rule-1')?.amount).toBe(999)
+    })
+
+    it('after another client edited it with an unchanged timestamp', async () => {
+      await useRecurringStore.getState().fetch()
+      const reviewed = useRecurringStore.getState().getById('rule-1')!
+      state.db!.exec(
+        "UPDATE recurring_rules SET description = 'Rent (new flat)' WHERE id = 'rule-1'"
+      )
+
+      await expect(useRecurringStore.getState().remove(reviewed)).rejects.toMatchObject({
+        reason: 'changed',
+      })
+      untouched()
+    })
+
+    it('after another client already deleted it', async () => {
+      await useRecurringStore.getState().fetch()
+      const reviewed = useRecurringStore.getState().getById('rule-1')!
+      state.db!.exec(
+        "UPDATE transactions SET recurring_rule_id = NULL WHERE recurring_rule_id = 'rule-1'"
+      )
+      state.db!.exec("DELETE FROM recurring_rules WHERE id = 'rule-1'")
+
+      await expect(useRecurringStore.getState().remove(reviewed)).rejects.toMatchObject({
+        reason: 'missing',
+      })
+      expect(count('SELECT COUNT(*) FROM recurring_rules')).toBe(1)
+      expect(count("SELECT COUNT(*) FROM transactions WHERE recurring_rule_id = 'rule-2'")).toBe(1)
+      expect(useRecurringStore.getState().getById('rule-1')).toBeUndefined()
+      expect(useRecurringStore.getState().revision).toBe(0)
+    })
+
+    it('and rolls the unlink back when the delete removes no row', async () => {
+      state.db!.exec(
+        'CREATE TRIGGER keep_rule BEFORE DELETE ON recurring_rules BEGIN SELECT RAISE(IGNORE); END'
+      )
+      await useRecurringStore.getState().fetch()
+      const reviewed = useRecurringStore.getState().getById('rule-1')!
+
+      await expect(useRecurringStore.getState().remove(reviewed)).rejects.toBeInstanceOf(
+        RecurringRuleStaleError
+      )
+      untouched()
+    })
   })
 })

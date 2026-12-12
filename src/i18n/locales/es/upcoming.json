@@ -52,6 +52,8 @@
     "deleteCancel": "Conservar regla",
     "deleted": "Se eliminó {{name}}",
     "deleteError": "No se pudo eliminar la regla: {{message}}",
+    "deleteChanged": "«{{name}}» se modificó en otro lugar después de abrirla, así que no se eliminó nada. La lista ya muestra sus datos actuales. Revísala e inténtalo de nuevo.",
+    "deleteMissing": "«{{name}}» ya se había eliminado en otro lugar, así que no había nada que eliminar.",
     "paused": "En pausa",
     "ended": "Terminada",
     "next": "Próxima {{date}}",

@@ -74,10 +74,29 @@ interface RecurringState {
   fetch: () => Promise<void>
   create: (data: RecurringRuleFormData) => Promise<void>
   update: (id: string, data: RecurringRuleFormData) => Promise<void>
-  remove: (id: string) => Promise<void>
+  /**
+   * Deletes a rule and unlinks (never deletes) the transactions it created. Only the exact
+   * stored rule the user reviewed goes: one changed or removed elsewhere since is refused whole.
+   */
+  remove: (reviewed: RecurringRuleWithDetails) => Promise<void>
   toggleActive: (id: string) => Promise<void>
   getById: (id: string) => RecurringRuleWithDetails | undefined
   materializeTransactions: () => Promise<number>
+}
+
+/** A rule's deletion was refused because it is no longer the rule the user reviewed. */
+export class RecurringRuleStaleError extends Error {
+  constructor(
+    readonly reason: 'changed' | 'missing',
+    readonly ruleId: string
+  ) {
+    super(
+      reason === 'missing'
+        ? `Recurring rule ${ruleId} no longer exists.`
+        : `Recurring rule ${ruleId} changed after it was reviewed. Nothing was deleted.`
+    )
+    this.name = 'RecurringRuleStaleError'
+  }
 }
 
 function advanceShortRecurringDate(date: string, frequency: string): string | undefined {
@@ -294,18 +313,38 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
     }
   },
 
-  remove: async (id) => {
+  remove: async (reviewed) => {
+    const { id } = reviewed
     set({ error: null })
     try {
       await withTransaction(async (tx) => {
+        // Every stored column, not a timestamp: same-second edits and rows with blank
+        // timestamps must still be caught.
+        const [stored] = await tx.query<Record<string, unknown>>(
+          'SELECT * FROM recurring_rules WHERE id = ? LIMIT 1',
+          [id]
+        )
+        if (!stored) throw new RecurringRuleStaleError('missing', id)
+        const reviewedColumns = reviewed as unknown as Record<string, unknown>
+        if (Object.entries(stored).some(([column, value]) => reviewedColumns[column] !== value)) {
+          throw new RecurringRuleStaleError('changed', id)
+        }
         await tx.execute(
           'UPDATE transactions SET recurring_rule_id = NULL WHERE recurring_rule_id = ?',
           [id]
         )
-        await tx.execute('DELETE FROM recurring_rules WHERE id = ?', [id])
+        const deleted = await tx.execute('DELETE FROM recurring_rules WHERE id = ?', [id])
+        // Throwing rolls the unlink back: nothing is half-done.
+        if (deleted.rowsAffected !== 1) throw new RecurringRuleStaleError('missing', id)
       })
     } catch (error) {
       set({ error: getErrorMessage(error) })
+      if (error instanceof RecurringRuleStaleError) {
+        // Show what the rule is now, or that it is gone.
+        await get()
+          .fetch()
+          .catch(() => {})
+      }
       throw error
     }
     // The row goes now, so a failed refresh below can't leave a deleted rule on screen.

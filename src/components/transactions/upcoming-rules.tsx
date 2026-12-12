@@ -10,7 +10,11 @@ import { getErrorMessage } from '@/lib/errors'
 import { formatNativeMoney } from '@/lib/money'
 import { estimateMonthlyCost, storedCurrency } from '@shikin/finance-core'
 import { cn } from '@/lib/utils'
-import { useRecurringStore, type RecurringRuleWithDetails } from '@/stores/recurring-store'
+import {
+  RecurringRuleStaleError,
+  useRecurringStore,
+  type RecurringRuleWithDetails,
+} from '@/stores/recurring-store'
 import { useUIStore } from '@/stores/ui-store'
 import { UpcomingAmount } from './upcoming-amount'
 import { formatScheduleDate } from './upcoming-date'
@@ -79,14 +83,15 @@ function RuleRow({
         className="mt-1.5 size-2 rounded-full"
         style={{ backgroundColor: rule.category_color || 'var(--color-muted-foreground)' }}
       />
-      {/* Narrow: name and actions, then meta and amount. Wider: amount and actions inline. */}
+      {/* Narrow: name and details get the full width, then amount and actions share a row (and
+          wrap rather than overlap). Wider: amount and actions sit inline beside them. */}
       <div
         className={cn(
-          'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]',
+          'flex min-w-0 flex-wrap items-center gap-x-3 sm:grid sm:grid-cols-[minmax(0,1fr)_auto_auto]',
           paused && 'text-muted-foreground'
         )}
       >
-        <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
+        <p className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium sm:col-start-1 sm:row-start-1 sm:w-auto">
           <span className="min-w-0 break-words">{name}</span>
           {paused ? (
             <span className="bg-muted text-muted-foreground rounded-md px-1.5 text-xs leading-5 font-medium">
@@ -99,8 +104,8 @@ function RuleRow({
             </span>
           ) : null}
         </p>
-        <p className="text-muted-foreground col-start-1 row-start-2 flex min-w-0 flex-wrap gap-x-1 text-xs">
-          <span>{t(frequencyKey(rule.frequency))}</span>
+        <p className="text-muted-foreground flex w-full min-w-0 flex-wrap gap-x-1 text-xs sm:col-start-1 sm:row-start-2 sm:w-auto">
+          <span className="whitespace-nowrap">{t(frequencyKey(rule.frequency))}</span>
           {rule.account_name ? (
             <>
               <span aria-hidden="true">·</span>
@@ -110,13 +115,15 @@ function RuleRow({
           {!paused && !ended ? (
             <>
               <span aria-hidden="true">·</span>
-              <span>{t('rules.next', { date: formatScheduleDate(rule.next_date, locale) })}</span>
+              <span className="whitespace-nowrap">
+                {t('rules.next', { date: formatScheduleDate(rule.next_date, locale) })}
+              </span>
             </>
           ) : null}
           {rule.end_date && !ended ? (
             <>
               <span aria-hidden="true">·</span>
-              <span>
+              <span className="whitespace-nowrap">
                 {t('rules.ends', {
                   date: formatScheduleDate(rule.end_date, locale, {
                     month: 'short',
@@ -134,7 +141,7 @@ function RuleRow({
             </>
           ) : null}
         </p>
-        <span className="col-start-2 row-start-2 text-right sm:row-span-2 sm:row-start-1">
+        <span className="mr-auto min-w-0 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:mr-0 sm:text-right">
           <UpcomingAmount
             item={{ amountCentavos: amount, currency, kind, settled: paused }}
             locale={locale}
@@ -146,7 +153,7 @@ function RuleRow({
             }
           />
         </span>
-        <span className="col-start-2 row-start-1 flex justify-end gap-1 sm:col-start-3 sm:row-span-2">
+        <span className="flex justify-end gap-1 sm:col-start-3 sm:row-span-2 sm:row-start-1">
           {isTransfer ? null : (
             <Button
               type="button"
@@ -293,7 +300,7 @@ export function UpcomingRules({
   const toggleActive = useRecurringStore((state) => state.toggleActive)
   const removeRule = useRecurringStore((state) => state.remove)
   const [visible, setVisible] = useState(PAGE_SIZE)
-  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<RecurringRuleWithDetails | null>(null)
   const [deleting, setDeleting] = useState(false)
   const focusHeadingAfterClose = useRef(false)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -317,17 +324,24 @@ export function UpcomingRules({
 
   const confirmDelete = () => {
     if (!deleteTarget || deleting) return
-    const { id, name } = deleteTarget
+    const { description: name } = deleteTarget
     setDeleting(true)
     setActionError(null)
-    removeRule(id)
+    // The rule exactly as it was reviewed: the store refuses it if it has changed since.
+    removeRule(deleteTarget)
       .then(() => {
         toast.success(t('rules.deleted', { name }))
         // The row that held focus is gone; the heading is the nearest stable place.
         focusHeadingAfterClose.current = true
       })
       .catch((deleteError: unknown) =>
-        setActionError(t('rules.deleteError', { message: getErrorMessage(deleteError) }))
+        setActionError(
+          deleteError instanceof RecurringRuleStaleError
+            ? t(deleteError.reason === 'missing' ? 'rules.deleteMissing' : 'rules.deleteChanged', {
+                name,
+              })
+            : t('rules.deleteError', { message: getErrorMessage(deleteError) })
+        )
       )
       .finally(() => {
         setDeleting(false)
@@ -446,7 +460,7 @@ export function UpcomingRules({
                   locale={locale}
                   busy={busyId === rule.id}
                   onToggle={() => toggle(rule.id)}
-                  onDelete={() => setDeleteTarget({ id: rule.id, name: rule.description })}
+                  onDelete={() => setDeleteTarget(rule)}
                 />
               ))}
             </ul>
@@ -476,7 +490,7 @@ export function UpcomingRules({
           if (!open) setDeleteTarget(null)
         }}
         title={t('rules.deleteTitle')}
-        description={t('rules.deleteDescription', { name: deleteTarget?.name ?? '' })}
+        description={t('rules.deleteDescription', { name: deleteTarget?.description ?? '' })}
         confirmLabel={t('rules.deleteConfirm')}
         cancelLabel={t('rules.deleteCancel')}
         variant="destructive"

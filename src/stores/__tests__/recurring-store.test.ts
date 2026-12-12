@@ -50,7 +50,7 @@ import {
   withTransaction,
   materializeRecurringTransactionsBrowser,
 } from '@/lib/database'
-import { useRecurringStore } from '../recurring-store'
+import { useRecurringStore, type RecurringRuleWithDetails } from '../recurring-store'
 
 const mockQuery = vi.mocked(query)
 const mockExecute = vi.mocked(execute)
@@ -543,13 +543,29 @@ describe('recurring-store', () => {
   })
 
   describe('remove', () => {
+    const reviewed = {
+      id: '01RULE001',
+      description: 'Netflix',
+      amount: 1599,
+      type: 'expense',
+      frequency: 'monthly',
+      next_date: '2026-04-01',
+      account_id: '01ACC001',
+      active: 1,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+      account_name: 'Checking',
+    } as unknown as RecurringRuleWithDetails
+    const stored = (({ account_name: _name, ...columns }) => columns)(reviewed)
+
     it('deletes rule and re-fetches', async () => {
+      mockQuery.mockResolvedValueOnce([stored]) // the in-transaction check
       mockExecute
         .mockResolvedValueOnce({ rowsAffected: 1, lastInsertId: 0 })
         .mockResolvedValueOnce({ rowsAffected: 1, lastInsertId: 0 })
       mockQuery.mockResolvedValueOnce([]) // re-fetch
 
-      await useRecurringStore.getState().remove('01RULE001')
+      await useRecurringStore.getState().remove(reviewed)
 
       expect(mockExecute).toHaveBeenCalledWith(
         'UPDATE transactions SET recurring_rule_id = NULL WHERE recurring_rule_id = ?',
@@ -558,6 +574,30 @@ describe('recurring-store', () => {
       expect(mockExecute).toHaveBeenCalledWith('DELETE FROM recurring_rules WHERE id = ?', [
         '01RULE001',
       ])
+    })
+
+    it.each([
+      ['changed', [{ ...stored, amount: 2000 }], 'changed'],
+      ['missing', [], 'missing'],
+    ] as const)('writes nothing when the reviewed rule is %s', async (_label, rows, reason) => {
+      mockQuery.mockResolvedValueOnce([...rows]) // the in-transaction check
+      mockQuery.mockResolvedValueOnce([]) // re-fetch
+
+      await expect(useRecurringStore.getState().remove(reviewed)).rejects.toMatchObject({ reason })
+
+      expect(mockExecute).not.toHaveBeenCalled()
+    })
+
+    it('fails when the delete removes no row', async () => {
+      mockQuery.mockResolvedValueOnce([stored])
+      mockExecute
+        .mockResolvedValueOnce({ rowsAffected: 3, lastInsertId: 0 })
+        .mockResolvedValueOnce({ rowsAffected: 0, lastInsertId: 0 })
+      mockQuery.mockResolvedValueOnce([])
+
+      await expect(useRecurringStore.getState().remove(reviewed)).rejects.toMatchObject({
+        reason: 'missing',
+      })
     })
   })
 

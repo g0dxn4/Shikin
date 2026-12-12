@@ -52,6 +52,8 @@
     "deleteCancel": "Keep rule",
     "deleted": "Deleted {{name}}",
     "deleteError": "The rule couldn’t be deleted: {{message}}",
+    "deleteChanged": "“{{name}}” was changed elsewhere after you opened it, so nothing was deleted. The list now shows its current details. Review it and try again.",
+    "deleteMissing": "“{{name}}” was already deleted elsewhere, so there was nothing to delete.",
     "paused": "Paused",
     "ended": "Ended",
     "next": "Next {{date}}",

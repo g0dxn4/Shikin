@@ -251,6 +251,74 @@ describe('Upcoming', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Repeating' })).toHaveFocus()
   })
 
+  it.each([
+    [
+      'changed',
+      "UPDATE recurring_rules SET amount = 130000 WHERE id = 'rent'",
+      '“Rent” was changed elsewhere after you opened it, so nothing was deleted.',
+    ],
+    [
+      'already deleted',
+      "DELETE FROM recurring_rules WHERE id = 'rent'",
+      '“Rent” was already deleted elsewhere, so there was nothing to delete.',
+    ],
+  ])(
+    'refuses to delete a rule that was %s while the confirmation was open',
+    async (kind, sql, message) => {
+      addRule({ id: 'rent', description: 'Rent', amount: 120000, next_date: '2028-02-03' })
+      addTransaction({ id: 'rent-paid', recurring_rule_id: 'rent', date: '2028-01-03' })
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      renderUpcoming()
+      await dueList()
+      await user.click(screen.getByRole('button', { name: 'Delete Rent' }))
+      const confirm = await screen.findByRole('dialog')
+      // Another client writes while the question is on screen.
+      if (kind === 'already deleted') {
+        await databaseAdapter.execute(
+          "UPDATE transactions SET recurring_rule_id = NULL WHERE recurring_rule_id = 'rent'"
+        )
+      }
+      await databaseAdapter.execute(sql)
+      const before = tableCounts()
+
+      await user.click(within(confirm).getByRole('button', { name: 'Delete rule' }))
+
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent(message)
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(tableCounts()).toEqual(before)
+      if (kind === 'changed') {
+        const rules = await rulesList()
+        // Still there, now with the details another client saved.
+        expect(within(rules).getByText('Rent')).toBeInTheDocument()
+        expect(within(rules).getByText('−$1,300.00')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Delete Rent' })).toHaveFocus()
+      } else {
+        expect(await screen.findByText('No repeating rules yet')).toBeInTheDocument()
+      }
+    }
+  )
+
+  it('tells a Spanish reader that the rule changed and nothing was deleted', async () => {
+    addRule({ id: 'rent', description: 'Alquiler', amount: 120000 })
+    await i18n.changeLanguage('es')
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderUpcoming()
+    await screen.findByRole('list', { name: 'Reglas recurrentes' })
+    await user.click(screen.getByRole('button', { name: 'Eliminar Alquiler' }))
+    const confirm = await screen.findByRole('dialog')
+    await databaseAdapter.execute(
+      "UPDATE recurring_rules SET frequency = 'weekly' WHERE id = 'rent'"
+    )
+
+    await user.click(within(confirm).getByRole('button', { name: 'Eliminar regla' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '«Alquiler» se modificó en otro lugar después de abrirla, así que no se eliminó nada.'
+    )
+    expect(tableCounts().recurring_rules).toBe(1)
+  })
+
   it('offers delete for a transfer rule that can be neither edited nor resumed', async () => {
     addRule({ id: 'move', description: 'Move money', type: 'transfer', active: 0 })
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })

@@ -4,6 +4,10 @@ All notable changes to Shikin are documented in this file.
 
 ## [Unreleased]
 
+## [1.3.5] - 2026-12-12
+
+This update improves category checks and amount rounding for the command line (CLI) and for assistants connected through MCP. Upgrading from 1.3.4 does not require a database migration or rewrite any previously saved data.
+
 ### Changed
 
 - **CLI and MCP install:** The installers now require Node.js 22.13 or newer with npm (24 LTS recommended) and say so up front. A Linux desktop install without the CLI is unchanged.
@@ -11,7 +15,7 @@ All notable changes to Shikin are documented in this file.
 ### Fixed
 
 - **Category checks in the CLI and MCP** no longer report a missing category on an expense that is fully split across categories. The recap labels split expenses as split, and a spike in truly uncategorized spending is kept apart from a category that happens to have the same ID.
-- **Entering amounts as numbers** now rounds to the nearest cent as written, so `1.005` is saved as 1.01. Amounts that must be positive are refused (`amount_below_one_centavo`) instead of saved as zero when they would round to zero. This covers transactions, placeholders, splits, subscription charges, recurring amounts, goal targets, additions and withdrawals, and card payments. Fields that may be zero, such as account balances and paid-to-date values, and imports are unchanged.
+- **Entering amounts as numbers** now rounds to the nearest cent using the decimal value as entered, not the computer's approximation, so `1.005` is saved as 1.01. Confirmations show the amount that was saved. Amounts that must be positive are refused (`amount_below_one_centavo`) instead of saved as zero when they would round to zero. This covers transactions, placeholders, splits, subscription charges, recurring amounts, goal targets, additions and withdrawals, and card payments. Fields that may be zero, such as account balances and paid-to-date values, and imports are unchanged.
 
 ## [1.3.4] - 2026-12-12
 

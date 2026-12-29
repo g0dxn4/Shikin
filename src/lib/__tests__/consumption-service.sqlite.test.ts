@@ -118,6 +118,84 @@ describe('frontend consumption service on SQLite', () => {
     await expect(clearConsumptionClassification(purchase.id)).rejects.toThrow(/referencing/)
   })
 
+  it('requires verified coverage for the exact import source before completing NET', async () => {
+    state.db!.exec(`
+      INSERT INTO settings (key, value) VALUES ('main_currency', 'USD');
+      INSERT INTO transactions (id, account_id, category_id, type, amount, currency, description, date, import_source)
+        VALUES ('imported', 'account', 'food', 'expense', 450, 'USD', 'Synthetic', '2026-03-10', 'Feed');
+      INSERT INTO transaction_consumption_classifications (id, transaction_id, role)
+        VALUES ('classified', 'imported', 'purchase');
+      INSERT INTO source_coverage (id, account_id, source_namespace, period_start, period_end, status)
+        VALUES ('other', 'account', 'feed', '2026-03-01', '2026-03-31', 'verified');
+    `)
+    const read = () => readNetConsumptionReport('2026-03-01', '2026-03-31')
+    expect(await read()).toMatchObject({
+      complete: false,
+      classificationComplete: true,
+      coverageComplete: false,
+      uncoveredAccountIds: ['account'],
+      mainConversion: {
+        complete: false,
+        consumptionCentavos: null,
+        knownConsumptionCentavos: 450,
+      },
+    })
+    state.db!.exec(`
+      INSERT INTO source_coverage (id, account_id, source_namespace, period_start, period_end, status)
+        VALUES ('exact', 'account', 'Feed', '2026-03-01', '2026-03-31', 'verified');
+    `)
+    expect(await read()).toMatchObject({
+      complete: true,
+      coverageComplete: true,
+      uncoveredAccountIds: [],
+      mainConversion: { complete: true, consumptionCentavos: 450 },
+    })
+  })
+
+  it('retains native NET and the known USD subtotal for an unsupported CHF purchase', async () => {
+    addTransaction('swiss', 'expense', 350, '2026-01-24', 'food', 'CHF')
+    state.db!.exec(`
+      INSERT INTO settings (key, value) VALUES ('main_currency', 'USD');
+      INSERT INTO transaction_consumption_classifications (id, transaction_id, role)
+        VALUES ('local', 'purchase', 'purchase'), ('foreign', 'swiss', 'purchase');
+      INSERT INTO source_coverage (id, account_id, source_namespace, period_start, period_end, status)
+        VALUES ('coverage', 'account', 'bank', '2026-01-01', '2026-01-31', 'verified');
+    `)
+    const read = () => readNetConsumptionReport('2026-01-01', '2026-01-31')
+    const nativeTotals = [
+      { currency: 'CHF', amountCentavos: 350 },
+      { currency: 'USD', amountCentavos: 1000 },
+    ]
+    expect(await read()).toMatchObject({
+      complete: true,
+      totalsByCurrency: [
+        { currency: 'CHF', consumptionCentavos: 350 },
+        { currency: 'USD', consumptionCentavos: 1000 },
+      ],
+      mainConversion: {
+        complete: false,
+        reason: 'unsupported_currency',
+        consumptionCentavos: null,
+        knownConsumptionCentavos: 1000,
+        conversion: {
+          totalCentavos: null,
+          knownTotalCentavos: 1000,
+          nativeTotals,
+          unsupportedCurrencyIds: ['swiss'],
+          unresolvedIds: ['swiss'],
+          converted: [{ id: 'purchase', amountCentavos: 1000 }],
+        },
+      },
+    })
+    state.db!.exec("DELETE FROM settings WHERE key = 'main_currency'")
+    expect((await read()).mainConversion).toMatchObject({
+      complete: false,
+      reason: 'main_currency_unconfigured',
+      knownConsumptionCentavos: null,
+      conversion: { nativeTotals, unresolvedIds: ['purchase', 'swiss'], converted: [] },
+    })
+  })
+
   it('classifies split allocations independently with exact safe parent/category ownership', async () => {
     state.db!.exec(`
       INSERT INTO transaction_splits (id, transaction_id, category_id, amount) VALUES

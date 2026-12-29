@@ -1,6 +1,6 @@
 import {
   projectResolvedNetConsumption,
-  convertDatedAmounts,
+  projectDatedAmounts,
   FX_RATE_SELECT,
   classificationCatalog,
   currentClassificationTypeRevision,
@@ -357,35 +357,22 @@ export function readNetConsumptionReport(
       accounts.map((account) => account.id),
       coverage,
       start,
-      end
+      end,
+      evidence.transactions
     )
     const categoryNames = new Map(categories.map((row) => [row.id, row.name]))
     const complete = result.classificationComplete && coverageResult.coverageComplete
     const mainCurrency = mainCurrencyRows[0]?.value ?? null
-    const conversion = mainCurrency
-      ? (() => {
-          const converted = convertDatedAmounts(
-            parents.map((row) => ({
-              id: row.id,
-              amountCentavos: row.amount,
-              currency: row.currency!.trim().toUpperCase(),
-              date: row.date!,
-            })),
-            mainCurrency,
-            rates
-          )
-          return { ...converted, reason: converted.complete ? null : 'missing_direct_rate' }
-        })()
-      : {
-          complete: false,
-          toCurrency: null,
-          reason: 'main_currency_unconfigured',
-          totalCentavos: null,
-          knownTotalCentavos: null,
-          nativeTotals: [],
-          unresolvedIds: parents.map((row) => row.id).sort(),
-          converted: [],
-        }
+    const conversion = projectDatedAmounts(
+      parents.map((row) => ({
+        id: row.id,
+        amountCentavos: row.amount,
+        currency: row.currency!.trim().toUpperCase(),
+        date: row.date!,
+      })),
+      mainCurrency,
+      rates
+    )
     const projection = projectResolvedNetConsumption(selected, {
       conversion,
       coverageComplete: coverageResult.coverageComplete,

@@ -978,7 +978,7 @@ describe('CLI tool validation regressions', () => {
       ],
       duplicatePolicy: { allowDuplicate: false, applyBlocked: true, reason: 'exact_duplicate' },
     })
-    expect(db.serialize()).toEqual(before)
+    expect(db.serialize().equals(before)).toBe(true)
 
     const duplicate = { kind: 'exact_duplicate', existingTransactionId: 'tx-existing' }
     expect(await addTransaction.execute(addTransaction.schema.parse(input))).toMatchObject({
@@ -986,7 +986,7 @@ describe('CLI tool validation regressions', () => {
       reason: 'duplicate_transaction',
       duplicate,
     })
-    expect(db.serialize()).toEqual(before)
+    expect(db.serialize().equals(before)).toBe(true)
 
     expect(
       await addTransaction.execute(
@@ -1986,7 +1986,7 @@ describe('CLI tool validation regressions', () => {
       success: false,
       message: expect.stringContaining('1 linked monetary reference'),
     })
-    expect(db.serialize()).toEqual(afterCompetingWrite)
+    expect(db.serialize().equals(afterCompetingWrite!)).toBe(true)
   })
 
   it('rejects aliases for archived accounts', async () => {
@@ -5605,7 +5605,7 @@ describe('CLI tool validation regressions', () => {
       auditEntry: { id: 'matched', source: 'bank-import', action: 'create' },
       wouldUndo: { entityId: 'tx-undo', inverseAction: 'delete' },
     })
-    expect(db.serialize()).toEqual(before)
+    expect(db.serialize().equals(before)).toBe(true)
   })
 
   it('blocks undo when later dependent writes exist', async () => {
@@ -6668,7 +6668,7 @@ describe('CLI tool validation regressions', () => {
           summary: { totalRows: 1, importedRows: 1, skippedRows: 0 },
         })
         expect(await importTransactions.execute(csvInput)).toEqual(imported)
-        expect(db.serialize()).toEqual(before)
+        expect(db.serialize().equals(before)).toBe(true)
         expect(mockExecute).not.toHaveBeenCalled()
       }
     )
@@ -6702,7 +6702,7 @@ describe('CLI tool validation regressions', () => {
         reason: 'csv_validation_failed',
         errors: [{ row: 2, lineNumber: 2, messages }],
       })
-      expect(db.serialize()).toEqual(before)
+      expect(db.serialize().equals(before)).toBe(true)
       expect(mockExecute).not.toHaveBeenCalled()
     })
 
@@ -6738,7 +6738,7 @@ describe('CLI tool validation regressions', () => {
         reason: 'csv_validation_failed',
         errors: [{ messages: [added.message] }],
       })
-      expect(db.serialize()).toEqual(before)
+      expect(db.serialize().equals(before)).toBe(true)
       expect(mockExecute).not.toHaveBeenCalled()
     })
 
@@ -6789,7 +6789,7 @@ describe('CLI tool validation regressions', () => {
           },
         ],
       })
-      expect(db.serialize()).toEqual(before)
+      expect(db.serialize().equals(before)).toBe(true)
       expect(mockExecute).not.toHaveBeenCalled()
     })
 
@@ -6828,7 +6828,7 @@ describe('CLI tool validation regressions', () => {
             },
           ],
         })
-        expect(db.serialize()).toEqual(before)
+        expect(db.serialize().equals(before)).toBe(true)
         expect(mockExecute).not.toHaveBeenCalled()
       }
     )
@@ -8440,7 +8440,7 @@ describe('CLI tool validation regressions', () => {
         updateTransaction.schema.parse({ transactionId: 'tx-1', accountId: 'missing-account' })
       )
     ).toEqual({ success: false, message: 'Account missing-account not found.' })
-    expect(db.serialize()).toEqual(before)
+    expect(db.serialize().equals(before)).toBe(true)
   })
 
   it('rejects moving a transaction to an account with a different currency', async () => {

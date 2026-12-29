@@ -6653,6 +6653,11 @@ describe('CLI tool validation regressions', () => {
             previousBalanceCentavos: Number.MAX_SAFE_INTEGER - 1,
             newBalanceCentavos: Number.MAX_SAFE_INTEGER - 1 + 10,
           })
+          expect(added).toMatchObject({ applyBlocked: true, reason: 'unsafe_amount' })
+          await expect(
+            addTransaction.execute(addTransaction.schema.parse({ ...input, dryRun: false }))
+          ).rejects.toThrow(/safe.*centavo/i)
+          expect(db.serialize().equals(before)).toBe(true)
         }
         writeFileSync(
           file,

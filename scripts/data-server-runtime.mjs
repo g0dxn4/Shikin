@@ -20,6 +20,8 @@ import { extname, isAbsolute, join, relative, resolve } from 'node:path'
 import Database from 'better-sqlite3'
 import { ulid } from 'ulidx'
 import {
+  APPLY_RECURRING_BALANCE_SQL,
+  assertRecurringBalanceApplied,
   planRecurringOccurrence,
   RECORDED_RECURRING_OCCURRENCES_SQL,
   recurringOccurrenceFailureMessage,
@@ -533,11 +535,10 @@ function initializeDataServer({
             occurrence.transfer_to_account_id,
             occurrence.recurring_rule_id
           )
-          db.prepare(
-            convertParams(
-              "UPDATE accounts SET balance = balance + $1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = $2 AND COALESCE(account_mode, 'transactional') = 'transactional'"
-            )
-          ).run(plan.balanceDelta, occurrence.account_id)
+          const result = db
+            .prepare(convertParams(APPLY_RECURRING_BALANCE_SQL))
+            .run(plan.balanceDelta, occurrence.account_id, plan.balanceDelta)
+          assertRecurringBalanceApplied(result.changes)
           created += 1
           if (plan.active === 0) break
           date = plan.nextDate

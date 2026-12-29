@@ -1,5 +1,7 @@
 import {
   projectRuleDates,
+  APPLY_RECURRING_BALANCE_SQL,
+  assertRecurringBalanceApplied,
   planRecurringOccurrence,
   RECORDED_RECURRING_OCCURRENCES_SQL,
   RecurringAnchorRequiredError,
@@ -1079,10 +1081,12 @@ async function materializeDueRecurringRules() {
               occurrence.recurring_rule_id,
             ]
           )
-          execute(
-            "UPDATE accounts SET balance = balance + $1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = $2 AND COALESCE(account_mode, 'transactional') = 'transactional'",
-            [plan.balanceDelta, occurrence.account_id]
-          )
+          const balanceWrite = execute(APPLY_RECURRING_BALANCE_SQL, [
+            plan.balanceDelta,
+            occurrence.account_id,
+            plan.balanceDelta,
+          ])
+          assertRecurringBalanceApplied(balanceWrite.rowsAffected)
           created += 1
           if (plan.active === 0) break
           date = plan.nextDate

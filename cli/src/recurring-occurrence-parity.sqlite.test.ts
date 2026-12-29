@@ -55,7 +55,7 @@ vi.mock('@/lib/database', () => {
     rowsAffected:
       holder.loseClaim && sql.includes('UPDATE recurring_rules')
         ? 0
-        : holder.db.prepare(sql).run(...params).changes,
+        : holder.db.prepare(sql.replace(/\$\d+/g, '?')).run(...params).changes,
   })
   return {
     query,
@@ -213,6 +213,27 @@ const dateFormatCases = [
 )
 
 describe.each(['cli', 'native'] as const)('%s recurring occurrence contract', (client) => {
+  it('rolls back an overflowing second occurrence and retries to the exact balance limit', async () => {
+    holder.db.exec(`
+      UPDATE recurring_rules SET frequency = 'daily', next_date = '2026-11-07', end_date = '2026-11-08';
+    `)
+    const setBalance = holder.db.prepare("UPDATE accounts SET balance = ? WHERE id = 'a'")
+    setBalance.run(Number.MIN_SAFE_INTEGER + 100)
+    const before = holder.db.serialize()
+    await expect(materialize(client)).rejects.toMatchObject({
+      name: 'RangeError',
+      message: expect.stringMatching(/safe.*centavo/i),
+    })
+    expect(holder.db.serialize().equals(before)).toBe(true)
+    setBalance.run(Number.MIN_SAFE_INTEGER + 200)
+    await materialize(client)
+    expect(state()).toEqual({
+      count: 2,
+      balance: Number.MIN_SAFE_INTEGER,
+      rules: [{ id: 'r1', next_date: '2026-11-09', active: 0 }],
+    })
+  })
+
   it.each(['posted', 'cleared', 'pending'])(
     'advances an already recorded %s occurrence without a second charge',
     async (status) => {

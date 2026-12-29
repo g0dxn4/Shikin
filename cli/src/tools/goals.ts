@@ -381,6 +381,21 @@ const getGoalStatus: ToolDefinition = {
     const totals = goalTotalsByCurrency(goals)
     if (!totals) return unsafeGoalAmount
 
+    const targetCurrency = getCurrencySettings().mainCurrency
+    // Native totals are safe above. A dated conversion or its sum can still overflow.
+    function readGoalAmounts(rows: Parameters<typeof readCurrentAmounts>[0]) {
+      try {
+        return readCurrentAmounts(rows, targetCurrency)
+      } catch (error) {
+        if (!(error instanceof RangeError) || targetCurrency === null) throw error
+        return {
+          ...readCurrentAmounts(rows, null),
+          toCurrency: targetCurrency,
+          reason: 'unsafe_amount' as const,
+        }
+      }
+    }
+
     const now = dayjs()
     const today = now.startOf('day')
     const remainingByCurrency = new Map<string, number[]>()
@@ -416,10 +431,10 @@ const getGoalStatus: ToolDefinition = {
         currency: goal.currency,
         mainConversion: {
           policy: 'recorded_goal_value_today',
-          target: readCurrentAmounts([
+          target: readGoalAmounts([
             { id: goal.id, amountCentavos: goal.target_amount, currency: goal.currency },
           ]),
-          saved: readCurrentAmounts([
+          saved: readGoalAmounts([
             { id: goal.id, amountCentavos: goal.current_amount, currency: goal.currency },
           ]),
         },
@@ -456,14 +471,14 @@ const getGoalStatus: ToolDefinition = {
       totalsByCurrency,
       mainConversion: {
         policy: 'recorded_goal_value_today',
-        target: readCurrentAmounts(
+        target: readGoalAmounts(
           goals.map((row) => ({
             id: row.id,
             amountCentavos: row.target_amount,
             currency: row.currency,
           }))
         ),
-        saved: readCurrentAmounts(
+        saved: readGoalAmounts(
           goals.map((row) => ({
             id: row.id,
             amountCentavos: row.current_amount,

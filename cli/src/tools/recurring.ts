@@ -22,6 +22,7 @@ import {
   toCentavos,
   fromCentavos,
   dayjs,
+  calendarDayDistance,
   advanceDate,
   boundedText,
   isoDate,
@@ -215,21 +216,23 @@ function findRecurringMatch(input: {
   )
   if (byLink) return { transaction: byLink, method: 'recurring_rule_id' }
 
-  const fallback = transactions
-    .filter(
-      (tx) =>
-        !tx.recurring_rule_id &&
-        sameShape(tx) &&
-        Math.abs(dayjs(tx.date).diff(dayjs(occurrence.dueDate), 'day')) <= fallbackWindowDays &&
-        descriptionMatchesRecurringRule(occurrence.rule.description, tx.description)
+  // Candidates already put settled peers first. Keep the first at equal distance.
+  let nearest: RecurringPaidTransactionRow | null = null
+  let bestDistance = fallbackWindowDays + 1
+  for (const tx of transactions) {
+    if (tx.recurring_rule_id || !sameShape(tx)) continue
+    const distance = calendarDayDistance(tx.date, occurrence.dueDate)
+    if (
+      distance === null ||
+      distance >= bestDistance ||
+      !descriptionMatchesRecurringRule(occurrence.rule.description, tx.description)
     )
-    .sort(
-      (a, b) =>
-        Math.abs(dayjs(a.date).diff(dayjs(occurrence.dueDate), 'day')) -
-        Math.abs(dayjs(b.date).diff(dayjs(occurrence.dueDate), 'day'))
-    )
-
-  return fallback[0] ? { transaction: fallback[0], method: 'fallback_heuristic' } : null
+      continue
+    nearest = tx
+    bestDistance = distance
+    if (distance === 0) break
+  }
+  return nearest ? { transaction: nearest, method: 'fallback_heuristic' } : null
 }
 
 function addCurrencyTotal(

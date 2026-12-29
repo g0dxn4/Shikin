@@ -1137,7 +1137,7 @@ export const importTransactions: ToolDefinition = {
       return {
         ...atomicResult,
         dryRun: previewOnly,
-        applyRequired: previewOnly,
+        applyRequired: previewOnly && !atomicResult.applyBlocked,
         file,
         account: importAccountOutput(resolvedAccount),
         supportedColumns: importSupportedColumns(),

@@ -1,4 +1,4 @@
-import { goalProgressPercent, sumGoalCentavos } from '@shikin/finance-core'
+import { goalFundingPercent, goalProgressPercent, sumGoalCentavos } from '@shikin/finance-core'
 import { getCurrencySettings } from '../fx-service.js'
 import { belowOneCentavoFailure } from '../money.js'
 import {
@@ -459,7 +459,7 @@ const getGoalStatus: ToolDefinition = {
         totalTarget,
         totalSaved,
         totalRemaining: fromCentavos(sumCentavos(remainingByCurrency.get(currency)!)),
-        overallProgress: totalTarget > 0 ? Math.round((totalSaved / totalTarget) * 100) : 0,
+        overallProgress: goalFundingPercent(savedCentavos, targetCentavos),
       }
     })
     const single = totalsByCurrency.length === 1 ? totalsByCurrency[0] : null

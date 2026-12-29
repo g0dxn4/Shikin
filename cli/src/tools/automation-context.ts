@@ -1,4 +1,8 @@
-import { goalProgressPercent, recurringEquivalentCentavos } from '@shikin/finance-core'
+import {
+  goalFundingPercent,
+  goalProgressPercent,
+  recurringEquivalentCentavos,
+} from '@shikin/finance-core'
 import {
   decimalFromCentavos,
   decimalFromNumber,
@@ -750,8 +754,7 @@ function getGoalsSupport(redacted: boolean, warnings: ContextWarning[]) {
     totalTargetCentavos: targetCentavos,
     totalSaved: fromCentavos(savedCentavos),
     totalSavedCentavos: savedCentavos,
-    overallProgressPercent:
-      targetCentavos > 0 ? Math.round((savedCentavos / targetCentavos) * 100) : 0,
+    overallProgressPercent: goalFundingPercent(savedCentavos, targetCentavos),
   }))
   // No goals total zero; goals in different currencies have no combined scalar total.
   const single =

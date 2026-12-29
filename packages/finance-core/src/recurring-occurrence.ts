@@ -1,4 +1,4 @@
-import { advanceAnchoredRecurrence, advanceLegacyRecurrence } from './recurrence.js'
+import { advanceStoredRecurrence } from './recurrence.js'
 import { calculateSignedLedgerDeltas, normalizePostingStatus, type LedgerEntry } from './ledger.js'
 import { isRealCalendarDate } from './transaction-write-policy.js'
 
@@ -244,25 +244,9 @@ export function planRecurringOccurrence(
     case 'monthly':
     case 'quarterly':
     case 'yearly': {
-      if (rule.anchor_kind === 'end_of_month') {
-        nextDate = advanceAnchoredRecurrence(date, rule.frequency, { kind: 'end_of_month' }).date
-      } else if (rule.anchor_kind === 'fixed_day') {
-        if (rule.anchor_day === null || rule.anchor_day === undefined) {
-          throw new RangeError(
-            'day-of-month recurrence anchor must be an integer from 1 through 31'
-          )
-        }
-        nextDate = advanceAnchoredRecurrence(date, rule.frequency, {
-          kind: 'day_of_month',
-          day: rule.anchor_day,
-        }).date
-      } else if (rule.anchor_kind === null || rule.anchor_kind === undefined) {
-        const legacy = advanceLegacyRecurrence(date, rule.frequency)
-        if (legacy.status === 'unresolved') throw new RecurringAnchorRequiredError(date)
-        nextDate = legacy.date
-      } else {
-        throw new TypeError(`Unsupported recurrence anchor kind: ${rule.anchor_kind}`)
-      }
+      const result = advanceStoredRecurrence(date, rule.frequency, rule)
+      if (result.status === 'unresolved') throw new RecurringAnchorRequiredError(date)
+      nextDate = result.date
       break
     }
     default:

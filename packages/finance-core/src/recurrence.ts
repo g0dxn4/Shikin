@@ -88,6 +88,28 @@ export function calculateRecurrenceAnchor(
   }
 }
 
+/** Use the same persisted anchor for projections and posting. Only absent intent is legacy. */
+export function advanceStoredRecurrence(
+  date: string,
+  frequency: AnchoredRecurrenceFrequency,
+  rule: { anchor_kind?: string | null; anchor_day?: number | null }
+) {
+  switch (rule.anchor_kind) {
+    case 'end_of_month':
+      return advanceAnchoredRecurrence(date, frequency, { kind: 'end_of_month' })
+    case 'fixed_day':
+      return advanceAnchoredRecurrence(date, frequency, {
+        kind: 'day_of_month',
+        day: rule.anchor_day ?? 0,
+      })
+    case null:
+    case undefined:
+      return advanceLegacyRecurrence(date, frequency)
+    default:
+      throw new TypeError(`Unsupported recurrence anchor kind: ${rule.anchor_kind}`)
+  }
+}
+
 export function advanceAnchoredRecurrence(
   currentDate: string,
   frequency: AnchoredRecurrenceFrequency,

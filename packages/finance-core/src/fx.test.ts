@@ -5,6 +5,7 @@ import {
   convertCentavosAsOf,
   convertDatedAmounts,
   planExchangeRate,
+  projectDatedAmounts,
   selectEffectiveRate,
   selectValuationRatesAsOf,
   validateRateDecimal,
@@ -319,5 +320,59 @@ describe('batch rate selection', () => {
       )
     ).toThrow(/positive/)
     expect(() => selectValuationRatesAsOf(invalid, 'MXN', '2025-09-01')).toThrow(/positive/)
+  })
+})
+
+describe('partial report conversion', () => {
+  const date = '2025-09-15'
+  const paid = { date, id: 'paid', amountCentavos: 200, currency: 'USD' }
+  const uncovered = { ...paid, id: 'uncovered', date: '2025-08-31', amountCentavos: -50 }
+  const other = { ...paid, id: 'other', currency: 'CHF', amountCentavos: 77 }
+  const missing = { ...paid, id: 'missing', currency: '' }
+  const nativeTotals = [
+    { currency: 'CHF', amountCentavos: 77 },
+    { currency: 'USD', amountCentavos: 150 },
+  ]
+
+  it('keeps native subtotals and separates unconvertible, unknown and uncovered evidence', () => {
+    const rows = [uncovered, paid, other, missing]
+    for (const order of [rows, [...rows].reverse()]) {
+      expect(projectDatedAmounts(order, 'MXN', rates)).toMatchObject({
+        complete: false,
+        reason: 'missing_direct_rate',
+        totalCentavos: null,
+        knownTotalCentavos: 3600,
+        nativeTotals,
+        unresolvedIds: ['missing', 'other', 'uncovered'],
+        unknownCurrencyIds: ['missing'],
+        unsupportedCurrencyIds: ['other'],
+      })
+      expect(projectDatedAmounts(order, null, rates)).toMatchObject({
+        complete: false,
+        reason: 'main_currency_unconfigured',
+        totalCentavos: null,
+        knownTotalCentavos: null,
+        nativeTotals,
+        unresolvedIds: ['missing', 'other', 'paid', 'uncovered'],
+      })
+    }
+  })
+
+  it('requires the same identity and amount invariants even outside the conversion set', () => {
+    expect(projectDatedAmounts([paid], 'MXN', rates)).toMatchObject({
+      complete: true,
+      totalCentavos: 3600,
+      reason: null,
+    })
+    expect(projectDatedAmounts([other], 'MXN', rates).reason).toBe('unsupported_currency')
+    expect(projectDatedAmounts([missing], 'MXN', rates).reason).toBe('unknown_currency')
+    for (const target of ['MXN', null]) {
+      expect(() => projectDatedAmounts([paid, { ...other, id: paid.id }], target, rates)).toThrow(
+        /Duplicate/
+      )
+      expect(() => projectDatedAmounts([{ ...other, amountCentavos: 0.1 }], target, rates)).toThrow(
+        RangeError
+      )
+    }
   })
 })

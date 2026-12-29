@@ -75,7 +75,7 @@ interface NetWorthState {
   isLoading: boolean
   /** Whether a refresh has settled once; before it, empty breakdowns mean "not read yet". */
   loaded: boolean
-  calculateCurrent: () => Promise<void>
+  calculateCurrent: (recordSnapshot?: boolean) => Promise<void>
   takeSnapshot: () => Promise<void>
   loadHistory: (period: string) => Promise<void>
   /** Startup path: reads current and history, and records today's snapshot. */
@@ -203,9 +203,7 @@ async function readAll(
     historyNativeSnapshots: [],
   })
   try {
-    await get().calculateCurrent()
-    if (requestId !== netWorthRequestId) return
-    if (recordSnapshot) await get().takeSnapshot()
+    await get().calculateCurrent(recordSnapshot)
     if (requestId !== netWorthRequestId) return
     if (initialHistoryGeneration !== historyRequestGeneration) return
     await get().loadHistory(period)
@@ -246,7 +244,7 @@ export const useNetWorthStore = create<NetWorthState>((set, get) => ({
   isLoading: false,
   loaded: false,
 
-  calculateCurrent: () =>
+  calculateCurrent: (recordSnapshot = false) =>
     enqueueRead(async () => {
       try {
         await readCurrentValuation(set)
@@ -267,6 +265,14 @@ export const useNetWorthStore = create<NetWorthState>((set, get) => ({
           incompleteHoldingIds: [],
         })
         throw error
+      }
+      // Startup owns the write even if a report replaces its history request.
+      // Keep it beside the valuation, before the next queued read starts.
+      if (
+        recordSnapshot &&
+        get().currentAuthorityKey === currencyAuthorityKey(useCurrencyStore.getState())
+      ) {
+        await get().takeSnapshot()
       }
     }),
 

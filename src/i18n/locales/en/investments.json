@@ -96,6 +96,7 @@
     "description": "These holdings count toward net worth on their own. Edit one to move it into an account."
   },
   "toast": {
+    "quoteConflict": "This instrument already has a different price for today. Edit its price to change it for all lots.",
     "created": "Investment added",
     "updated": "Investment updated",
     "deleted": "Investment deleted",

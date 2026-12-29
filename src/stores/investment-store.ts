@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import { create } from 'zustand'
-import { execute, withTransaction } from '@/lib/database'
+import { execute, withTransaction, type TransactionClient } from '@/lib/database'
 import { getErrorMessage } from '@/lib/errors'
 import { generateId } from '@/lib/ulid'
 import { toCentavos } from '@/lib/money'
@@ -16,6 +16,7 @@ import {
 import { readInvestmentValuationRows, rowToHoldingInput } from '@/lib/valuation-read'
 import {
   fetchVerifiedPrice,
+  ConflictingDailyPriceError,
   upsertInstrumentPrice,
   type PriceIdentitySelection,
 } from '@/lib/price-service'
@@ -127,6 +128,22 @@ function exactFormValues(data: InvestmentFormData) {
     avgCostBasisCentavos:
       avgCostBasisDecimal === null ? 0 : toCentavos(Number(avgCostBasisDecimal)),
   }
+}
+
+async function addInitialPrice(quote: VerifiedInstrumentPrice, tx: TransactionClient) {
+  if (quote.provider === 'manual') {
+    const [existing] = await tx.query<{ unit_price_decimal: string }>(
+      'SELECT unit_price_decimal FROM instrument_prices WHERE instrument_key = $1 AND quote_date = $2',
+      [quote.instrumentKey, quote.quoteDate]
+    )
+    // Adding a lot cannot change the shared manual price of earlier lots.
+    if (existing) {
+      if (canonicalDecimal(existing.unit_price_decimal) !== quote.unitPriceDecimal)
+        throw new ConflictingDailyPriceError()
+      return
+    }
+  }
+  await upsertInstrumentPrice(quote, tx.execute)
 }
 
 function manualQuote(data: InvestmentFormData, quoteDate: string): VerifiedInstrumentPrice | null {
@@ -273,7 +290,7 @@ export const useInvestmentStore = create<InvestmentState>((set, get) => ({
       const quote = await resolvedQuote(data, investment, today)
       investment.instrument_key = quote?.instrumentKey ?? null
       await withTransaction(async (tx) => {
-        if (quote) await upsertInstrumentPrice(quote, tx.execute)
+        if (quote) await addInitialPrice(quote, tx)
         await tx.execute(
           `INSERT INTO investments
            (id, account_id, symbol, name, type, shares, quantity_decimal, avg_cost_basis, avg_cost_basis_decimal, cost_basis_known, instrument_key, currency, notes, created_at, updated_at)

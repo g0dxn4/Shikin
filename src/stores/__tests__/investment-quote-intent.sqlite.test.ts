@@ -83,6 +83,23 @@ describe.each([
   describe('holding edit quote intent', () => {
     const id = () => useInvestmentStore.getState().investments[0]!.id
 
+    it('shares an identical manual price across lots without silently repricing prior lots', async () => {
+      vi.setSystemTime(new Date(created))
+      const store = useInvestmentStore.getState()
+      await store.add({ ...holding, name: 'Second lot', manualPriceDecimal: '10.00' })
+      expect(quoteRows()).toEqual([{ quote_date: '2026-10-01', unit_price_decimal: '10' }])
+      const before = state.db.serialize()
+      await expect(
+        store.add({ ...holding, name: 'Third lot', manualPriceDecimal: '50' })
+      ).rejects.toThrow(/price/i)
+      expect(state.db.serialize().equals(before)).toBe(true)
+      expect(useInvestmentStore.getState().investments.map((lot) => lot.marketValue)).toEqual([
+        2000, 2000,
+      ])
+      await store.update(id(), { ...holding, manualPriceDecimal: '12' }, 'replace')
+      expect(quoteRows()).toEqual([{ quote_date: '2026-10-01', unit_price_decimal: '12' }])
+    })
+
     it('dates the first quote with the local civil day', () => {
       expect(quoteRows()).toEqual([{ quote_date: '2026-10-01', unit_price_decimal: '10' }])
     })

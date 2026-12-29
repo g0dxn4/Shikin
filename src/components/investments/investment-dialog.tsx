@@ -1,3 +1,4 @@
+import { ConflictingDailyPriceError } from '@/lib/price-service'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -57,7 +58,11 @@ export function InvestmentDialog({
       }
       close()
     } catch (error) {
-      toast.error(getErrorMessage(error, t('toast.error')))
+      toast.error(
+        error instanceof ConflictingDailyPriceError
+          ? t('toast.quoteConflict')
+          : getErrorMessage(error, t('toast.error'))
+      )
     } finally {
       setIsLoading(false)
     }

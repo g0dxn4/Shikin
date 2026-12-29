@@ -96,6 +96,7 @@
     "description": "Estas inversiones cuentan en el patrimonio por sí solas. Edita una para moverla a una cuenta."
   },
   "toast": {
+    "quoteConflict": "Este instrumento ya tiene otro precio para hoy. Edita el precio para cambiarlo en todos los lotes.",
     "created": "Inversión agregada",
     "updated": "Inversión actualizada",
     "deleted": "Inversión eliminada",

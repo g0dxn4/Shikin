@@ -819,17 +819,29 @@ export const useAccountStore = create<AccountState>((set, get) => ({
   snapshotBalances: async () => {
     set({ error: null })
     try {
-      const { accounts } = get()
-      const today = dayjs().format('YYYY-MM-DD')
-
-      for (const acc of accounts) {
-        await execute(
-          `INSERT INTO account_balance_history (id, account_id, date, balance)
-           VALUES (?, ?, ?, ?)
-           ON CONFLICT(account_id, date) DO UPDATE SET balance = excluded.balance`,
-          [generateId(), acc.id, today, acc.balance]
+      await withTransaction(async (tx) => {
+        // Another client can post a transfer or archive an account after the UI fetch.
+        const today = dayjs().format('YYYY-MM-DD')
+        const accounts = await tx.query<Pick<Account, 'id' | 'balance'>>(
+          'SELECT id, balance FROM accounts WHERE is_archived = 0'
         )
-      }
+        for (const account of accounts) {
+          // A manual history-only observation takes precedence over the daily chart copy.
+          await tx.execute(
+            `INSERT INTO account_balance_history (id, account_id, date, balance)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT(account_id, date) DO UPDATE SET balance = excluded.balance
+             WHERE NOT EXISTS (
+               SELECT 1 FROM audit_log
+               WHERE entity = 'account' AND entity_id = excluded.account_id
+                 AND action = 'balance-snapshot'
+                 AND CASE WHEN json_valid(after_json)
+                   THEN json_extract(after_json, '$.balanceObservation.date') END = excluded.date
+             )`,
+            [generateId(), account.id, today, account.balance]
+          )
+        }
+      })
     } catch (error) {
       set({ error: getErrorMessage(error) })
       throw error

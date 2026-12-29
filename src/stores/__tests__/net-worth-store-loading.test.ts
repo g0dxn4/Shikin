@@ -202,6 +202,36 @@ describe('net-worth root loading ownership', () => {
     expect(mockQuery.mock.calls.every(([sql]) => /^\s*SELECT/i.test(String(sql)))).toBe(true)
   })
 
+  it('retains startup snapshot ownership when a newer report chooses a different window', async () => {
+    const { mockExecute, mockRead, useNetWorthStore } = await loadFreshStores()
+    mockRead.mockImplementation(async ({ targetCurrency }) => valuation(targetCurrency))
+    const store = useNetWorthStore.getState()
+    await Promise.all([store.refresh('1y'), store.reload('3m')])
+    expect(mockExecute).toHaveBeenCalledTimes(1)
+    expect(useNetWorthStore.getState()).toMatchObject({
+      historyRequestedPeriod: '3m',
+      historyComplete: true,
+      isLoading: false,
+    })
+  })
+
+  it('records startup totals in the currency hydrated by the initial read', async () => {
+    const { mockExecute, mockRead, useCurrencyStore, useNetWorthStore } = await loadFreshStores()
+    mockRead.mockImplementation(async ({ targetCurrency }) => valuation(targetCurrency))
+    useCurrencyStore.setState({
+      mainCurrency: null,
+      loadRates: async () =>
+        useCurrencyStore.setState({ mainCurrency: 'MXN', preferredCurrency: 'MXN' }),
+    })
+    await useNetWorthStore.getState().refresh()
+    await vi.waitFor(() => expect(useNetWorthStore.getState().historyComplete).toBe(true))
+    expect(mockExecute).toHaveBeenCalledTimes(1)
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO net_worth_snapshots'),
+      expect.arrayContaining(['MXN'])
+    )
+  })
+
   it('still records today once on the startup refresh', async () => {
     const { mockExecute, mockRead, useNetWorthStore } = await loadFreshStores()
     mockRead.mockImplementation(async ({ targetCurrency }) => valuation(targetCurrency))

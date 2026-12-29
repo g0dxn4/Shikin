@@ -394,3 +394,9 @@ export async function savePricesToDB(
     }
   }
 }
+
+export class ConflictingDailyPriceError extends Error {
+  constructor() {
+    super('This instrument already has a different manual price for today.')
+  }
+}

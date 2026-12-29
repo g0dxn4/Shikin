@@ -1,12 +1,13 @@
 import { classificationContribution, type ConsumptionRole } from './classification-policy.js'
 import {
   consumptionCoverage,
+  resolveNetConsumption,
   type ConsumptionEvidence,
   type ConsumptionCoverageRow,
   type CorrectionTransaction,
   type ConsumptionAllocationSelection,
 } from './corrections.js'
-import { projectDatedNetConsumption } from './dated-consumption.js'
+import { projectResolvedNetConsumption } from './dated-consumption.js'
 import {
   apportionConvertedAmount,
   assertFxCurrency,
@@ -340,6 +341,7 @@ export function projectScopedReport(input: ScopedReportInput) {
   }
   let allocations: ScopedReportAllocation[] = []
   let unresolvedClassificationIds: string[] = []
+  const classificationOwners = new Map<ScopedReportIssue, string>()
   if (basis === 'gross_cashflow') {
     for (const row of dataset.transactions) {
       if (!scope || !sourceIds.has(row.id) || repaymentIds.has(row.id) || !potentiallySelected(row))
@@ -387,22 +389,9 @@ export function projectScopedReport(input: ScopedReportInput) {
       }
     }
   } else {
-    // First pass selects canonical recognized allocations without modifying evidence or inventing FX.
-    const selected = projectDatedNetConsumption({
-      evidence: dataset,
-      start: window.start,
-      end: window.end,
-      selectAllocation,
-      coverageComplete,
-      conversion: { complete: false, toCurrency: currency, reason: null, converted: [] },
-    })
-    const parentIds = new Set(selected.allocations.map((row) => row.transactionId))
-    for (const row of dataset.transactions) if (parentIds.has(row.id)) convert(row)
-    const projected = projectDatedNetConsumption({
-      evidence: dataset,
-      start: window.start,
-      end: window.end,
-      selectAllocation,
+    const selected = resolveNetConsumption(dataset, window.start, window.end, selectAllocation)
+    for (const parent of selected.parents) convert(parent)
+    const projected = projectResolvedNetConsumption(selected, {
       coverageComplete,
       conversion: {
         complete: conversions.every((row) => row.conversion?.complete),
@@ -418,12 +407,15 @@ export function projectScopedReport(input: ScopedReportInput) {
       },
     })
     unresolvedClassificationIds = projected.unresolvedClassificationIds
-    for (const id of unresolvedClassificationIds)
-      issues.push({
+    for (const { id, transactionId } of selected.unresolved) {
+      const issue: ScopedReportIssue = {
         code: 'classification',
         id,
         message: 'Selected allocation classification is missing, invalid or ambiguous.',
-      })
+      }
+      issues.push(issue)
+      classificationOwners.set(issue, transactionId)
+    }
     allocations = projected.allocations.map((row) => ({
       transactionId: row.transactionId,
       allocationId: row.allocationId,
@@ -505,24 +497,16 @@ export function projectScopedReport(input: ScopedReportInput) {
     }
   })
   const issueTransactionId = (issue: ScopedReportIssue): string | null => {
-    if (
-      !issue.id ||
-      ![
-        'invalid_tags',
-        'invalid_allocation',
-        'invalid_transaction',
-        'classification',
-        'fx',
-        'ambiguous_repayment',
-      ].includes(issue.code)
-    )
-      return null
-    return (
-      dataset.transactions.find((row) => row.id === issue.id)?.id ??
-      dataset.splits.find((row) => row.id === issue.id)?.transaction_id ??
-      dataset.classifications.find((row) => row.id === issue.id)?.transaction_id ??
-      null
-    )
+    if (issue.code === 'classification') return classificationOwners.get(issue) ?? null
+    return [
+      'invalid_tags',
+      'invalid_allocation',
+      'invalid_transaction',
+      'fx',
+      'ambiguous_repayment',
+    ].includes(issue.code)
+      ? issue.id
+      : null
   }
   const transactionIds = [
     ...new Set([

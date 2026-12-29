@@ -1,5 +1,5 @@
 import {
-  projectDatedNetConsumption,
+  projectResolvedNetConsumption,
   convertDatedAmounts,
   FX_RATE_SELECT,
   classificationCatalog,
@@ -13,12 +13,11 @@ import {
   clearConsumptionClassificationInEvidence,
   consumptionCoverage,
   consumptionRoles,
-  netConsumption,
+  resolveNetConsumption,
   owningAllocation,
   setConsumptionClassificationInEvidence,
   type ConsumptionClassification,
   type ConsumptionRole,
-  validateConsumptionClassification,
   type CorrectionTransaction,
 } from '@shikin/finance-core/corrections'
 import { withTransaction, type TransactionClient } from '@/lib/database'
@@ -299,7 +298,7 @@ export interface FrontendNetConsumptionReport {
     principalRecoveryCentavos?: number
     assetAcquisitionCentavos?: number
   }>
-  mainConversion?: ReturnType<typeof projectDatedNetConsumption> & {
+  mainConversion?: ReturnType<typeof projectResolvedNetConsumption> & {
     conversion: unknown
     uncoveredAccountIds: string[]
   }
@@ -352,7 +351,8 @@ export function readNetConsumptionReport(
       tx.query<{ value: string }>("SELECT value FROM settings WHERE key = 'main_currency'"),
       tx.query<DatedExchangeRate>(FX_RATE_SELECT),
     ])
-    const result = netConsumption(evidence, start, end)
+    const selected = resolveNetConsumption(evidence, start, end)
+    const { native: result, parents } = selected
     const coverageResult = consumptionCoverage(
       accounts.map((account) => account.id),
       coverage,
@@ -361,18 +361,6 @@ export function readNetConsumptionReport(
     )
     const categoryNames = new Map(categories.map((row) => [row.id, row.name]))
     const complete = result.classificationComplete && coverageResult.coverageComplete
-    const parentIds = new Set<string>()
-    for (const item of evidence.classifications) {
-      try {
-        validateConsumptionClassification(item, evidence)
-        const owner = owningAllocation(item, evidence)
-        if (owner.row.date && owner.row.date >= start && owner.row.date <= end)
-          parentIds.add(owner.row.id)
-      } catch {
-        // Invalid evidence remains represented by native classification completeness.
-      }
-    }
-    const parents = evidence.transactions.filter((row) => parentIds.has(row.id))
     const mainCurrency = mainCurrencyRows[0]?.value ?? null
     const conversion = mainCurrency
       ? (() => {
@@ -398,10 +386,7 @@ export function readNetConsumptionReport(
           unresolvedIds: parents.map((row) => row.id).sort(),
           converted: [],
         }
-    const projection = projectDatedNetConsumption({
-      evidence,
-      start,
-      end,
+    const projection = projectResolvedNetConsumption(selected, {
       conversion,
       coverageComplete: coverageResult.coverageComplete,
     })

@@ -13,6 +13,7 @@ vi.mock('./database.js', () => ({
   transaction: (fn: () => unknown) => state.db.transaction(fn).immediate(),
 }))
 import { readConvertedCashFlow, readBudgetSpending } from './reporting-read.js'
+import { readCurrentAmountsWithUnknown, readDatedAmounts } from './dated-read.js'
 import { readNetConsumption } from './consumption-read.js'
 import { readMainOwnershipValuation, readValuationRates } from './valuation-read.js'
 import { setMainCurrency, setExchangeRate } from './fx-service.js'
@@ -299,6 +300,29 @@ describe('dated CLI readers on schema 22 SQLite', () => {
     expect(readNetConsumption('2026-09-01', '2026-09-30')).toMatchObject({
       complete: true,
       mainConversion: { complete: true, consumptionCentavos: 1 },
+    })
+  })
+
+  it('converts a known NET split when an unclassified transaction has the same ID', () => {
+    setMainCurrency('MXN')
+    rate('2026-09-01', '1.5')
+    tx('shared', 500)
+    tx('parent', 200)
+    state.db.exec(`
+      INSERT INTO transaction_splits (id, transaction_id, category_id, amount)
+        VALUES ('shared', 'parent', 'food', 120), ('other', 'parent', 'other', 80);
+      INSERT INTO transaction_consumption_classifications (id, transaction_id, split_id, role)
+        VALUES ('purchase', 'parent', 'shared', 'purchase');
+    `)
+    expect(readNetConsumption('2026-09-01', '2026-09-30')).toMatchObject({
+      classificationComplete: false,
+      totalsByCurrency: [{ currency: 'USD', consumptionCentavos: 120 }],
+      mainConversion: {
+        consumptionCentavos: null,
+        knownConsumptionCentavos: 180,
+        conversion: { converted: [{ id: 'parent', amountCentavos: 300 }] },
+        allocations: [{ transactionId: 'parent', allocationId: 'shared', amountCentavos: 180 }],
+      },
     })
   })
 
@@ -989,5 +1013,143 @@ describe('budget context scope redaction and one-clock status', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+})
+
+describe('ledger currencies outside the manual FX list', () => {
+  it('keeps native balances and cash flow across reports and withholds combined figures', async () => {
+    setMainCurrency('USD')
+    tx('known', 125)
+    const { account } = await run('create-account', {
+      name: 'Swiss savings',
+      type: 'savings',
+      currency: 'CHF',
+      balance: 50,
+    })
+    const { transaction } = await run('add-transaction', {
+      accountId: account.id,
+      type: 'expense',
+      description: 'Synthetic meal',
+      amount: 10,
+    })
+    expect(transaction).toMatchObject({ currency: 'CHF', amountCentavos: 1000 })
+    const before = rows('app_data_state')
+    const incomplete = { complete: false, reason: 'unsupported_currency', toCurrency: 'USD' }
+    const balances = {
+      ...incomplete,
+      totalCentavos: null,
+      knownTotalCentavos: 10000,
+      unresolvedIds: [account.id],
+      nativeTotals: [
+        { currency: 'CHF', amountCentavos: 4000 },
+        { currency: 'USD', amountCentavos: 10000 },
+      ],
+    }
+    const flow = {
+      ...incomplete,
+      expenseCentavos: null,
+      netCentavos: null,
+      knownExpenseCentavos: 125,
+      conversion: {
+        totalCentavos: null,
+        knownTotalCentavos: 125,
+        unresolvedIds: [transaction.id],
+        unsupportedCurrencyIds: [transaction.id],
+        nativeTotals: [
+          { currency: 'CHF', amountCentavos: 1000 },
+          { currency: 'USD', amountCentavos: 125 },
+        ],
+      },
+    }
+    expect(await run('get-balance-overview')).toMatchObject({
+      totalBalance: null,
+      mainConversion: { balances, currentMonth: flow },
+    })
+    expect(await run('analyze-spending-trends')).toMatchObject({
+      months: [
+        { currency: 'CHF', totalExpenses: 10 },
+        { currency: 'USD', totalExpenses: 1.25 },
+      ],
+      mainConversion: flow,
+    })
+    expect(await run('get-spending-recap', { type: 'monthly' })).toMatchObject({
+      mainConversion: { ...incomplete, current: flow, expenseChange: null },
+    })
+    expect(await run('get-spending-anomalies')).toMatchObject({
+      mainConversion: { ...incomplete, current: flow, anomalies: null },
+    })
+    expect(await run('get-financial-health-score')).toMatchObject({
+      mainConversion: { ...incomplete, current: flow, score: null },
+      score: { scoresByCurrency: [{ currency: 'CHF' }, { currency: 'USD' }] },
+    })
+    expect(await run('get-forecasted-cash-flow')).toMatchObject({
+      mainConversion: { ...incomplete, balances, realized: flow, forecast: null },
+      forecastsByCurrency: [{ currency: 'CHF', currentBalance: 40 }, { currency: 'USD' }],
+    })
+    expect(rows('app_data_state')).toEqual(before)
+  })
+
+  it('retains native net worth without selecting rates for a temporary target', async () => {
+    state.db.exec("UPDATE accounts SET currency = 'CHF' WHERE id = 'cash'")
+    expect(await run('get-net-worth')).toMatchObject({
+      complete: false,
+      currency: null,
+      netWorth: null,
+      reason: 'main_currency_unconfigured',
+      provenance: [],
+      nativeTotals: [{ currency: 'CHF', netWorth: 100 }],
+    })
+    expect(() => readValuationRates('CHF')).toThrow('Unsupported currency')
+  })
+
+  it('separates absent and unsupported codes from missing rates and retains known conversions', () => {
+    const amounts = [
+      { id: 'unsupported', currency: ' chf ', amountCentavos: 75 },
+      { id: 'missing', currency: 'GBP', amountCentavos: 50 },
+      { id: 'unknown', currency: null, amountCentavos: 25 },
+      { id: 'converted', currency: 'USD', amountCentavos: 100 },
+    ]
+    const evidence = {
+      complete: false,
+      totalCentavos: null,
+      unknownCurrencyIds: ['unknown'],
+      unsupportedCurrencyIds: ['unsupported'],
+      nativeTotals: [
+        { currency: 'CHF', amountCentavos: 75 },
+        { currency: 'GBP', amountCentavos: 50 },
+        { currency: 'USD', amountCentavos: 100 },
+      ],
+    }
+    expect(readCurrentAmountsWithUnknown(amounts)).toMatchObject({
+      ...evidence,
+      reason: 'main_currency_unconfigured',
+      knownTotalCentavos: null,
+      unresolvedIds: ['converted', 'missing', 'unknown', 'unsupported'],
+    })
+    setMainCurrency('MXN')
+    const saved = rate('2026-09-01', '17')
+    expect(readCurrentAmountsWithUnknown(amounts)).toMatchObject({
+      ...evidence,
+      reason: 'missing_direct_rate',
+      knownTotalCentavos: 1700,
+      unresolvedIds: ['missing', 'unknown', 'unsupported'],
+      converted: [
+        { id: 'missing', complete: false, missingReason: 'missing_direct_rate' },
+        { id: 'converted', complete: true, rateId: saved.id, amountCentavos: 1700 },
+      ],
+    })
+  })
+
+  it('keeps ID, date and safe-centavo checks across the FX boundary', () => {
+    const row = { id: 'a', currency: 'CHF', amountCentavos: 1, date: '2026-09-20' }
+    expect(() => readDatedAmounts([row, { ...row, currency: 'USD' }], 'USD')).toThrow(
+      'Duplicate or empty amount ID'
+    )
+    expect(() => readDatedAmounts([{ ...row, date: '2026-09-31' }], 'USD')).toThrow(
+      'Invalid calendar date'
+    )
+    expect(() =>
+      readDatedAmounts([row, { ...row, id: 'b', amountCentavos: Number.MAX_SAFE_INTEGER }], 'USD')
+    ).toThrow(RangeError)
   })
 })

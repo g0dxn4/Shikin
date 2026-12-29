@@ -404,7 +404,22 @@ export function netConsumption(
   end: string,
   selectAllocation?: ConsumptionAllocationSelection
 ) {
-  const unresolvedIds: string[] = evidence.classifications
+  return resolveNetConsumption(evidence, start, end, selectAllocation).native
+}
+
+/** Keep the allocation owner alongside each decision. Public IDs alone can name a
+ * transaction, a split on a different transaction, or an orphan classification. */
+export function resolveNetConsumption(
+  evidence: ConsumptionEvidence,
+  start: string,
+  end: string,
+  selectAllocation?: ConsumptionAllocationSelection
+) {
+  const accepted = new Map<
+    ConsumptionClassification,
+    { owner: ReturnType<typeof owningAllocation>; categoryId: string | null }
+  >()
+  const unresolved = evidence.classifications
     .filter((item) => {
       const row = evidence.transactions.find((tx) => tx.id === item.transaction_id)
       if (
@@ -427,7 +442,7 @@ export function netConsumption(
           !isConsumptionReportRelevant(row))
       )
     })
-    .map((item) => item.id)
+    .map((item) => ({ id: item.id, transactionId: item.transaction_id }))
   const totals = new Map<string, { currency: string } & ClassificationContribution>()
   const categories = new Map<
     string,
@@ -447,7 +462,7 @@ export function netConsumption(
             classificationValid: false,
           }))
       )
-        unresolvedIds.push(row.id)
+        unresolved.push({ id: row.id, transactionId: row.id })
       continue
     }
     const splits = evidence.splits.filter((split) => split.transaction_id === row.id)
@@ -504,6 +519,7 @@ export function netConsumption(
           categories.set(key, category)
         }
         totals.set(owner.currency, total)
+        accepted.set(item, { owner, categoryId })
       } catch {
         const categoryId =
           splitId === null
@@ -519,17 +535,30 @@ export function netConsumption(
             classificationValid: false,
           })
         )
-          unresolvedIds.push(splitId ?? row.id)
+          unresolved.push({ id: splitId ?? row.id, transactionId: row.id })
       }
     }
   }
-  return {
+  // Keep the original classification order for dated output, including refunds.
+  const recognized = evidence.classifications.flatMap((item) => {
+    const allocation = accepted.get(item)
+    return allocation ? [{ item, ...allocation }] : []
+  })
+  const parentIds = new Set(recognized.map(({ item }) => item.transaction_id))
+  const native = {
     basis: 'net_consumption' as const,
-    classificationComplete: unresolvedIds.length === 0,
-    unresolvedIds,
+    classificationComplete: unresolved.length === 0,
+    unresolvedIds: unresolved.map(({ id }) => id),
     totalsByCurrency: [...totals.values()].sort((a, b) => a.currency.localeCompare(b.currency)),
     byCategory: [...categories.values()].sort((a, b) =>
       JSON.stringify(a).localeCompare(JSON.stringify(b))
     ),
+  }
+  return {
+    native,
+    unresolved,
+    recognized,
+    parents: evidence.transactions.filter((row) => parentIds.has(row.id)),
+    splits: evidence.splits,
   }
 }

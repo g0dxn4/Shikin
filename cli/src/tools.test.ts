@@ -3706,6 +3706,7 @@ describe('CLI tool validation regressions', () => {
           return [
             {
               ...statement,
+              id: `statement-${selected.id}`,
               account_id: selected.id,
               currency: selected.currency,
               statement_balance: selected.id === mxn.id ? 20000 : 10000,
@@ -3767,6 +3768,10 @@ describe('CLI tool validation regressions', () => {
           },
         ],
       })
+      expect(result.mainConversion.amountToPay.unresolvedIds).toEqual([
+        'statement-cc-mxn',
+        'statement-cc-usd',
+      ])
       expect(result.mainConversion.balance).toMatchObject({
         complete: false,
         reason: 'main_currency_unconfigured',
@@ -7613,7 +7618,9 @@ describe('CLI tool validation regressions', () => {
         { currency: 'EUR', type: 'income', avg_daily: 1500 },
         { currency: 'EUR', type: 'expense', avg_daily: 1000 },
       ])
-      .mockReturnValueOnce([{ currency: 'EUR', amount: 3000, billing_cycle: 'monthly' }])
+      .mockReturnValueOnce([
+        { id: 'monthly-eur', currency: 'EUR', amount: 3000, billing_cycle: 'monthly' },
+      ])
 
     const result = await getForecastedCashFlow.execute({ days: 2 })
 

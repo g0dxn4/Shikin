@@ -139,6 +139,13 @@ export function readOwnershipValuation(
   targetCurrency: string,
   asOfDate = dayjs().format('YYYY-MM-DD')
 ): OwnershipValuationResult {
+  return readOwnershipWithRates(targetCurrency, readValuationRates(targetCurrency, asOfDate))
+}
+
+function readOwnershipWithRates(
+  targetCurrency: string,
+  rates: readonly ValuationRate[]
+): OwnershipValuationResult {
   const accounts = query<AccountValuationRow>(
     `SELECT id, name, type, currency, balance, account_mode, valuation_mode
      FROM accounts WHERE is_archived = 0 ORDER BY type, name, id`
@@ -146,7 +153,7 @@ export function readOwnershipValuation(
   const investments = readInvestmentValuationRows('ORDER BY i.name, i.id')
   return calculateOwnershipValuation({
     targetCurrency,
-    rates: readValuationRates(targetCurrency, asOfDate),
+    rates,
     accounts: accounts.map((account) => ({
       id: account.id,
       name: account.name,
@@ -180,7 +187,7 @@ export function readMainOwnershipValuation() {
      UNION SELECT currency FROM investments ORDER BY currency LIMIT 1`
   )[0]?.currency
   const native: OwnershipValuationResult = nativeCurrency
-    ? readOwnershipValuation(nativeCurrency, asOfDate)
+    ? readOwnershipWithRates(nativeCurrency, [])
     : {
         complete: false,
         targetCurrency: '',

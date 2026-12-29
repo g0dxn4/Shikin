@@ -356,6 +356,52 @@ describe('pure scoped actual reports', () => {
       unresolvedClassificationIds: [],
     })
   })
+  it.each([
+    { classified: classification('shared'), missing: 'parent', known: 900 },
+    { classified: classification('parent', { split_id: 'shared' }), missing: 'shared', known: 100 },
+  ])(
+    'keeps NET evidence when a split and transaction share an ID and $missing is unclassified',
+    ({ classified, missing, known }) => {
+      const data = dataset([tx('shared', { amount: 900 }), tx('parent', { amount: 300 })], {
+        splits: [
+          { id: 'shared', transaction_id: 'parent', amount: 100, category_id: 'food' },
+          { id: 'other', transaction_id: 'parent', amount: 200, category_id: 'rent' },
+        ],
+        classifications: [classified],
+      })
+      const result = report(data, { categoryIds: ['food'] }, 'net_consumption')
+      expect(result).toMatchObject({
+        complete: false,
+        unresolvedClassificationIds: ['shared'],
+        totals: { consumptionCentavos: null },
+        known: { consumptionCentavos: known },
+        budgetUsage: { amountCentavos: null, knownAmountCentavos: known },
+        allocations: [{ transactionId: classified.transaction_id, allocationId: 'shared' }],
+        transactionIds: ['parent', 'shared'],
+      })
+      expect(result.contributors.find((row) => row.transactionId === missing)?.issues).toEqual([
+        { code: 'classification', id: 'shared', message: expect.any(String) },
+      ])
+      expect(
+        result.contributors.find((row) => row.transactionId === classified.transaction_id)?.issues
+      ).toEqual([])
+    }
+  )
+
+  it('attributes each unresolved classification to its own contributor even for identical IDs', () => {
+    const data = dataset([tx('shared'), tx('parent')], {
+      splits: [{ id: 'shared', transaction_id: 'parent', amount: 25000, category_id: 'food' }],
+      classifications: [classification('orphan', { id: 'shared' })],
+    })
+    const result = report(data, {}, 'net_consumption')
+    expect(result.unresolvedClassificationIds).toEqual(['shared', 'shared', 'shared'])
+    expect(result.contributors.map((row) => [row.transactionId, row.issues.length])).toEqual([
+      ['orphan', 1],
+      ['parent', 1],
+      ['shared', 1],
+    ])
+  })
+
   it('unknown income on selected source could refund any category, while valid earned income is separate', () => {
     const data = dataset(
       [

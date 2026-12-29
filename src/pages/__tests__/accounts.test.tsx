@@ -1000,6 +1000,33 @@ describe('Accounts', () => {
     expect(within(card).queryByText('form.statementClosingDay')).not.toBeInTheDocument()
   })
 
+  it('shows full available credit and zero utilization for an overpaid card', async () => {
+    const user = userEvent.setup()
+    mockAccounts = [
+      {
+        id: 'cc-1',
+        name: 'Gold',
+        type: 'credit_card',
+        currency: 'USD',
+        balance: 5000,
+        credit_limit: 100000,
+      },
+    ]
+
+    renderAccounts()
+
+    const card = await openAccount(user, 'Gold')
+    expect(card.querySelector('[data-account-balance]')).toHaveTextContent('$50.00')
+    expect(within(card).getByText('credit.available').nextElementSibling?.textContent).toBe(
+      '$1,000.00\u00a0USD'
+    )
+    expect(within(card).getByText('0%')).toBeInTheDocument()
+    expect(within(card).getByRole('progressbar', { name: 'utilization.label' })).toHaveAttribute(
+      'aria-valuenow',
+      '0'
+    )
+  })
+
   it('writes Spanish group totals, balances and credit facts with the currency once, unbroken', async () => {
     i18nLanguage.current = 'es'
     onTestFinished(() => {

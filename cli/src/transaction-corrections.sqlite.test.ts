@@ -613,6 +613,46 @@ describe('audited transaction correction SQLite preservation', () => {
       /bucket/
     )
   })
+  it.each([
+    ['2026-02-31', '2026-03-03'],
+    ['2026-03-03', 'not-a-date'],
+  ])('refuses to match malformed legacy dates %s and %s', async (debitDate, creditDate) => {
+    add('debit', 'expense', 1000, debitDate)
+    add('credit', 'income', 1000, creditDate, 'b')
+    const before = snapshot()
+    for (const apply of [false, true]) {
+      expect(
+        await run('match-transfer-transactions', {
+          sourceTransactionId: 'debit',
+          mirrorTransactionId: 'credit',
+          dateWindowDays: 0,
+          apply,
+        })
+      ).toMatchObject({ success: false, reason: 'invalid_date' })
+      expect(snapshot()).toEqual(before)
+    }
+  })
+
+  it('counts civil dates across a midnight daylight-saving transition', async () => {
+    vi.stubEnv('TZ', 'Africa/Cairo')
+    try {
+      add('debit', 'expense', 1000, '2025-04-25')
+      add('credit', 'income', 1000, '2025-04-26', 'b')
+      const before = snapshot()
+      expect(
+        await run('match-transfer-transactions', {
+          sourceTransactionId: 'debit',
+          mirrorTransactionId: 'credit',
+          dateWindowDays: 0,
+          apply: true,
+        })
+      ).toMatchObject({ success: false, reason: 'date_window_exceeded' })
+      expect(snapshot()).toEqual(before)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('matches excluded ordinary rows deliberately and restores both originals exactly; rejects ambiguous legacy', async () => {
     add('debit')
     add('credit', 'income', 1000, '2026-01-16', 'b')

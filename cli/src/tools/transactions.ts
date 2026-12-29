@@ -6,6 +6,7 @@ import {
 } from '../transaction-corrections.js'
 import {
   archivedBalanceMutationRefusal,
+  isRealCalendarDate,
   buildTransactionFxEvidenceSnapshot,
 } from '@shikin/finance-core'
 import {
@@ -1269,11 +1270,20 @@ export const matchTransferTransactions: ToolDefinition = {
           message: 'Transfer matching requires the same known currency on both rows.',
         }
       }
-      const daysApart = Math.abs(
-        dayjs(sourceTransaction.date)
-          .startOf('day')
-          .diff(dayjs(mirrorTransaction.date).startOf('day'), 'day')
-      )
+      if (
+        !isRealCalendarDate(sourceTransaction.date) ||
+        !isRealCalendarDate(mirrorTransaction.date)
+      ) {
+        return {
+          success: false as const,
+          reason: 'invalid_date' as const,
+          message: 'Transfer matching requires a valid calendar date on both transactions.',
+        }
+      }
+      // ISO date-only strings parse at UTC midnight, even when local midnight is skipped.
+      const daysApart =
+        Math.abs(Date.parse(sourceTransaction.date) - Date.parse(mirrorTransaction.date)) /
+        86_400_000
       if (daysApart > dateWindowDays) {
         return {
           success: false as const,

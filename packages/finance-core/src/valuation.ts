@@ -442,6 +442,11 @@ function convertCentavos(
   return rate ? multiplyDecimalsToCentavos([decimalFromCentavos(amountCentavos), rate]) : null
 }
 
+/** Only negative ledger balances represent debt. A card overpayment is a credit. */
+export function owedBalanceCentavos(balanceCentavos: number): number {
+  return Math.max(-balanceCentavos, 0)
+}
+
 export function calculateOwnershipValuation(input: {
   accounts: readonly ValuationAccountInput[]
   holdings: readonly HoldingValuationInput[]
@@ -494,7 +499,7 @@ export function calculateOwnershipValuation(input: {
     const unresolvedOverlap = account.valuationMode === 'unresolved' && linked.length > 0
     const included = !unresolvedOverlap
     const assetCentavos = Math.max(account.balanceCentavos, 0)
-    const liabilityCentavos = Math.max(-account.balanceCentavos, 0)
+    const liabilityCentavos = owedBalanceCentavos(account.balanceCentavos)
     accountComponents.push({
       id: account.id,
       name: account.name,

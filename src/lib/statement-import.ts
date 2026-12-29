@@ -344,6 +344,20 @@ async function createPlan(
   const rows: PlannedStatementRow[] = []
   const earlier = new Map<string, PlannedStatementRow>()
 
+  // Resolve padded spellings once per plan so each lookup uses the full external-ID index.
+  const padded = parsed.some((row) => row.externalId != null)
+    ? await tx.query<{ import_source: string }>(
+        `SELECT DISTINCT import_source FROM transactions
+         WHERE account_id = ? AND import_external_id IS NOT NULL
+           AND import_source <> ? AND TRIM(import_source, ${SQL_WHITESPACE}) = ?`,
+        [accountId, sourceNamespace, sourceNamespace]
+      )
+    : []
+  const aliases = padded.length
+    ? JSON.stringify([sourceNamespace, ...padded.map((row) => row.import_source)])
+    : null
+  const sourceFilter = aliases ? 'IN (SELECT value FROM json_each(?))' : '= ?'
+
   for (const [index, transaction] of parsed.entries()) {
     const identity = identities[index]
     const previous = earlier.get(identity.identityKey)
@@ -367,8 +381,8 @@ async function createPlan(
             `SELECT id, account_id, type, amount, currency, date, description, transfer_to_account_id,
                   import_source, import_external_id, import_fingerprint,
                   import_content_fingerprint, updated_at
-           FROM transactions WHERE account_id = ? AND TRIM(import_source, ${SQL_WHITESPACE}) = ? AND import_external_id = ? ORDER BY id`,
-            [accountId, sourceNamespace, externalId]
+           FROM transactions WHERE account_id = ? AND import_source ${sourceFilter} AND import_external_id = ? ORDER BY id`,
+            [accountId, aliases ?? sourceNamespace, externalId]
           )
         : await tx.query<ExistingRow>(
             `SELECT id, account_id, type, amount, currency, date, description, transfer_to_account_id,

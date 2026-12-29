@@ -80,6 +80,15 @@ test.describe('finance UI layout fixes', () => {
       expect(geometry.top).toBeGreaterThanOrEqual(-1)
       expect(geometry.bottom).toBeLessThanOrEqual(viewport.height + 1)
 
+      if (viewport.width === 320) {
+        const currency = dialog.locator('#inv-currency')
+        await currency.click()
+        const list = page.getByRole('listbox')
+        await expect(list).toBeVisible()
+        await expectInViewport(list, viewport)
+        await list.getByRole('option', { name: 'AUD', exact: true }).click()
+        await expect(currency).toHaveText('AUD')
+      }
       await expectInViewport(dialog.getByRole('button', { name: 'Close' }), viewport)
       await expectInViewport(dialog.getByRole('button', { name: 'Save' }), viewport)
     })

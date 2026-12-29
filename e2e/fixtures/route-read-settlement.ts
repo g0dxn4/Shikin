@@ -114,6 +114,11 @@ export class RouteReadSettlement {
       if (route === '/') {
         await expect(this.page.locator('#overview-finance-heading')).toBeVisible()
         await expect(this.page.locator('#spending-pace-tab')).toBeEnabled()
+        // The dashboard can retain previous figures while refreshing its three
+        // summary reads. An enabled tab alone does not cover those transactions.
+        await expect(
+          this.page.locator('[data-summary-strip] > section[aria-busy="false"]')
+        ).toHaveCount(3)
       } else if (route === '/settings') {
         // The disclosure can be closed. Enabled means a usable catalog AND loading=false.
         await expect(this.page.locator('#classification-type-treatment')).toBeEnabled()

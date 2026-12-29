@@ -175,6 +175,8 @@ test('dashboard requires mounted loaded DOM and document drain before accepting 
   const h = harness()
   const mounted = deferred<void>()
   const mountEntered = deferred<'mount'>()
+  const summary = deferred<void>()
+  const summaryEntered = deferred<'summary'>()
   const idle = deferred<void>()
   const idleEntered = deferred<'idle'>()
   const calls: string[] = []
@@ -188,6 +190,11 @@ test('dashboard requires mounted loaded DOM and document drain before accepting 
         assert.equal(expression, 'to.be.visible')
         mountEntered.resolve('mount')
         await mounted.promise
+      }
+      if (this.selector === '[data-summary-strip] > section[aria-busy="false"]') {
+        assert.equal(expression, 'to.have.count')
+        summaryEntered.resolve('summary')
+        await summary.promise
       }
       return { matches: true }
     }
@@ -210,11 +217,20 @@ test('dashboard requires mounted loaded DOM and document drain before accepting 
   assert.equal(await Promise.race([mountEntered.promise, boundary]), 'mount')
   assert.deepEqual(h.reads.snapshot(), empty) // Startup-only/zero-sample would leave here.
   mounted.resolve()
+  // Cached Home can expose a mounted chart before its refreshed summary reads start.
+  assert.equal(
+    await Promise.race([summaryEntered.promise, idleEntered.promise, boundary]),
+    'summary'
+  )
+  assert.deepEqual(h.reads.snapshot(), empty)
+  assert.equal(crossed, false)
+  summary.resolve()
   assert.equal(await Promise.race([idleEntered.promise, boundary]), 'idle')
   assert.deepEqual(calls, [
     '[data-startup-state]: to.have.attribute.value',
     '#overview-finance-heading: to.be.visible',
     '#spending-pace-tab: to.be.enabled',
+    '[data-summary-strip] > section[aria-busy="false"]: to.have.count',
   ])
   // As in the trace, another read starts after the earlier empty snapshot.
   const goals = h.request({ sql: 'SELECT g.* FROM goals g', params: [] }, [], 200, '/api/db/query')

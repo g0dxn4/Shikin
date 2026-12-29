@@ -360,7 +360,7 @@ describe('automation-context: short by default, full on request', () => {
         ],
       },
     ])
-    expect(db.serialize()).toEqual(before)
+    expect(db.serialize().equals(before)).toBe(true)
   })
 })
 

@@ -148,7 +148,7 @@ it('restores a valid 019 backup over corrupt bytes and preserves the entire dama
     throw new Error('Expected applied restore with recovery copy')
   for (const [suffix, bytes] of Object.entries(damagedFamily)) {
     const path = `${restore.rollbackPath}${suffix}`
-    expect(readFileSync(path)).toEqual(bytes)
+    expect(readFileSync(path).equals(bytes)).toBe(true)
     expect(statSync(path).mode & 0o777).toBe(0o600)
     if (suffix) expect(existsSync(`${live}${suffix}`)).toBe(false)
   }
@@ -171,7 +171,7 @@ it('previews a restore without migrating a legacy AppConfig ledger or creating A
     wouldCreateRollback: true,
   })
   expect(existsSync(dirname(live))).toBe(false)
-  expect(readFileSync(legacy)).toEqual(originalBytes)
+  expect(readFileSync(legacy).equals(originalBytes)).toBe(true)
 })
 
 it('refuses an unready 020 ledger without switching DELETE journal mode or chmodding it', () => {

@@ -790,7 +790,7 @@ describe('025 budget definition history', () => {
       db.exec(sql)
       const before = db.serialize()
       await expect(migrate(db, engine)).rejects.toThrow(error)
-      expect(db.serialize()).toEqual(before)
+      expect(db.serialize().equals(before)).toBe(true)
     })
   })
 
@@ -887,8 +887,8 @@ describe('CLI staged restore and read-only readiness', { timeout: 20_000 }, () =
       await expect(api.restoreDatabase({ sourcePath: source, dryRun: false })).rejects.toThrow(
         new RegExp(`inconsistent Shikin migration history.*${marker}`)
       )
-      expect(readFileSync(source)).toEqual(sourceBytes)
-      expect(readFileSync(livePath)).toEqual(liveBytes)
+      expect(readFileSync(source).equals(sourceBytes)).toBe(true)
+      expect(readFileSync(livePath).equals(liveBytes)).toBe(true)
       api.close()
     }
   )
@@ -923,8 +923,8 @@ describe('CLI staged restore and read-only readiness', { timeout: 20_000 }, () =
     writeFileSync(source, sourceBytes)
 
     await expect(api.restoreDatabase({ sourcePath: source, dryRun: false })).rejects.toThrow(error)
-    expect(readFileSync(source)).toEqual(sourceBytes)
-    expect(readFileSync(livePath)).toEqual(liveBytes)
+    expect(readFileSync(source).equals(sourceBytes)).toBe(true)
+    expect(readFileSync(livePath).equals(liveBytes)).toBe(true)
     if (version === 25) {
       // The same malformed database on the live path must also be refused by ordinary reads.
       writeFileSync(livePath, sourceBytes)
@@ -934,7 +934,7 @@ describe('CLI staged restore and read-only readiness', { timeout: 20_000 }, () =
           message: expect.stringMatching(/budget_revisions.*Open the Shikin app/i),
         })
       )
-      expect(readFileSync(livePath)).toEqual(sourceBytes)
+      expect(readFileSync(livePath).equals(sourceBytes)).toBe(true)
     }
     api.close()
   })
@@ -960,8 +960,8 @@ describe('CLI staged restore and read-only readiness', { timeout: 20_000 }, () =
     await expect(api.restoreDatabase({ sourcePath: source })).rejects.toThrow(
       'injected migration failure'
     )
-    expect(readFileSync(source)).toEqual(sourceBytes)
-    expect(readFileSync(api.getDatabasePath())).toEqual(liveBytes)
+    expect(readFileSync(source).equals(sourceBytes)).toBe(true)
+    expect(readFileSync(api.getDatabasePath()).equals(liveBytes)).toBe(true)
     expect(
       readdirSync(join(path, 'data', 'com.asf.shikin')).some((name) =>
         name.includes('restore-candidate')
@@ -990,7 +990,7 @@ describe('CLI staged restore and read-only readiness', { timeout: 20_000 }, () =
           })
         )
       api.close()
-      expect(readFileSync(api.getDatabasePath())).toEqual(before)
+      expect(readFileSync(api.getDatabasePath()).equals(before)).toBe(true)
     }
   )
 
@@ -1004,7 +1004,7 @@ describe('CLI staged restore and read-only readiness', { timeout: 20_000 }, () =
     const before = readFileSync(source)
     const api = await cli(path)
     await expect(api.restoreDatabase({ sourcePath: source, dryRun: true })).rejects.toThrow(/newer/)
-    expect(readFileSync(source)).toEqual(before)
+    expect(readFileSync(source).equals(before)).toBe(true)
     api.close()
   })
 })
@@ -1106,7 +1106,7 @@ describe('022 dated FX migration boundaries', () => {
       ])
       for (const table of ['manual_exchange_rates', 'transaction_fx_evidence'])
         expect(api.query(`SELECT * FROM ${table}`)).toEqual(before[table]!.rows)
-      expect(readFileSync(source)).toEqual(sourceBytes)
+      expect(readFileSync(source).equals(sourceBytes)).toBe(true)
     } finally {
       api.close()
     }
@@ -1133,8 +1133,8 @@ describe('022 dated FX migration boundaries', () => {
       const beforeLive = readFileSync(api.getDatabasePath())
       try {
         await expect(api.restoreDatabase({ sourcePath: source, dryRun: false })).rejects.toThrow()
-        expect(readFileSync(source)).toEqual(beforeSource)
-        expect(readFileSync(api.getDatabasePath())).toEqual(beforeLive)
+        expect(readFileSync(source).equals(beforeSource)).toBe(true)
+        expect(readFileSync(api.getDatabasePath()).equals(beforeLive)).toBe(true)
       } finally {
         api.close()
       }
@@ -1345,7 +1345,7 @@ describe('023 classification foundation', () => {
       try {
         await api.restoreDatabase({ sourcePath: source, dryRun: true })
         await api.restoreDatabase({ sourcePath: source, dryRun: false })
-        expect(readFileSync(source)).toEqual(sourceBytes)
+        expect(readFileSync(source).equals(sourceBytes)).toBe(true)
         api.close()
         const restored = database(api.getDatabasePath())
         const { settings: _settings, app_data_state: _state, ...financialBefore } = before
@@ -1381,8 +1381,8 @@ describe('023 classification foundation', () => {
       await expect(api.restoreDatabase({ sourcePath: source, dryRun: false })).rejects.toThrow(
         'late 023 failure'
       )
-      expect(readFileSync(source)).toEqual(sourceBytes)
-      expect(readFileSync(api.getDatabasePath())).toEqual(liveBytes)
+      expect(readFileSync(source).equals(sourceBytes)).toBe(true)
+      expect(readFileSync(api.getDatabasePath()).equals(liveBytes)).toBe(true)
       expect(
         readdirSync(join(path, 'data', 'com.asf.shikin')).some((name) =>
           name.includes('restore-candidate')
@@ -1575,8 +1575,8 @@ describe('024 staged restore validation', () => {
     await expect(api.restoreDatabase({ sourcePath: source, dryRun: true })).rejects.toThrow(
       /024 schema object/
     )
-    expect(readFileSync(source)).toEqual(originalSource)
-    expect(readFileSync(api.getDatabasePath())).toEqual(originalLive)
+    expect(readFileSync(source).equals(originalSource)).toBe(true)
+    expect(readFileSync(api.getDatabasePath()).equals(originalLive)).toBe(true)
     api.close()
   })
 
@@ -1602,8 +1602,8 @@ describe('024 staged restore validation', () => {
     await expect(api.restoreDatabase({ sourcePath: source, dryRun: true })).rejects.toThrow(
       /late 024 failure/
     )
-    expect(readFileSync(source)).toEqual(originalSource)
-    expect(readFileSync(api.getDatabasePath())).toEqual(originalLive)
+    expect(readFileSync(source).equals(originalSource)).toBe(true)
+    expect(readFileSync(api.getDatabasePath()).equals(originalLive)).toBe(true)
     expect(
       readdirSync(join(path, 'data', 'com.asf.shikin')).some((name) =>
         name.includes('restore-candidate')

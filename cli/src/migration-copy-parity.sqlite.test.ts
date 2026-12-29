@@ -388,7 +388,7 @@ describe('CLI restore schema parity', () => {
       await expect(
         ledger.restoreDatabase({ sourcePath: source, dryRun: false })
       ).resolves.toMatchObject({ dryRun: false })
-      expect(readFileSync(source)).toEqual(original)
+      expect(readFileSync(source).equals(original)).toBe(true)
       const restored = database(readFileSync(ledger.getDatabasePath()))
       const readEvidence = (db: Database.Database) =>
         db
@@ -425,8 +425,8 @@ describe('CLI restore schema parity', () => {
       await expect(ledger.restoreDatabase({ sourcePath: source })).rejects.toThrow(
         `Conflicting transaction import ${name}`
       )
-      expect(readFileSync(source)).toEqual(original)
-      expect(readFileSync(livePath)).toEqual(liveBytes)
+      expect(readFileSync(source).equals(original)).toBe(true)
+      expect(readFileSync(livePath).equals(liveBytes)).toBe(true)
     }
   )
 
@@ -442,7 +442,7 @@ describe('CLI restore schema parity', () => {
       await expect(
         ledger.restoreDatabase({ sourcePath: source, dryRun: false })
       ).resolves.toMatchObject({ dryRun: false })
-      expect(readFileSync(source)).toEqual(original)
+      expect(readFileSync(source).equals(original)).toBe(true)
       expectCurrentMigrationTimestamps(database(readFileSync(ledger.getDatabasePath())))
     }
   )
@@ -460,7 +460,7 @@ describe('CLI restore schema parity', () => {
     await expect(ledger.restoreDatabase({ sourcePath: source, dryRun: false })).rejects.toThrow(
       /accounts: currency/
     )
-    expect(readFileSync(source)).toEqual(original)
+    expect(readFileSync(source).equals(original)).toBe(true)
   })
 
   it('refuses ordinary CLI access to affected schema without repairing it', () => {
@@ -473,7 +473,7 @@ describe('CLI restore schema parity', () => {
     writeFileSync(livePath, original)
 
     expect(() => ledger.query('SELECT 1')).toThrow(/not ready.*import.*index/i)
-    expect(readFileSync(livePath)).toEqual(original)
+    expect(readFileSync(livePath).equals(original)).toBe(true)
   })
 })
 

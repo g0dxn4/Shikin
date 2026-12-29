@@ -365,14 +365,9 @@ test.describe('read-only app data preservation', () => {
     })
   })
 
-  test('routes, tabs, old addresses, reload and appearance preserve seeded rows and table counts', async ({
-    page,
-    routeReads,
-  }) => {
-    test.setTimeout(60000)
-    const before = await captureProtectedState()
-
-    for (const path of [
+  // Check each route family against a fresh baseline, before testing the persistent preference.
+  const tours = {
+    'ledger, accounts and planning': [
       '/',
       '/transactions',
       '/transactions?tab=upcoming',
@@ -387,6 +382,8 @@ test.describe('read-only app data preservation', () => {
       '/bills',
       '/bill-calendar',
       '/debt-payoff',
+    ],
+    'reports and settings': [
       '/forecast',
       '/insights',
       '/reports',
@@ -398,12 +395,31 @@ test.describe('read-only app data preservation', () => {
       '/settings',
       '/extensions',
       '/transactions',
-    ]) {
-      await page.goto(path)
-      await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
-      await routeReads.wait()
-    }
+    ],
+  }
+  for (const [name, paths] of Object.entries(tours)) {
+    test(`${name} routes, tabs and old addresses preserve seeded rows and table counts`, async ({
+      page,
+      routeReads,
+    }) => {
+      test.setTimeout(60000)
+      const before = await captureProtectedState()
+      for (const path of paths) {
+        await page.goto(path)
+        await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
+        await routeReads.wait()
+      }
+      const after = await captureProtectedState()
+      expect(after.counts).toEqual(before.counts)
+      expect(after.fixtures).toEqual(before.fixtures)
+    })
+  }
 
+  test('appearance and reload preserve selected details, seeded rows and table counts', async ({
+    page,
+    routeReads,
+  }) => {
+    const before = await captureProtectedState()
     await page.goto('/settings')
     await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
     const generalSettings = page.locator('#settings-general')
@@ -420,7 +436,9 @@ test.describe('read-only app data preservation', () => {
     await expect(lightAppearance).toBeVisible()
     await expect(darkAppearance).toBeVisible()
     await expect(appearance.getByRole('radio', { name: 'Saved custom', exact: true })).toBeVisible()
-    const wasDark = (await darkAppearance.getAttribute('aria-checked')) === 'true'
+    await routeReads.wait()
+    const wasDark = (await page.locator('html').getAttribute('data-appearance')) === 'native-dark'
+    await expect(darkAppearance).toHaveAttribute('aria-checked', String(wasDark))
     const appearanceValue = wasDark ? 'native-light' : 'native-dark'
     await (wasDark ? lightAppearance : darkAppearance).click()
     await expect(page.locator('html')).toHaveAttribute('data-appearance', appearanceValue)

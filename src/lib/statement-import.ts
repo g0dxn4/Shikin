@@ -1,3 +1,4 @@
+import { SQL_WHITESPACE } from '@shikin/finance-core'
 import { withTransaction, type TransactionClient } from '@/lib/database'
 import { generateId } from '@/lib/ulid'
 import { parseStatement, type ParsedTransaction } from '@/lib/statement-parser'
@@ -27,6 +28,7 @@ export interface StatementImportApplyOptions extends StatementImportTreatmentOpt
 }
 
 export interface StatementImportReviewCandidate {
+  keepExistingOnly?: boolean
   candidateIdentityKey: string
   existingTransactionId: string
   incoming: {
@@ -365,7 +367,7 @@ async function createPlan(
             `SELECT id, account_id, type, amount, currency, date, description, transfer_to_account_id,
                   import_source, import_external_id, import_fingerprint,
                   import_content_fingerprint, updated_at
-           FROM transactions WHERE account_id = ? AND import_source = ? AND import_external_id = ? ORDER BY id`,
+           FROM transactions WHERE account_id = ? AND TRIM(import_source, ${SQL_WHITESPACE}) = ? AND import_external_id = ? ORDER BY id`,
             [accountId, sourceNamespace, externalId]
           )
         : await tx.query<ExistingRow>(
@@ -398,24 +400,32 @@ async function createPlan(
           `Transaction ${match.id} has no verified original content fingerprint; current financial fields matched but editable original content cannot be inferred.`
         )
       }
-      const planned: PlannedStatementRow = {
-        transaction,
-        importFingerprint: identity.identity.canonicalMaterial!,
-        contentFingerprint: identity.contentFingerprint,
-        identityKey: identity.identityKey,
-        action: 'skip',
-        existingTransactionId: match.id,
+      // A legacy source with padding still needs review, but cannot be imported twice.
+      if (
+        match.import_content_fingerprint ||
+        externalId === null ||
+        match.import_source === sourceNamespace
+      ) {
+        const planned: PlannedStatementRow = {
+          transaction,
+          importFingerprint: identity.identity.canonicalMaterial!,
+          contentFingerprint: identity.contentFingerprint,
+          identityKey: identity.identityKey,
+          action: 'skip',
+          existingTransactionId: match.id,
+        }
+        rows.push(planned)
+        earlier.set(identity.identityKey, planned)
+        continue
       }
-      rows.push(planned)
-      earlier.set(identity.identityKey, planned)
-      continue
     }
-
     let action: PlannedStatementRow['action'] = 'create'
     const selectedDecisions: ImportReviewDecision[] = []
     let existingTransactionId: string | undefined
-    const candidates = await tx.query<ExistingRow>(
-      `SELECT id, account_id, type, amount, currency, date, description, transfer_to_account_id,
+    const candidates = match
+      ? [match]
+      : await tx.query<ExistingRow>(
+          `SELECT id, account_id, type, amount, currency, date, description, transfer_to_account_id,
               import_source, import_external_id, import_fingerprint,
               import_content_fingerprint, updated_at
        FROM transactions
@@ -423,15 +433,15 @@ async function createPlan(
          AND date BETWEEN date(?, '-1 day') AND date(?, '+1 day')
          AND COALESCE(is_archived, 0) = 0
        ORDER BY date DESC, created_at DESC, id DESC`,
-      [
-        accountId,
-        transaction.type,
-        transaction.amountCentavos,
-        accountCurrency.toUpperCase(),
-        transaction.date,
-        transaction.date,
-      ]
-    )
+          [
+            accountId,
+            transaction.type,
+            transaction.amountCentavos,
+            accountCurrency.toUpperCase(),
+            transaction.date,
+            transaction.date,
+          ]
+        )
     for (const candidate of candidates) {
       // Only distinct IDs issued within the same namespace prove that two physical records differ.
       // Cross-namespace IDs and otherwise unbound legacy rows still require candidate review.
@@ -446,6 +456,7 @@ async function createPlan(
         continue
       const evidence = evidenceFingerprint(candidate)
       reviewCandidates.push({
+        ...(match ? { keepExistingOnly: true } : {}),
         candidateIdentityKey: identity.identityKey,
         existingTransactionId: candidate.id,
         incoming: {
@@ -490,7 +501,7 @@ async function createPlan(
             )
           )[0]
       const decision = supplied ?? persisted
-      if (!decision) {
+      if (!decision || (match && decision.decision !== 'keep_existing')) {
         requiredDecisions.push({
           candidateIdentityKey: identity.identityKey,
           candidateContentFingerprint: identity.contentFingerprint,

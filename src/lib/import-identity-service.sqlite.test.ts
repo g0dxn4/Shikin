@@ -243,6 +243,20 @@ describe('legacy import identity service on real schema 021 SQLite', () => {
     ).toBe(3)
   })
 
+  it('refuses a padded legacy namespace when another row already owns the identity', async () => {
+    addTransaction('bound', { import_source: '\tBank\u00a0', import_external_id: '007' })
+    addTransaction('candidate')
+    const before = databaseSnapshot()
+    await expect(
+      previewLegacyImportIdentity({
+        transactionId: 'candidate',
+        sourceNamespace: 'Bank',
+        externalId: '007',
+      })
+    ).rejects.toThrow('already bound')
+    expect(databaseSnapshot()).toEqual(before)
+  })
+
   it('rejects collisions, protected rows, and existing different identities', async () => {
     addTransaction('bound', { import_source: 'Bank', import_external_id: '007' })
     addTransaction('candidate')

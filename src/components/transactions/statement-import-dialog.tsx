@@ -400,7 +400,9 @@ export function StatementImportDialog({ open, onOpenChange }: StatementImportDia
                             <SelectItem value="keep_existing">
                               {t('import.keepExisting')}
                             </SelectItem>
-                            <SelectItem value="distinct">{t('import.importDistinct')}</SelectItem>
+                            {!details.keepExistingOnly && (
+                              <SelectItem value="distinct">{t('import.importDistinct')}</SelectItem>
+                            )}
                           </SelectContent>
                         </Select>
                       </div>

@@ -166,11 +166,11 @@ describe('TransactionDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockRefreshError = null
-    mockCorrectMetadata.mockResolvedValue(undefined)
-    mockRemove.mockResolvedValue(undefined)
+    mockCorrectMetadata.mockReset().mockResolvedValue(undefined)
+    mockRemove.mockReset().mockResolvedValue(undefined)
     mockEditingTransactionId = null
-    mockGetTransactionById.mockResolvedValue(mockTransaction)
-    mockReadConsumptionContext.mockResolvedValue({
+    mockGetTransactionById.mockReset().mockResolvedValue(mockTransaction)
+    mockReadConsumptionContext.mockReset().mockResolvedValue({
       transaction: mockTransaction,
       allocations: [
         {
@@ -200,7 +200,7 @@ describe('TransactionDialog', () => {
     mockCorrectMetadata.mockImplementationOnce(async () => {
       mockRefreshError = 'read unavailable'
     })
-    render(<TransactionDialog />)
+    await act(async () => render(<TransactionDialog />))
     await userEvent.setup().click(await findEnabledSave())
     await waitFor(() => expect(mockCloseTransactionDialog).toHaveBeenCalledOnce())
     expect(mockCorrectMetadata).toHaveBeenCalledOnce()
@@ -225,7 +225,7 @@ describe('TransactionDialog', () => {
         })
       )
       const user = userEvent.setup()
-      const view = render(<TransactionDialog />)
+      const view = await act(async () => render(<TransactionDialog />))
       if (operation === 'metadata') {
         await user.click(await findEnabledSave())
       } else {

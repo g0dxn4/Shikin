@@ -144,6 +144,14 @@ describe('frontend consumption service on SQLite', () => {
       INSERT INTO source_coverage (id, account_id, source_namespace, period_start, period_end, status)
         VALUES ('exact', 'account', 'Feed', '2026-03-01', '2026-03-31', 'verified');
     `)
+    state.db!.exec("UPDATE source_coverage SET zero_rows=1 WHERE id='exact'")
+    expect(await read()).toMatchObject({
+      complete: false,
+      coverageComplete: false,
+      uncoveredAccountIds: ['account'],
+      mainConversion: { complete: false, consumptionCentavos: null, knownConsumptionCentavos: 450 },
+    })
+    state.db!.exec("UPDATE source_coverage SET zero_rows=0 WHERE id='exact'")
     expect(await read()).toMatchObject({
       complete: true,
       coverageComplete: true,

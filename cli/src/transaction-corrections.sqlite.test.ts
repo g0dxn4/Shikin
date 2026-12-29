@@ -803,6 +803,38 @@ describe('audited transaction correction SQLite preservation', () => {
     }
   )
 
+  it('keeps NET incomplete when the only statement covering an imported purchase says zero rows', async () => {
+    add('buy')
+    state.db!
+      .exec(`UPDATE transactions SET import_source='Bank', import_external_id='x' WHERE id='buy';
+      INSERT INTO source_coverage (id,account_id,source_namespace,period_start,period_end,status,zero_rows)
+        VALUES ('one','a','Bank','2026-01-01','2026-01-31','verified',1),
+               ('two','b','Bank','2026-01-01','2026-01-31','verified',1)`)
+    await run('set-transaction-consumption', { transactionId: 'buy', role: 'purchase' })
+    const summary = () =>
+      run('get-spending-summary', {
+        period: 'custom',
+        startDate: '2026-01-01',
+        endDate: '2026-01-31',
+        basis: 'net_consumption',
+        currency: 'USD',
+      })
+    const before = snapshot()
+    expect(await summary()).toMatchObject({
+      complete: false,
+      coverageComplete: false,
+      uncoveredAccountIds: ['a'],
+      totalsByCurrency: [{ currency: 'USD', consumptionCentavos: 1000 }],
+    })
+    expect(snapshot()).toEqual(before)
+    state.db!.exec("UPDATE source_coverage SET zero_rows=0 WHERE id='one'")
+    expect(await summary()).toMatchObject({
+      complete: true,
+      coverageComplete: true,
+      uncoveredAccountIds: [],
+    })
+  })
+
   it('requires independently verified coverage even for an empty net period and does not infer from row dates', async () => {
     const input = {
       period: 'custom',

@@ -245,6 +245,7 @@ export interface ConsumptionCoverageRow {
   period_start: string
   period_end: string
   status: string
+  zero_rows?: number
 }
 
 /** Transactions identify required sources, but never prove coverage for any date. */
@@ -255,16 +256,22 @@ export function consumptionCoverage(
   end: string,
   transactions: readonly Pick<CorrectionTransaction, 'account_id' | 'date' | 'import_source'>[] = []
 ) {
-  const byAccount = new Map(
-    accountIds.map((id) => [id, new Map<string, ConsumptionCoverageRow[]>()])
-  )
+  type Source = { periods: ConsumptionCoverageRow[]; hasEmptyPeriod: boolean }
+  const byAccount = new Map(accountIds.map((id) => [id, new Map<string, Source>()]))
   for (const row of rows) {
     const sources = byAccount.get(row.account_id)
     if (!sources) continue
-    let periods = sources.get(row.source_namespace)
-    if (!periods) sources.set(row.source_namespace, (periods = []))
-    if (row.period_end >= start && row.period_start <= end) periods.push(row)
+    let source = sources.get(row.source_namespace)
+    if (!source) {
+      source = { periods: [], hasEmptyPeriod: false }
+      sources.set(row.source_namespace, source)
+    }
+    if (row.period_end >= start && row.period_start <= end) {
+      source.periods.push(row)
+      if (row.zero_rows === 1) source.hasEmptyPeriod = true
+    }
   }
+  const missingEvidence = new Set<string>()
   for (const { account_id, date, import_source } of transactions) {
     if (
       !account_id ||
@@ -275,13 +282,26 @@ export function consumptionCoverage(
       !isRealCalendarDate(date)
     )
       continue
-    const sources = byAccount.get(account_id)
-    if (sources && !sources.has(import_source)) sources.set(import_source, [])
+    const source = byAccount.get(account_id)?.get(import_source)
+    // Empty statements can close calendar gaps but cannot verify an imported row.
+    // Ordinary sources only need the contiguous period check below.
+    if (
+      !source ||
+      (source.hasEmptyPeriod &&
+        !source.periods.some(
+          (row) =>
+            row.zero_rows !== 1 &&
+            row.status === 'verified' &&
+            row.period_start <= date &&
+            date <= row.period_end
+        ))
+    )
+      missingEvidence.add(account_id)
   }
   const uncoveredAccountIds = accountIds.filter((accountId) => {
     const sources = byAccount.get(accountId)!
-    if (sources.size === 0) return true
-    for (const periods of sources.values()) {
+    if (sources.size === 0 || missingEvidence.has(accountId)) return true
+    for (const { periods } of sources.values()) {
       if (periods.some((row) => row.status !== 'verified')) return true
       let cursor = start
       let verifiedToEnd = false

@@ -265,3 +265,59 @@ describe('dated manual FX', () => {
     ).toThrow(/Stale/)
   })
 })
+
+describe('batch rate selection', () => {
+  it('matches a chronological reference across correction chains, missing directions and boundaries', () => {
+    const dates = [
+      '2025-08-31',
+      '2025-09-01',
+      '2025-09-14',
+      '2025-09-15',
+      '2025-12-31',
+      '2026-01-01',
+    ]
+    const rows = dates.flatMap((date) =>
+      ['USD', 'MXN', 'EUR'].map((currency) => ({
+        id: currency + date,
+        date,
+        currency,
+        amountCentavos: 100,
+      }))
+    )
+    const history = [...rates].reverse()
+    const before = convertDatedAmounts(rows, 'MXN', history)
+    history.unshift(rate('b', '2025-09-01', '21.01', 'a'), rate('a', '2025-09-01', '20', '17'))
+    const after = convertDatedAmounts(rows, 'MXN', history)
+    expect(before.converted.find((row) => row.id === 'USD2025-09-01')?.rateId).toBe('17')
+    expect(after.converted.map(({ rateId, amountCentavos }) => [rateId, amountCentavos])).toEqual(
+      [
+        [null, null],
+        ['b', 2101],
+        ['b', 2101],
+        ['18', 1800],
+        ['18', 1800],
+        ['future', 1900],
+      ].flatMap((usd) => [usd, [null, 100], [null, null]])
+    )
+    expect(after.totalCentavos).toBeNull()
+    expect(after.knownTotalCentavos).toBe(10302)
+    expect(after.unresolvedIds).toEqual([...dates.map((date) => 'EUR' + date), 'USD2025-08-31'])
+    expect(history.map(({ id }) => id)).toEqual(['b', 'a', 'future', '18', '17'])
+  })
+
+  it('validates the whole history once needed, even for same-currency inputs', () => {
+    const invalid = [rate('bad', '2025-09-01', '0')]
+    expect(convertDatedAmounts([], 'MXN', invalid)).toMatchObject({
+      complete: true,
+      totalCentavos: 0,
+    })
+    expect(() =>
+      convertDatedAmounts(
+        [{ id: 'one', date: '2025-09-01', currency: 'MXN', amountCentavos: 1 }],
+        'MXN',
+        invalid
+      )
+    ).toThrow(/positive/)
+    expect(() => selectValuationRatesAsOf(invalid, 'MXN', '2025-09-01')).toThrow(/positive/)
+  })
+})

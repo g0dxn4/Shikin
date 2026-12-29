@@ -300,7 +300,7 @@ export function applyBalanceDeltas(deltas: Map<string, number>) {
   }
 }
 function projectedBalance(balance: number, delta: number, previewOnly: boolean) {
-  // A read-only add/CSV preview may display an exact out-of-range projection.
+  // A read-only add preview may display an exact out-of-range projection.
   // Never publish a rounded integer or allow the same projection to be posted.
   const projected = balance + delta
   if (
@@ -852,7 +852,8 @@ type AddTransactionStart = {
 
 function prepareAddTransactionInTransaction(
   input: AddTransactionInput,
-  started: AddTransactionStart
+  started: AddTransactionStart,
+  mode: 'single' | 'csv' = 'single'
 ) {
   const {
     inputCurrency,
@@ -999,7 +1000,11 @@ function prepareAddTransactionInTransaction(
     ),
   })
   if (refusal) return refusal
-  const balancesBefore = readAccountBalances([...balanceDeltas.keys()])
+  // A CSV row may be skipped or follow other rows. Only the atomic plan knows its opening balance.
+  const balancesBefore =
+    mode === 'csv' && dryRun
+      ? new Map<string, number>()
+      : readAccountBalances([...balanceDeltas.keys()])
   const accountNames = dryRun ? readAccountNames([...balanceDeltas.keys()]) : new Map()
   const auditPreview = buildTransactionBalanceAuditPreview({
     action: 'create',
@@ -1172,7 +1177,7 @@ export function prepareAddTransaction(
   const started = startAddTransaction(input, amountCentavos)
   if (!started.success) return started
   return transaction(() => {
-    const prepared = prepareAddTransactionInTransaction(input, started)
+    const prepared = prepareAddTransactionInTransaction(input, started, 'csv')
     if (!prepared.success) return prepared
     return {
       success: true as const,

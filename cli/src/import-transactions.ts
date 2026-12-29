@@ -1,4 +1,4 @@
-import { SQL_WHITESPACE } from '@shikin/finance-core'
+import { checkedBalanceAfterDelta, SQL_WHITESPACE } from '@shikin/finance-core'
 import {
   canonicalReviewDecisions,
   existingImportEvidenceFingerprint,
@@ -19,6 +19,7 @@ import {
 } from './tools/shared.js'
 import {
   createImportedTransactionSync,
+  readAccountBalances,
   validateImportedTransactionSync,
   type ImportedTransactionCreateInput,
 } from './transaction-mutations.js'
@@ -88,6 +89,7 @@ type PlannedRow = {
 }
 
 type ImportPlan = {
+  unsafeBalance: boolean
   revision: number
   databaseId: string
   token: string
@@ -210,6 +212,22 @@ function rowAccount(row: ExistingImportRow): string {
   return row.account_id
 }
 
+function hasUnsafeBalance(deltas: [string, number][]): boolean {
+  const balances = readAccountBalances(deltas.map(([id]) => id))
+  for (const [id, delta] of deltas) {
+    const balance = balances.get(id)
+    if (balance === undefined)
+      throw new Error(`Imported balance update account ${id} was not found.`)
+    try {
+      balances.set(id, checkedBalanceAfterDelta(balance, delta))
+    } catch (error) {
+      if (error instanceof RangeError) return true
+      throw error
+    }
+  }
+  return false
+}
+
 function planImport(request: AtomicImportRequest): ImportPlan {
   // The file is read outside SQLite. Validate its bound denomination under the same
   // transaction that constructs the evidence and, on apply, writes the rows.
@@ -246,15 +264,7 @@ function planImport(request: AtomicImportRequest): ImportPlan {
       transferToAccountId: null,
     }))
   )
-  for (const [index, row] of request.rows.entries()) {
-    validateImportedTransactionSync({
-      ...row.input,
-      importSource: request.options.sourceNamespace,
-      importExternalId: row.externalId,
-      importFingerprint: prepared[index].identity.canonicalMaterial!,
-      importContentFingerprint: prepared[index].contentFingerprint,
-    })
-  }
+  const previewDeltas: [string, number][] = []
   const rows: PlannedRow[] = []
   const conflicts: Array<Record<string, unknown>> = []
   const requiredDecisions: Array<Record<string, unknown>> = []
@@ -264,6 +274,13 @@ function planImport(request: AtomicImportRequest): ImportPlan {
 
   for (const [index, candidate] of request.rows.entries()) {
     const identity = prepared[index]
+    const { impact } = validateImportedTransactionSync({
+      ...candidate.input,
+      importSource: request.options.sourceNamespace,
+      importExternalId: candidate.externalId,
+      importFingerprint: identity.identity.canonicalMaterial!,
+      importContentFingerprint: identity.contentFingerprint,
+    })
     const earlier = earlierByIdentity.get(identity.identityKey)
     if (earlier) {
       if (earlier.contentFingerprint !== identity.contentFingerprint) {
@@ -412,6 +429,8 @@ function planImport(request: AtomicImportRequest): ImportPlan {
       input: candidate.input,
       reviewDecisions: reviewedDecisions.length ? reviewedDecisions : undefined,
     }
+    // Repeated identities and kept rows do not post. Apply checks each actual write separately.
+    if (!request.apply && plannedStatus !== 'keep_existing') previewDeltas.push(...impact.impacts)
     rows.push(planned)
     earlierByIdentity.set(identity.identityKey, planned)
   }
@@ -439,6 +458,8 @@ function planImport(request: AtomicImportRequest): ImportPlan {
     requiredDecisions,
   })
   return {
+    unsafeBalance:
+      conflicts.length === 0 && requiredDecisions.length === 0 && hasUnsafeBalance(previewDeltas),
     revision: state.revision,
     databaseId: state.databaseId,
     token,
@@ -506,6 +527,14 @@ function publicPlan(
   return {
     success: plan.conflicts.length === 0 && plan.requiredDecisions.length === 0,
     mode: applyMode,
+    ...(plan.unsafeBalance
+      ? {
+          applyBlocked: true,
+          reason: 'unsafe_amount',
+          message:
+            'An imported row would put the balance outside the safe centavo range. Posting is blocked.',
+        }
+      : {}),
     previewToken: plan.token,
     databaseId: plan.databaseId,
     dataRevision: plan.revision,

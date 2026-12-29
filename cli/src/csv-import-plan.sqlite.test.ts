@@ -18,6 +18,7 @@ vi.mock('./database.js', () => ({
 }))
 
 import { importTransactions } from './tools/csv-import.js'
+import { addTransactionInputSchema, executeAddTransaction } from './transaction-mutations.js'
 
 let dir: string
 let file: string
@@ -48,6 +49,107 @@ beforeEach(() => {
 afterEach(() => {
   state.db.close()
   rmSync(dir, { recursive: true, force: true })
+})
+
+describe('CSV balance limits', () => {
+  const limit = Number.MAX_SAFE_INTEGER
+
+  function fixture(opening: number, amounts: number[]) {
+    state.db.prepare("UPDATE accounts SET balance=? WHERE id=' bank '").run(opening)
+    writeFileSync(
+      file,
+      'date,description,amount,externalId\n' +
+        amounts
+          .map((amount, i) => `2026-05-01,Fixture,${(amount / 100).toFixed(2)},bank-${i}\n`)
+          .join('')
+    )
+  }
+
+  it.each([
+    { opening: limit - 2, amounts: [2], final: limit, staged: false },
+    { opening: limit, amounts: [-2, 2], final: limit, staged: false },
+    { opening: -limit, amounts: [2, -2], final: -limit, staged: false },
+    { opening: limit, amounts: [2, -2], final: limit, staged: true },
+  ])(
+    'applies safe rows in order and skips exact replays (%j)',
+    async ({ opening, amounts, final, staged }) => {
+      fixture(opening, amounts)
+      const options = staged
+        ? { ledgerTreatment: 'staged_no_balance_impact', stagingBatchId: 'batch' }
+        : {}
+      const preview = await run(options)
+      expect(preview).toMatchObject({ success: true, summary: { importedRows: amounts.length } })
+      expect(preview.applyBlocked).not.toBe(true)
+      expect(
+        await run({ ...options, apply: true, previewToken: preview.previewToken })
+      ).toMatchObject({
+        success: true,
+        summary: { importedRows: amounts.length },
+      })
+      expect(state.db.prepare("SELECT balance FROM accounts WHERE id=' bank '").pluck().get()).toBe(
+        final
+      )
+      const after = state.db.serialize()
+      const replay = await run(options)
+      expect(replay).toMatchObject({
+        success: true,
+        rows: amounts.map(() => expect.objectContaining({ status: 'idempotent' })),
+      })
+      expect(replay.applyBlocked).not.toBe(true)
+      expect(
+        await run({ ...options, apply: true, previewToken: replay.previewToken })
+      ).toMatchObject({
+        success: true,
+        summary: { importedRows: 0, skippedRows: amounts.length },
+      })
+      expect(state.db.serialize()).toEqual(after)
+    }
+  )
+
+  it.each([
+    { opening: limit, amounts: [2, -2] },
+    { opening: limit, amounts: [1, -1] },
+    { opening: limit - 2, amounts: [2, 1] },
+    { opening: -limit, amounts: [-2, 2] },
+  ])(
+    'blocks unsafe intermediate balances in preview and apply (%j)',
+    async ({ opening, amounts }) => {
+      fixture(opening, amounts)
+      const before = state.db.serialize()
+      const preview = await run()
+      expect(preview).toMatchObject({
+        success: true,
+        mode: 'preview',
+        applyBlocked: true,
+        reason: 'unsafe_amount',
+        applyRequired: false,
+      })
+      for (const previewToken of [preview.previewToken, undefined]) {
+        expect(await run({ apply: true, previewToken })).toMatchObject({
+          success: false,
+          message: expect.stringMatching(/safe integer/i),
+        })
+      }
+      expect(state.db.serialize()).toEqual(before)
+    }
+  )
+
+  it('keeps the ordinary add guard for a projection that would round', () => {
+    fixture(limit, [2])
+    const before = state.db.serialize()
+    for (const dryRun of [true, false]) {
+      const input = addTransactionInputSchema.parse({
+        account: 'Padded fixture',
+        amount: 0.02,
+        type: 'income',
+        description: 'Ordinary',
+        date: '2026-05-01',
+        dryRun,
+      })
+      expect(() => executeAddTransaction(input)).toThrow(/safe integer centavos/i)
+    }
+    expect(state.db.serialize()).toEqual(before)
+  })
 })
 
 describe('CSV import plan and apply', () => {

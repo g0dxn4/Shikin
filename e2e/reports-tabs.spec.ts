@@ -1,5 +1,6 @@
-import { test, expect, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { executeE2eSql } from './fixtures/e2e-db'
+import { test } from './fixtures/route-read-settlement'
 import { localDay } from './fixtures/transactions-workspace'
 
 const FILL_ACCOUNT_ID = 'qa-reports-fill-account'
@@ -62,7 +63,10 @@ async function expectNoHorizontalOverflow(page: Page) {
 }
 
 test.describe('Reports tabs', () => {
-  test('holds the tab in the address and follows Back and Forward', async ({ page }) => {
+  test('holds the tab in the address and follows Back and Forward', async ({
+    page,
+    routeReads,
+  }) => {
     await page.goto('/reports')
     const tabs = page.getByRole('tablist', { name: 'Report views', exact: true })
     await expect(tabs.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute(
@@ -90,6 +94,8 @@ test.describe('Reports tabs', () => {
     await page.goBack()
     await expect(page).toHaveURL(/\/reports$/)
     await expect(page.getByRole('button', { name: 'Refresh from database' })).toBeVisible()
+    // The Refresh button can render while Overview still holds its read transaction.
+    await routeReads.wait()
     await page.goForward()
     await expect(page).toHaveURL(/\/reports\?tab=net-worth$/)
   })

@@ -28,10 +28,11 @@ function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS)
 }
 
-function bill(item: UpcomingItem, today: string) {
+function bill(item: UpcomingItem, today: string, conversionId = item.id) {
   const isStatement = item.source === 'statement'
   return {
     id: item.id,
+    ...(conversionId === item.id ? {} : { conversionId }),
     name: isStatement ? `${item.description} payment` : item.description,
     source: isStatement ? ('card_statement' as const) : ('saved_schedule' as const),
     // pending: recorded but not posted yet, so it is still owed.
@@ -53,6 +54,22 @@ function bill(item: UpcomingItem, today: string) {
     ruleId: item.ruleId,
     statementId: isStatement ? item.id : null,
   }
+}
+
+// SQLite IDs are unique within a table. FX needs one key per amount across
+// statements, projections and transactions. Never shadow another stored ID.
+function owedBills(owed: UpcomingItem[], today: string) {
+  const reserved = new Set(owed.map((item) => item.id))
+  const used = new Set<string>()
+  return owed.map((item) => {
+    let key = item.id
+    if (!key || used.has(key)) {
+      key = `${item.source}:${item.id}`
+      while (reserved.has(key) || used.has(key)) key = `:${key}`
+    }
+    used.add(key)
+    return bill(item, today, key)
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -98,7 +115,7 @@ export const getUpcomingBills: ToolDefinition = {
     // Income is not a bill; paid occurrences are history inside the window, not owed.
     const expenses = schedule.items.filter((item) => item.kind !== 'income')
     const owed = expenses.filter((item) => !item.settled)
-    const bills = owed.map((item) => bill(item, today))
+    const bills = owedBills(owed, today)
     const paid = expenses.filter((item) => item.settled).map((item) => bill(item, today))
 
     const sums = sumUpcomingByCurrency(owed)
@@ -187,7 +204,11 @@ export const getUpcomingBills: ToolDefinition = {
     let conversion
     try {
       conversion = readCurrentAmountsWithUnknown(
-        known.map(({ id, amountCentavos, currency }) => ({ id, amountCentavos, currency })),
+        known.map(({ id, conversionId, amountCentavos, currency }) => ({
+          id: conversionId ?? id,
+          amountCentavos,
+          currency,
+        })),
         targetCurrency
       )
     } catch (error) {
@@ -205,7 +226,7 @@ export const getUpcomingBills: ToolDefinition = {
           centavos === null ? [] : [{ currency, amountCentavos: centavos }]
         ),
         converted: [],
-        unresolvedIds: known.map((entry) => entry.id).sort(),
+        unresolvedIds: known.map((entry) => entry.conversionId ?? entry.id).sort(),
       }
     }
 

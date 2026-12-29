@@ -95,6 +95,8 @@
     "deadline": "Deadline"
   },
   "error": {
+    "changed": "This goal changed or was deleted while you were editing. Nothing was saved. Copy any draft changes you want to keep, then close the editor and review your goals.",
+    "unavailable": "This goal is no longer available. Close the editor and review your goals.",
     "load": "Couldn't load goals",
     "loadDetailed": "Couldn't load your goals"
   },

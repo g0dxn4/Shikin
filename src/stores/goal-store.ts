@@ -54,9 +54,15 @@ interface GoalState {
   error: string | null
   fetch: () => Promise<void>
   add: (data: GoalFormData) => Promise<void>
-  update: (id: string, data: GoalFormData) => Promise<void>
+  update: (id: string, data: GoalFormData, opened: Goal) => Promise<void>
   remove: (id: string) => Promise<void>
   getById: (id: string) => GoalWithProgress | undefined
+}
+
+export class GoalChangedError extends Error {
+  constructor() {
+    super('The goal changed or was deleted. Nothing was saved.')
+  }
 }
 
 async function checkedGoalAmounts(tx: TransactionClient, data: GoalFormData, id?: string) {
@@ -224,13 +230,20 @@ export const useGoalStore = create<GoalState>((set, get) => ({
     }
   },
 
-  update: async (id, data) => {
+  update: async (id, data, opened) => {
     set({ error: null })
     try {
       const now = new Date().toISOString()
       await withTransaction(async (tx) => {
+        // Compare every stored field with the opening snapshot. Timestamps may be blank or tied.
+        const [stored] = await tx.query<Goal>('SELECT * FROM goals WHERE id = $1', [id])
+        if (!stored || !opened || data.currency !== opened.currency) throw new GoalChangedError()
+        stored.currency = requiredGoalCurrency(stored)
+        for (const key of Object.keys(stored) as (keyof Goal)[]) {
+          if (opened[key] !== stored[key]) throw new GoalChangedError()
+        }
         const { target, current } = await checkedGoalAmounts(tx, data, id)
-        await tx.execute(
+        const { rowsAffected } = await tx.execute(
           `UPDATE goals SET name = ?, target_amount = ?, current_amount = ?, deadline = ?, account_id = ?, icon = ?, color = ?, notes = ?, updated_at = ? WHERE id = ?`,
           [
             data.name,
@@ -245,6 +258,7 @@ export const useGoalStore = create<GoalState>((set, get) => ({
             id,
           ]
         )
+        if (rowsAffected !== 1) throw new GoalChangedError()
       })
       try {
         await get().fetch()
@@ -253,6 +267,12 @@ export const useGoalStore = create<GoalState>((set, get) => ({
       }
     } catch (error) {
       set({ error: getErrorMessage(error) })
+      if (error instanceof GoalChangedError) {
+        // Reopening the editor should show the latest recorded values.
+        await get()
+          .fetch()
+          .catch(() => {})
+      }
       throw error
     }
   },

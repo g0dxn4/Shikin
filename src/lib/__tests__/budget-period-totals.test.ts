@@ -98,9 +98,9 @@ const snapshot: ScopedSnapshot = {
   },
 }
 
-function plan(id: string, overrides: Partial<Budget> = {}) {
+function plan(id: string, overrides: Partial<Budget> = {}, source = snapshot) {
   return projectBudget(
-    snapshot,
+    source,
     {
       id,
       name: id,
@@ -155,6 +155,41 @@ describe('budget period totals', () => {
       spentCentavos: 1500,
       series: { complete: true },
     })
+  })
+
+  it('counts both a transaction and an unrelated split with its ID across active plans', () => {
+    const source = {
+      ...snapshot,
+      dataset: {
+        ...snapshot.dataset,
+        splits: [
+          { id: 'groceries', transaction_id: 'train', category_id: 'travel', amount: 300 },
+          { id: 'seat', transaction_id: 'train', category_id: 'travel', amount: 100 },
+        ],
+      },
+    }
+    const groups = budgetPeriodTotals([
+      plan('food', { category_id: 'food' }, source),
+      plan('travel', { category_id: 'travel' }, source),
+    ])
+    expect(groups).toMatchObject([
+      {
+        spentCentavos: 1200,
+        plans: [{ spentCentavos: 800 }, { spentCentavos: 400 }],
+        series: {
+          complete: true,
+          byCurrency: [
+            {
+              currency: 'EUR',
+              points: [
+                { date: '2026-01-05', value: 800 },
+                { date: '2026-01-10', value: 400 },
+              ],
+            },
+          ],
+        },
+      },
+    ])
   })
 
   it('unions complete NET usage including a shared refund, separately from gross', () => {

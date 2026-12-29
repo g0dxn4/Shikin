@@ -1,14 +1,12 @@
 import {
-  projectDatedNetConsumption,
+  projectResolvedNetConsumption,
   selectReportRepayments,
   type ScopedReportDataset,
 } from '@shikin/finance-core'
 import { readDatedAmounts } from './dated-read.js'
 import {
   consumptionCoverage,
-  netConsumption,
-  validateConsumptionClassification,
-  owningAllocation,
+  resolveNetConsumption,
   type ConsumptionAllocationSelection,
 } from '@shikin/finance-core/corrections'
 import { readConsumptionEvidence } from './transaction-corrections.js'
@@ -28,7 +26,8 @@ export function readNetConsumption(start: string, end: string) {
   )
   const selectAllocation: ConsumptionAllocationSelection = ({ transaction }) =>
     !transaction || !repaymentIds.has(transaction.id)
-  const result = netConsumption(evidence, start, end, selectAllocation)
+  const selected = resolveNetConsumption(evidence, start, end, selectAllocation)
+  const result = selected.native
   const coverage = query<ScopedReportDataset['coverage'][number]>('SELECT * FROM source_coverage')
   const { coverageComplete, uncoveredAccountIds } = consumptionCoverage(
     accounts
@@ -39,27 +38,8 @@ export function readNetConsumption(start: string, end: string) {
     end,
     evidence.transactions
   )
-  // Reuse the core's explicit classification/reference validation, never infer roles.
-  const parentIds = new Set<string>()
-  for (const item of evidence.classifications) {
-    if (repaymentIds.has(item.transaction_id)) continue
-    try {
-      validateConsumptionClassification(item, evidence)
-      const owner = owningAllocation(item, evidence)
-      if (
-        owner.row.date &&
-        owner.row.date >= start &&
-        owner.row.date <= end &&
-        !result.unresolvedIds.includes(item.split_id ?? item.transaction_id)
-      )
-        parentIds.add(item.transaction_id)
-    } catch {
-      // Invalid evidence is already included in native classification completeness.
-    }
-  }
-  const parents = evidence.transactions.filter((row) => parentIds.has(row.id))
   const conversion = readDatedAmounts(
-    parents.map((row) => ({
+    selected.parents.map((row) => ({
       id: row.id,
       amountCentavos: row.amount,
       currency: row.currency!.trim().toUpperCase(),
@@ -67,15 +47,11 @@ export function readNetConsumption(start: string, end: string) {
     }))
   )
   const hasAmbiguousRepayments = ambiguousRepaymentIds.length > 0
-  const projection = projectDatedNetConsumption({
-    evidence,
-    start,
-    end,
+  const projection = projectResolvedNetConsumption(selected, {
     conversion: hasAmbiguousRepayments
       ? { ...conversion, complete: false, reason: conversion.reason ?? 'ambiguous_repayment' }
       : conversion,
     coverageComplete,
-    selectAllocation,
   })
   const { native: nativeProjection, ...datedProjection } = projection
   void nativeProjection

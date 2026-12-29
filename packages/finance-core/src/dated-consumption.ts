@@ -1,8 +1,6 @@
 import { classificationContribution, type ConsumptionRole } from './classification-policy.js'
 import {
-  netConsumption,
-  owningAllocation,
-  validateConsumptionClassification,
+  resolveNetConsumption,
   type ConsumptionEvidence,
   type ConsumptionAllocationSelection,
 } from './corrections.js'
@@ -52,49 +50,24 @@ export function projectDatedNetConsumption(input: {
   coverageComplete: boolean
   selectAllocation?: ConsumptionAllocationSelection
 }) {
-  const native = netConsumption(input.evidence, input.start, input.end, input.selectAllocation)
-  const recognized = input.evidence.classifications.flatMap((item) => {
-    try {
-      validateConsumptionClassification(item, input.evidence)
-      const owner = owningAllocation(item, input.evidence)
-      if (
-        !owner.row.date ||
-        owner.row.date < input.start ||
-        owner.row.date > input.end ||
-        native.unresolvedIds.includes(item.split_id ?? item.transaction_id)
-      )
-        return []
-      const purchase =
-        item.role === 'refund'
-          ? input.evidence.classifications.find(
-              (entry) => entry.id === item.referenced_purchase_id
-            )!
-          : null
-      const categoryId = purchase
-        ? owningAllocation(purchase, input.evidence).categoryId
-        : owner.categoryId
-      if (
-        input.selectAllocation &&
-        !input.selectAllocation({
-          transaction: owner.row,
-          allocationId: item.split_id ?? item.transaction_id,
-          categoryId,
-          classification: item,
-          classificationValid: true,
-        })
-      )
-        return []
-      return [{ item, owner, categoryId }]
-    } catch {
-      return []
-    }
-  })
+  return projectResolvedNetConsumption(
+    resolveNetConsumption(input.evidence, input.start, input.end, input.selectAllocation),
+    input
+  )
+}
+
+/** Convert only the parents selected by native recognition, apportioning across all their splits. */
+export function projectResolvedNetConsumption(
+  selection: ReturnType<typeof resolveNetConsumption>,
+  input: { conversion: DatedConsumptionConversion; coverageComplete: boolean }
+) {
+  const { native, recognized } = selection
   const amounts = new Map<string, number>()
-  for (const parentId of new Set(recognized.map(({ owner }) => owner.row.id))) {
-    const parent = input.evidence.transactions.find((row) => row.id === parentId)!
+  for (const parent of selection.parents) {
+    const parentId = parent.id
     const converted = input.conversion.converted.find((row) => row.id === parentId)
     if (!converted?.complete || converted.amountCentavos === null) continue
-    const splits = input.evidence.splits.filter((row) => row.transaction_id === parentId)
+    const splits = selection.splits.filter((row) => row.transaction_id === parentId)
     for (const allocation of apportionConvertedAmount(
       converted.amountCentavos,
       splits.length

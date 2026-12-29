@@ -83,7 +83,8 @@ function periodTotals(budgets: readonly BudgetWithStatus[]): BudgetPeriodTotals 
   const unique = new Map<string, ScopedReportAllocation>()
   for (const budget of budgets) {
     for (const allocation of budget.result.allocations) {
-      if (!unique.has(allocation.allocationId)) unique.set(allocation.allocationId, allocation)
+      const key = JSON.stringify([allocation.transactionId, allocation.allocationId])
+      if (!unique.has(key)) unique.set(key, allocation)
     }
   }
   const series = bucketScopedAllocations(
@@ -113,7 +114,7 @@ function periodTotals(budgets: readonly BudgetWithStatus[]): BudgetPeriodTotals 
   }
 }
 
-/** Union comparable usage by allocation ID. Keep each plan's limit, Left, and pace separate. */
+/** Union comparable usage by transaction and allocation ID. Keep each plan's limit, Left, and pace separate. */
 export function budgetPeriodTotals(budgets: readonly BudgetWithStatus[]): BudgetPeriodTotals[] {
   const groups = new Map<string, BudgetWithStatus[]>()
   for (const budget of budgets) {

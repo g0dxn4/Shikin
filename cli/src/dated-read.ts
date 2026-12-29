@@ -1,6 +1,11 @@
 import dayjs from 'dayjs'
 import { sumGoalCentavos } from '@shikin/finance-core'
-import { convertDatedAmounts, FX_CURRENCIES, type DatedAmount } from '@shikin/finance-core/fx'
+import {
+  assertFxDate,
+  convertDatedAmounts,
+  FX_CURRENCIES,
+  type DatedAmount,
+} from '@shikin/finance-core/fx'
 import { getCurrencySettings, listExchangeRates } from './fx-service.js'
 
 export type MainCurrencyUnconfigured = {
@@ -74,33 +79,70 @@ export function goalTotalsByCurrency(
   return totals
 }
 
-/** Never converts a currency aggregate. Callers supply individual source amounts and dates. */
+const fxCurrencies = new Set<string>(FX_CURRENCIES)
+
+/** Convert eligible rows individually. Ledger codes outside the manual FX list still
+ * carry native amounts, while a missing currency cannot be grouped with any other row. */
 export function readDatedAmounts(
   rows: readonly DatedAmount[],
   targetCurrency: string | null = getCurrencySettings().mainCurrency
 ) {
-  if (targetCurrency !== null) {
-    const result = convertDatedAmounts(rows, targetCurrency, listExchangeRates())
-    return {
-      ...result,
-      reason: result.complete ? null : 'missing_direct_rate',
+  const supported = rows.filter((row) => fxCurrencies.has(row.currency))
+  const result =
+    targetCurrency === null
+      ? null
+      : convertDatedAmounts(supported, targetCurrency, listExchangeRates())
+  if (result && supported.length === rows.length)
+    return { ...result, reason: result.complete ? null : 'missing_direct_rate' }
+
+  // The core only sees the supported subset. Check identities across the whole input.
+  const ids = new Set<string>()
+  const native = new Map<string, number[]>()
+  const unknownCurrencyIds: string[] = []
+  const unsupportedCurrencyIds: string[] = []
+  for (const row of rows) {
+    if (!row.id || ids.has(row.id)) throw new Error('Duplicate or empty amount ID')
+    ids.add(row.id)
+    if (!fxCurrencies.has(row.currency)) {
+      assertFxDate(row.date)
+      if (!row.currency) {
+        if (!Number.isSafeInteger(row.amountCentavos)) throw new RangeError('Unsafe centavo amount')
+        unknownCurrencyIds.push(row.id)
+        continue
+      }
+      unsupportedCurrencyIds.push(row.id)
     }
+    const amounts = native.get(row.currency) ?? []
+    amounts.push(row.amountCentavos)
+    native.set(row.currency, amounts)
   }
-  const currencies = [...new Set(rows.map((row) => row.currency))].sort()
+
   return {
     complete: false as const,
-    reason: 'main_currency_unconfigured' as const,
-    toCurrency: null,
+    reason: !result
+      ? 'main_currency_unconfigured'
+      : !result.complete
+        ? 'missing_direct_rate'
+        : unknownCurrencyIds.length
+          ? 'unknown_currency'
+          : 'unsupported_currency',
+    toCurrency: targetCurrency,
     totalCentavos: null,
-    knownTotalCentavos: null,
-    nativeTotals: currencies.map((currency) => ({
+    knownTotalCentavos: result?.knownTotalCentavos ?? null,
+    nativeTotals: [...native.keys()].sort().map((currency) => ({
       currency,
-      amountCentavos: sumCentavos(
-        rows.filter((row) => row.currency === currency).map((row) => row.amountCentavos)
-      ),
+      amountCentavos: sumCentavos(native.get(currency)!),
     })),
-    unresolvedIds: rows.map((row) => row.id).sort(),
-    converted: [],
+    unresolvedIds: result
+      ? [...result.unresolvedIds, ...unknownCurrencyIds, ...unsupportedCurrencyIds].sort()
+      : [...ids].sort(),
+    converted: result?.converted ?? [],
+    ...(supported.length === rows.length
+      ? {}
+      : {
+          unknownCurrencyIds: unknownCurrencyIds.sort(),
+          unsupportedCurrencyIds: unsupportedCurrencyIds.sort(),
+        }),
   }
 }
 
@@ -126,30 +168,8 @@ export function readCurrentAmountsWithUnknown(
   rows: readonly { id: string; amountCentavos: number; currency: string | null | undefined }[],
   targetCurrency: string | null = getCurrencySettings().mainCurrency
 ) {
-  const supported: Omit<DatedAmount, 'date'>[] = []
-  const unknownCurrencyIds: string[] = []
-  const unsupportedCurrencyIds: string[] = []
-  for (const row of rows) {
-    const currency = row.currency?.trim().toUpperCase() ?? ''
-    if ((FX_CURRENCIES as readonly string[]).includes(currency))
-      supported.push({ id: row.id, amountCentavos: row.amountCentavos, currency })
-    else (currency ? unsupportedCurrencyIds : unknownCurrencyIds).push(row.id)
-  }
-  const result = readCurrentAmounts(supported, targetCurrency)
-  // Every currency supported: exactly the readCurrentAmounts shape.
-  if (unknownCurrencyIds.length === 0 && unsupportedCurrencyIds.length === 0) return result
-  return {
-    ...result,
-    complete: false as const,
-    reason:
-      result.reason ?? (unknownCurrencyIds.length ? 'unknown_currency' : 'unsupported_currency'),
-    totalCentavos: null,
-    unresolvedIds: [
-      ...result.unresolvedIds,
-      ...unknownCurrencyIds,
-      ...unsupportedCurrencyIds,
-    ].sort(),
-    unknownCurrencyIds: unknownCurrencyIds.sort(),
-    unsupportedCurrencyIds: unsupportedCurrencyIds.sort(),
-  }
+  return readCurrentAmounts(
+    rows.map((row) => ({ ...row, currency: row.currency?.trim().toUpperCase() ?? '' })),
+    targetCurrency
+  )
 }

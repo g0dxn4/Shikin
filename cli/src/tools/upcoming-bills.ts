@@ -1,3 +1,4 @@
+import { getCurrencySettings } from '../fx-service.js'
 import { readCurrentAmountsWithUnknown } from '../dated-read.js'
 import { z, query, fromCentavos, dayjs, nextDateForDay, type ToolDefinition } from './shared.js'
 import {
@@ -182,13 +183,31 @@ export const getUpcomingBills: ToolDefinition = {
     const known = bills.filter(
       (entry): entry is typeof entry & { amountCentavos: number } => entry.amountCentavos !== null
     )
-    const conversion = readCurrentAmountsWithUnknown(
-      known.map((entry) => ({
-        id: entry.id,
-        amountCentavos: entry.amountCentavos,
-        currency: entry.currency,
-      }))
-    )
+    const targetCurrency = getCurrencySettings().mainCurrency
+    let conversion
+    try {
+      conversion = readCurrentAmountsWithUnknown(
+        known.map(({ id, amountCentavos, currency }) => ({ id, amountCentavos, currency })),
+        targetCurrency
+      )
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error
+      // A native subtotal, one conversion or their sum may exceed the centavo limit.
+      // The underlying schedule and each independently verified subtotal remain useful.
+      conversion = {
+        complete: false,
+        reason: 'unsafe_amount',
+        asOfDate: today,
+        toCurrency: targetCurrency,
+        totalCentavos: null,
+        knownTotalCentavos: null,
+        nativeTotals: sums.due.flatMap(({ currency, centavos }) =>
+          centavos === null ? [] : [{ currency, amountCentavos: centavos }]
+        ),
+        converted: [],
+        unresolvedIds: known.map((entry) => entry.id).sort(),
+      }
+    }
 
     const summaryText = totalsByCurrency
       .map((total) =>

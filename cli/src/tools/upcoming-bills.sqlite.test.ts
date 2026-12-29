@@ -77,6 +77,49 @@ afterEach(() => {
 })
 
 describe('get-upcoming-bills reads the saved schedule', () => {
+  it.each(['CHF', 'MXN'])(
+    'retains individual bills when their %s subtotal overflows',
+    async (currency) => {
+      addRule('large', 'Large bill', 5000000000000000, '2026-12-09')
+      holder.db
+        .prepare("UPDATE recurring_rules SET frequency = 'daily', currency = ?")
+        .run(currency)
+      holder.db.prepare("UPDATE accounts SET currency = ? WHERE id = 'checking'").run(currency)
+      const before = holder.db.serialize()
+      const result = await call(1)
+      expect(result.bills).toHaveLength(2)
+      expect(result.summary).toMatchObject({
+        complete: false,
+        totalsByCurrency: [{ currency, totalCentavos: null, complete: false }],
+      })
+      expect(result.mainConversion).toMatchObject({
+        complete: false,
+        reason: 'unsafe_amount',
+        totalCentavos: null,
+        knownTotalCentavos: null,
+        unresolvedIds: result.bills.map((bill: { id: string }) => bill.id).sort(),
+      })
+      expect(holder.db.serialize().equals(before)).toBe(true)
+    }
+  )
+
+  it('keeps a valid native total even when a valid rate would overflow the converted amount', async () => {
+    addRule('large', 'Large bill', 5000000000000000, '2026-12-09')
+    holder.db.exec(`UPDATE settings SET value='USD' WHERE key='main_currency';
+      INSERT INTO manual_exchange_rates
+        (id, from_currency, to_currency, rate_decimal, effective_from, created_at)
+        VALUES ('mxn-usd', 'MXN', 'USD', '2', '2026-01-01', '2026-01-01T00:00:00Z')`)
+    const result = await call(1)
+    expect(result.summary.complete).toBe(true)
+    expect(result.mainConversion).toMatchObject({
+      complete: false,
+      reason: 'unsafe_amount',
+      nativeTotals: [{ currency: 'MXN', amountCentavos: 5000000000000000 }],
+      totalCentavos: null,
+      knownTotalCentavos: null,
+    })
+  })
+
   it('lists a saved occurrence on its saved date, not last expense plus 30 days', async () => {
     addRule('gnp', 'Seguro de auto GNP', 432000, '2026-12-20')
     // An older posted expense must not move the saved date.

@@ -233,6 +233,114 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+describe('placeholder creation under the write lock', () => {
+  const create = () => run('create-placeholder-transaction', { amount: 0.02, accountId: 'a' })
+
+  it('uses the current balance in both the receipt and audit', async () => {
+    state.beforeBegin = () => state.db!.exec("UPDATE accounts SET balance = 1050 WHERE id = 'a'")
+    const changes = [{ accountId: 'a', previousBalanceCentavos: 1050, newBalanceCentavos: 1048 }]
+    expect(await create()).toMatchObject({ success: true, balanceImpact: { deltas: changes } })
+    const after = state.db!.prepare('SELECT after_json FROM audit_log').pluck().get() as string
+    expect(JSON.parse(after)).toMatchObject({ balanceChanges: changes })
+    expect(financialRows().accounts).toMatchObject([{ balance: 1048 }, { id: 'b' }])
+  })
+
+  it('refuses to post after an account is archived', async () => {
+    state.beforeBegin = () => state.db!.exec("UPDATE accounts SET is_archived=1 WHERE id='a'")
+    expect(await create()).toMatchObject({ success: false })
+    expect(financialRows()).toMatchObject({
+      accounts: [{ balance: 1000, is_archived: 1 }, { id: 'b' }],
+      transactions: [],
+      audit_log: [],
+    })
+  })
+
+  it('rolls back when a competing write consumes the remaining safe range', async () => {
+    state.beforeBegin = () =>
+      state.db!.exec("UPDATE accounts SET balance=-9007199254740991 WHERE id='a'")
+    await expect(create()).rejects.toThrow(/safe integer/)
+    expect(financialRows()).toMatchObject({
+      accounts: [{ balance: Number.MIN_SAFE_INTEGER }, { id: 'b' }],
+      transactions: [],
+      audit_log: [],
+    })
+  })
+})
+
+describe('restoring recurring transaction links', () => {
+  beforeEach(() => {
+    state.db!.exec(`INSERT INTO recurring_rules
+      (id, description, amount, type, frequency, next_date, end_date, account_id, currency)
+      VALUES ('rent', 'Rent', 100, 'expense', 'daily', '2026-01-10', '2026-01-10', 'a', 'USD')`)
+  })
+
+  it.each([
+    "UPDATE recurring_rules SET type='income'",
+    "UPDATE recurring_rules SET account_id='b'",
+    "UPDATE recurring_rules SET currency='MXN'",
+    'DELETE FROM recurring_rules',
+  ])('refuses an incompatible link after %s without changes', async (change) => {
+    audit('transaction', 'delete', { transaction: tx({ recurringRuleId: 'rent' }) }, null)
+    state.db!.exec(change)
+    const before = dump()
+    for (const apply of [false, true]) {
+      expect(await run('undo', { auditId: 'audit', apply })).toMatchObject({
+        success: false,
+        reason: 'undo_restore_conflict',
+        message: expect.stringContaining('Recurring rule rent'),
+      })
+    }
+    expect(dump()).toEqual(before)
+  })
+
+  it('rechecks a removed link under lock before undoing an edit', async () => {
+    liveTransaction()
+    audit(
+      'transaction',
+      'update',
+      { transaction: tx({ recurringRuleId: 'rent' }) },
+      { transaction: tx() }
+    )
+    expect(await run('undo', { auditId: 'audit' })).toMatchObject({ success: true, dryRun: true })
+    state.beforeBegin = () => state.db!.exec("UPDATE recurring_rules SET type='income'")
+    await expect(run('undo', { auditId: 'audit', apply: true })).rejects.toThrow(
+      'Recurring rule rent'
+    )
+    expect(financialRows()).toMatchObject({
+      transactions: [{ id: 't', recurring_rule_id: null }],
+      audit_log: [{ id: 'audit' }],
+    })
+  })
+})
+
+it('reports the actual transfer dates and evidence when a row changes before the lock', async () => {
+  const common = { amount: 2, date: '2026-01-10', description: 'Transfer' }
+  const debit = await run('add-transaction', { ...common, type: 'expense', accountId: 'a' })
+  const credit = await run('add-transaction', { ...common, type: 'income', accountId: 'b' })
+  const input = {
+    sourceTransactionId: debit.transaction.id,
+    mirrorTransactionId: credit.transaction.id,
+  }
+  expect(await run('match-transfer-transactions', input)).toMatchObject({
+    wouldMatch: { matchEvidence: { daysApart: 0 }, transfer: { date: common.date } },
+  })
+  state.beforeBegin = () => {
+    state
+      .db!.prepare("UPDATE transactions SET date='2026-01-11' WHERE id=?")
+      .run(debit.transaction.id)
+  }
+  expect(await run('match-transfer-transactions', { ...input, apply: true })).toMatchObject({
+    success: true,
+    matched: {
+      source: { date: '2026-01-11' },
+      transfer: { date: '2026-01-11' },
+      mirror: { date: common.date },
+      archivedMirror: { date: common.date },
+      matchEvidence: { daysApart: 1 },
+    },
+  })
+})
+
 describe('undo eligibility against the current ledger', () => {
   it('invalidates an account and source preview when the matching transfer mirror arrives', async () => {
     const common = { amount: 2, date: '2026-01-10', description: 'Transfer' }

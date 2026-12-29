@@ -106,8 +106,8 @@ function splitFinancialFieldChanged(before: TransactionWriteRow, after: Transact
   )
 }
 
-function recurringRuleRefusal(
-  after: TransactionWriteRow,
+export function recurringRuleRefusal(
+  after: Pick<TransactionWriteRow, 'account_id' | 'type' | 'currency'>,
   ruleId: string,
   rule: TransactionWriteFacts['recurringRule']
 ): TransactionWriteRefusal | null {

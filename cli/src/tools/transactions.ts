@@ -1351,29 +1351,30 @@ export const matchTransferTransactions: ToolDefinition = {
 
     const match = buildMatch()
     if (!match.success) return match
-    const balancesBefore = readAccountBalances([...match.balanceDeltas.keys()])
-    const preview = {
-      source: publicTransactionSnapshot(match.sourceTransaction),
-      mirror: publicTransactionSnapshot(match.mirrorTransaction),
-      transfer: publicTransactionSnapshot(match.transfer),
-      archivedMirror: publicTransactionSnapshot(match.archivedMirror),
+    const matchDetails = (candidate: typeof match, balancesBefore: Map<string, number>) => ({
+      transfer: publicTransactionSnapshot(candidate.transfer),
+      archivedMirror: publicTransactionSnapshot(candidate.archivedMirror),
       matchEvidence: {
         exactAmount: true,
         sameCurrency: true,
-        daysApart: match.daysApart,
+        daysApart: candidate.daysApart,
         dateWindowDays,
       },
       balanceImpact: formatBalanceImpactPreview(
-        buildBalanceAuditChanges(match.balanceDeltas, balancesBefore),
-        readAccountNames([...match.balanceDeltas.keys()])
+        buildBalanceAuditChanges(candidate.balanceDeltas, balancesBefore),
+        readAccountNames([...candidate.balanceDeltas.keys()])
       ),
-    }
+    })
     if (!apply) {
       return {
         success: true,
         dryRun: true,
         applyRequired: true,
-        wouldMatch: preview,
+        wouldMatch: {
+          source: publicTransactionSnapshot(match.sourceTransaction),
+          mirror: publicTransactionSnapshot(match.mirrorTransaction),
+          ...matchDetails(match, readAccountBalances([...match.balanceDeltas.keys()])),
+        },
         message: `Dry run: transactions ${sourceTransactionId} and ${mirrorTransactionId} would be linked as one transfer.`,
       }
     }
@@ -1439,13 +1440,9 @@ export const matchTransferTransactions: ToolDefinition = {
         success: true,
         dryRun: false,
         matched: {
-          ...preview,
           source: publicTransactionSnapshot(current.transfer),
           mirror: publicTransactionSnapshot(current.archivedMirror),
-          balanceImpact: formatBalanceImpactPreview(
-            buildBalanceAuditChanges(current.balanceDeltas, currentBalancesBefore),
-            readAccountNames([...current.balanceDeltas.keys()])
-          ),
+          ...matchDetails(current, currentBalancesBefore),
         },
         message: `Linked transactions ${sourceTransactionId} and ${mirrorTransactionId} as one transfer and preserved the mirror as archived provenance.`,
       }
@@ -1925,75 +1922,75 @@ export const createPlaceholderTransaction: ToolDefinition = {
   }) => {
     const belowOneCentavo = belowOneCentavoFailure([amount])
     if (belowOneCentavo) return belowOneCentavo
-    const resolvedAccount = resolveAccountId(accountId, account)
-    if (!resolvedAccount.success) return resolvedAccount
-    const resolvedAccountId = resolvedAccount.id
-    if (resolvedAccount.accountMode === 'snapshot_only') {
-      return {
-        success: false,
-        reason: 'snapshot_only_account',
-        message: `Account ${resolvedAccountId} is snapshot-only and cannot be used for transaction ledger writes.`,
-      }
-    }
-    const categoryResult = resolveCategoryId(category, type)
-    if (!categoryResult.success) return categoryResult
-
-    const amountCentavos = toCentavos(amount)
-    const nowDate = date ?? dayjs().format('YYYY-MM-DD')
-    const tx: TransactionRow = {
-      id: generateId(),
-      account_id: resolvedAccountId,
-      category_id: categoryResult.id,
-      transfer_to_account_id: null,
-      type,
-      amount: amountCentavos,
-      currency: resolvedAccount.currency,
-      description,
-      notes: notes ?? null,
-      status: 'posted',
-      source: source ?? null,
-      note: note ?? null,
-      recurring_rule_id: null,
-      is_placeholder: 1,
-      placeholder_status: 'unresolved',
-      resolved_at: null,
-      resolved_by_transaction_id: null,
-      placeholder_reason: placeholderReason ?? null,
-      placeholder_parent_transaction_id: null,
-      date: nowDate,
-    }
-
-    const balanceImpact = getBalanceImpact(tx)
-    if (!balanceImpact.success) return { success: false, message: balanceImpact.message }
-    const balanceDeltas = balanceImpact.impacts
-    const archivedMutationFailure = archivedBalanceMutationFailure(balanceDeltas)
-    if (archivedMutationFailure) return archivedMutationFailure
-    const balancesBefore = readAccountBalances([...balanceDeltas.keys()])
-    const auditPreview = buildTransactionBalanceAuditPreview({
-      action: 'create',
-      before: null,
-      after: tx,
-      balanceDeltas,
-      balancesBefore,
-    })
-    const accountNames = dryRun ? readAccountNames([...balanceDeltas.keys()]) : new Map()
-    const formattedBalanceImpact = formatBalanceImpactPreview(
-      auditPreview.balanceChanges,
-      accountNames
-    )
-
-    if (dryRun) {
-      return {
-        success: true,
-        dryRun: true,
-        wouldCreate: publicTransactionSnapshot(tx),
-        balanceImpact: formattedBalanceImpact,
-        auditPreview,
-        message: `Dry run: placeholder transaction ${tx.id} would be created; no changes were written.`,
-      }
-    }
-
     return transaction(() => {
+      const resolvedAccount = resolveAccountId(accountId, account)
+      if (!resolvedAccount.success) return resolvedAccount
+      const resolvedAccountId = resolvedAccount.id
+      if (resolvedAccount.accountMode === 'snapshot_only') {
+        return {
+          success: false,
+          reason: 'snapshot_only_account',
+          message: `Account ${resolvedAccountId} is snapshot-only and cannot be used for transaction ledger writes.`,
+        }
+      }
+      const categoryResult = resolveCategoryId(category, type)
+      if (!categoryResult.success) return categoryResult
+
+      const amountCentavos = toCentavos(amount)
+      const nowDate = date ?? dayjs().format('YYYY-MM-DD')
+      const tx: TransactionRow = {
+        id: generateId(),
+        account_id: resolvedAccountId,
+        category_id: categoryResult.id,
+        transfer_to_account_id: null,
+        type,
+        amount: amountCentavos,
+        currency: resolvedAccount.currency,
+        description,
+        notes: notes ?? null,
+        status: 'posted',
+        source: source ?? null,
+        note: note ?? null,
+        recurring_rule_id: null,
+        is_placeholder: 1,
+        placeholder_status: 'unresolved',
+        resolved_at: null,
+        resolved_by_transaction_id: null,
+        placeholder_reason: placeholderReason ?? null,
+        placeholder_parent_transaction_id: null,
+        date: nowDate,
+      }
+
+      const balanceImpact = getBalanceImpact(tx)
+      if (!balanceImpact.success) return { success: false, message: balanceImpact.message }
+      const balanceDeltas = balanceImpact.impacts
+      const archivedMutationFailure = archivedBalanceMutationFailure(balanceDeltas)
+      if (archivedMutationFailure) return archivedMutationFailure
+      const balancesBefore = readAccountBalances([...balanceDeltas.keys()])
+      const auditPreview = buildTransactionBalanceAuditPreview({
+        action: 'create',
+        before: null,
+        after: tx,
+        balanceDeltas,
+        balancesBefore,
+      })
+      const accountNames = dryRun ? readAccountNames([...balanceDeltas.keys()]) : new Map()
+      const formattedBalanceImpact = formatBalanceImpactPreview(
+        auditPreview.balanceChanges,
+        accountNames
+      )
+
+      if (dryRun) {
+        return {
+          success: true,
+          dryRun: true,
+          wouldCreate: publicTransactionSnapshot(tx),
+          balanceImpact: formattedBalanceImpact,
+          auditPreview,
+          message: `Dry run: placeholder transaction ${tx.id} would be created; no changes were written.`,
+        }
+      }
+
       applyBalanceDeltas(balanceDeltas)
       execute(
         `INSERT INTO transactions (id, account_id, category_id, transfer_to_account_id, type, amount, currency, description, notes, status, source, note, recurring_rule_id, is_placeholder, placeholder_status, resolved_at, resolved_by_transaction_id, placeholder_reason, placeholder_parent_transaction_id, date)

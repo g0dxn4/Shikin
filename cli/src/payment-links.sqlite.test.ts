@@ -483,6 +483,41 @@ describe('card statement payment links on real SQLite', () => {
     expect(snapshot()).toEqual(afterConcurrentChange)
   })
 
+  it.each([
+    { account: 'bank', sign: -1, mode: 'transfer' },
+    { account: 'card', sign: 1, mode: 'transfer' },
+    { account: 'bank', sign: -1, mode: 'cleanup-expense' },
+  ])(
+    'checks the $account balance boundary before previewing or applying a $mode',
+    async ({ account, sign, mode }) => {
+      state.db!.exec("INSERT INTO categories (id,name,type) VALUES ('fees','Fees','expense')")
+      const payment = {
+        fromAccount: 'bank',
+        cardAccount: 'card',
+        amount: 0.02,
+        mode,
+        ...(mode === 'cleanup-expense' ? { category: 'fees' } : {}),
+      }
+      const setBalance = state.db!.prepare('UPDATE accounts SET balance=? WHERE id=?')
+      for (const room of [0, 1]) {
+        setBalance.run(sign * (Number.MAX_SAFE_INTEGER - room), account)
+        const before = snapshot()
+        for (const dryRun of [true, false]) {
+          expect(await run('record-card-payment', { ...payment, dryRun })).toMatchObject({
+            success: false,
+            reason: 'unsafe_amount',
+          })
+          expect(snapshot()).toEqual(before)
+        }
+      }
+      setBalance.run(sign * (Number.MAX_SAFE_INTEGER - 2), account)
+      expect(await run('record-card-payment', payment)).toMatchObject({ success: true })
+      expect(rows('accounts').find((row) => row.id === account)?.balance).toBe(
+        sign * Number.MAX_SAFE_INTEGER
+      )
+    }
+  )
+
   it('refuses to pay a statement moved to another card before taking the lock', async () => {
     statement('s1')
     state.db!.exec("INSERT INTO categories (id,name,type) VALUES ('fees','Fees','expense')")

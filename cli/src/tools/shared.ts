@@ -160,6 +160,12 @@ export function applyGatePreview(summary: string, action: string) {
   }
 }
 
+/** Date-only ISO values parse at UTC midnight even when local midnight is skipped. */
+export function calendarDayDistance(left: string, right: string): number | null {
+  if (!isRealCalendarDate(left) || !isRealCalendarDate(right)) return null
+  return Math.abs(Date.parse(left) - Date.parse(right)) / 86_400_000
+}
+
 export function nextDateForDay(day: number): dayjs.Dayjs {
   const today = dayjs()
   const thisMonth = today.date(Math.min(day, today.daysInMonth()))

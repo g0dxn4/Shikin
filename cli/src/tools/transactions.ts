@@ -6,7 +6,6 @@ import {
 } from '../transaction-corrections.js'
 import {
   archivedBalanceMutationRefusal,
-  isRealCalendarDate,
   buildTransactionFxEvidenceSnapshot,
 } from '@shikin/finance-core'
 import {
@@ -18,6 +17,7 @@ import {
   toCentavos,
   fromCentavos,
   dayjs,
+  calendarDayDistance,
   boundedText,
   isoDate,
   positiveMoneyAmount,
@@ -1271,20 +1271,14 @@ export const matchTransferTransactions: ToolDefinition = {
           message: 'Transfer matching requires the same known currency on both rows.',
         }
       }
-      if (
-        !isRealCalendarDate(sourceTransaction.date) ||
-        !isRealCalendarDate(mirrorTransaction.date)
-      ) {
+      const daysApart = calendarDayDistance(sourceTransaction.date, mirrorTransaction.date)
+      if (daysApart === null) {
         return {
           success: false as const,
           reason: 'invalid_date' as const,
           message: 'Transfer matching requires a valid calendar date on both transactions.',
         }
       }
-      // ISO date-only strings parse at UTC midnight, even when local midnight is skipped.
-      const daysApart =
-        Math.abs(Date.parse(sourceTransaction.date) - Date.parse(mirrorTransaction.date)) /
-        86_400_000
       if (daysApart > dateWindowDays) {
         return {
           success: false as const,

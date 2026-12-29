@@ -12,6 +12,9 @@ async function run(name: string, input: Record<string, unknown> = {}) {
 
 beforeAll(() => {
   seedMcpFixtureLedger()
+  execute(
+    "INSERT INTO manual_exchange_rates (id,from_currency,to_currency,rate_decimal,effective_from,created_at) VALUES ('goal-fx','USD','MXN','20','2020-01-01','2020-01-01T00:00:00Z')"
+  )
 })
 beforeEach(async () => {
   expect(await run('set-main-currency', { currency: 'USD' })).toMatchObject({ success: true })
@@ -72,6 +75,37 @@ it.each(['targetAmount', 'currentAmount'])(
       success: true,
       summary: { totalGoals: 3 },
     })
+  }
+)
+
+it.each([
+  { count: 1, amount: 90_071_992_547_409.9, nativeTotal: 9_007_199_254_740_990 },
+  { count: 2, amount: 3_000_000_000_000, nativeTotal: 600_000_000_000_000 },
+])(
+  'retains native goal evidence when converting $count goal(s) exceeds safe centavos',
+  async ({ count, amount, nativeTotal }) => {
+    for (let i = 0; i < count; i++)
+      expect(
+        await run('create-goal', { name: 'Goal ' + i, targetAmount: amount, currentAmount: amount })
+      ).toMatchObject({ success: true })
+    expect(await run('set-main-currency', { currency: 'MXN' })).toMatchObject({ success: true })
+    const before = snapshot()
+    const result = await run('get-goal-status')
+    const incomplete = {
+      complete: false,
+      reason: 'unsafe_amount',
+      toCurrency: 'MXN',
+      totalCentavos: null,
+      knownTotalCentavos: null,
+      nativeTotals: [{ currency: 'USD', amountCentavos: nativeTotal }],
+    }
+    expect(result).toMatchObject({
+      success: true,
+      summary: { totalGoals: count },
+      mainConversion: { target: incomplete, saved: incomplete },
+    })
+    expect(result.goals[0].mainConversion.saved.complete).toBe(count === 2)
+    expect(snapshot()).toEqual(before)
   }
 )
 

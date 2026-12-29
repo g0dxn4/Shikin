@@ -366,6 +366,36 @@ describe('expected recurring bills', () => {
     })
   })
 
+  it.each([0, 1])(
+    'measures fallback window %i by civil date across a skipped midnight',
+    async (fallbackWindowDays) => {
+      vi.stubEnv('TZ', 'Africa/Cairo')
+      try {
+        holder.db.exec(`UPDATE recurring_rules SET frequency='daily', next_date='2025-04-25';
+        UPDATE transactions SET recurring_rule_id=NULL, date='2025-04-25', status='pending';
+        INSERT INTO transactions(id,account_id,type,amount,currency,description,date,status)
+        VALUES ('later','a','expense',150000,'USD','Rent','2025-04-26','posted')`)
+        const before = holder.db.serialize()
+        expect(
+          await call('get-recurring-expected-vs-paid', {
+            startDate: '2025-04-25',
+            endDate: '2025-04-26',
+            asOfDate: '2025-04-27',
+            fallbackWindowDays,
+          })
+        ).toMatchObject({
+          expected: [
+            { dueDate: '2025-04-25', status: 'late', match: { transactionId: 'tx-old' } },
+            { dueDate: '2025-04-26', status: 'paid', match: { transactionId: 'later' } },
+          ],
+        })
+        expect(holder.db.serialize().equals(before)).toBe(true)
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    }
+  )
+
   it('does not count one fallback payment twice', async () => {
     holder.db.exec(`UPDATE recurring_rules SET frequency = 'daily';
       UPDATE transactions SET recurring_rule_id = NULL, date = '2026-04-01', status = 'posted'`)

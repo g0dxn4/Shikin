@@ -1239,6 +1239,21 @@ const recordCardPayment: ToolDefinition = {
       cardAccount: card,
     })
 
+    if (
+      balanceImpact.accounts.some(
+        (change) =>
+          !Number.isSafeInteger(change.previousBalanceCentavos) ||
+          !Number.isSafeInteger(change.deltaCentavos) ||
+          !Number.isSafeInteger(change.newBalanceCentavos)
+      )
+    ) {
+      return {
+        success: false,
+        reason: 'unsafe_amount',
+        message: 'A card payment balance would exceed the safe centavo range.',
+      }
+    }
+
     const duplicateCheck = transactionPreview
       ? findTransactionDuplicate({
           accountId: transactionPreview.accountId,

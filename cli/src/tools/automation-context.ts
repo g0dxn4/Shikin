@@ -1,4 +1,4 @@
-import { recurringEquivalentCentavos } from '@shikin/finance-core'
+import { goalProgressPercent, recurringEquivalentCentavos } from '@shikin/finance-core'
 import {
   decimalFromCentavos,
   decimalFromNumber,
@@ -705,6 +705,17 @@ async function getRecurringContext(redacted: boolean, warnings: ContextWarning[]
 }
 
 function getGoalsSupport(redacted: boolean, warnings: ContextWarning[]) {
+  function unavailable(message: string) {
+    warnings.push({ section: 'support.goals', severity: 'gap', message })
+    return {
+      available: false,
+      tool: 'get-goal-status',
+      availableTools: [],
+      catalogTools: GOAL_SUPPORT_TOOLS,
+      count: 0,
+      goals: [],
+    }
+  }
   if (
     !tableHasColumns('goals', [
       'id',
@@ -720,19 +731,7 @@ function getGoalsSupport(redacted: boolean, warnings: ContextWarning[]) {
       'updated_at',
     ])
   ) {
-    warnings.push({
-      section: 'support.goals',
-      severity: 'gap',
-      message: 'goals table is missing or incomplete; goal support context is unavailable.',
-    })
-    return {
-      available: false,
-      tool: 'get-goal-status',
-      availableTools: [],
-      catalogTools: GOAL_SUPPORT_TOOLS,
-      count: 0,
-      goals: [],
-    }
+    return unavailable('goals table is missing or incomplete; goal support context is unavailable.')
   }
 
   const goals = query<GoalContextRow>(
@@ -742,17 +741,18 @@ function getGoalsSupport(redacted: boolean, warnings: ContextWarning[]) {
      LEFT JOIN accounts a ON a.id = g.account_id
      ORDER BY g.deadline IS NULL ASC, g.deadline ASC, g.name ASC, g.id ASC`
   )
-  const totalsByCurrency = goalTotalsByCurrency(goals).map(
-    ({ currency, targetCentavos, savedCentavos }) => ({
-      currency,
-      totalTarget: fromCentavos(targetCentavos),
-      totalTargetCentavos: targetCentavos,
-      totalSaved: fromCentavos(savedCentavos),
-      totalSavedCentavos: savedCentavos,
-      overallProgressPercent:
-        targetCentavos > 0 ? Math.round((savedCentavos / targetCentavos) * 100) : 0,
-    })
-  )
+  const totals = goalTotalsByCurrency(goals)
+  if (!totals)
+    return unavailable('A goal amount or currency total is outside the safe centavo range.')
+  const totalsByCurrency = totals.map(({ currency, targetCentavos, savedCentavos }) => ({
+    currency,
+    totalTarget: fromCentavos(targetCentavos),
+    totalTargetCentavos: targetCentavos,
+    totalSaved: fromCentavos(savedCentavos),
+    totalSavedCentavos: savedCentavos,
+    overallProgressPercent:
+      targetCentavos > 0 ? Math.round((savedCentavos / targetCentavos) * 100) : 0,
+  }))
   // No goals total zero; goals in different currencies have no combined scalar total.
   const single =
     goals.length === 0
@@ -786,8 +786,7 @@ function getGoalsSupport(redacted: boolean, warnings: ContextWarning[]) {
       currentAmountCentavos: goal.current_amount,
       remainingAmount: fromCentavos(Math.max(goal.target_amount - goal.current_amount, 0)),
       remainingAmountCentavos: Math.max(goal.target_amount - goal.current_amount, 0),
-      progressPercent:
-        goal.target_amount > 0 ? Math.round((goal.current_amount / goal.target_amount) * 100) : 0,
+      progressPercent: goalProgressPercent(goal.current_amount, goal.target_amount),
       completed: goal.current_amount >= goal.target_amount,
       deadline: goal.deadline,
       notes: redactText(goal.notes, redacted),

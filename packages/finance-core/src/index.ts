@@ -1,5 +1,6 @@
 export * from './currency.js'
 export * from './decimal-money.js'
+export * from './goals.js'
 export * from './ledger.js'
 export * from './reconciliation.js'
 export * from './recurrence.js'

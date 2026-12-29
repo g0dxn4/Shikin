@@ -141,6 +141,21 @@ describe('goal-store durable denomination', () => {
     )
   })
 
+  it('rejects amounts or currency totals outside the safe range before writing', async () => {
+    const { add, update } = useGoalStore.getState()
+    const other = row({ target_amount: Number.MAX_SAFE_INTEGER })
+    for (const rows of [[], [other]]) {
+      const data = rows.length ? form() : { ...form(), currentAmount: 1e14 }
+      mockQuery.mockImplementation(async (sql) =>
+        sql.includes('FROM settings') ? [{ value: 'USD' }] : rows
+      )
+      await expect(add(data)).rejects.toThrow(/safe/i)
+      await expect(update('goal-2', data)).rejects.toThrow(/safe/i)
+    }
+    expect(mockExecute).not.toHaveBeenCalled()
+    mockQuery.mockReset()
+  })
+
   it('creates in configured main inside the write transaction', async () => {
     mockQuery.mockResolvedValueOnce([{ value: 'USD' }]).mockResolvedValueOnce([])
     mockExecute.mockResolvedValue({ rowsAffected: 1, lastInsertId: 1 })

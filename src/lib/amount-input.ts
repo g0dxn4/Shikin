@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { toCentavos } from './money'
 
 /**
  * Typed amounts, one rule in every language: a point marks the decimals and a comma may only
@@ -80,8 +81,10 @@ function readAmount(
   sign: AmountSign
 ): number {
   const parsed = parseAmountInput(text, sign)
-  if (parsed.ok) return parsed.centavos / 100
-  context.addIssue({ code: 'custom', message: messages[parsed.problem] })
+  // Form models use major-unit numbers. Refuse values that change on the way back.
+  if (parsed.ok && toCentavos(parsed.centavos / 100) === parsed.centavos)
+    return parsed.centavos / 100
+  context.addIssue({ code: 'custom', message: messages[parsed.ok ? 'range' : parsed.problem] })
   return z.NEVER
 }
 

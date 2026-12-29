@@ -1,3 +1,4 @@
+import { goalProgressPercent, sumGoalCentavos } from '@shikin/finance-core'
 import { assertFxCurrency } from '@shikin/finance-core/fx'
 import dayjs from 'dayjs'
 import { create } from 'zustand'
@@ -58,11 +59,19 @@ interface GoalState {
   getById: (id: string) => GoalWithProgress | undefined
 }
 
-/** 100 means the saved centavos reach the target; an unfinished goal never rounds up to it. */
-function computeProgress(current: number, target: number): number {
-  if (target <= 0) return 0
-  if (current >= target) return 100
-  return Math.min(Math.round((current / target) * 100), 99)
+async function checkedGoalAmounts(tx: TransactionClient, data: GoalFormData, id?: string) {
+  const target = toCentavos(data.targetAmount)
+  const current = toCentavos(data.currentAmount)
+  const others = await tx.query<Pick<Goal, 'target_amount' | 'current_amount'>>(
+    id
+      ? 'SELECT target_amount, current_amount FROM goals WHERE currency = (SELECT currency FROM goals WHERE id = $1) AND id <> $2'
+      : 'SELECT target_amount, current_amount FROM goals WHERE currency = $1',
+    id ? [id, id] : [data.currency.trim().toUpperCase()]
+  )
+  if (!sumGoalCentavos([...others, { target_amount: target, current_amount: current }])) {
+    throw new Error('A goal amount or currency total is outside the safe centavo range.')
+  }
+  return { target, current }
 }
 
 /** Whole local calendar days from today to the deadline day; the time of day does not count. */
@@ -131,7 +140,7 @@ export const useGoalStore = create<GoalState>((set, get) => ({
           ...goal,
           currency,
           accountName: goal.account_name,
-          progress: computeProgress(goal.current_amount, goal.target_amount),
+          progress: goalProgressPercent(goal.current_amount, goal.target_amount),
           daysRemaining: computeDaysRemaining(goal.deadline),
           monthlyNeeded: computeMonthlyNeeded(
             goal.current_amount,
@@ -184,14 +193,15 @@ export const useGoalStore = create<GoalState>((set, get) => ({
             'Main currency changed while this goal form was open. Review the amounts and try again.'
           )
         }
+        const { target, current } = await checkedGoalAmounts(tx, data)
         await tx.execute(
           `INSERT INTO goals (id, name, target_amount, current_amount, deadline, account_id, icon, color, notes, currency, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             id,
             data.name,
-            toCentavos(data.targetAmount),
-            toCentavos(data.currentAmount),
+            target,
+            current,
             data.deadline,
             data.accountId,
             data.icon,
@@ -218,21 +228,24 @@ export const useGoalStore = create<GoalState>((set, get) => ({
     set({ error: null })
     try {
       const now = new Date().toISOString()
-      await execute(
-        `UPDATE goals SET name = ?, target_amount = ?, current_amount = ?, deadline = ?, account_id = ?, icon = ?, color = ?, notes = ?, updated_at = ? WHERE id = ?`,
-        [
-          data.name,
-          toCentavos(data.targetAmount),
-          toCentavos(data.currentAmount),
-          data.deadline,
-          data.accountId,
-          data.icon,
-          data.color,
-          data.notes,
-          now,
-          id,
-        ]
-      )
+      await withTransaction(async (tx) => {
+        const { target, current } = await checkedGoalAmounts(tx, data, id)
+        await tx.execute(
+          `UPDATE goals SET name = ?, target_amount = ?, current_amount = ?, deadline = ?, account_id = ?, icon = ?, color = ?, notes = ?, updated_at = ? WHERE id = ?`,
+          [
+            data.name,
+            target,
+            current,
+            data.deadline,
+            data.accountId,
+            data.icon,
+            data.color,
+            data.notes,
+            now,
+            id,
+          ]
+        )
+      })
       try {
         await get().fetch()
       } catch {

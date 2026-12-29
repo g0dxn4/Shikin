@@ -1,5 +1,9 @@
 import { normalizePostingStatus } from './ledger.js'
-import { advanceAnchoredRecurrence, advanceLegacyRecurrence } from './recurrence.js'
+import {
+  advanceAnchoredRecurrence,
+  advanceLegacyRecurrence,
+  type AnchoredRecurrenceFrequency,
+} from './recurrence.js'
 import { isCashFlowEligible, SQL_WHITESPACE, type CashFlowCandidate } from './reporting.js'
 import { recurringEquivalentCentavos, type RecurringEstimateFrequency } from './scoped-estimates.js'
 import { isRealCalendarDate } from './transaction-write-policy.js'
@@ -143,45 +147,70 @@ function isSchedulableRule(rule: UpcomingRule): boolean {
   )
 }
 
-/** Calendar-day arithmetic on `YYYY-MM-DD`; no local time zone is involved. */
-function addDays(date: string, days: number): string {
-  const shifted = new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS)
-  return `${String(shifted.getUTCFullYear()).padStart(4, '0')}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`
+type RuleSchedule = Pick<
+  UpcomingRule,
+  'next_date' | 'end_date' | 'frequency' | 'anchor_kind' | 'anchor_day'
+>
+
+/** Skip whole periods before the window in UTC, so DST never shifts the cadence. */
+function projectIntervalDates(next: string, from: string, through: string, days: number) {
+  const interval = days * DAY_MS
+  const first = Date.parse(`${next}T00:00:00Z`)
+  const start = Date.parse(`${from}T00:00:00Z`)
+  const end = Date.parse(`${through}T00:00:00Z`)
+  const skipped = Math.max(0, Math.ceil((start - first) / interval))
+  let cursor = first + skipped * interval
+  const dates: string[] = []
+  while (cursor <= end && dates.length < MAX_OCCURRENCES_PER_RULE) {
+    dates.push(new Date(cursor).toISOString().slice(0, 10))
+    cursor += interval
+  }
+  return { dates, unresolved: cursor <= end }
 }
 
-function advance(rule: UpcomingRule, date: string) {
-  if (rule.frequency === 'daily' || rule.frequency === 'weekly' || rule.frequency === 'biweekly') {
-    const days = rule.frequency === 'daily' ? 1 : rule.frequency === 'weekly' ? 7 : 14
-    return { status: 'resolved' as const, date: addDays(date, days) }
-  }
+function advanceCalendarDate(
+  rule: RuleSchedule,
+  date: string,
+  frequency: AnchoredRecurrenceFrequency
+) {
   if (rule.anchor_kind === 'end_of_month')
-    return advanceAnchoredRecurrence(date, rule.frequency, { kind: 'end_of_month' })
+    return advanceAnchoredRecurrence(date, frequency, { kind: 'end_of_month' })
   if (rule.anchor_kind === 'fixed_day' && rule.anchor_day)
-    return advanceAnchoredRecurrence(date, rule.frequency, {
+    return advanceAnchoredRecurrence(date, frequency, {
       kind: 'day_of_month',
       day: rule.anchor_day,
     })
-  return advanceLegacyRecurrence(date, rule.frequency)
+  return advanceLegacyRecurrence(date, frequency)
 }
 
-/** Occurrence dates from the stored next date through `to`, inclusive. */
-function projectRuleDates(
-  rule: UpcomingRule,
-  to: string
+/** Inclusive window. Omit `from` to retain overdue dates from the stored cursor. */
+export function projectRuleDates(
+  rule: RuleSchedule,
+  to: string,
+  from = rule.next_date
 ): { dates: string[]; unresolved: boolean } {
   const dates: string[] = []
   if (
+    !isRealCalendarDate(from) ||
+    !isRealCalendarDate(to) ||
     !isRealCalendarDate(rule.next_date) ||
     (rule.end_date !== null && !isRealCalendarDate(rule.end_date))
   )
     return { dates, unresolved: true }
   const through = rule.end_date && rule.end_date < to ? rule.end_date : to
+  if (from > through) return { dates, unresolved: false }
+  const { frequency } = rule
+  if (frequency === 'daily' || frequency === 'weekly' || frequency === 'biweekly') {
+    const days = frequency === 'daily' ? 1 : frequency === 'weekly' ? 7 : 14
+    return projectIntervalDates(rule.next_date, from, through, days)
+  }
+
   let date = rule.next_date
   try {
     for (let count = 0; date <= through && count < MAX_OCCURRENCES_PER_RULE; count++) {
-      dates.push(date)
+      if (date >= from) dates.push(date)
       if (date === through) return { dates, unresolved: false }
-      const result = advance(rule, date)
+      const result = advanceCalendarDate(rule, date, frequency)
       if (result.status !== 'resolved') {
         // Ambiguous legacy day 28–31: the next date is either the clamped day or month end.
         // The window is incomplete only when the earlier candidate could still fall inside it.

@@ -37,6 +37,8 @@ export type UndoTransactionSnapshot = {
   source: string | null
   note: string | null
   recurringRuleId: string | null
+  /** Older delete audits lack this flag. A manual rule link does not imply generation. */
+  isRecurring?: boolean
   tags: string[]
   tagDetails?: TransactionTag[]
   isPlaceholder: boolean
@@ -104,6 +106,7 @@ export function transactionSnapshotFromAudit(value: unknown): UndoTransactionSna
     source: asString(tx.source),
     note: asString(tx.note),
     recurringRuleId: asString(tx.recurringRuleId),
+    ...(typeof tx.isRecurring === 'boolean' ? { isRecurring: tx.isRecurring } : {}),
     tags: asStringArray(tx.tags),
     ...(tagDetails ? { tagDetails } : {}),
     isPlaceholder: Boolean(tx.isPlaceholder),
@@ -341,15 +344,12 @@ function knowsSubcategory(tx: UndoTransactionSnapshot): tx is UndoTransactionSna
 }
 
 export function insertUndoTransaction(tx: UndoTransactionSnapshot) {
-  const subcategory = knowsSubcategory(tx)
-  const columns = [subcategory ? 'subcategory_id' : null, tx.createdAt ? 'created_at' : null]
-    .filter(Boolean)
-    .map((column) => `, ${column}`)
-    .join('')
-  const optionalValues = [
-    ...(subcategory ? [tx.subcategoryId] : []),
-    ...(tx.createdAt ? [tx.createdAt] : []),
-  ]
+  const optional: [string, string | number | null][] = []
+  if (knowsSubcategory(tx)) optional.push(['subcategory_id', tx.subcategoryId])
+  if (tx.createdAt) optional.push(['created_at', tx.createdAt])
+  if (tx.isRecurring !== undefined) optional.push(['is_recurring', Number(tx.isRecurring)])
+  const columns = optional.map(([column]) => `, ${column}`).join('')
+  const optionalValues = optional.map(([, value]) => value)
   execute(
     `INSERT INTO transactions (id, account_id, category_id, transfer_to_account_id, type, amount, currency, description, notes, status, source, note, recurring_rule_id, tags, is_placeholder, placeholder_status, resolved_at, resolved_by_transaction_id, placeholder_reason, placeholder_parent_transaction_id, date${columns})
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21${optionalValues.map((_, i) => `, $${22 + i}`).join('')})`,

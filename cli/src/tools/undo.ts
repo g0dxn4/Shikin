@@ -1,4 +1,4 @@
-import { archivedBalanceMutationRefusal } from '@shikin/finance-core'
+import { checkedBalanceAfterDelta, archivedBalanceMutationRefusal } from '@shikin/finance-core'
 import {
   z,
   query,
@@ -106,7 +106,9 @@ function formatUndoBalanceImpact(
     const account = balances.get(accountId)
     const previousBalanceCentavos = account?.balance ?? null
     const newBalanceCentavos =
-      previousBalanceCentavos === null ? null : previousBalanceCentavos + deltaCentavos
+      previousBalanceCentavos === null
+        ? null
+        : checkedBalanceAfterDelta(previousBalanceCentavos, deltaCentavos)
     return {
       accountId,
       accountName: account?.name ?? null,

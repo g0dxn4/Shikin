@@ -1,4 +1,5 @@
 import {
+  checkedBalanceAfterDelta,
   FX_RATE_SELECT,
   TRANSACTION_FX_EVIDENCE_INSERT,
   assertTransactionFxAcceptanceGuard,
@@ -298,14 +299,32 @@ export function applyBalanceDeltas(deltas: Map<string, number>) {
     )
   }
 }
+function projectedBalance(balance: number, delta: number, previewOnly: boolean) {
+  // A read-only add/CSV preview may display an exact out-of-range projection.
+  // Never publish a rounded integer or allow the same projection to be posted.
+  const projected = balance + delta
+  if (
+    previewOnly &&
+    Number.isSafeInteger(balance) &&
+    Number.isSafeInteger(delta) &&
+    !Number.isSafeInteger(projected) &&
+    BigInt(projected) === BigInt(balance) + BigInt(delta)
+  )
+    return projected
+  return checkedBalanceAfterDelta(balance, delta)
+}
+
 export function buildBalanceAuditChanges(
   deltas: Map<string, number>,
-  balancesBefore: Map<string, number>
+  balancesBefore: Map<string, number>,
+  previewOnly = false
 ): BalanceAuditChange[] {
   return sortedBalanceDeltas(deltas).map(([accountId, deltaCentavos]) => {
     const previousBalanceCentavos = balancesBefore.get(accountId) ?? null
     const newBalanceCentavos =
-      previousBalanceCentavos === null ? null : previousBalanceCentavos + deltaCentavos
+      previousBalanceCentavos === null
+        ? null
+        : projectedBalance(previousBalanceCentavos, deltaCentavos, previewOnly)
 
     return {
       accountId,
@@ -370,6 +389,7 @@ export function buildTransactionBalanceAuditPreview({
   balancesBefore,
   beforeFxEvidence = null,
   afterFxEvidence = null,
+  previewOnly = false,
   beforeSplits,
 }: {
   action: 'create' | 'update' | 'delete' | 'match-transfer' | 'unmatch-transfer'
@@ -381,8 +401,9 @@ export function buildTransactionBalanceAuditPreview({
   afterFxEvidence?: TransactionFxEvidenceRow | TransactionFxEvidenceSnapshot | null
   /** Stored split parts of a deleted row, so undo can recreate them exactly. */
   beforeSplits?: UndoSplitSnapshot[]
+  previewOnly?: boolean
 }) {
-  const balanceChanges = buildBalanceAuditChanges(balanceDeltas, balancesBefore)
+  const balanceChanges = buildBalanceAuditChanges(balanceDeltas, balancesBefore, previewOnly)
   return {
     entity: 'transaction',
     entityId: after?.id ?? before?.id ?? null,
@@ -986,6 +1007,7 @@ function prepareAddTransactionInTransaction(
     after: newTransaction,
     balanceDeltas,
     balancesBefore,
+    previewOnly: dryRun,
   })
   const balanceImpactPreview = formatBalanceImpactPreview(auditPreview.balanceChanges, accountNames)
   return {
@@ -1098,9 +1120,14 @@ function formatAddTransactionPreview(input: AddTransactionInput, prepared: Prepa
     balanceImpactPreview,
   } = prepared
   const duplicateFailure = transactionDuplicateFailure(duplicateCheck)
+  const unsafe = balanceImpactPreview.accounts.some(
+    ({ newBalanceCentavos }) =>
+      newBalanceCentavos !== null && !Number.isSafeInteger(newBalanceCentavos)
+  )
   return {
     success: true,
     dryRun: true,
+    ...(unsafe ? { applyBlocked: true, reason: 'unsafe_amount' } : {}),
     balanceImpact: balanceImpactPreview,
     ...(acceptedFx
       ? {
@@ -1129,8 +1156,9 @@ function formatAddTransactionPreview(input: AddTransactionInput, prepared: Prepa
         }
       : {}),
     wouldCreate: addTransactionPreview(input, prepared),
-    message:
-      duplicateFailure && !allowDuplicate
+    message: unsafe
+      ? 'This amount would put the balance outside the safe centavo range. Posting is blocked.'
+      : duplicateFailure && !allowDuplicate
         ? `${duplicateFailure.message} No changes were written.`
         : `Dry run: ${type} transaction for ${newTransaction.currency} ${fromCentavos(amountCentavos).toFixed(2)} would be created.`,
   }

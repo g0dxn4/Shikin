@@ -1,4 +1,5 @@
 import {
+  checkedBalanceAfterDelta,
   calculateSignedLedgerDeltas,
   assertUnambiguousLedgerHistory,
   checkTransactionWrite,
@@ -144,9 +145,17 @@ function storedWriteRow(transaction: Transaction): TransactionWriteRow {
 }
 
 /** The shared write policy; refusals are thrown before the caller's first write. */
-function assertTransactionWrite(facts: TransactionWriteFacts) {
+function assertTransactionWrite(
+  facts: Omit<TransactionWriteFacts, 'accounts'> & {
+    accounts: ReadonlyMap<string, AccountWriteFacts>
+  }
+) {
   const refusal = checkTransactionWrite(facts)
   if (refusal) throw new TransactionWriteRefusalError(refusal)
+  for (const [accountId, delta] of facts.balanceDeltas) {
+    const balance = facts.accounts.get(accountId)?.balance
+    if (balance != null) checkedBalanceAfterDelta(balance, delta)
+  }
 }
 
 function storedAccountFacts(existing: TransactionForMutation) {

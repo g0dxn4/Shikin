@@ -800,8 +800,8 @@ describe('recurring-store', () => {
       )
       // Should update account balance (expense = negative delta)
       expect(mockExecute).toHaveBeenCalledWith(
-        expect.stringContaining('UPDATE accounts SET balance = balance + ?'),
-        expect.arrayContaining([-1599, '01ACC001'])
+        expect.stringContaining('UPDATE accounts SET balance = balance + $1'),
+        [-1599, '01ACC001', -1599]
       )
       // Should atomically claim and advance next_date
       expect(mockExecute).toHaveBeenCalledWith(

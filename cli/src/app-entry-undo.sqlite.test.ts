@@ -3,6 +3,7 @@ import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 import { budgetsandnetworthTools } from './tools/budgets-and-net-worth.js'
+import { addTransaction } from './tools/transactions.js'
 import { undo } from './tools/undo.js'
 import { correctTransactionMetadata } from './transaction-corrections.js'
 // @ts-expect-error CLI tsconfig has no '@' alias; Vitest resolves it.
@@ -90,6 +91,86 @@ beforeEach(() => {
 afterEach(() => state.db?.close())
 
 const runUndo = (input: Record<string, unknown>) => undo.execute(undo.schema.parse(input))
+
+describe('safe integer account balances', () => {
+  const setBalance = (value: number, id = 'a') =>
+    state.db!.prepare('UPDATE accounts SET balance = ? WHERE id = ?').run(value, id)
+  const addExpense = (dryRun: boolean) =>
+    addTransaction.execute(
+      addTransaction.schema.parse({
+        accountId: 'a',
+        type: 'expense',
+        amount: 0.02,
+        date: form.date,
+        description: form.description,
+        dryRun,
+      })
+    )
+  async function expectOverflow(operation: () => Promise<unknown>) {
+    const before = state.db!.serialize()
+    await expect(operation()).rejects.toMatchObject({
+      name: 'RangeError',
+      message: expect.stringMatching(/safe.*centavo/i),
+    })
+    expect(state.db!.serialize().equals(before)).toBe(true)
+  }
+
+  it.each([true, false])('refuses CLI expense overflow with dryRun=%s', async (dryRun) => {
+    setBalance(Number.MIN_SAFE_INTEGER)
+    await expectOverflow(() => addExpense(dryRun))
+  })
+
+  it('previews and posts the exact negative limit', async () => {
+    setBalance(Number.MIN_SAFE_INTEGER + 2)
+    expect(await addExpense(true)).toMatchObject({
+      success: true,
+      balanceImpact: { accounts: [{ newBalanceCentavos: Number.MIN_SAFE_INTEGER }] },
+    })
+    expect(balance('a')).toBe(Number.MIN_SAFE_INTEGER + 2)
+    expect(await addExpense(false)).toMatchObject({ success: true })
+    expect(balance('a')).toBe(Number.MIN_SAFE_INTEGER)
+  })
+
+  it.each([true, false])(
+    'checks the current balance before undo with dryRun=%s',
+    async (dryRun) => {
+      await store().add({ ...form, amount: 0.02 }, { skipRefresh: true })
+      const id = auditId(onlyTransactionId(), 'create')
+      setBalance(Number.MAX_SAFE_INTEGER)
+      await expectOverflow(() => runUndo({ auditId: id, dryRun, apply: !dryRun }))
+      setBalance(Number.MAX_SAFE_INTEGER - 2)
+      expect(await runUndo({ auditId: id, dryRun, apply: !dryRun })).toMatchObject({
+        success: true,
+        dryRun,
+      })
+      expect(balance('a')).toBe(Number.MAX_SAFE_INTEGER - (dryRun ? 2 : 0))
+    }
+  )
+
+  it('leaves both accounts untouched if an app transfer would overflow its destination', async () => {
+    setBalance(Number.MAX_SAFE_INTEGER, 'b')
+    const transfer = {
+      ...form,
+      type: 'transfer',
+      transferToAccountId: 'b',
+      categoryId: null,
+      amount: 0.02,
+    }
+    await expectOverflow(() => store().add(transfer, { skipRefresh: true }))
+    setBalance(Number.MAX_SAFE_INTEGER - 2, 'b')
+    await store().add(transfer, { skipRefresh: true })
+    expect([balance('a'), balance('b')]).toEqual([998, Number.MAX_SAFE_INTEGER])
+  })
+
+  it('refuses unsafe app edits and reversals without changing the row or its audit trail', async () => {
+    await store().add(form, { skipRefresh: true })
+    const id = onlyTransactionId()
+    setBalance(Number.MIN_SAFE_INTEGER)
+    await expectOverflow(() => store().update(id, { ...form, amount: 1.02 }))
+    setBalance(Number.MAX_SAFE_INTEGER)
+    await expectOverflow(() => store().remove(id))
+  })
+})
 
 describe('Undo selection across consecutive app and CLI edits', () => {
   it.each(['app', 'CLI'])('stops at %s corrections even with account filters', async (via) => {

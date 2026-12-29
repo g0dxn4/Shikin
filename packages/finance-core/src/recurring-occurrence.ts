@@ -163,6 +163,20 @@ export const RECORDED_RECURRING_OCCURRENCES_SQL = `SELECT status FROM transactio
     AND COALESCE(transaction_kind, 'standard') = 'standard'
     AND COALESCE(is_archived, 0) = 0`
 
+// Materialization can apply several occurrences to one account in a single transaction.
+// Check its current SQL value on every leg, then abort the whole batch if any leg failed.
+export const APPLY_RECURRING_BALANCE_SQL = `UPDATE accounts SET balance = balance + $1,
+  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE id = $2 AND COALESCE(account_mode, 'transactional') = 'transactional'
+    AND typeof(balance) = 'integer'
+    AND balance BETWEEN ${Number.MIN_SAFE_INTEGER} AND ${Number.MAX_SAFE_INTEGER}
+    AND balance + $3 BETWEEN ${Number.MIN_SAFE_INTEGER} AND ${Number.MAX_SAFE_INTEGER}`
+
+export function assertRecurringBalanceApplied(changes: number) {
+  if (changes !== 1)
+    throw new RangeError('Could not apply the recurring balance in safe integer centavos.')
+}
+
 export type RecordedRecurringOccurrence = { status: string | null }
 
 // PD-1 option A: leave a pending entry untouched and let it consume its scheduled date.

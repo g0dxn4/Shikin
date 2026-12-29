@@ -551,6 +551,34 @@ describe('data-server authenticated contract', () => {
     })
   })
 
+  it('rolls back the full recurring batch over HTTP when a later credit would overflow', async () => {
+    await withObservedServer(async ({ request }) => {
+      for (const [id, sql] of [
+        [
+          'account',
+          "INSERT INTO accounts (id,name,type,currency,balance) VALUES ('a','A','checking','USD',9007199254740990)",
+        ],
+        [
+          'rule',
+          "INSERT INTO recurring_rules (id,description,amount,currency,type,frequency,next_date,end_date,account_id) VALUES ('r','Credit',1,'USD','income','daily','2026-11-07','2026-11-08','a')",
+        ],
+      ]) {
+        expect((await request(id, 'db/execute', { sql })).status).toBe(200)
+      }
+      const response = await request('materialize', 'recurring/materialize', {})
+      expect(response.status).toBe(500)
+      expect(await response.json()).toMatchObject({
+        error: expect.stringMatching(/safe.*centavo/i),
+      })
+      const state = await request('state', 'db/query', {
+        sql: 'SELECT a.balance,r.next_date,r.active,(SELECT COUNT(*) FROM transactions) AS count FROM accounts a JOIN recurring_rules r ON r.account_id=a.id',
+      })
+      expect(await state.json()).toEqual([
+        { balance: Number.MAX_SAFE_INTEGER - 1, next_date: '2026-11-07', active: 1, count: 0 },
+      ])
+    })
+  })
+
   it.each([-1, 0.5, 9007199254740992])(
     'rejects unsafe recurring money %s before any HTTP batch claim',
     async (amount) => {

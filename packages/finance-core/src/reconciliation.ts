@@ -122,6 +122,11 @@ export function safeMoney(value: number): number {
   return value
 }
 
+/** Check both operands. A compensating delta must not disguise an unsafe starting balance. */
+export function checkedBalanceAfterDelta(balance: number, delta: number): number {
+  return safeMoney(safeMoney(balance) + safeMoney(delta))
+}
+
 /** Validate a bridge account even when an empty ledger or a zero adjustment has no legs. */
 export function assertReconciliationLedgerAccount(account: LedgerAccountContext): void {
   try {

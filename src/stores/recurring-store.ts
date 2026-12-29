@@ -11,6 +11,8 @@ import { isTauri } from '@/lib/runtime'
 import { generateId } from '@/lib/ulid'
 import { toCentavos } from '@/lib/money'
 import {
+  APPLY_RECURRING_BALANCE_SQL,
+  assertRecurringBalanceApplied,
   planRecurringOccurrence,
   RECORDED_RECURRING_OCCURRENCES_SQL,
   recurringOccurrenceFailureMessage,
@@ -492,10 +494,12 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
                   occurrence.recurring_rule_id,
                 ]
               )
-              await tx.execute(
-                "UPDATE accounts SET balance = balance + ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND COALESCE(account_mode, 'transactional') = 'transactional'",
-                [plan.balanceDelta, occurrence.account_id]
-              )
+              const balanceWrite = await tx.execute(APPLY_RECURRING_BALANCE_SQL, [
+                plan.balanceDelta,
+                occurrence.account_id,
+                plan.balanceDelta,
+              ])
+              assertRecurringBalanceApplied(balanceWrite.rowsAffected)
               count += 1
               if (plan.active === 0) break
               date = plan.nextDate

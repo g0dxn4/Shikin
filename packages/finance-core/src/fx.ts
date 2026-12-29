@@ -99,6 +99,41 @@ function validateHistory(rates: readonly DatedExchangeRate[]): Set<string> {
   }
   return superseded
 }
+/** Build only on the first valid lookup. Empty reports need no rate evidence.
+ * The index lives for one projection so later corrections are always visible. */
+function createRateLookup(rates: readonly DatedExchangeRate[]) {
+  let byPair: Map<string, DatedExchangeRate[]> | undefined
+  return (from: string, to: string, asOfDate: string): DatedExchangeRate | null => {
+    assertFxCurrency(from)
+    assertFxCurrency(to)
+    assertFxDate(asOfDate)
+    if (!byPair) {
+      const superseded = validateHistory(rates)
+      byPair = new Map()
+      for (const row of rates) {
+        if (superseded.has(row.id)) continue
+        const key = `${row.fromCurrency}/${row.toCurrency}`
+        const history = byPair.get(key)
+        if (history) history.push(row)
+        else byPair.set(key, [row])
+      }
+      // Valid history has exactly one active rate per pair and effective date.
+      for (const history of byPair.values())
+        history.sort((a, b) => compare(a.effectiveFrom, b.effectiveFrom))
+    }
+    const history = byPair.get(`${from}/${to}`)
+    if (!history) return null
+    let low = 0
+    let high = history.length
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2)
+      if (history[mid]!.effectiveFrom <= asOfDate) low = mid + 1
+      else high = mid
+    }
+    return history[low - 1] ?? null
+  }
+}
+
 /** Null means no direct dated row (also null for same-currency, whose conversion is 1:1). */
 export function selectEffectiveRate(
   rates: readonly DatedExchangeRate[],
@@ -106,21 +141,7 @@ export function selectEffectiveRate(
   to: string,
   asOfDate: string
 ): DatedExchangeRate | null {
-  assertFxCurrency(from)
-  assertFxCurrency(to)
-  assertFxDate(asOfDate)
-  const superseded = validateHistory(rates)
-  return (
-    rates
-      .filter(
-        (r) =>
-          r.fromCurrency === from &&
-          r.toCurrency === to &&
-          r.effectiveFrom <= asOfDate &&
-          !superseded.has(r.id)
-      )
-      .sort((a, b) => compare(b.effectiveFrom, a.effectiveFrom) || compare(a.id, b.id))[0] ?? null
-  )
+  return createRateLookup(rates)(from, to, asOfDate)
 }
 export interface FxProvenance {
   fromCurrency: string
@@ -136,36 +157,51 @@ export type DatedConversion = FxProvenance &
     | { complete: true; amountCentavos: number; missingReason: null }
     | { complete: false; amountCentavos: null; missingReason: 'missing_direct_rate' }
   )
-export function convertCentavosAsOf(input: {
+interface ConversionInput {
   amountCentavos: number
   fromCurrency: string
   toCurrency: string
   asOfDate: string
-  rates: readonly DatedExchangeRate[]
-}): DatedConversion {
-  cents(input.amountCentavos)
-  const row = selectEffectiveRate(input.rates, input.fromCurrency, input.toCurrency, input.asOfDate)
-  const rateDecimal = input.fromCurrency === input.toCurrency ? '1' : (row?.rateDecimal ?? null)
-  const provenance: FxProvenance = {
-    fromCurrency: input.fromCurrency,
-    toCurrency: input.toCurrency,
-    asOfDate: input.asOfDate,
-    rateId: row?.id ?? null,
-    effectiveFrom: row?.effectiveFrom ?? null,
-    rateDecimal,
-    direction: `${input.fromCurrency}->${input.toCurrency}`,
+}
+
+export function convertCentavosAsOf(
+  input: ConversionInput & { rates: readonly DatedExchangeRate[] }
+): DatedConversion {
+  return createDatedConverter(input.rates)(input)
+}
+
+export function createDatedConverter(rates: readonly DatedExchangeRate[]) {
+  const lookup = createRateLookup(rates)
+  return (input: ConversionInput): DatedConversion => {
+    cents(input.amountCentavos)
+    const row = lookup(input.fromCurrency, input.toCurrency, input.asOfDate)
+    const rateDecimal = input.fromCurrency === input.toCurrency ? '1' : (row?.rateDecimal ?? null)
+    const provenance: FxProvenance = {
+      fromCurrency: input.fromCurrency,
+      toCurrency: input.toCurrency,
+      asOfDate: input.asOfDate,
+      rateId: row?.id ?? null,
+      effectiveFrom: row?.effectiveFrom ?? null,
+      rateDecimal,
+      direction: `${input.fromCurrency}->${input.toCurrency}`,
+    }
+    return rateDecimal === null
+      ? {
+          ...provenance,
+          complete: false,
+          amountCentavos: null,
+          missingReason: 'missing_direct_rate',
+        }
+      : {
+          ...provenance,
+          complete: true,
+          amountCentavos: multiplyDecimalsToCentavos([
+            decimalFromCentavos(input.amountCentavos),
+            rateDecimal,
+          ]),
+          missingReason: null,
+        }
   }
-  return rateDecimal === null
-    ? { ...provenance, complete: false, amountCentavos: null, missingReason: 'missing_direct_rate' }
-    : {
-        ...provenance,
-        complete: true,
-        amountCentavos: multiplyDecimalsToCentavos([
-          decimalFromCentavos(input.amountCentavos),
-          rateDecimal,
-        ]),
-        missingReason: null,
-      }
 }
 export interface DatedAmount {
   id: string
@@ -182,15 +218,15 @@ export function convertDatedAmounts(
   const native = new Map<string, bigint>()
   const ids = new Set<string>()
   let known = 0n
+  const convert = createDatedConverter(rates)
   const converted = rows.map((row) => {
     if (!row.id || ids.has(row.id)) throw new Error('Duplicate or empty amount ID')
     ids.add(row.id)
-    const result = convertCentavosAsOf({
+    const result = convert({
       amountCentavos: row.amountCentavos,
       fromCurrency: row.currency,
       toCurrency,
       asOfDate: row.date,
-      rates,
     })
     native.set(row.currency, (native.get(row.currency) ?? 0n) + cents(row.amountCentavos))
     if (result.complete) known += cents(result.amountCentavos)
@@ -259,9 +295,9 @@ export function selectValuationRatesAsOf(
 ): ValuationRate[] {
   assertFxDate(asOfDate)
   assertFxCurrency(toCurrency)
-  validateHistory(rates)
+  const lookup = createRateLookup(rates)
   return FX_CURRENCIES.filter((from) => from !== toCurrency).flatMap((from) => {
-    const row = selectEffectiveRate(rates, from, toCurrency, asOfDate)
+    const row = lookup(from, toCurrency, asOfDate)
     return row ? [{ fromCurrency: from, toCurrency, rateDecimal: row.rateDecimal }] : []
   })
 }

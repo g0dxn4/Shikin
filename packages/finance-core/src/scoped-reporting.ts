@@ -12,7 +12,7 @@ import {
   apportionConvertedAmount,
   assertFxCurrency,
   assertFxDate,
-  convertCentavosAsOf,
+  createDatedConverter,
   type DatedConversion,
   type DatedExchangeRate,
 } from './fx.js'
@@ -214,6 +214,17 @@ export interface ScopedReportInput {
   groupBy?: ScopedReportGroupBy
 }
 
+function groupRows<T, K>(rows: readonly T[], key: (row: T) => K) {
+  const grouped = new Map<K, T[]>()
+  for (const row of rows) {
+    const id = key(row)
+    const group = grouped.get(id)
+    if (group) group.push(row)
+    else grouped.set(id, [row])
+  }
+  return grouped
+}
+
 /** Pure read projection. Keep the complete captured evidence: never prefilter purchases or capacity peers. */
 export function projectScopedReport(input: ScopedReportInput) {
   const { dataset, window, currency, basis } = input
@@ -229,11 +240,14 @@ export function projectScopedReport(input: ScopedReportInput) {
   const inspected = inspectReportScope(input.scope, dataset)
   const issues: ScopedReportIssue[] = [...inspected.issues]
   const scope = inspected.scope
+  const parents = new Map<string, CorrectionTransaction>()
+  for (const row of dataset.transactions) if (!parents.has(row.id)) parents.set(row.id, row)
+  const splitsByParent = groupRows(dataset.splits, (split) => split.transaction_id)
   const sourceIds = new Set<string>()
   const potentiallySelected = (row: CorrectionTransaction) => {
     if (!scope) return false
     if (basis === 'net_consumption' && row.type === 'income') return true
-    const splits = dataset.splits.filter((split) => split.transaction_id === row.id)
+    const splits = splitsByParent.get(row.id) ?? []
     return splits.length
       ? splits.some((split) => matchesReportCategory(scope, split.category_id))
       : matchesReportCategory(scope, row.category_id ?? null)
@@ -320,14 +334,14 @@ export function projectScopedReport(input: ScopedReportInput) {
         message: 'Independent source coverage does not verify the selected window.',
       })
   const conversions: { id: string; conversion: DatedConversion | null }[] = []
+  const convertAmount = createDatedConverter(dataset.rates)
   function convert(row: CorrectionTransaction): DatedConversion | null {
     try {
-      const conversion = convertCentavosAsOf({
+      const conversion = convertAmount({
         amountCentavos: row.amount,
         fromCurrency: row.currency?.trim().toUpperCase() ?? '',
         toCurrency: currency,
         asOfDate: row.date!,
-        rates: dataset.rates,
       })
       conversions.push({ id: row.id, conversion })
       if (!conversion.complete)
@@ -346,7 +360,7 @@ export function projectScopedReport(input: ScopedReportInput) {
     for (const row of dataset.transactions) {
       if (!scope || !sourceIds.has(row.id) || repaymentIds.has(row.id) || !potentiallySelected(row))
         continue
-      const splits = dataset.splits.filter((split) => split.transaction_id === row.id)
+      const splits = splitsByParent.get(row.id) ?? []
       const all = splits.length
         ? splits.map((split) => ({
             id: split.id,
@@ -365,8 +379,10 @@ export function projectScopedReport(input: ScopedReportInput) {
             ? [{ id: row.id, amountCentavos: 0 }]
             : apportionConvertedAmount(conversion.amountCentavos, all, row.amount)
           : []
-        for (const part of all.filter((part) => matchesReportCategory(scope, part.categoryId))) {
-          const amount = amounts.find((item) => item.id === part.id)?.amountCentavos ?? null
+        // Apportionment returns one result per input in the original order.
+        for (const [index, part] of all.entries()) {
+          if (!matchesReportCategory(scope, part.categoryId)) continue
+          const amount = amounts[index]?.amountCentavos ?? null
           allocations.push({
             transactionId: row.id,
             allocationId: part.id,
@@ -419,7 +435,7 @@ export function projectScopedReport(input: ScopedReportInput) {
     allocations = projected.allocations.map((row) => ({
       transactionId: row.transactionId,
       allocationId: row.allocationId,
-      accountId: dataset.transactions.find((tx) => tx.id === row.transactionId)?.account_id ?? null,
+      accountId: parents.get(row.transactionId)?.account_id ?? null,
       categoryId: row.categoryId,
       date: row.date,
       currency: row.currency,
@@ -476,14 +492,15 @@ export function projectScopedReport(input: ScopedReportInput) {
         : groupBy === 'month'
           ? row.date.slice(0, 7)
           : null
+  const grouped = groupRows(allocations, groupKey)
   const groupKeys =
     groupBy === 'none'
       ? [null]
-      : [...new Set(allocations.map(groupKey))].sort((a, b) =>
+      : [...grouped.keys()].sort((a, b) =>
           a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1
         )
   const groups = groupKeys.map((key) => {
-    const rows = allocations.filter((row) => groupKey(row) === key)
+    const rows = grouped.get(key) ?? []
     const known = totals(
       rows.map((row) => row.amounts),
       basis
@@ -508,17 +525,14 @@ export function projectScopedReport(input: ScopedReportInput) {
       ? issue.id
       : null
   }
-  const transactionIds = [
-    ...new Set([
-      ...allocations.map((row) => row.transactionId),
-      ...issues.flatMap((issue) => {
-        const id = issueTransactionId(issue)
-        return id === null ? [] : [id]
-      }),
-    ]),
-  ].sort()
+  const byParent = groupRows(allocations, (row) => row.transactionId)
+  const issuesByParent = groupRows(issues, issueTransactionId)
+  const transactionIds = [...new Set([...byParent.keys(), ...issuesByParent.keys()])]
+    .filter((id): id is string => id !== null)
+    .sort()
   const contributors = transactionIds.map((transactionId) => {
-    const parent = dataset.transactions.find((row) => row.id === transactionId)
+    const parent = parents.get(transactionId)
+    const selected = byParent.get(transactionId) ?? []
     return {
       transactionId,
       accountId: parent?.account_id ?? null,
@@ -526,15 +540,11 @@ export function projectScopedReport(input: ScopedReportInput) {
       currency: parent?.currency ?? null,
       // Evidence only: this full parent amount must never be summed as selected split usage.
       nativeParentAmountCentavos: Number.isSafeInteger(parent?.amount) ? parent!.amount : null,
-      allocationIds: allocations
-        .filter((row) => row.transactionId === transactionId)
-        .map((row) => row.allocationId)
-        .sort(),
-      classificationIds: allocations
-        .filter((row) => row.transactionId === transactionId)
+      allocationIds: selected.map((row) => row.allocationId).sort(),
+      classificationIds: selected
         .flatMap((row) => (row.classificationId === null ? [] : [row.classificationId]))
         .sort(),
-      issues: issues.filter((issue) => issueTransactionId(issue) === transactionId),
+      issues: issuesByParent.get(transactionId) ?? [],
     }
   })
   // A gross budget measures expenses, not income. Income-only FX/classification evidence
@@ -544,7 +554,7 @@ export function projectScopedReport(input: ScopedReportInput) {
       ? issues
       : issues.filter((issue) => {
           const id = issueTransactionId(issue)
-          return id === null || dataset.transactions.find((row) => row.id === id)?.type !== 'income'
+          return id === null || parents.get(id)?.type !== 'income'
         })
   const usageMeasure = basis === 'gross_cashflow' ? 'expenseCentavos' : 'consumptionCentavos'
   const budgetUsage = {

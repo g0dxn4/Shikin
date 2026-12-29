@@ -88,7 +88,7 @@ describe('CSV import plan and apply', () => {
     const hashes = (plan: Record<string, unknown>) =>
       (plan.rows as { contentFingerprint: string }[]).map((row) => row.contentFingerprint)
     expect(hashes(preview)).not.toEqual(hashes(otherPreview))
-    expect(state.db.serialize()).toEqual(before)
+    expect(state.db.serialize().equals(before)).toBe(true)
 
     expect(
       await run({
@@ -202,7 +202,7 @@ describe('CSV import plan and apply', () => {
       mode: 'reviewed_atomic',
       summary: { importedRows: 0, skippedRows: 1 },
     })
-    expect(state.db.serialize()).toEqual(before)
+    expect(state.db.serialize().equals(before)).toBe(true)
   })
 
   it.each([
@@ -224,7 +224,7 @@ describe('CSV import plan and apply', () => {
         reason: 'csv_validation_failed',
         errors: [{ lineNumber: 4, messages: [expect.stringMatching(message)] }],
       })
-      expect(state.db.serialize()).toEqual(before)
+      expect(state.db.serialize().equals(before)).toBe(true)
     }
   )
 
@@ -297,7 +297,7 @@ describe('CSV import plan and apply', () => {
         },
       ],
     })
-    expect(state.db.serialize()).toEqual(before)
+    expect(state.db.serialize().equals(before)).toBe(true)
   })
 
   it('refuses contradictory decimal formats before importing any row', async () => {
@@ -312,7 +312,7 @@ describe('CSV import plan and apply', () => {
         { lineNumber: 4, messages: [expect.stringMatching(/line 4.*line 2.*one.*separator/i)] },
       ],
     })
-    expect(state.db.serialize()).toEqual(before)
+    expect(state.db.serialize().equals(before)).toBe(true)
   })
 
   it('binds the declared decimal separator to the preview token', async () => {
@@ -337,7 +337,7 @@ describe('CSV import plan and apply', () => {
         success: false,
         message: expect.stringMatching(/currency.*USD.*EUR/i),
       })
-      expect(state.db.serialize()).toEqual(afterCurrencyChange)
+      expect(state.db.serialize().equals(afterCurrencyChange)).toBe(true)
     }
   )
 })

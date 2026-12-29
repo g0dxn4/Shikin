@@ -199,7 +199,7 @@ describe('currency-store dated FX adapter', () => {
       expect(mockExecute).not.toHaveBeenCalled()
       expect(mockSetMainCurrency).not.toHaveBeenCalled()
       expect(mockSetExchangeRate).not.toHaveBeenCalled()
-      expect(db.serialize()).toEqual(before)
+      expect(db.serialize().equals(before)).toBe(true)
     } finally {
       mockQuery.mockReset()
       mockExecute.mockReset()

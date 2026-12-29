@@ -458,15 +458,17 @@ function transactionDuplicateFailure(duplicateCheck: TransactionDuplicateCheck) 
 export function writeTransactionBalanceAudit(
   params: Parameters<typeof buildTransactionBalanceAuditPreview>[0]
 ) {
-  const auditPreview = buildTransactionBalanceAuditPreview(params)
+  const preview = buildTransactionBalanceAuditPreview(params)
+  const { before, after } = preview
+  // The public tag details omit legacy aliases that scope filters can still match.
   writeAuditLog({
-    entity: auditPreview.entity,
-    entityId: auditPreview.entityId,
-    action: auditPreview.action,
-    before: auditPreview.before,
-    after: auditPreview.after,
-    source: auditPreview.source,
-    note: auditPreview.note,
+    ...preview,
+    before:
+      before && params.action === 'update'
+        ? { ...before, storedTags: params.before?.tags }
+        : before,
+    after:
+      after && params.action === 'update' ? { ...after, storedTags: params.after?.tags } : after,
   })
 }
 

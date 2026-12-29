@@ -3,7 +3,7 @@ import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 import { budgetsandnetworthTools } from './tools/budgets-and-net-worth.js'
-import { addTransaction } from './tools/transactions.js'
+import { addTransaction, deleteTransaction, updateTransaction } from './tools/transactions.js'
 import { undo } from './tools/undo.js'
 import { loadScopedDataset, scopedActual } from './scoped-report-read.js'
 import { correctTransactionMetadata } from './transaction-corrections.js'
@@ -371,7 +371,7 @@ const ledgerDump = () => ({
 const undoAudit = (entityId: string, action: string) =>
   undo.execute({ auditId: auditId(entityId, action), apply: true })
 
-describe('CLI undo preserves app transaction tags', () => {
+describe('CLI undo preserves transaction tags', () => {
   const storedTags =
     '[ {"key":"client-34","label":"Work"}, {"name":"Train","value":"Trip"}, "meal" ]'
   const tagTotals = () => {
@@ -419,6 +419,67 @@ describe('CLI undo preserves app transaction tags', () => {
     }
     expect(tagTotals()).toEqual([100, 100, 100, 100])
     expect(ledgerDump()).toEqual(before)
+  })
+
+  it.each(['delete', 'update'])('keeps every report tag after CLI %s and undo', async (action) => {
+    const before = ledgerDump()
+    const change = (dryRun: boolean) =>
+      action === 'delete'
+        ? deleteTransaction.execute(
+            deleteTransaction.schema.parse({ transactionId: 't', apply: !dryRun })
+          )
+        : updateTransaction.execute(
+            updateTransaction.schema.parse({ transactionId: 't', amount: 2, dryRun })
+          )
+    const bytes = state.db!.serialize()
+    const preview = await change(true)
+    expect(preview).toMatchObject({ success: true, dryRun: true })
+    expect(state.db!.serialize().equals(bytes)).toBe(true)
+    const changed = await change(false)
+    expect(changed).toMatchObject({ success: true })
+    const check = await runUndo({ transactionId: 't' })
+    const restored = await runUndo({ auditId: check.auditEntry.id, apply: true })
+    expect(restored).toMatchObject({
+      success: true,
+      auditEntry: {
+        before: {
+          transaction: {
+            tagDetails: [
+              { key: 'client-34', label: 'Work' },
+              { key: 'train', label: 'Train' },
+              { key: 'meal', label: 'meal' },
+            ],
+          },
+        },
+      },
+      undone: { afterUndo: { tags: ['Work', 'Train', 'meal'] } },
+    })
+    for (const result of [preview, changed, check, restored]) {
+      expect(JSON.stringify(result)).not.toContain('storedTags')
+      expect(JSON.stringify(result)).not.toContain('Trip')
+    }
+    expect(tagTotals()).toEqual([100, 100, 100, 100])
+    expect(ledgerDump()).toEqual(before)
+  })
+
+  it('detects a changed legacy value even if normalized CLI tag details match', async () => {
+    await updateTransaction.execute({ transactionId: 't', amount: 2 })
+    setTags(storedTags.replace('Trip', 'Weekend'))
+    const bytes = state.db!.serialize()
+    await expect(runUndo({ transactionId: 't', apply: true })).rejects.toThrow(
+      /changed after audit entry/
+    )
+    expect(state.db!.serialize().equals(bytes)).toBe(true)
+  })
+
+  it('keeps matching live tags for an older CLI amount audit with only tagDetails', async () => {
+    await updateTransaction.execute({ transactionId: 't', amount: 2 })
+    state.db!.exec(`
+      UPDATE audit_log SET before_json = json_remove(before_json, '$.storedTags'),
+        after_json = json_remove(after_json, '$.storedTags') WHERE action = 'update'
+    `)
+    expect(await runUndo({ transactionId: 't', apply: true })).toMatchObject({ success: true })
+    expect(row('t')).toMatchObject({ amount: 100, tags: storedTags })
   })
 
   it('rejects a changed key even when the label still matches', async () => {

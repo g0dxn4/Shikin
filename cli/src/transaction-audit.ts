@@ -41,7 +41,7 @@ export type UndoTransactionSnapshot = {
   isRecurring?: boolean
   tags: string[]
   tagDetails?: TransactionTag[]
-  /** Original app storage. SQL NULL is distinct from an older, label-only snapshot. */
+  /** Original tag storage. SQL NULL is distinct from a snapshot missing this field. */
   storedTags?: string | null
   isPlaceholder: boolean
   placeholderStatus: string | null
@@ -345,8 +345,8 @@ function serializedUndoTags(tx: UndoTransactionSnapshot) {
 }
 
 function restoredUpdateTags(tx: UndoTransactionSnapshot) {
-  // A label-only edit may still have the original keyed tags on the live row.
-  if (tx.storedTags === undefined && !tx.tagDetails) {
+  // Older labels and normalized tag details can omit keys or legacy aliases on the live row.
+  if (tx.storedTags === undefined) {
     const current = query<{ tags: string | null }>(
       'SELECT tags FROM transactions WHERE id = $1 LIMIT 1',
       [tx.id]

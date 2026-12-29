@@ -2,6 +2,7 @@ import {
   checkedBalanceAfterDelta,
   archivedBalanceMutationRefusal,
   recurringRuleRefusal,
+  RECORDED_RECURRING_OCCURRENCES_SQL,
 } from '@shikin/finance-core'
 import { readRecurringRule } from '../transaction-mutations.js'
 import {
@@ -177,9 +178,10 @@ function buildUndoPlan(entry: AuditLogRow): UndoPlan | ReturnType<typeof failure
       )
     }
 
-    const exists = query<{ id: string }>('SELECT id FROM transactions WHERE id = $1 LIMIT 1', [
-      sourceTx.id,
-    ])[0]
+    const exists = query<{ id: string; is_recurring: number }>(
+      'SELECT id, is_recurring FROM transactions WHERE id = $1 LIMIT 1',
+      [sourceTx.id]
+    )[0]
     if (entry.action === 'delete' && exists) {
       return failure(
         'undo_conflict_transaction_exists',
@@ -201,6 +203,26 @@ function buildUndoPlan(entry: AuditLogRow): UndoPlan | ReturnType<typeof failure
         readRecurringRule(beforeTx.recurringRuleId)
       )
       if (conflict) return failure('undo_restore_conflict', conflict.message)
+
+      // Manual peers may share a date. Only prevent restoring a generated occurrence
+      // when another generated row has since taken its place on the schedule.
+      const returnsToSchedule =
+        entry.action === 'delete'
+          ? beforeTx.isRecurring
+          : exists?.is_recurring === 1 &&
+            (beforeTx.date !== afterTx?.date ||
+              beforeTx.recurringRuleId !== afterTx?.recurringRuleId)
+      if (returnsToSchedule) {
+        const [replacement] = query(
+          `${RECORDED_RECURRING_OCCURRENCES_SQL} AND is_recurring = 1 AND id <> $3 LIMIT 1`,
+          [beforeTx.recurringRuleId, beforeTx.date, beforeTx.id]
+        )
+        if (replacement)
+          return failure(
+            'undo_restore_conflict',
+            `Recurring rule ${beforeTx.recurringRuleId} already generated a replacement for ${beforeTx.date}. Nothing was restored.`
+          )
+      }
     }
 
     // A delete audit may carry the split parts it removed; they come back with the row or not at all.

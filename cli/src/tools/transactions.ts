@@ -1153,7 +1153,10 @@ export const deleteTransaction: ToolDefinition = {
 
       const deleted = execute('DELETE FROM transactions WHERE id = $1', [transactionId])
       assertSingleRowUpdated(deleted, `Transaction ${transactionId} could not be deleted safely.`)
-      writeAuditLog(auditPreview)
+      writeAuditLog({
+        ...auditPreview,
+        before: { ...auditPreview.before!, storedTags: tx.tags },
+      })
 
       return {
         success: true,

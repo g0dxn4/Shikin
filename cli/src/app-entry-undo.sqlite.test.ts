@@ -5,6 +5,7 @@ import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 import { budgetsandnetworthTools } from './tools/budgets-and-net-worth.js'
 import { addTransaction } from './tools/transactions.js'
 import { undo } from './tools/undo.js'
+import { loadScopedDataset, scopedActual } from './scoped-report-read.js'
 import { correctTransactionMetadata } from './transaction-corrections.js'
 // @ts-expect-error CLI tsconfig has no '@' alias; Vitest resolves it.
 import { useTransactionStore } from '@/stores/transaction-store'
@@ -369,6 +370,94 @@ const ledgerDump = () => ({
 })
 const undoAudit = (entityId: string, action: string) =>
   undo.execute({ auditId: auditId(entityId, action), apply: true })
+
+describe('CLI undo preserves app transaction tags', () => {
+  const storedTags =
+    '[ {"key":"client-34","label":"Work"}, {"name":"Train","value":"Trip"}, "meal" ]'
+  const tagTotals = () => {
+    const dataset = loadScopedDataset()
+    return ['client-34', 'Work', 'Train', 'Trip'].map(
+      (tag) =>
+        scopedActual({
+          dataset,
+          basis: 'gross_cashflow',
+          scope: { tags: [tag] },
+          currency: 'USD',
+          window: { asOf: '2026-01-31', timeZone: 'UTC' },
+        }).totals.expenseCentavos
+    )
+  }
+  const setTags = (tags: string | null) =>
+    state.db!.prepare("UPDATE transactions SET tags = ? WHERE id = 't'").run(tags)
+  beforeEach(() => {
+    state.db!.exec(`
+      INSERT INTO transactions (id, account_id, category_id, type, amount, currency, description, date, status)
+        VALUES ('t', 'a', 'food', 'expense', 100, 'USD', 'Lunch', '2026-01-02', 'posted');
+      UPDATE accounts SET balance = 900 WHERE id = 'a';
+    `)
+    setTags(storedTags)
+  })
+
+  it.each(['delete', 'update'])('restores exact tag evidence after app %s', async (action) => {
+    const before = ledgerDump()
+    expect(tagTotals()).toEqual([100, 100, 100, 100])
+    if (action === 'delete') await store().remove('t')
+    else await store().update('t', { ...form, amount: 2 })
+    const id = auditId('t', action)
+    const bytes = state.db!.serialize()
+    const preview = await runUndo({ auditId: id })
+    expect(preview.wouldUndo.afterUndo.tags).toEqual(['Work', 'meal'])
+    expect(state.db!.serialize().equals(bytes)).toBe(true)
+    const applied = await runUndo({ auditId: id, apply: true })
+    expect(applied).toMatchObject({
+      success: true,
+      undone: { afterUndo: { tags: ['Work', 'meal'] } },
+    })
+    for (const response of [preview, applied]) {
+      expect(JSON.stringify(response)).not.toContain('storedTags')
+      expect(JSON.stringify(response)).not.toContain('client-34')
+    }
+    expect(tagTotals()).toEqual([100, 100, 100, 100])
+    expect(ledgerDump()).toEqual(before)
+  })
+
+  it('rejects a changed key even when the label still matches', async () => {
+    await store().update('t', { ...form, amount: 2 })
+    setTags(storedTags.replace('client-34', 'client-99'))
+    const bytes = state.db!.serialize()
+    for (const apply of [false, true])
+      await expect(runUndo({ auditId: auditId('t', 'update'), apply })).rejects.toThrow(
+        /changed after audit entry/
+      )
+    expect(state.db!.serialize().equals(bytes)).toBe(true)
+  })
+
+  it('preserves live tags when a label-only app update did not edit them', async () => {
+    await store().update('t', { ...form, amount: 2 })
+    state.db!.exec(`
+      UPDATE audit_log SET before_json = json_remove(before_json, '$.storedTags'),
+        after_json = json_remove(after_json, '$.storedTags') WHERE action = 'update'
+    `)
+    expect(await undoAudit('t', 'update')).toMatchObject({ success: true })
+    expect(row('t')).toMatchObject({ amount: 100, tags: storedTags })
+  })
+
+  it('uses the recorded labels for an old delete without stored tag evidence', async () => {
+    await store().remove('t')
+    state.db!.exec(
+      "UPDATE audit_log SET before_json = json_remove(before_json, '$.storedTags') WHERE action = 'delete'"
+    )
+    expect(await undoAudit('t', 'delete')).toMatchObject({ success: true })
+    expect(row('t')?.tags).toBe('["Work","meal"]')
+  })
+
+  it('distinguishes a stored SQL null from an audit missing tag evidence', async () => {
+    setTags(null)
+    await store().remove('t')
+    expect(await undoAudit('t', 'delete')).toMatchObject({ success: true })
+    expect(row('t')?.tags).toBeNull()
+  })
+})
 
 describe('CLI undo restores subcategories and split parts of app entries', () => {
   beforeEach(() => {

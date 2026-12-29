@@ -79,8 +79,15 @@ export function redactText(value: string | null | undefined, redacted: boolean):
 }
 
 export function formatAuditRow(row: AuditLogRow, redacted: boolean) {
-  const before = parseAuditJson(row.before_json)
-  const after = parseAuditJson(row.after_json)
+  const publicSnapshot = (json: string | null) => {
+    const value = parseAuditJson(json)
+    // Exact tag storage is private undo evidence. Keep the public transaction labels.
+    if (row.entity === 'transaction' && isPlainObject(value) && isPlainObject(value.transaction))
+      delete value.storedTags
+    return value
+  }
+  const before = publicSnapshot(row.before_json)
+  const after = publicSnapshot(row.after_json)
 
   return {
     id: row.id,

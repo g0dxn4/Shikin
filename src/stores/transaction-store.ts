@@ -487,7 +487,12 @@ async function writeFrontendTransactionAudit(
       }
     })
   const snapshot = (transaction: Transaction | TransactionForMutation, evidence: unknown) => ({
-    transaction: frontendAuditSnapshot(transaction),
+    transaction: {
+      ...frontendAuditSnapshot(transaction),
+      ...(action === 'delete'
+        ? { createdAt: transaction.created_at, isRecurring: transaction.is_recurring === 1 }
+        : {}),
+    },
     ...(transaction === before && beforeSplits ? { splits: beforeSplits } : {}),
     ...(fxEvidence ? { fxEvidence: evidence } : {}),
     balances: balanceChanges.map((change) => ({

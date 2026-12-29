@@ -20,6 +20,7 @@ export type TransactionRow = {
   source?: string | null
   note?: string | null
   recurring_rule_id?: string | null
+  is_recurring?: number
   ledger_treatment?: LedgerTreatment | null
   reporting_treatment?: ReportingTreatment | null
   transaction_kind?: 'standard' | 'reconciliation_bridge' | 'archived_transfer_mirror' | null

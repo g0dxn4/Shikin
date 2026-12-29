@@ -1,6 +1,5 @@
 import {
-  advanceAnchoredRecurrence,
-  advanceLegacyRecurrence,
+  projectRuleDates,
   planRecurringOccurrence,
   RECORDED_RECURRING_OCCURRENCES_SQL,
   RecurringAnchorRequiredError,
@@ -10,7 +9,7 @@ import {
   validateRecurringRuleWrite,
   type RecordedRecurringOccurrence,
   type StoredRecurrenceAnchor,
-  type RecurrenceAnchor,
+  type RecurringEstimateFrequency,
 } from '@shikin/finance-core'
 import { validateCategory } from '../transaction-corrections.js'
 import { belowOneCentavoFailure } from '../money.js'
@@ -47,7 +46,7 @@ type RecurringRuleRow = {
   description: string
   amount: number
   type: 'expense' | 'income' | 'transfer'
-  frequency: string
+  frequency: RecurringEstimateFrequency
   next_date: string
   end_date: string | null
   account_id: string
@@ -96,32 +95,6 @@ type RecurringOccurrence = {
   dueDate: string
   amount: number
   currency: string
-}
-
-function advanceRecurringDate(
-  date: string,
-  frequency: string,
-  rule: Pick<RecurringRuleRow, 'anchor_kind' | 'anchor_day'>
-): string {
-  if (!['monthly', 'quarterly', 'yearly'].includes(frequency)) {
-    return advanceDate(date, frequency)
-  }
-  let anchor: RecurrenceAnchor | null = null
-  if (rule.anchor_kind === 'end_of_month') anchor = { kind: 'end_of_month' }
-  if (rule.anchor_kind === 'fixed_day' && rule.anchor_day !== null) {
-    anchor = { kind: 'day_of_month', day: rule.anchor_day }
-  }
-  if (anchor) {
-    return advanceAnchoredRecurrence(date, frequency as 'monthly' | 'quarterly' | 'yearly', anchor)
-      .date
-  }
-  const legacy = advanceLegacyRecurrence(date, frequency as 'monthly' | 'quarterly' | 'yearly')
-  if (legacy.status === 'unresolved') {
-    throw new Error(
-      `Recurring date ${date} needs an explicit fixed-day or end-of-month anchor. Update and save the rule before materializing it.`
-    )
-  }
-  return legacy.date
 }
 
 function countLinkedRecurringTransactions(ruleId: string) {
@@ -197,7 +170,7 @@ function buildRecurringOccurrences(
   rules: RecurringExpectedRuleRow[],
   startDate: string,
   endDate: string
-): RecurringOccurrence[] {
+): RecurringOccurrence[] | null {
   const occurrences: RecurringOccurrence[] = []
 
   for (const rule of rules) {
@@ -205,24 +178,10 @@ function buildRecurringOccurrences(
       normalizeCurrencyCode(rule.currency) || normalizeCurrencyCode(rule.account_currency)
     if (!currency) continue
 
-    let occurrenceDate = rule.next_date
-    let guard = 0
-    while (occurrenceDate < startDate && (!rule.end_date || occurrenceDate <= rule.end_date)) {
-      occurrenceDate = advanceRecurringDate(occurrenceDate, rule.frequency, rule)
-      guard += 1
-      if (guard > 5000) break
-    }
-
-    while (occurrenceDate <= endDate && (!rule.end_date || occurrenceDate <= rule.end_date)) {
-      occurrences.push({
-        rule,
-        dueDate: occurrenceDate,
-        amount: rule.amount,
-        currency,
-      })
-      occurrenceDate = advanceRecurringDate(occurrenceDate, rule.frequency, rule)
-      guard += 1
-      if (guard > 5000) break
+    const projection = projectRuleDates(rule, endDate, startDate)
+    if (projection.unresolved) return null
+    for (const dueDate of projection.dates) {
+      occurrences.push({ rule, dueDate, amount: rule.amount, currency })
     }
   }
 
@@ -1223,6 +1182,14 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
     )
 
     const occurrences = buildRecurringOccurrences(rules, startDate, endDate)
+    if (!occurrences) {
+      return {
+        success: false,
+        reason: 'recurring_dates_unresolved',
+        message:
+          'Could not project all recurring dates. Check each rule’s dates and fixed-day or end-of-month anchor, or try a shorter range.',
+      }
+    }
     const extendedStart = dayjs(startDate).subtract(fallbackWindowDays, 'day').format('YYYY-MM-DD')
     const extendedEnd = dayjs(endDate).add(fallbackWindowDays, 'day').format('YYYY-MM-DD')
     const txFilters = [
@@ -1248,7 +1215,13 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
        WHERE ${txFilters.join(' AND ')}
        ORDER BY t.date ASC, t.id ASC`,
       txParams
-    ).filter(isRecurringPaymentCandidate)
+    )
+      .filter(isRecurringPaymentCandidate)
+      // Stable ordering breaks ties within exact links and equally near fallback matches.
+      .sort(
+        (a, b) =>
+          Number(isPaidTransactionStatus(b.status)) - Number(isPaidTransactionStatus(a.status))
+      )
 
     const usedTransactionIds = new Set<string>()
     const expectedTotals = new Map<string, number>()

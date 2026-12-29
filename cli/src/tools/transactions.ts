@@ -1128,6 +1128,7 @@ export const deleteTransaction: ToolDefinition = {
       })
       const deletedSnapshot = Object.assign(auditPreview.before!.transaction, {
         createdAt: tx.created_at ?? null,
+        isRecurring: tx.is_recurring === 1,
       })
       if (!gate.apply) {
         const accountNames = readAccountNames([...balanceDeltas.keys()])

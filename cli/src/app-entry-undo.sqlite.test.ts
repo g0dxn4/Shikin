@@ -276,13 +276,13 @@ describe('CLI undo reverses app entries', () => {
   })
 })
 
-// Undo recreates the row itself; its timestamps (created_at, updated_at) are written fresh.
+// Undo preserves the original creation time and records a new update time.
 const dump = (table: string, fresh: string[] = []) =>
   (state.db!.prepare(`SELECT * FROM ${table} ORDER BY id`).all() as Record<string, unknown>[]).map(
     (stored) => Object.fromEntries(Object.entries(stored).filter(([key]) => !fresh.includes(key)))
   )
 const ledgerDump = () => ({
-  transactions: dump('transactions', ['created_at', 'updated_at']),
+  transactions: dump('transactions', ['updated_at']),
   transaction_splits: dump('transaction_splits'),
   balances: dump('accounts').map(({ id, balance }) => ({ id, balance })),
 })
@@ -303,6 +303,28 @@ describe('CLI undo restores subcategories and split parts of app entries', () =>
       UPDATE accounts SET balance = 700 WHERE id = 'a';
     `)
   })
+
+  it.each([
+    { marker: 1, link: null },
+    { marker: 0, link: 'r' },
+  ])(
+    'restores the original creation time and recurring marker $marker independently of the rule link',
+    async ({ marker, link }) => {
+      state.db!
+        .exec(`INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, account_id)
+      VALUES ('r', 'Night out', 300, 'USD', 'expense', 'monthly', '2026-02-01', 'a')`)
+      state
+        .db!.prepare(
+          "UPDATE transactions SET is_recurring = ?, recurring_rule_id = ?, created_at = '2001-01-01T01:00:00.001Z'"
+        )
+        .run(marker, link)
+      const before = ledgerDump()
+      await store().remove('t')
+      expect(balance('a')).toBe(1000)
+      expect(await undoAudit('t', 'delete')).toMatchObject({ success: true })
+      expect(ledgerDump()).toEqual(before)
+    }
+  )
 
   it('recreates a deleted split entry, its subcategory and every part exactly', async () => {
     const before = ledgerDump()

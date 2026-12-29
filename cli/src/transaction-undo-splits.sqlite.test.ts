@@ -22,6 +22,7 @@ import {
 } from './tools/transactions.js'
 import { currencyAndSplitTools } from './tools/currency-and-splits.js'
 import { correctTransactionMetadata } from './transaction-corrections.js'
+import { recurringTools } from './tools/recurring.js'
 import { undo } from './tools/undo.js'
 import type { ToolDefinition } from './tools/shared.js'
 
@@ -77,6 +78,25 @@ beforeEach(() => {
 afterEach(() => state.db?.close())
 
 describe('CLI undo restores subcategories and split parts of CLI entries', () => {
+  it('restores the recurring marker and balance after deleting a generated bill', async () => {
+    state.db!
+      .exec(`INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, end_date, account_id)
+      VALUES ('r', 'Rent', 150, 'USD', 'expense', 'daily', '2001-01-01', '2001-01-01', 'a')`)
+    const materialize = recurringTools.find((tool) => tool.name === 'materialize-recurring')!
+    expect(await run(materialize, {})).toMatchObject({ success: true, created: 1 })
+    const transactionId = state
+      .db!.prepare("SELECT id FROM transactions WHERE recurring_rule_id = 'r'")
+      .pluck()
+      .get()
+    const before = ledgerDump()
+    expect(await run(deleteTransaction, { transactionId, apply: true })).toMatchObject({
+      success: true,
+    })
+    expect(dump('accounts')[0]).toMatchObject({ balance: 700 })
+    expect(await undoAudit('delete')).toMatchObject({ success: true })
+    expect(ledgerDump()).toEqual(before)
+  })
+
   it('recreates a deleted split transaction, its subcategory and every part exactly', async () => {
     const before = ledgerDump()
     expect(await run(deleteTransaction, { transactionId: 't', apply: true })).toMatchObject({
@@ -282,7 +302,7 @@ describe('placeholder split and undo safety', () => {
   it('reports a missing creation timestamp when recreating from a legacy delete audit', async () => {
     await run(deleteTransaction, { transactionId: 't', apply: true })
     state.db!.exec(
-      "UPDATE audit_log SET before_json = json_remove(before_json, '$.transaction.createdAt')"
+      "UPDATE audit_log SET before_json = json_remove(before_json, '$.transaction.createdAt', '$.transaction.isRecurring')"
     )
     expect(await run(undo, { transactionId: 't' })).toMatchObject({
       success: true,

@@ -271,3 +271,110 @@ describe('manage-recurring-transaction nullable maintenance', () => {
     })
   })
 })
+
+describe('expected recurring bills', () => {
+  const report = async (startDate: string, endDate: string) => {
+    const before = holder.db.serialize()
+    const result = await call('get-recurring-expected-vs-paid', {
+      startDate,
+      endDate,
+      asOfDate: '2026-05-01',
+    })
+    expect(holder.db.serialize().equals(before)).toBe(true)
+    return result
+  }
+
+  it.each([
+    { frequency: 'daily', end: '2026-05-03', dates: ['2026-05-01', '2026-05-02', '2026-05-03'] },
+    { frequency: 'weekly', end: '2026-05-13', dates: ['2026-05-06', '2026-05-13'] },
+    { frequency: 'biweekly', end: '2026-05-13', dates: ['2026-05-06'] },
+  ])(
+    'keeps the $frequency cadence from an old cursor and respects both bounds',
+    async ({ frequency, end, dates }) => {
+      holder.db
+        .prepare("UPDATE recurring_rules SET frequency = ?, next_date = '1800-01-01', end_date = ?")
+        .run(frequency, end)
+      expect(await report('2026-05-01', '2026-05-31')).toMatchObject({
+        success: true,
+        expected: dates.map((dueDate) => ({ dueDate, status: 'unpaid' })),
+        summary: {
+          expectedCount: dates.length,
+          totalsByCurrency: [{ currency: 'USD', amountCentavos: 150000 * dates.length }],
+        },
+      })
+    }
+  )
+
+  it('returns a long window in full and refuses a partial projection beyond the bound', async () => {
+    holder.db.exec(
+      "UPDATE recurring_rules SET frequency = 'daily', next_date = '2000-01-01', end_date = NULL"
+    )
+    const result = await report('2000-01-01', '2015-01-01')
+    expect(result.summary.expectedCount).toBe(5480)
+    expect(result.expected.at(-1).dueDate).toBe('2015-01-01')
+    expect(await report('2000-01-01', '2115-01-01')).toMatchObject({
+      success: false,
+      reason: 'recurring_dates_unresolved',
+    })
+  })
+
+  it('keeps the saved anchor after a short month and refuses an ambiguous legacy date', async () => {
+    holder.db.exec("UPDATE recurring_rules SET next_date = '2026-02-28', anchor_day = 30")
+    const march = () => report('2026-03-01', '2026-03-31')
+    expect(await march()).toMatchObject({ expected: [{ dueDate: '2026-03-30' }] })
+    holder.db.exec("UPDATE recurring_rules SET anchor_kind = 'end_of_month', anchor_day = NULL")
+    expect(await march()).toMatchObject({ expected: [{ dueDate: '2026-03-31' }] })
+    holder.db.exec('UPDATE recurring_rules SET anchor_kind = NULL')
+    expect(await march()).toMatchObject({ success: false, reason: 'recurring_dates_unresolved' })
+  })
+
+  it.each([
+    { method: 'recurring_rule_id', link: 'rule-1', status: 'posted' },
+    { method: 'fallback_heuristic', link: null, status: 'cleared' },
+  ])('prefers a settled $method peer regardless of ID order', async ({ method, link, status }) => {
+    holder.db
+      .prepare(
+        "UPDATE transactions SET id = 'a', date = '2026-04-01', status = 'pending', recurring_rule_id = ?"
+      )
+      .run(link)
+    holder.db
+      .prepare(
+        `INSERT INTO transactions (id, account_id, type, amount, currency, description, date, recurring_rule_id, status)
+        VALUES ('m', 'a', 'expense', 150000, 'USD', 'Rent', '2026-04-01', ?, ?)`
+      )
+      .run(link, status)
+    const april = () => report('2026-04-01', '2026-04-01')
+    const paid = {
+      expected: [{ status: 'paid', match: { transactionId: 'm', method } }],
+      summary: {
+        paidCount: 1,
+        lateCount: 0,
+        paidTotalsByCurrency: [{ currency: 'USD', amountCentavos: 150000 }],
+      },
+    }
+    expect(await april()).toMatchObject(paid)
+    holder.db.exec("UPDATE transactions SET id = 'z' WHERE id = 'a'")
+    expect(await april()).toMatchObject(paid)
+
+    // Explicit links and nearer fallback dates retain priority over weaker settled evidence.
+    holder.db.exec(
+      "UPDATE transactions SET recurring_rule_id = NULL, date = '2026-04-02' WHERE id = 'm'"
+    )
+    expect(await april()).toMatchObject({
+      expected: [{ status: 'late', match: { transactionId: 'z', method } }],
+      summary: { paidCount: 0, lateCount: 1, paidTotalsByCurrency: [] },
+    })
+  })
+
+  it('does not count one fallback payment twice', async () => {
+    holder.db.exec(`UPDATE recurring_rules SET frequency = 'daily';
+      UPDATE transactions SET recurring_rule_id = NULL, date = '2026-04-01', status = 'posted'`)
+    expect(await report('2026-04-01', '2026-04-02')).toMatchObject({
+      expected: [
+        { status: 'paid', match: { transactionId: 'tx-old' } },
+        { status: 'late', match: null },
+      ],
+      summary: { paidCount: 1, fallbackMatches: 1 },
+    })
+  })
+})

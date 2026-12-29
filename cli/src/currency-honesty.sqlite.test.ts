@@ -707,6 +707,32 @@ describe('review follow-ups: currency edge cases', () => {
     ])
   })
 
+  it.each([
+    { saved: 9, target: 40, ratio: 23 },
+    { saved: 29, target: 200, ratio: 15 },
+    { saved: 199, target: 200, ratio: 100 },
+    { saved: 250, target: 200, ratio: 125 },
+  ])(
+    'reports the fully rounded funding ratio for $saved of $target centavos',
+    async ({ saved, target, ratio }) => {
+      const { tempHome } = createLedger((db) => {
+        db.prepare(
+          "INSERT INTO goals (id, name, target_amount, current_amount, currency) VALUES ('g', 'Trip', ?, ?, 'USD')"
+        ).run(target, saved)
+      })
+      const run = await loadTools(tempHome)
+      const status = await run('get-goal-status')
+      const context = await run('automation-context')
+      expect.soft(status).toMatchObject({
+        summary: { overallProgress: ratio },
+        totalsByCurrency: [{ currency: 'USD', overallProgress: ratio }],
+      })
+      expect(context).toMatchObject({
+        support: { goals: { summary: { overallProgressPercent: ratio } } },
+      })
+    }
+  )
+
   it('totals goals per currency with null combined totals in goal status and automation context', async () => {
     const { tempHome } = createLedger((db) => {
       const insert = db.prepare(

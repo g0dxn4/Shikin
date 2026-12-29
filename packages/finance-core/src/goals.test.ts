@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { goalProgressPercent, sumGoalCentavos } from './goals'
+import { goalFundingPercent, goalProgressPercent, sumGoalCentavos } from './goals'
+
+describe('goalFundingPercent', () => {
+  it('rounds centavo ties once and preserves excess funding', () => {
+    expect(goalFundingPercent(0, 0)).toBe(0)
+    for (let saved = 0; saved <= 400; saved++) {
+      expect(goalFundingPercent(saved, 200)).toBe(Math.ceil(saved / 2))
+    }
+  })
+})
 
 describe('goalProgressPercent', () => {
   it('rounds every half percent up but reserves 100 for completion', () => {

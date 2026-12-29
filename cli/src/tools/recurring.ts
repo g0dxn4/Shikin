@@ -1,4 +1,5 @@
 import {
+  aggregateCentavosByCurrency,
   projectRuleDates,
   APPLY_RECURRING_BALANCE_SQL,
   assertRecurringBalanceApplied,
@@ -73,7 +74,6 @@ type CountRow = { count: number }
 
 type RecurringExpectedRuleRow = RecurringRuleRow & {
   account_name: string | null
-  account_currency: string | null
   category_name: string | null
 }
 
@@ -160,13 +160,22 @@ function isRecurringPaymentCandidate(transaction: RecurringPaidTransactionRow) {
   )
 }
 
+// SQL compares stored civil dates. Local midnight can advance into a different day.
+function paymentWindowBound(date: string, offset: number): string {
+  const bound = new Date(date)
+  bound.setUTCDate(bound.getUTCDate() + offset)
+  if (bound.getUTCFullYear() < 0) return '0000-01-01'
+  if (bound.getUTCFullYear() > 9999) return '9999-12-31'
+  return bound.toISOString().slice(0, 10)
+}
+
 function occurrencePaymentStatus(
   matched: RecurringPaidTransactionRow | null,
   dueDate: string,
   asOfDate: string
 ) {
   if (matched && isPaidTransactionStatus(matched.status)) return 'paid' as const
-  return dayjs(dueDate).isBefore(dayjs(asOfDate), 'day') ? ('late' as const) : ('unpaid' as const)
+  return dueDate < asOfDate ? ('late' as const) : ('unpaid' as const)
 }
 
 function buildRecurringOccurrences(
@@ -177,9 +186,7 @@ function buildRecurringOccurrences(
   const occurrences: RecurringOccurrence[] = []
 
   for (const rule of rules) {
-    const currency =
-      normalizeCurrencyCode(rule.currency) || normalizeCurrencyCode(rule.account_currency)
-    if (!currency) continue
+    const currency = normalizeCurrencyCode(rule.currency)
 
     const projection = projectRuleDates(rule, endDate, startDate)
     if (projection.unresolved) return null
@@ -237,22 +244,20 @@ function findRecurringMatch(input: {
   return nearest ? { transaction: nearest, method: 'fallback_heuristic' } : null
 }
 
-function addCurrencyTotal(
-  totals: Map<string, number>,
-  currency: string,
-  amountCentavos: number
-): void {
-  totals.set(currency, (totals.get(currency) ?? 0) + amountCentavos)
+const unsafeRecurringAmount = {
+  success: false as const,
+  reason: 'unsafe_amount',
+  message: 'A recurring amount or currency total is outside the safe centavo range.',
 }
 
-function currencyTotalsSnapshot(totals: Map<string, number>) {
-  return [...totals.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([currency, amountCentavos]) => ({
+function currencyTotalsSnapshot(items: { currency: string; amountCentavos: number }[]) {
+  return aggregateCentavosByCurrency(items)
+    .map(({ currency, amountCentavos }) => ({
       currency,
       amount: fromCentavos(amountCentavos),
       amountCentavos,
     }))
+    .sort((a, b) => a.currency.localeCompare(b.currency))
 }
 
 type RecurringRuleActionInput = {
@@ -295,6 +300,7 @@ type ResolvedRecurringAccount = { success: true; id: string; currency: string; a
 function validateRecurringWrite(
   rule: {
     type: RecurringRuleRow['type']
+    amountCentavos: number
     previousType?: RecurringRuleRow['type']
     nextDate: string
     endDate: string | null
@@ -431,8 +437,9 @@ function planRecurringRuleCreation(
     return { success: false, message: resolvedAccount.message }
   }
   const resolvedNextDate = nextDate ?? dayjs().format('YYYY-MM-DD')
+  const amountCentavos = toCentavos(amount)
   const failure = validateRecurringWrite(
-    { type, nextDate: resolvedNextDate, endDate: endDate ?? null },
+    { type, amountCentavos, nextDate: resolvedNextDate, endDate: endDate ?? null },
     resolvedAccount
   )
   if (failure) return failure
@@ -443,7 +450,6 @@ function planRecurringRuleCreation(
   }
 
   const id = generateId()
-  const amountCentavos = toCentavos(amount)
   const hasCurrencyColumn = recurringRulesHasCurrencyColumn()
   const anchor = resolveRecurringRuleAnchor({ nextDate: resolvedNextDate, frequency, anchorKind })
 
@@ -872,6 +878,7 @@ function toggleRecurringRule(input: RecurringRuleActionInput) {
     const failure = validateRecurringWrite(
       {
         type: rule.type,
+        amountCentavos: rule.amount,
         nextDate: rule.next_date,
         endDate: rule.end_date,
         retainedCategoryId: rule.category_id,
@@ -971,6 +978,9 @@ const manageRecurringTransaction: ToolDefinition = {
   },
   execute: async (input: RecurringRuleActionInput) => {
     if (input.action === 'create' || input.action === 'update') {
+      if (input.amount !== undefined && input.amount > Number.MAX_SAFE_INTEGER / 100) {
+        return unsafeRecurringAmount
+      }
       const belowOneCentavo = belowOneCentavoFailure([input.amount])
       if (belowOneCentavo) return belowOneCentavo
     }
@@ -1162,7 +1172,7 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
     fallbackWindowDays,
     asOfDate,
   }) => {
-    if (dayjs(startDate).isAfter(dayjs(endDate), 'day')) {
+    if (startDate > endDate) {
       return {
         success: false,
         reason: 'invalid_report_range',
@@ -1179,7 +1189,7 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
     }
 
     const rules = query<RecurringExpectedRuleRow>(
-      `SELECT r.*, a.name as account_name, a.currency as account_currency, c.name as category_name
+      `SELECT r.*, a.name as account_name, c.name as category_name
        FROM recurring_rules r
        LEFT JOIN accounts a ON r.account_id = a.id
        LEFT JOIN categories c ON r.category_id = c.id
@@ -1188,6 +1198,11 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
       params
     )
 
+    const missingCurrency = rules.find((rule) => !normalizeCurrencyCode(rule.currency))
+    if (missingCurrency) return unknownRecurringRuleCurrencyFailure(missingCurrency)
+    if (rules.some((rule) => !Number.isSafeInteger(rule.amount) || rule.amount < 0)) {
+      return unsafeRecurringAmount
+    }
     const occurrences = buildRecurringOccurrences(rules, startDate, endDate)
     if (!occurrences) {
       return {
@@ -1197,8 +1212,8 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
           'Could not project all recurring dates. Check each rule’s dates and fixed-day or end-of-month anchor, or try a shorter range.',
       }
     }
-    const extendedStart = dayjs(startDate).subtract(fallbackWindowDays, 'day').format('YYYY-MM-DD')
-    const extendedEnd = dayjs(endDate).add(fallbackWindowDays, 'day').format('YYYY-MM-DD')
+    const extendedStart = paymentWindowBound(startDate, -fallbackWindowDays)
+    const extendedEnd = paymentWindowBound(endDate, fallbackWindowDays)
     const txFilters = [
       't.type = $1',
       't.date >= $2',
@@ -1231,12 +1246,9 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
       )
 
     const usedTransactionIds = new Set<string>()
-    const expectedTotals = new Map<string, number>()
-    const paidTotals = new Map<string, number>()
     const reportAsOfDate = asOfDate ?? dayjs().format('YYYY-MM-DD')
 
     const expected = occurrences.map((occurrence) => {
-      addCurrencyTotal(expectedTotals, occurrence.currency, occurrence.amount)
       const match = findRecurringMatch({
         occurrence,
         transactions,
@@ -1249,8 +1261,6 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
         occurrence.dueDate,
         reportAsOfDate
       )
-      if (paymentStatus === 'paid')
-        addCurrencyTotal(paidTotals, occurrence.currency, occurrence.amount)
 
       return {
         ruleId: occurrence.rule.id,
@@ -1281,13 +1291,23 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
       }
     })
 
+    const paid = expected.filter((item) => item.paid)
+    let totalsByCurrency
+    let paidTotalsByCurrency
+    try {
+      totalsByCurrency = currencyTotalsSnapshot(expected)
+      paidTotalsByCurrency = currencyTotalsSnapshot(paid)
+    } catch (error) {
+      if (error instanceof RangeError) return unsafeRecurringAmount
+      throw error
+    }
+
     const byRule = rules.map((rule) => ({
       id: rule.id,
       description: rule.description,
       amount: fromCentavos(rule.amount),
       amountCentavos: rule.amount,
-      currency:
-        normalizeCurrencyCode(rule.currency) || normalizeCurrencyCode(rule.account_currency),
+      currency: normalizeCurrencyCode(rule.currency),
       type: rule.type,
       frequency: rule.frequency,
       active: Boolean(rule.active),
@@ -1298,7 +1318,7 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
       expected: expected.filter((item) => item.ruleId === rule.id),
     }))
 
-    const paidCount = expected.filter((item) => item.status === 'paid').length
+    const paidCount = paid.length
     const lateCount = expected.filter((item) => item.status === 'late').length
     const unpaidCount = expected.filter((item) => item.status === 'unpaid').length
     const fallbackMatches = expected.filter((item) => item.fallbackMatched).length
@@ -1311,7 +1331,7 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
       period: { startDate, endDate, asOfDate: reportAsOfDate },
       scheduleBasis: 'current_next_date',
       scheduleNote:
-        'Expected items are generated forward from each rule current next_date; historical linked transactions can match expected items but do not create earlier expected occurrences without a persisted recurrence anchor.',
+        'Expected items are generated forward from each rule current next_date; historical linked transactions can match expected items but do not create earlier expected occurrences without a persisted recurrence anchor. Expected dates follow the calendar even when the local time zone skipped a date during posting.',
       fallbackWindowDays,
       rules: byRule,
       expected,
@@ -1323,8 +1343,8 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
         lateCount,
         linkedMatches,
         fallbackMatches,
-        totalsByCurrency: currencyTotalsSnapshot(expectedTotals),
-        paidTotalsByCurrency: currencyTotalsSnapshot(paidTotals),
+        totalsByCurrency,
+        paidTotalsByCurrency,
       },
       message:
         expected.length === 0

@@ -8,6 +8,7 @@ export const UNSUPPORTED_RECURRING_TRANSFER =
 export function validateRecurringRuleWrite({
   type,
   previousType,
+  amountCentavos,
   nextDate,
   endDate,
   account,
@@ -15,6 +16,7 @@ export function validateRecurringRuleWrite({
 }: {
   type: string
   previousType?: string
+  amountCentavos?: number
   nextDate: string
   endDate: string | null
   account: { id: string; isArchived: number | null; mode: string | null }
@@ -33,6 +35,15 @@ export function validateRecurringRuleWrite({
     return {
       reason: 'snapshot_only_account',
       message: `Account ${account.id} cannot accept recurring ledger writes. Choose an active transactional account instead of a snapshot-only account.`,
+    }
+  }
+  if (
+    amountCentavos !== undefined &&
+    (!Number.isSafeInteger(amountCentavos) || amountCentavos < 0)
+  ) {
+    return {
+      reason: 'unsafe_amount',
+      message: 'The recurring amount is outside the safe centavo range.',
     }
   }
   const dateProblem = recurringRuleDateProblem(nextDate, endDate)

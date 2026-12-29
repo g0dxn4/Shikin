@@ -139,6 +139,31 @@ const appRule = {
 } as const
 
 describe('native recurring rule maintenance', () => {
+  it('refuses unsafe centavos in store writes before changing the schedule', async () => {
+    const store = useRecurringStore.getState()
+    const unsafe = { ...appRule, amount: 90071992547409.92 }
+    const before = holder.db.serialize()
+    await expect(store.create(unsafe)).rejects.toThrow(/safe centavo/)
+    expect(holder.db.serialize().equals(before)).toBe(true)
+    await expect(store.update('r1', unsafe)).rejects.toThrow(/safe centavo/)
+    expect(holder.db.serialize().equals(before)).toBe(true)
+  })
+
+  it('keeps an unsafe rule paused so another account’s due bill can post', async () => {
+    holder.db.exec(`INSERT INTO recurring_rules
+      (id, description, amount, currency, type, frequency, next_date, account_id, active)
+      VALUES ('bad', 'Bad amount', 9007199254740992, 'USD', 'expense', 'daily', '2026-11-08', 'b', 1)`)
+    const store = useRecurringStore.getState()
+    await expect(store.materializeTransactions()).rejects.toThrow(/safe integer/)
+    expect(state()).toMatchObject({ count: 0, balance: 1000 })
+    await store.toggleActive('bad')
+    const paused = holder.db.serialize()
+    await expect(store.toggleActive('bad')).rejects.toThrow(/safe centavo/)
+    expect(holder.db.serialize().equals(paused)).toBe(true)
+    expect(await store.materializeTransactions()).toBe(1)
+    expect(state()).toMatchObject({ count: 1, balance: 900 })
+  })
+
   it('refuses snapshot-only creation and reassignment', async () => {
     holder.db.exec("UPDATE accounts SET account_mode = 'snapshot_only' WHERE id = 'b'")
     const store = useRecurringStore.getState()

@@ -334,6 +334,16 @@ describe('partial report conversion', () => {
     { currency: 'USD', amountCentavos: 150 },
   ]
 
+  it.each(['USD', 'CHF', ''])(
+    'requires a real calendar date for %s even without a main currency',
+    (currency) => {
+      for (const target of ['MXN', null]) {
+        const invalid = { ...paid, currency, date: '2025-02-29' }
+        expect(() => projectDatedAmounts([invalid], target, rates)).toThrow(/Invalid calendar date/)
+      }
+    }
+  )
+
   it('keeps native subtotals and separates unconvertible, unknown and uncovered evidence', () => {
     const rows = [uncovered, paid, other, missing]
     for (const order of [rows, [...rows].reverse()]) {

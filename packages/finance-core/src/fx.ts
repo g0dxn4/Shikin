@@ -274,8 +274,10 @@ export function projectDatedAmounts(
     if (!row.id || ids.has(row.id)) throw new Error('Duplicate or empty amount ID')
     ids.add(row.id)
     const amount = cents(row.amountCentavos)
-    if (!fxCurrencies.has(row.currency)) {
-      assertFxDate(row.date)
+    const supportedCurrency = fxCurrencies.has(row.currency)
+    // Only the supported rows with a configured target went through the strict converter.
+    if (!result || !supportedCurrency) assertFxDate(row.date)
+    if (!supportedCurrency) {
       if (!row.currency) {
         unknownCurrencyIds.push(row.id)
         continue

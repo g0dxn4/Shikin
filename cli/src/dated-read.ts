@@ -1,4 +1,5 @@
 import dayjs from 'dayjs'
+import { sumGoalCentavos } from '@shikin/finance-core'
 import { convertDatedAmounts, FX_CURRENCIES, type DatedAmount } from '@shikin/finance-core/fx'
 import { getCurrencySettings, listExchangeRates } from './fx-service.js'
 
@@ -64,14 +65,13 @@ export function sumCentavos(amounts: readonly number[]): number {
 export function goalTotalsByCurrency(
   goals: readonly { currency: string; target_amount: number; current_amount: number }[]
 ) {
-  return [...new Set(goals.map((goal) => goal.currency))].sort().map((currency) => {
-    const rows = goals.filter((goal) => goal.currency === currency)
-    return {
-      currency,
-      targetCentavos: sumCentavos(rows.map((goal) => goal.target_amount)),
-      savedCentavos: sumCentavos(rows.map((goal) => goal.current_amount)),
-    }
-  })
+  const totals = []
+  for (const currency of [...new Set(goals.map((goal) => goal.currency))].sort()) {
+    const amounts = sumGoalCentavos(goals.filter((goal) => goal.currency === currency))
+    if (!amounts) return null
+    totals.push({ currency, ...amounts })
+  }
+  return totals
 }
 
 /** Never converts a currency aggregate. Callers supply individual source amounts and dates. */

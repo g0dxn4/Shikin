@@ -1,3 +1,4 @@
+import { goalProgressPercent, sumGoalCentavos } from '@shikin/finance-core'
 import { getCurrencySettings } from '../fx-service.js'
 import { belowOneCentavoFailure } from '../money.js'
 import {
@@ -32,6 +33,27 @@ type GoalRow = {
   color: string | null
   notes: string | null
   account_name?: string | null
+}
+
+const unsafeGoalAmount = {
+  success: false as const,
+  reason: 'unsafe_amount',
+  message: 'A goal amount or currency total is outside the safe centavo range.',
+}
+
+// Check the numeric range before the decimal parser, including for withdrawals clamped to zero.
+function unsafeInput(...amounts: (number | undefined)[]) {
+  return amounts.some(
+    (amount) => amount !== undefined && !(amount >= 0 && amount <= Number.MAX_SAFE_INTEGER / 100)
+  )
+}
+
+function projectedGoalTotals(id: string, currency: string, target: number, current: number) {
+  const others = query<Pick<GoalRow, 'target_amount' | 'current_amount'>>(
+    'SELECT target_amount, current_amount FROM goals WHERE currency = $1 AND id <> $2',
+    [currency, id]
+  )
+  return sumGoalCentavos([...others, { target_amount: target, current_amount: current }])
 }
 
 function nullableClearConflict(
@@ -100,6 +122,7 @@ const createGoal: ToolDefinition = {
     color,
     notes,
   }) => {
+    if (unsafeInput(targetAmount, currentAmount)) return unsafeGoalAmount
     const belowOneCentavo = belowOneCentavoFailure([targetAmount])
     if (belowOneCentavo) return belowOneCentavo
     const targetCentavos = toCentavos(targetAmount)
@@ -110,6 +133,8 @@ const createGoal: ToolDefinition = {
     const creation = transaction(() => {
       const settings = getCurrencySettings()
       if (!settings.configured) return mainCurrencySetupNeeded
+      if (!projectedGoalTotals(id, settings.mainCurrency, targetCentavos, currentCentavos))
+        return unsafeGoalAmount
       execute(
         `INSERT INTO goals (id, name, target_amount, current_amount, deadline, account_id, icon, color, notes, created_at, updated_at, currency)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
@@ -135,7 +160,7 @@ const createGoal: ToolDefinition = {
 
     const storedTarget = fromCentavos(targetCentavos)
     const storedCurrent = fromCentavos(currentCentavos)
-    const progress = Math.round((currentCentavos / targetCentavos) * 100)
+    const progress = goalProgressPercent(currentCentavos, targetCentavos)
 
     return {
       success: true,
@@ -231,6 +256,7 @@ const updateGoal: ToolDefinition = {
       'clearAccount'
     )
     if (accountConflict) return accountConflict
+    if (unsafeInput(targetAmount, currentAmount, addAmount, withdrawAmount)) return unsafeGoalAmount
     const belowOneCentavo = belowOneCentavoFailure([targetAmount, addAmount, withdrawAmount])
     if (belowOneCentavo) return belowOneCentavo
 
@@ -255,6 +281,8 @@ const updateGoal: ToolDefinition = {
         nextAccountId = resolvedAccount.id
       }
 
+      if (currentAmount === undefined && !Number.isSafeInteger(goal.current_amount))
+        return unsafeGoalAmount
       let newCurrentCentavos = goal.current_amount
       if (currentAmount !== undefined) {
         newCurrentCentavos = toCentavos(currentAmount)
@@ -266,6 +294,8 @@ const updateGoal: ToolDefinition = {
 
       const newTargetCentavos =
         targetAmount !== undefined ? toCentavos(targetAmount) : goal.target_amount
+      if (!projectedGoalTotals(goalId, goal.currency, newTargetCentavos, newCurrentCentavos))
+        return unsafeGoalAmount
       const newName = name ?? goal.name
       const setClauses: string[] = []
       const params: unknown[] = []
@@ -291,8 +321,7 @@ const updateGoal: ToolDefinition = {
 
       const newCurrentAmount = fromCentavos(newCurrentCentavos)
       const newTargetAmount = fromCentavos(newTargetCentavos)
-      const progress =
-        newTargetAmount > 0 ? Math.round((newCurrentAmount / newTargetAmount) * 100) : 0
+      const progress = goalProgressPercent(newCurrentCentavos, newTargetCentavos)
 
       return {
         success: true,
@@ -349,6 +378,9 @@ const getGoalStatus: ToolDefinition = {
       }
     }
 
+    const totals = goalTotalsByCurrency(goals)
+    if (!totals) return unsafeGoalAmount
+
     const now = dayjs()
     const today = now.startOf('day')
     const remainingByCurrency = new Map<string, number[]>()
@@ -360,8 +392,8 @@ const getGoalStatus: ToolDefinition = {
       if (shortfalls) shortfalls.push(remainingCentavos)
       else remainingByCurrency.set(goal.currency, [remainingCentavos])
       const remaining = fromCentavos(remainingCentavos)
-      const progress = targetAmount > 0 ? Math.round((currentAmount / targetAmount) * 100) : 0
-      const isCompleted = currentAmount >= targetAmount
+      const progress = goalProgressPercent(goal.current_amount, goal.target_amount)
+      const isCompleted = goal.current_amount >= goal.target_amount
 
       let daysRemaining: number | null = null
       let monthlyNeeded = 0
@@ -404,19 +436,17 @@ const getGoalStatus: ToolDefinition = {
       }
     })
 
-    const totalsByCurrency = goalTotalsByCurrency(goals).map(
-      ({ currency, targetCentavos, savedCentavos }) => {
-        const totalTarget = fromCentavos(targetCentavos)
-        const totalSaved = fromCentavos(savedCentavos)
-        return {
-          currency,
-          totalTarget,
-          totalSaved,
-          totalRemaining: fromCentavos(sumCentavos(remainingByCurrency.get(currency)!)),
-          overallProgress: totalTarget > 0 ? Math.round((totalSaved / totalTarget) * 100) : 0,
-        }
+    const totalsByCurrency = totals.map(({ currency, targetCentavos, savedCentavos }) => {
+      const totalTarget = fromCentavos(targetCentavos)
+      const totalSaved = fromCentavos(savedCentavos)
+      return {
+        currency,
+        totalTarget,
+        totalSaved,
+        totalRemaining: fromCentavos(sumCentavos(remainingByCurrency.get(currency)!)),
+        overallProgress: totalTarget > 0 ? Math.round((totalSaved / totalTarget) * 100) : 0,
       }
-    )
+    })
     const single = totalsByCurrency.length === 1 ? totalsByCurrency[0] : null
     const completedCount = statuses.filter((g) => g.isCompleted).length
     return {

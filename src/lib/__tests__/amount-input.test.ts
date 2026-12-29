@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   amountField,
+  optionalAmountField,
   formatAmountInput,
   formatDecimalInput,
   parseAmountInput,
@@ -67,6 +68,17 @@ describe('decimal inputs', () => {
 })
 
 describe('amountField', () => {
+  it('rejects an exact centavo value if the form would save a different amount', () => {
+    const text = '90,071,992,547,409.87'
+    expect(parseAmountInput(text)).toEqual({ ok: true, centavos: 9007199254740987 })
+    expect(amountField(messages).safeParse(text)).toMatchObject({
+      success: false,
+      error: { issues: [{ message: 'range' }] },
+    })
+    expect(optionalAmountField(messages, 'any').safeParse('-' + text).success).toBe(false)
+    expect(amountField(messages).parse('90,071,992,547,409.88')).toBe(90071992547409.88)
+  })
+
   it('validates typed text to major units with the translated refusal', () => {
     const field = amountField(messages)
     expect(field.parse('9,409.60')).toBe(9409.6)

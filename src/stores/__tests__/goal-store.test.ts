@@ -144,13 +144,16 @@ describe('goal-store durable denomination', () => {
   it('rejects amounts or currency totals outside the safe range before writing', async () => {
     const { add, update } = useGoalStore.getState()
     const other = row({ target_amount: Number.MAX_SAFE_INTEGER })
+    const opened = row({ id: 'goal-2' })
     for (const rows of [[], [other]]) {
       const data = rows.length ? form() : { ...form(), currentAmount: 1e14 }
-      mockQuery.mockImplementation(async (sql) =>
-        sql.includes('FROM settings') ? [{ value: 'USD' }] : rows
-      )
+      mockQuery.mockReset().mockImplementation(async (sql) => {
+        if (sql.includes('FROM settings')) return [{ value: 'USD' }]
+        if (sql.includes('SELECT * FROM goals')) return [opened]
+        return rows
+      })
       await expect(add(data)).rejects.toThrow(/safe/i)
-      await expect(update('goal-2', data)).rejects.toThrow(/safe/i)
+      await expect(update('goal-2', data, opened)).rejects.toThrow(/safe/i)
     }
     expect(mockExecute).not.toHaveBeenCalled()
     mockQuery.mockReset()
@@ -192,9 +195,10 @@ describe('goal-store durable denomination', () => {
 
   it('edits recorded goal-currency values without relabeling or moving bank money', async () => {
     mockExecute.mockResolvedValue({ rowsAffected: 1, lastInsertId: 1 })
-    mockQuery.mockResolvedValueOnce([])
+    const opened = row({ currency: 'EUR' })
+    mockQuery.mockResolvedValueOnce([opened]).mockResolvedValueOnce([]).mockResolvedValueOnce([])
 
-    await useGoalStore.getState().update('goal-1', form('EUR'))
+    await useGoalStore.getState().update('goal-1', form('EUR'), opened)
 
     const update = mockExecute.mock.calls[0]
     expect(update[0]).toContain('UPDATE goals SET name = ?, target_amount = ?, current_amount = ?')

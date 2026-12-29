@@ -59,12 +59,26 @@ export type GoalFormValues = z.output<ReturnType<typeof goalSchema>>
 
 interface GoalFormProps {
   goal?: GoalWithProgress
-  onSubmit: (data: GoalFormValues) => void
+  editing?: boolean
+  onSubmit: (
+    data: GoalFormValues,
+    opened: GoalWithProgress | undefined,
+    onStale: () => void
+  ) => void
   isLoading?: boolean
   onDirtyChange?: (isDirty: boolean) => void
 }
 
-export function GoalForm({ goal, onSubmit, isLoading, onDirtyChange }: GoalFormProps) {
+export function GoalForm({
+  goal: initialGoal,
+  editing,
+  onSubmit,
+  isLoading,
+  onDirtyChange,
+}: GoalFormProps) {
+  // Keep the same snapshot as the form defaults through background refreshes.
+  const [goal] = useState(initialGoal)
+  const [stale, setStale] = useState(false)
   const { t } = useTranslation('goals')
   const { t: tCommon } = useTranslation('common')
   const amountMessages = useAmountInputMessages()
@@ -161,8 +175,15 @@ export function GoalForm({ goal, onSubmit, isLoading, onDirtyChange }: GoalFormP
     }
   }
 
+  if (editing && !goal) return <p role="alert">{t('error.unavailable')}</p>
+
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+    <form
+      onSubmit={handleSubmit((data) => {
+        if (!stale) return onSubmit(data, goal, () => setStale(true))
+      })}
+      className="space-y-5"
+    >
       <input type="hidden" {...register('currency')} />
       <ErrorBanner title={t('form.accountsError')} message={accountsFetchError} />
       {!denomination ? (
@@ -344,10 +365,15 @@ export function GoalForm({ goal, onSubmit, isLoading, onDirtyChange }: GoalFormP
         <Input id="notes" placeholder={t('form.notesPlaceholder')} {...register('notes')} />
       </div>
 
+      {stale && (
+        <p className="text-warning text-sm" role="alert">
+          {t('error.changed')}
+        </p>
+      )}
       <Button
         type="submit"
         className="w-full"
-        disabled={isLoading || !denomination || denominationMismatch}
+        disabled={stale || isLoading || !denomination || denominationMismatch}
         aria-busy={isLoading}
       >
         {isLoading ? (

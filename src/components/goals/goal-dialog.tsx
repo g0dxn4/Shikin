@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/dialog'
 import { GoalForm, type GoalFormValues } from './goal-form'
 import { useUIStore } from '@/stores/ui-store'
-import { useGoalStore } from '@/stores/goal-store'
+import { GoalChangedError, useGoalStore, type GoalWithProgress } from '@/stores/goal-store'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { getErrorMessage } from '@/lib/errors'
 
@@ -26,7 +26,11 @@ export function GoalDialog() {
   const goal = editingGoalId ? getById(editingGoalId) : undefined
   const isEditing = !!editingGoalId
 
-  const handleSubmit = async (data: GoalFormValues) => {
+  const handleSubmit = async (
+    data: GoalFormValues,
+    opened: GoalWithProgress | undefined,
+    onStale: () => void
+  ) => {
     setIsLoading(true)
     try {
       const formData = {
@@ -42,7 +46,8 @@ export function GoalDialog() {
       }
 
       if (isEditing && editingGoalId) {
-        await update(editingGoalId, formData)
+        if (!opened) throw new GoalChangedError()
+        await update(editingGoalId, formData, opened)
         toast.success(t('toast.updated'))
       } else {
         await add(formData)
@@ -50,7 +55,8 @@ export function GoalDialog() {
       }
       closeGoalDialog()
     } catch (error) {
-      toast.error(getErrorMessage(error, t('toast.error')))
+      if (error instanceof GoalChangedError) onStale()
+      else toast.error(getErrorMessage(error, t('toast.error')))
     } finally {
       setIsLoading(false)
     }
@@ -78,6 +84,7 @@ export function GoalDialog() {
           <GoalForm
             key={editingGoalId || 'new'}
             goal={goal}
+            editing={isEditing}
             onSubmit={handleSubmit}
             isLoading={isLoading}
             onDirtyChange={setIsDirty}

@@ -37,16 +37,18 @@ const mockCloseGoalDialog = vi.fn()
 const mockAdd = vi.fn()
 const mockUpdate = vi.fn()
 const mockGetById = vi.fn()
+let editingGoalId: string | null = null
 
 vi.mock('@/stores/ui-store', () => ({
   useUIStore: () => ({
     goalDialogOpen: true,
-    editingGoalId: null,
+    editingGoalId,
     closeGoalDialog: mockCloseGoalDialog,
   }),
 }))
 
 vi.mock('@/stores/goal-store', () => ({
+  GoalChangedError: class extends Error {},
   useGoalStore: () => ({
     add: mockAdd,
     update: mockUpdate,
@@ -72,7 +74,47 @@ describe('GoalDialog', () => {
     mockAdd.mockReset()
     mockUpdate.mockReset()
     mockGetById.mockReset()
+    editingGoalId = null
   })
+
+  it.each(['changed', 'deleted'])(
+    'keeps the opening goal and the unsaved draft when a refresh shows it was %s',
+    async (change) => {
+      const { GoalChangedError } = await import('@/stores/goal-store')
+      const { toast } = await import('sonner')
+      editingGoalId = 'g'
+      const opened = {
+        id: 'g',
+        name: 'Reserve',
+        target_amount: 50000,
+        current_amount: 10000,
+        currency: 'USD',
+      }
+      mockGetById.mockReturnValue(opened)
+      mockUpdate.mockRejectedValueOnce(new GoalChangedError())
+      const user = userEvent.setup()
+      const view = render(<GoalDialog />)
+      const name = screen.getByLabelText('form.name')
+      await user.type(name, ' renamed')
+      mockGetById.mockReturnValue(
+        change === 'deleted' ? undefined : { ...opened, current_amount: 11000 }
+      )
+      view.rerender(<GoalDialog />)
+      await user.click(screen.getByRole('button', { name: 'actions.save' }))
+      expect(mockUpdate).toHaveBeenCalledWith(
+        'g',
+        expect.objectContaining({ currentAmount: 100 }),
+        opened
+      )
+      expect(await screen.findByRole('alert')).toHaveTextContent('error.changed')
+      expect(name).toHaveValue('Reserve renamed')
+      expect(screen.getByRole('button', { name: 'actions.save' })).toBeDisabled()
+      expect(mockCloseGoalDialog).not.toHaveBeenCalled()
+      expect(toast.success).not.toHaveBeenCalled()
+      await user.keyboard('{Escape}')
+      await screen.findByText('discard.title')
+    }
+  )
 
   it('constrains the dialog with a local vertical scroller', () => {
     render(<GoalDialog />)

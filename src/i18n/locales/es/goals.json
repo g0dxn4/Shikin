@@ -95,6 +95,8 @@
     "deadline": "Fecha límite"
   },
   "error": {
+    "changed": "La meta cambió o se eliminó mientras la editabas. No se guardó nada. Copia los cambios que quieras conservar, cierra el editor y revisa tus metas.",
+    "unavailable": "Esta meta ya no está disponible. Cierra el editor y revisa tus metas.",
     "load": "No se pudieron cargar las metas",
     "loadDetailed": "No se pudieron cargar tus metas"
   },

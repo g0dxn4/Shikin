@@ -204,11 +204,11 @@ function buildUndoPlan(entry: AuditLogRow): UndoPlan | ReturnType<typeof failure
       )
       if (conflict) return failure('undo_restore_conflict', conflict.message)
 
-      // Manual peers may share a date. Only prevent restoring a generated occurrence
-      // when another generated row has since taken its place on the schedule.
+      // Older deletion audits omit the generation flag. Only an explicitly manual
+      // deletion is safe to restore alongside a generated occurrence.
       const returnsToSchedule =
         entry.action === 'delete'
-          ? beforeTx.isRecurring
+          ? beforeTx.isRecurring !== false
           : exists?.is_recurring === 1 &&
             (beforeTx.date !== afterTx?.date ||
               beforeTx.recurringRuleId !== afterTx?.recurringRuleId)
@@ -220,7 +220,7 @@ function buildUndoPlan(entry: AuditLogRow): UndoPlan | ReturnType<typeof failure
         if (replacement)
           return failure(
             'undo_restore_conflict',
-            `Recurring rule ${beforeTx.recurringRuleId} already generated a replacement for ${beforeTx.date}. Nothing was restored.`
+            `Recurring rule ${beforeTx.recurringRuleId} already has a generated transaction for ${beforeTx.date}. Nothing was restored.`
           )
       }
     }

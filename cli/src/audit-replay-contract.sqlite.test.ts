@@ -293,35 +293,55 @@ describe('restoring recurring transaction links', () => {
     expect(dump()).toEqual(before)
   })
 
-  it('does not post a generated expense twice when a deleted occurrence has been regenerated', async () => {
-    const create = () => run('materialize-recurring', {})
-    await create()
-    const db = state.db!
-    const id = db
-      .prepare("SELECT id FROM transactions WHERE recurring_rule_id='rent'")
-      .pluck()
-      .get()
-    expect(await run('delete-transaction', { transactionId: id, apply: true })).toMatchObject({
-      success: true,
-    })
-    const auditId = db.prepare("SELECT id FROM audit_log WHERE action='delete'").pluck().get()
-    db.exec(
-      "UPDATE recurring_rules SET active=1, next_date='2026-01-10', amount=125 WHERE id='rent'"
-    )
-    await create()
-    const before = dump()
-    for (const apply of [false, true]) {
-      expect(await run('undo', { auditId, apply })).toMatchObject({
-        success: false,
-        reason: 'undo_restore_conflict',
-        message: expect.stringContaining('2026-01-10'),
+  it.each(['current', 'legacy'])(
+    'refuses a regenerated expense for a %s deletion audit',
+    async (version) => {
+      const create = () => run('materialize-recurring', {})
+      await create()
+      const db = state.db!
+      const id = db
+        .prepare("SELECT id FROM transactions WHERE recurring_rule_id='rent'")
+        .pluck()
+        .get()
+      expect(await run('delete-transaction', { transactionId: id, apply: true })).toMatchObject({
+        success: true,
+      })
+      const auditId = db.prepare("SELECT id FROM audit_log WHERE action='delete'").pluck().get()
+      if (version === 'legacy') {
+        db.exec(`UPDATE audit_log SET before_json =
+        json_remove(before_json, '$.transaction.isRecurring', '$.storedTags')
+        WHERE action='delete'`)
+      }
+      db.exec(
+        "UPDATE recurring_rules SET active=1, next_date='2026-01-10', amount=125 WHERE id='rent'"
+      )
+      await create()
+      const before = dump()
+      for (const apply of [false, true]) {
+        expect(await run('undo', { auditId, apply })).toMatchObject({
+          success: false,
+          reason: 'undo_restore_conflict',
+          message: expect.stringContaining('2026-01-10'),
+        })
+      }
+      expect(dump()).toEqual(before)
+      expect(financialRows()).toMatchObject({
+        transactions: [{ amount: 125, is_recurring: 1 }],
+        accounts: [{ balance: 875 }, { id: 'b' }],
       })
     }
-    expect(dump()).toEqual(before)
-    expect(financialRows()).toMatchObject({
-      transactions: [{ amount: 125, is_recurring: 1 }],
-      accounts: [{ balance: 875 }, { id: 'b' }],
-    })
+  )
+
+  it('restores an explicitly manual row even if its rule has since posted', async () => {
+    await run('materialize-recurring', {})
+    audit(
+      'transaction',
+      'delete',
+      { transaction: tx({ recurringRuleId: 'rent', isRecurring: false }) },
+      null
+    )
+    expect(await run('undo', { auditId: 'audit', apply: true })).toMatchObject({ success: true })
+    expect(financialRows().transactions).toHaveLength(2)
   })
 
   it('does not move a generated entry back over a replacement when undoing an edit', async () => {

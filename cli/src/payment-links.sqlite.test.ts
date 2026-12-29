@@ -483,6 +483,75 @@ describe('card statement payment links on real SQLite', () => {
     expect(snapshot()).toEqual(afterConcurrentChange)
   })
 
+  it('refuses to pay a statement moved to another card before taking the lock', async () => {
+    statement('s1')
+    state.db!.exec("INSERT INTO categories (id,name,type) VALUES ('fees','Fees','expense')")
+    let competingWrite: ReturnType<typeof snapshot> | undefined
+    state.beforeTransaction = () => {
+      state.db!.exec("UPDATE credit_card_statements SET account_id = 'other-card' WHERE id = 's1'")
+      competingWrite = snapshot()
+    }
+    const payment = {
+      mode: 'cleanup-expense',
+      category: 'fees',
+      fromAccount: 'bank',
+      cardAccount: 'card',
+      statementId: 's1',
+      amount: 2,
+    }
+    await expect(run('record-card-payment', payment)).rejects.toThrow(/statement.*changed/i)
+    expect(snapshot()).toEqual(competingWrite)
+    expect(await run('record-card-payment', payment)).toMatchObject({
+      success: false,
+      reason: 'statement_card_mismatch',
+    })
+    expect(snapshot()).toEqual(competingWrite)
+  })
+
+  it.each([false, true])(
+    'rechecks the latest statement under the lock (previous statement present: %s)',
+    async (present) => {
+      if (present) statement('s1')
+      let competingWrite: ReturnType<typeof snapshot> | undefined
+      state.beforeTransaction = () => {
+        statement('s2')
+        competingWrite = snapshot()
+      }
+      const payment = {
+        fromAccount: 'bank',
+        cardAccount: 'card',
+        applyToLatestStatement: true,
+        amount: 2,
+      }
+      await expect(run('record-card-payment', payment)).rejects.toThrow(/statement.*changed/i)
+      expect(snapshot()).toEqual(competingWrite)
+      expect(await run('record-card-payment', payment)).toMatchObject({
+        success: true,
+        paymentLinks: [{ statementId: 's2', amountCentavos: 200 }],
+      })
+      expect(rows('transactions')).toHaveLength(1)
+    }
+  )
+
+  it('reports the stored centavos on the link, preview and audit for a decimal tie', async () => {
+    statement('s1')
+    const payment = { fromAccount: 'bank', cardAccount: 'card', statementId: 's1', amount: 1.005 }
+    const amount = { amount: 1.01, amountCentavos: 101 }
+    expect(await run('record-card-payment', { ...payment, dryRun: true })).toMatchObject({
+      wouldCreatePaymentLinks: [amount],
+      auditPreview: expect.arrayContaining([
+        expect.objectContaining({
+          after: expect.objectContaining({ link: expect.objectContaining(amount) }),
+        }),
+      ]),
+    })
+    expect(await run('record-card-payment', payment)).toMatchObject({
+      success: true,
+      paymentLinks: [amount],
+    })
+    expect(rows('card_statement_payment_links')).toMatchObject([{ amount: 101 }])
+  })
+
   it('revalidates payment accounts and statement-only totals after acquiring the write lock', async () => {
     statement('s1')
     state.beforeTransaction = () => {

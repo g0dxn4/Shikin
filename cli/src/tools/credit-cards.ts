@@ -4,6 +4,7 @@ import {
   calculateSignedLedgerDeltas,
   type CurrencyAmount,
 } from '@shikin/finance-core'
+import { owedBalanceCentavos } from '@shikin/finance-core/valuation'
 import {
   z,
   query,
@@ -847,8 +848,7 @@ const UNKNOWN_DUE_LABEL: Record<UnknownDueReason, string> = {
   statement_outdated: 'latest statement is outdated',
 }
 
-/** Card balances are negative when money is owed; a positive balance is a credit, not debt. */
-const owedBalanceCentavos = (balance: number) => Math.max(-balance, 0)
+/** The issuer owes the cardholder any positive balance. */
 const creditBalanceCentavos = (balance: number) => Math.max(balance, 0)
 
 /** Card balances and limits use the card currency; statement amounts use the statement
@@ -982,6 +982,36 @@ function dueSentence(
   return total.dueComplete
     ? `Statements due: ${known}.`
     : `Statements due (known only; incomplete): ${known}. ${unknownDueSentence(total.cardsWithUnknownDue)}`
+}
+
+/** Recheck the same target and amounts after taking the write lock, including a missing latest statement. */
+function lockPaymentStatement(
+  cardId: string,
+  selected: CreditCardStatementRow | null,
+  useLatest: boolean
+) {
+  const current = useLatest
+    ? readLatestStatementForAccount(cardId, null)
+    : selected
+      ? getStatement(selected.id)
+      : null
+  if (!selected && !current) return null
+  if (
+    !selected ||
+    !current ||
+    current.id !== selected.id ||
+    current.account_id !== cardId ||
+    current.currency !== selected.currency ||
+    current.paid_amount !== selected.paid_amount ||
+    (current.unattributed_paid_amount ?? current.paid_amount) !==
+      (selected.unattributed_paid_amount ?? selected.paid_amount) ||
+    current.statement_balance !== selected.statement_balance ||
+    current.due_date !== selected.due_date ||
+    current.updated_at !== selected.updated_at
+  ) {
+    throw new Error('Credit card statement changed; retry the payment.')
+  }
+  return current
 }
 
 const recordCardPayment: ToolDefinition = {
@@ -1247,7 +1277,7 @@ const recordCardPayment: ToolDefinition = {
             originalStatementId: selectedStatement.id,
             originalTransactionId: transactionPreview.id,
             requestedTransactionId: transactionPreview.id,
-            amount,
+            amount: fromCentavos(amountCentavos),
             amountCentavos,
             mode: 'apply_to_unpaid' as const,
             source: source ?? null,
@@ -1346,6 +1376,11 @@ const recordCardPayment: ToolDefinition = {
 
     let appliedPaymentLink = paymentLinkPreview
     transaction(() => {
+      const lockedStatement = lockPaymentStatement(
+        card.id,
+        selectedStatement,
+        !statementId && applyToLatestStatement
+      )
       if (transactionPreview) {
         const lockedSource = readPaymentSourceAccount(sourceAccount!.id)
         const lockedCard = getCreditCardAccountById(card.id)
@@ -1420,26 +1455,8 @@ const recordCardPayment: ToolDefinition = {
           originalTransactionId: applied.plan.link.original_transaction_id,
           createdAt: applied.plan.link.created_at,
         }
-      } else if (statementImpact) {
-        const lockedStatement = getStatement(statementImpact.statement.id)
-        if (!lockedStatement) {
-          throw new Error(`Credit card statement ${statementImpact.statement.id} disappeared.`)
-        }
+      } else if (statementImpact && lockedStatement) {
         const lockedActiveAmount = assertStatementPaymentInvariant(lockedStatement)
-        if (
-          lockedStatement.account_id !== card.id ||
-          lockedStatement.currency !== selectedStatement!.currency ||
-          lockedStatement.paid_amount !== selectedStatement!.paid_amount ||
-          (lockedStatement.unattributed_paid_amount ?? lockedStatement.paid_amount) !==
-            (selectedStatement!.unattributed_paid_amount ?? selectedStatement!.paid_amount) ||
-          lockedStatement.statement_balance !== selectedStatement!.statement_balance ||
-          lockedStatement.due_date !== selectedStatement!.due_date ||
-          lockedStatement.updated_at !== selectedStatement!.updated_at
-        ) {
-          throw new Error(
-            `Credit card statement ${statementImpact.statement.id} changed; retry the payment.`
-          )
-        }
         const lockedCard = getCreditCardAccountById(card.id)
         if (!lockedCard.success) throw new Error(lockedCard.message)
         const lockedImpact = buildStatementPaymentImpact({

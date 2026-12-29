@@ -1,6 +1,7 @@
 import { useState, type ReactNode, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 import { EllipsisVertical } from 'lucide-react'
+import { owedBalanceCentavos } from '@shikin/finance-core/valuation'
 import { ActionDisclosure, type ActionDisclosureItem } from '@/components/ui/action-disclosure'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { AccountHoldings } from '@/components/accounts/account-holdings'
@@ -233,7 +234,7 @@ function CreditFacts({
 }) {
   const { t, i18n } = useTranslation('accounts')
   const locale = formatLocale(i18n)
-  const available = creditLimit - Math.abs(account.balance)
+  const available = creditLimit - owedBalanceCentavos(account.balance)
   return (
     <>
       <Fact label={t('credit.limit')}>
@@ -265,7 +266,8 @@ function Utilization({
   expanded: boolean
 }) {
   const { t } = useTranslation('accounts')
-  const utilization = Math.min(100, Math.round((Math.abs(account.balance) / creditLimit) * 100))
+  const owed = owedBalanceCentavos(account.balance)
+  const utilization = Math.min(100, Math.round((owed / creditLimit) * 100))
   const tone = utilization > 75 ? 'destructive' : utilization > 50 ? 'warning' : 'success'
   return (
     <div className="mt-4">

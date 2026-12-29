@@ -216,7 +216,6 @@ function findRecurringMatch(input: {
     !usedTransactionIds.has(tx.id) &&
     tx.account_id === occurrence.rule.account_id &&
     tx.type === occurrence.rule.type &&
-    tx.amount === occurrence.amount &&
     normalizeCurrencyCode(tx.currency) === occurrence.currency
 
   const byLink = transactions.find(
@@ -229,7 +228,7 @@ function findRecurringMatch(input: {
   let nearest: RecurringPaidTransactionRow | null = null
   let bestDistance = fallbackWindowDays + 1
   for (const tx of transactions) {
-    if (tx.recurring_rule_id || !sameShape(tx)) continue
+    if (tx.recurring_rule_id || tx.amount !== occurrence.amount || !sameShape(tx)) continue
     const distance = calendarDayDistance(tx.date, occurrence.dueDate)
     if (
       distance === null ||
@@ -1235,11 +1234,14 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
               t.transaction_kind, t.is_archived
        FROM transactions t
        WHERE ${txFilters.join(' AND ')}
-       ORDER BY t.date ASC, t.id ASC`,
+       ORDER BY t.date ASC,
+                CASE WHEN t.recurring_rule_id IS NOT NULL THEN t.id END DESC,
+                t.id ASC`,
       txParams
     )
       .filter(isRecurringPaymentCandidate)
-      // Stable ordering breaks ties within exact links and equally near fallback matches.
+      // Upcoming keeps the last ID among equally settled links for a rule/date.
+      // Read those IDs descending so find() agrees. Keep fallback ties ascending.
       .sort(
         (a, b) =>
           Number(isPaidTransactionStatus(b.status)) - Number(isPaidTransactionStatus(a.status))
@@ -1281,6 +1283,8 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
         match: match
           ? {
               transactionId: match.transaction.id,
+              amountCentavos: match.transaction.amount,
+              amount: fromCentavos(match.transaction.amount),
               date: match.transaction.date,
               status: match.transaction.status ?? 'posted',
               method: match.method,
@@ -1291,7 +1295,17 @@ const getRecurringExpectedVsPaid: ToolDefinition = {
       }
     })
 
-    const paid = expected.filter((item) => item.paid)
+    if (
+      expected.some(
+        ({ match }) =>
+          match && (!Number.isSafeInteger(match.amountCentavos) || match.amountCentavos < 0)
+      )
+    ) {
+      return unsafeRecurringAmount
+    }
+    const paid = expected.flatMap(({ paid, currency, match }) =>
+      paid && match ? [{ currency, amountCentavos: match.amountCentavos }] : []
+    )
     let totalsByCurrency
     let paidTotalsByCurrency
     try {

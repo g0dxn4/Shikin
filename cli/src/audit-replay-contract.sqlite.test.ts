@@ -293,6 +293,65 @@ describe('restoring recurring transaction links', () => {
     expect(dump()).toEqual(before)
   })
 
+  it('does not post a generated expense twice when a deleted occurrence has been regenerated', async () => {
+    const create = () => run('materialize-recurring', {})
+    await create()
+    const db = state.db!
+    const id = db
+      .prepare("SELECT id FROM transactions WHERE recurring_rule_id='rent'")
+      .pluck()
+      .get()
+    expect(await run('delete-transaction', { transactionId: id, apply: true })).toMatchObject({
+      success: true,
+    })
+    const auditId = db.prepare("SELECT id FROM audit_log WHERE action='delete'").pluck().get()
+    db.exec(
+      "UPDATE recurring_rules SET active=1, next_date='2026-01-10', amount=125 WHERE id='rent'"
+    )
+    await create()
+    const before = dump()
+    for (const apply of [false, true]) {
+      expect(await run('undo', { auditId, apply })).toMatchObject({
+        success: false,
+        reason: 'undo_restore_conflict',
+        message: expect.stringContaining('2026-01-10'),
+      })
+    }
+    expect(dump()).toEqual(before)
+    expect(financialRows()).toMatchObject({
+      transactions: [{ amount: 125, is_recurring: 1 }],
+      accounts: [{ balance: 875 }, { id: 'b' }],
+    })
+  })
+
+  it('keeps a manually linked peer distinct from a generated occurrence', async () => {
+    liveTransaction(tx({ id: 'manual', recurringRuleId: 'rent' }))
+    audit(
+      'transaction',
+      'delete',
+      { transaction: tx({ recurringRuleId: 'rent', isRecurring: true }) },
+      null
+    )
+    expect(await run('undo', { auditId: 'audit', apply: true })).toMatchObject({ success: true })
+    expect(financialRows().transactions).toHaveLength(2)
+  })
+
+  it('checks for regeneration again while holding the undo lock', async () => {
+    audit(
+      'transaction',
+      'delete',
+      { transaction: tx({ recurringRuleId: 'rent', isRecurring: true }) },
+      null
+    )
+    expect(await run('undo', { auditId: 'audit' })).toMatchObject({ success: true })
+    state.beforeBegin = () => {
+      liveTransaction(tx({ id: 'later', recurringRuleId: 'rent' }))
+      state.db!.exec("UPDATE transactions SET is_recurring=1 WHERE id='later'")
+    }
+    await expect(run('undo', { auditId: 'audit', apply: true })).rejects.toThrow('2026-01-10')
+    expect(financialRows().transactions).toMatchObject([{ id: 'later' }])
+  })
+
   it('rechecks a removed link under lock before undoing an edit', async () => {
     liveTransaction()
     audit(

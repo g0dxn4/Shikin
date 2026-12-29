@@ -1,5 +1,6 @@
 import {
   calculateSignedLedgerDeltas,
+  RECORDED_RECURRING_OCCURRENCES_SQL,
   assertUnambiguousLedgerHistory,
   type LedgerEntry,
 } from '@shikin/finance-core'
@@ -41,7 +42,7 @@ export type UndoTransactionSnapshot = {
   isRecurring?: boolean
   tags: string[]
   tagDetails?: TransactionTag[]
-  /** Original app storage. SQL NULL is distinct from an older, label-only snapshot. */
+  /** Original tag storage. SQL NULL is distinct from a snapshot missing this field. */
   storedTags?: string | null
   isPlaceholder: boolean
   placeholderStatus: string | null
@@ -185,6 +186,15 @@ export function undoRecreateConflict(
   tx: UndoTransactionSnapshot,
   splits: UndoSplitSnapshot[] | null
 ): string | null {
+  // Only two generated occurrences conflict. A manually linked peer is independent evidence.
+  if (tx.isRecurring && tx.recurringRuleId) {
+    const [replacement] = query(
+      `${RECORDED_RECURRING_OCCURRENCES_SQL} AND is_recurring = 1 LIMIT 1`,
+      [tx.recurringRuleId, tx.date]
+    )
+    if (replacement)
+      return `Recurring rule ${tx.recurringRuleId} already generated a replacement for ${tx.date}. Nothing was restored.`
+  }
   const parts = splits ?? []
   const [category] = missingIds(
     'categories',
@@ -345,8 +355,8 @@ function serializedUndoTags(tx: UndoTransactionSnapshot) {
 }
 
 function restoredUpdateTags(tx: UndoTransactionSnapshot) {
-  // A label-only edit may still have the original keyed tags on the live row.
-  if (tx.storedTags === undefined && !tx.tagDetails) {
+  // Older labels and normalized tag details can omit keys or legacy aliases on the live row.
+  if (tx.storedTags === undefined) {
     const current = query<{ tags: string | null }>(
       'SELECT tags FROM transactions WHERE id = $1 LIMIT 1',
       [tx.id]

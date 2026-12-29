@@ -31,6 +31,13 @@ export interface ScopedSnapshot extends ScopedReferences {
   mainCurrency: string | null
 }
 
+export function loadActiveReportPaymentLinks(tx: TransactionClient) {
+  return tx.query<ScopedReportDataset['activePaymentLinks'][number]>(
+    `SELECT l.*, COALESCE(s.account_id, '') AS cardAccountId FROM card_statement_payment_links l
+     LEFT JOIN credit_card_statements s ON s.id = l.statement_id WHERE l.voided_at IS NULL`
+  )
+}
+
 /** One coherent snapshot. Never narrow reference, refund or repayment capacity evidence. */
 async function loadScopedSnapshot(tx: TransactionClient): Promise<ScopedSnapshot> {
   const [
@@ -61,9 +68,7 @@ async function loadScopedSnapshot(tx: TransactionClient): Promise<ScopedSnapshot
     ),
     tx.query<ScopedReportDataset['coverage'][number]>('SELECT * FROM source_coverage'),
     tx.query<ScopedReportDataset['rates'][number]>(FX_RATE_SELECT),
-    tx.query<ScopedReportDataset['activePaymentLinks'][number]>(
-      `SELECT l.*, COALESCE(s.account_id, '') AS cardAccountId FROM card_statement_payment_links l LEFT JOIN credit_card_statements s ON s.id = l.statement_id WHERE l.voided_at IS NULL`
-    ),
+    loadActiveReportPaymentLinks(tx),
     tx.query<ScopedEstimateDataset['recurringRules'][number]>(
       'SELECT *, active AS is_active FROM recurring_rules'
     ),

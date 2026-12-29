@@ -324,6 +324,35 @@ describe('restoring recurring transaction links', () => {
     })
   })
 
+  it('does not move a generated entry back over a replacement when undoing an edit', async () => {
+    await run('materialize-recurring', {})
+    const db = state.db!
+    const id = db
+      .prepare("SELECT id FROM transactions WHERE recurring_rule_id='rent'")
+      .pluck()
+      .get()
+    expect(
+      await run('update-transaction', {
+        transactionId: id,
+        date: '2026-01-11',
+        status: 'pending',
+      })
+    ).toMatchObject({ success: true })
+    const auditId = db.prepare("SELECT id FROM audit_log WHERE action='update'").pluck().get()
+    expect(await run('undo', { auditId })).toMatchObject({ success: true })
+    db.exec("UPDATE recurring_rules SET active=1, next_date='2026-01-10' WHERE id='rent'")
+    await run('materialize-recurring', {})
+    const before = dump()
+    for (const apply of [false, true]) {
+      expect(await run('undo', { auditId, apply })).toMatchObject({
+        success: false,
+        reason: 'undo_restore_conflict',
+        message: expect.stringContaining('2026-01-10'),
+      })
+    }
+    expect(dump()).toEqual(before)
+  })
+
   it('keeps a manually linked peer distinct from a generated occurrence', async () => {
     liveTransaction(tx({ id: 'manual', recurringRuleId: 'rent' }))
     audit(

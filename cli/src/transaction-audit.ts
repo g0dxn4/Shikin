@@ -1,6 +1,5 @@
 import {
   calculateSignedLedgerDeltas,
-  RECORDED_RECURRING_OCCURRENCES_SQL,
   assertUnambiguousLedgerHistory,
   type LedgerEntry,
 } from '@shikin/finance-core'
@@ -186,15 +185,6 @@ export function undoRecreateConflict(
   tx: UndoTransactionSnapshot,
   splits: UndoSplitSnapshot[] | null
 ): string | null {
-  // Only two generated occurrences conflict. A manually linked peer is independent evidence.
-  if (tx.isRecurring && tx.recurringRuleId) {
-    const [replacement] = query(
-      `${RECORDED_RECURRING_OCCURRENCES_SQL} AND is_recurring = 1 LIMIT 1`,
-      [tx.recurringRuleId, tx.date]
-    )
-    if (replacement)
-      return `Recurring rule ${tx.recurringRuleId} already generated a replacement for ${tx.date}. Nothing was restored.`
-  }
   const parts = splits ?? []
   const [category] = missingIds(
     'categories',

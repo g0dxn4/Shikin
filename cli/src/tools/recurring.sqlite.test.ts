@@ -62,6 +62,44 @@ const createInput = {
 }
 
 describe('recurring rule write eligibility', () => {
+  it.each([true, false])(
+    'rejects unsafe centavos on create and update without writes (dryRun %s)',
+    async (dryRun) => {
+      const amount = 90071992547409.92
+      const before = holder.db.serialize()
+      expect(await manage({ ...createInput, amount, dryRun })).toMatchObject({
+        success: false,
+        reason: 'unsafe_amount',
+      })
+      expect(holder.db.serialize().equals(before)).toBe(true)
+      expect(await manage({ action: 'update', ruleId: 'rule-1', amount, dryRun })).toMatchObject({
+        success: false,
+        reason: 'unsafe_amount',
+      })
+      expect(holder.db.serialize().equals(before)).toBe(true)
+    }
+  )
+
+  it('allows pausing and repairing a bad amount but refuses to reactivate it unchanged', async () => {
+    holder.db.exec('UPDATE recurring_rules SET amount = 9007199254740992')
+    const toggle = { action: 'toggle', ruleId: 'rule-1' }
+    expect(await manage(toggle)).toMatchObject({ success: true })
+    expect(ruleRow().active).toBe(0)
+    const paused = holder.db.serialize()
+    for (const dryRun of [true, false]) {
+      expect(await manage({ ...toggle, dryRun })).toMatchObject({
+        success: false,
+        reason: 'unsafe_amount',
+      })
+      expect(holder.db.serialize().equals(paused)).toBe(true)
+    }
+    expect(await manage({ action: 'update', ruleId: 'rule-1', amount: 1.25 })).toMatchObject({
+      success: true,
+    })
+    expect(await manage(toggle)).toMatchObject({ success: true })
+    expect(ruleRow()).toMatchObject({ active: 1, amount: 125 })
+  })
+
   it('rejects impossible billing dates on creation and update', async () => {
     const before = ruleRow()
     expect(await manage({ ...createInput, nextDate: '2026-02-31' })).toMatchObject({
@@ -284,6 +322,44 @@ describe('expected recurring bills', () => {
     return result
   }
 
+  it('refuses an unsafe daily total with or without recorded payments', async () => {
+    // Three individually safe amounts total 9,007,199,254,740,993 centavos (2^53 + 1).
+    holder.db.exec("UPDATE recurring_rules SET frequency = 'daily', amount = 3002399751580331")
+    const april = (end: string) => report('2026-04-01', end)
+    const safe = [{ currency: 'USD', amountCentavos: 6004799503160662 }]
+    expect(await april('2026-04-02')).toMatchObject({
+      success: true,
+      summary: { expectedCount: 2, totalsByCurrency: safe, paidTotalsByCurrency: [] },
+    })
+    const unpaid = await april('2026-04-03')
+    expect(unpaid).toMatchObject({ success: false, reason: 'unsafe_amount' })
+    expect(unpaid).not.toHaveProperty('summary')
+
+    holder.db.exec(`INSERT INTO transactions
+      (id, account_id, type, amount, currency, description, date, recurring_rule_id, status)
+      SELECT d.day, r.account_id, r.type, r.amount, r.currency, r.description, d.day, r.id, 'posted'
+      FROM recurring_rules r CROSS JOIN (
+        SELECT '2026-04-01' AS day UNION ALL SELECT '2026-04-02' UNION ALL SELECT '2026-04-03'
+      ) d`)
+    expect(await april('2026-04-02')).toMatchObject({
+      success: true,
+      summary: { paidCount: 2, totalsByCurrency: safe, paidTotalsByCurrency: safe },
+    })
+    const paid = await april('2026-04-03')
+    expect(paid).toMatchObject({ success: false, reason: 'unsafe_amount' })
+    expect(paid).not.toHaveProperty('summary')
+  })
+
+  it.each([-1, 0.5, 9007199254740992, 'bad'])(
+    'refuses a stored rule amount of %s centavos even for a single day',
+    async (amount) => {
+      holder.db.prepare('UPDATE recurring_rules SET amount = ?').run(amount)
+      const result = await report('2026-04-01', '2026-04-01')
+      expect(result).toMatchObject({ success: false, reason: 'unsafe_amount' })
+      expect(result).not.toHaveProperty('summary')
+    }
+  )
+
   it.each([
     { frequency: 'daily', end: '2026-05-03', dates: ['2026-05-01', '2026-05-02', '2026-05-03'] },
     { frequency: 'weekly', end: '2026-05-13', dates: ['2026-05-06', '2026-05-13'] },
@@ -364,6 +440,43 @@ describe('expected recurring bills', () => {
       expected: [{ status: 'late', match: { transactionId: 'z', method } }],
       summary: { paidCount: 0, lateCount: 1, paidTotalsByCurrency: [] },
     })
+  })
+
+  it('preserves literal dates and exact links across a local date-line skip', async () => {
+    vi.stubEnv('TZ', 'Pacific/Apia')
+    try {
+      holder.db.exec(`UPDATE recurring_rules SET frequency='daily', next_date='2011-12-30';
+        UPDATE transactions SET date='2011-12-30', status='posted'`)
+      const read = (startDate: string, endDate: string) =>
+        call('get-recurring-expected-vs-paid', {
+          startDate,
+          endDate,
+          asOfDate: '2011-12-31',
+          fallbackWindowDays: 0,
+        })
+      const before = holder.db.serialize()
+      expect(await read('2011-12-30', '2011-12-30')).toMatchObject({
+        expected: [{ dueDate: '2011-12-30', status: 'paid', match: { transactionId: 'tx-old' } }],
+      })
+      expect(await read('2011-12-31', '2011-12-30')).toMatchObject({
+        success: false,
+        reason: 'invalid_report_range',
+      })
+      expect(holder.db.serialize().equals(before)).toBe(true)
+      holder.db.exec("UPDATE transactions SET status='pending'")
+      expect(await read('2011-12-30', '2011-12-30')).toMatchObject({
+        expected: [{ dueDate: '2011-12-30', status: 'late', match: { transactionId: 'tx-old' } }],
+      })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.each([null, '  '])('refuses to infer currency %s from the account', async (currency) => {
+    holder.db.prepare('UPDATE recurring_rules SET currency = ?').run(currency)
+    const result = await report('2026-04-01', '2026-04-30')
+    expect(result).toMatchObject({ success: false, reason: 'unknown_rule_currency' })
+    expect(result).not.toHaveProperty('summary')
   })
 
   it.each([0, 1])(

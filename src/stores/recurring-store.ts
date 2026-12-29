@@ -115,6 +115,7 @@ function advanceShortRecurringDate(date: string, frequency: string): string | un
 
 async function resolveWritableRuleCurrency(
   tx: TransactionClient,
+  amountCentavos: number,
   data: Pick<RecurringRuleFormData, 'accountId' | 'type' | 'nextDate' | 'endDate' | 'categoryId'>
 ): Promise<string> {
   const [account] = await tx.query<{
@@ -130,6 +131,7 @@ async function resolveWritableRuleCurrency(
   if (!account) throw new Error(`Account ${data.accountId} not found.`)
   const failure = validateRecurringRuleWrite({
     ...data,
+    amountCentavos,
     account: { id: data.accountId, isArchived: account.is_archived, mode: account.account_mode },
     categoryType: account.category_type ?? undefined,
   })
@@ -190,11 +192,11 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
     try {
       if (data.type === 'transfer') throw new Error(UNSUPPORTED_RECURRING_TRANSFER)
       await withTransaction(async (tx) => {
-        const currency = await resolveWritableRuleCurrency(tx, data)
+        const amountCentavos = toCentavos(data.amount)
+        const currency = await resolveWritableRuleCurrency(tx, amountCentavos, data)
         const anchor = resolveRecurringRuleAnchor(data)
         const id = generateId()
         const now = new Date().toISOString()
-        const amountCentavos = toCentavos(data.amount)
         await tx.execute(
           `INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, end_date, account_id, to_account_id, category_id, subcategory_id, tags, notes, active, anchor_kind, anchor_day, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
@@ -247,10 +249,11 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
         const currency = normalizeRecurringCurrency(rule.currency)
         if (currency === '') throw new Error(unknownRecurringRuleCurrencyMessage(rule))
 
+        const amountCentavos = toCentavos(data.amount)
         const isMovingAccounts = data.accountId !== rule.account_id
         const isChangingIdentity = isMovingAccounts || data.type !== rule.type
         if (isMovingAccounts) {
-          const targetCurrency = await resolveWritableRuleCurrency(tx, data)
+          const targetCurrency = await resolveWritableRuleCurrency(tx, amountCentavos, data)
           if (targetCurrency !== currency) {
             throw new Error(crossCurrencyRecurringRuleMoveMessage(currency, targetCurrency))
           }
@@ -264,7 +267,7 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
           }
         }
         if (!isMovingAccounts) {
-          const accountCurrency = await resolveWritableRuleCurrency(tx, data)
+          const accountCurrency = await resolveWritableRuleCurrency(tx, amountCentavos, data)
           if (accountCurrency !== currency) {
             throw new Error(
               recurringOccurrenceFailureMessage({
@@ -276,7 +279,6 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
         }
 
         const now = new Date().toISOString()
-        const amountCentavos = toCentavos(data.amount)
         const anchor = resolveRecurringRuleAnchor(data, rule)
         await tx.execute(
           `UPDATE recurring_rules SET description = ?, amount = ?, currency = ?, type = ?, frequency = ?, next_date = ?, end_date = ?, account_id = ?, to_account_id = ?, category_id = ?, subcategory_id = ?, tags = ?, notes = ?, anchor_kind = ?, anchor_day = ?, updated_at = ?
@@ -373,7 +375,7 @@ export const useRecurringStore = create<RecurringState>((set, get) => ({
         if (!rule) return false
         const newActive = rule.active ? 0 : 1
         if (newActive) {
-          const accountCurrency = await resolveWritableRuleCurrency(tx, {
+          const accountCurrency = await resolveWritableRuleCurrency(tx, rule.amount, {
             type: rule.type,
             accountId: rule.account_id,
             categoryId: rule.category_id,

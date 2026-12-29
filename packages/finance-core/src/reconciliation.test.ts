@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { AccountMode } from './ledger.js'
-import { calculateReconciliationAdjustment, type ReconciliationInput } from './reconciliation.js'
+import {
+  calculateReconciliationAdjustment,
+  checkedBalanceAfterDelta,
+  type ReconciliationInput,
+} from './reconciliation.js'
 
 describe('reconciliation adjustment', () => {
   it('calculates an exclude-from-cashflow bridge for transactional accounts', () => {
@@ -64,4 +68,16 @@ describe('reconciliation adjustment', () => {
       } as ReconciliationInput)
     ).toThrowError(new TypeError('Unsupported account mode: hybrid'))
   })
+})
+
+it('checks both operands and either signed result before a balance can be stored', () => {
+  const limit = Number.MAX_SAFE_INTEGER
+  for (const sign of [-1, 1]) {
+    expect(checkedBalanceAfterDelta(sign * (limit - 1), sign)).toBe(sign * limit)
+    expect(() => checkedBalanceAfterDelta(sign * limit, sign)).toThrow(RangeError)
+    // Neither invalid operand can be hidden by an offsetting legitimate amount.
+    expect(() => checkedBalanceAfterDelta(sign * (limit + 1), -sign)).toThrow(RangeError)
+    expect(() => checkedBalanceAfterDelta(-sign, sign * (limit + 1))).toThrow(RangeError)
+    expect(() => checkedBalanceAfterDelta(sign * 1.5, sign * 0.5)).toThrow(RangeError)
+  }
 })

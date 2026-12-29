@@ -1,9 +1,5 @@
 import { normalizePostingStatus } from './ledger.js'
-import {
-  advanceAnchoredRecurrence,
-  advanceLegacyRecurrence,
-  type AnchoredRecurrenceFrequency,
-} from './recurrence.js'
+import { advanceAnchoredRecurrence, advanceStoredRecurrence } from './recurrence.js'
 import { isCashFlowEligible, SQL_WHITESPACE, type CashFlowCandidate } from './reporting.js'
 import { recurringEquivalentCentavos, type RecurringEstimateFrequency } from './scoped-estimates.js'
 import { isRealCalendarDate } from './transaction-write-policy.js'
@@ -168,21 +164,6 @@ function projectIntervalDates(next: string, from: string, through: string, days:
   return { dates, unresolved: cursor <= end }
 }
 
-function advanceCalendarDate(
-  rule: RuleSchedule,
-  date: string,
-  frequency: AnchoredRecurrenceFrequency
-) {
-  if (rule.anchor_kind === 'end_of_month')
-    return advanceAnchoredRecurrence(date, frequency, { kind: 'end_of_month' })
-  if (rule.anchor_kind === 'fixed_day' && rule.anchor_day)
-    return advanceAnchoredRecurrence(date, frequency, {
-      kind: 'day_of_month',
-      day: rule.anchor_day,
-    })
-  return advanceLegacyRecurrence(date, frequency)
-}
-
 /** Inclusive window. Omit `from` to retain overdue dates from the stored cursor. */
 export function projectRuleDates(
   rule: RuleSchedule,
@@ -210,7 +191,7 @@ export function projectRuleDates(
     for (let count = 0; date <= through && count < MAX_OCCURRENCES_PER_RULE; count++) {
       if (date >= from) dates.push(date)
       if (date === through) return { dates, unresolved: false }
-      const result = advanceCalendarDate(rule, date, frequency)
+      const result = advanceStoredRecurrence(date, frequency, rule)
       if (result.status !== 'resolved') {
         // Ambiguous legacy day 28–31: the next date is either the clamped day or month end.
         // The window is incomplete only when the earlier candidate could still fall inside it.

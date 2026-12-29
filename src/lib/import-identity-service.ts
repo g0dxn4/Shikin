@@ -1,3 +1,4 @@
+import { SQL_WHITESPACE } from '@shikin/finance-core'
 import {
   importPlanToken,
   prepareImportIdentities,
@@ -137,7 +138,7 @@ async function bindingMaterial(
   const collision = (
     await tx.query<{ id: string }>(
       `SELECT id FROM transactions
-       WHERE account_id = ? AND import_source = ? AND import_external_id = ? AND id <> ?
+       WHERE account_id = ? AND TRIM(import_source, ${SQL_WHITESPACE}) = ? AND import_external_id = ? AND id <> ?
        ORDER BY id LIMIT 1`,
       [transaction.account_id, namespace, input.externalId, transaction.id]
     )

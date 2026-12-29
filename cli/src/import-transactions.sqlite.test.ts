@@ -555,6 +555,27 @@ describe('atomic CLI import', () => {
     })
   })
 
+  it('refuses to bind an identity that already has a padded legacy namespace', async () => {
+    db.exec(`INSERT INTO transactions (
+       id, account_id, type, amount, currency, description, status, ledger_treatment,
+       reporting_treatment, transaction_kind, is_archived, date, import_source, import_external_id
+     ) VALUES ('legacy-1','account-1','expense',500,'USD','Existing','posted','normal','normal','standard',0,'2026-01-01',' Bank ', '007'),
+     ('legacy-2','account-1','expense',500,'USD','Candidate','posted','normal','normal','standard',0,'2026-01-01',NULL,NULL)`)
+    const before = db.serialize()
+    const tool = bindTransactionImportIdentity
+    const preview = await tool.execute(
+      tool.schema.parse({
+        transactionId: 'legacy-2',
+        sourceNamespace: 'Bank',
+        externalId: '007',
+        source: 'test-review',
+        note: 'verified statement evidence',
+      })
+    )
+    expect(preview).toMatchObject({ success: false, reason: 'identity_already_bound' })
+    expect(db.serialize().equals(before)).toBe(true)
+  })
+
   it('binds explicit legacy external identity without fabricating original content', async () => {
     db.prepare(
       `INSERT INTO transactions (

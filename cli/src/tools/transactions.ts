@@ -1,3 +1,4 @@
+import { SQL_WHITESPACE } from '@shikin/finance-core'
 import {
   correctMetadataMutation,
   guardTransactionEvidence,
@@ -459,7 +460,7 @@ export const bindTransactionImportIdentity: ToolDefinition = {
         )[0]!
         const collision = query<{ id: string }>(
           `SELECT id FROM transactions
-           WHERE account_id=$1 AND import_source=$2 AND import_external_id=$3 AND id<>$4
+           WHERE account_id=$1 AND TRIM(import_source, ${SQL_WHITESPACE})=$2 AND import_external_id=$3 AND id<>$4
            ORDER BY id LIMIT 1`,
           [row.account_id, namespace, externalId, row.id]
         )[0]

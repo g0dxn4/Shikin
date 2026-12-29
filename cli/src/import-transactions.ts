@@ -1,3 +1,4 @@
+import { SQL_WHITESPACE } from '@shikin/finance-core'
 import {
   canonicalReviewDecisions,
   existingImportEvidenceFingerprint,
@@ -134,9 +135,9 @@ function exactIdentityRows(
       `SELECT id, account_id, type, amount, currency, date, description, transfer_to_account_id,
               import_source, import_external_id, import_fingerprint, import_content_fingerprint, updated_at
        FROM transactions
-       WHERE account_id = $1 AND import_source = $2 AND import_external_id = $3
+       WHERE account_id = $1 AND TRIM(import_source, ${SQL_WHITESPACE}) = $2 AND import_external_id = $3
        ORDER BY id`,
-      [row.input.accountId, sourceNamespace, row.externalId]
+      [row.input.accountId, sourceNamespace.trim(), row.externalId]
     )
   }
   return query<ExistingImportRow>(
@@ -306,27 +307,35 @@ function planImport(request: AtomicImportRequest): ImportPlan {
         })
         continue
       }
-      const planned: PlannedRow = {
-        row: candidate.row,
-        lineNumber: candidate.lineNumber,
-        status: 'idempotent',
-        identityKey: identity.identityKey,
-        importFingerprint: identity.identity.canonicalMaterial!,
-        contentFingerprint: identity.contentFingerprint,
-        externalId: candidate.externalId,
-        existingTransactionId: existing.id,
-        legacyEvidenceUnverified: !verifiedContent,
-        input: candidate.input,
+      // Unverified, padded legacy evidence still requires review before skipping.
+      if (
+        verifiedContent ||
+        candidate.externalId === null ||
+        existing.import_source === request.options.sourceNamespace.trim()
+      ) {
+        const planned: PlannedRow = {
+          row: candidate.row,
+          lineNumber: candidate.lineNumber,
+          status: 'idempotent',
+          identityKey: identity.identityKey,
+          importFingerprint: identity.identity.canonicalMaterial!,
+          contentFingerprint: identity.contentFingerprint,
+          externalId: candidate.externalId,
+          existingTransactionId: existing.id,
+          legacyEvidenceUnverified: !verifiedContent,
+          input: candidate.input,
+        }
+        rows.push(planned)
+        earlierByIdentity.set(identity.identityKey, planned)
+        continue
       }
-      rows.push(planned)
-      earlierByIdentity.set(identity.identityKey, planned)
-      continue
     }
-
     let plannedStatus: PlannedRow['status'] = 'create'
     const reviewedDecisions: ImportReviewDecision[] = []
     let reviewedExisting: ExistingImportRow | undefined
-    const candidates = ambiguousCandidates(candidate, request.options.accountCurrency)
+    const candidates = existing
+      ? [existing]
+      : ambiguousCandidates(candidate, request.options.accountCurrency)
     for (const possible of candidates) {
       // Only distinct IDs issued within the same namespace prove that two physical records differ.
       // Cross-namespace IDs and otherwise unbound legacy rows still require candidate review.
@@ -350,14 +359,14 @@ function planImport(request: AtomicImportRequest): ImportPlan {
             evidence
           )
         ) ?? readPersistedDecision(identity.identityKey, identity.contentFingerprint, possible)
-      if (!decision) {
+      if (!decision || (existing && decision.decision !== 'keep_existing')) {
         requiredDecisions.push({
           row: candidate.row,
           candidateIdentityKey: identity.identityKey,
           candidateContentFingerprint: identity.contentFingerprint,
           existingTransactionId: possible.id,
           existingEvidenceFingerprint: evidence,
-          allowedDecisions: ['keep_existing', 'distinct'],
+          allowedDecisions: existing ? ['keep_existing'] : ['keep_existing', 'distinct'],
         })
         continue
       }

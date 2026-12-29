@@ -383,6 +383,73 @@ describe('persisted import review CLI/statement contract', () => {
     })
   }
 
+  it.each([' statement:ofx ', '\tstatement:ofx\u00a0'])(
+    'refuses a changed amount for a legacy source padded as %j',
+    async (namespace) => {
+      insertExisting()
+      state.db
+        .prepare("UPDATE transactions SET import_source=?, import_external_id='incoming-id'")
+        .run(namespace)
+      const before = snapshot()
+      const changed = [{ ...incoming, amount: 11 }]
+      expect(await preview('cli', [], changed)).toMatchObject({
+        success: false,
+        conflicts: [expect.objectContaining({ reason: 'identity_financial_content_conflict' })],
+      })
+      expect(await preview('statement', [], changed)).toMatchObject({
+        success: false,
+        errors: ['Source identity for row 1 has changed financial content'],
+      })
+      expect(snapshot()).toEqual(before)
+    }
+  )
+
+  it('refuses ambiguous canonical identities without rewriting either source', async () => {
+    insertExisting()
+    insertExisting('existing-2')
+    state.db.exec(`UPDATE transactions SET import_external_id='incoming-id',
+      import_source=CASE WHEN id='existing-1' THEN ' statement:ofx ' ELSE 'statement:ofx' END`)
+    const before = snapshot()
+    expect(await preview('cli')).toMatchObject({
+      success: false,
+      conflicts: [expect.objectContaining({ reason: 'ambiguous_existing_identity' })],
+    })
+    expect(await preview('statement')).toMatchObject({
+      success: false,
+      errors: ['Source identity for row 1 is ambiguous in existing data'],
+    })
+    expect(snapshot()).toEqual(before)
+  })
+
+  it.each(['cli', 'statement'] as const)(
+    'prevents %s from duplicating a padded source through a distinct decision',
+    async (client) => {
+      insertExisting()
+      state.db.exec(
+        "UPDATE transactions SET import_source=' statement:ofx ', import_external_id='incoming-id'"
+      )
+      const before = snapshot()
+      const result = await preview(client)
+      expect(result.requiredDecisions).toHaveLength(1)
+      const decision = result.requiredDecisions[0]!
+      expect((await preview(client, [{ ...decision, decision: 'distinct' }])).success).toBe(false)
+      expect(snapshot()).toEqual(before)
+      const keep = [
+        {
+          candidateIdentityKey: decision.candidateIdentityKey,
+          candidateContentFingerprint: decision.candidateContentFingerprint,
+          existingTransactionId: decision.existingTransactionId,
+          existingEvidenceFingerprint: decision.existingEvidenceFingerprint,
+          decision: 'keep_existing' as const,
+        },
+      ]
+      const approved = await preview(client, keep)
+      expect(approved.success).toBe(true)
+      await apply(client, keep, approved.previewToken!)
+      expect(snapshot().transactions).toEqual(before.transactions)
+    }
+  )
+
   it('preserves B-06: CLI trims legacy currency while statements report changed content', async () => {
     insertExisting()
     state.db

@@ -322,6 +322,53 @@ describe('expected recurring bills', () => {
     return result
   }
 
+  it('uses the recorded linked amount for paid totals and keeps the scheduled amount separate', async () => {
+    const april = () => report('2026-04-01', '2026-04-01')
+    holder.db.exec("UPDATE transactions SET date='2026-04-01', status='posted', amount=125000")
+    expect(await april()).toMatchObject({
+      expected: [
+        {
+          status: 'paid',
+          amountCentavos: 150000,
+          match: { transactionId: 'tx-old', amountCentavos: 125000 },
+        },
+      ],
+      summary: {
+        totalsByCurrency: [{ currency: 'USD', amountCentavos: 150000 }],
+        paidTotalsByCurrency: [{ currency: 'USD', amountCentavos: 125000 }],
+      },
+    })
+    holder.db.exec('UPDATE transactions SET recurring_rule_id=NULL')
+    expect(await april()).toMatchObject({
+      expected: [{ match: null, paid: false }],
+      summary: { paidTotalsByCurrency: [] },
+    })
+  })
+
+  it('selects the same settled linked peer as Upcoming without counting a second payment', async () => {
+    holder.db.exec(`UPDATE transactions SET date='2026-04-01', status='posted';
+      INSERT INTO transactions (id, account_id, type, amount, currency, description, date, recurring_rule_id, status)
+      VALUES ('y', 'a', 'expense', 155555, 'USD', 'Rent', '2026-04-01', 'rule-1', 'cleared'),
+             ('z', 'a', 'expense', 100000, 'USD', 'Rent', '2026-04-01', 'rule-1', 'pending')`)
+    expect(await report('2026-04-01', '2026-04-01')).toMatchObject({
+      expected: [{ match: { transactionId: 'y', amountCentavos: 155555 } }],
+      summary: {
+        paidCount: 1,
+        paidTotalsByCurrency: [{ currency: 'USD', amountCentavos: 155555 }],
+      },
+    })
+  })
+
+  it('refuses unsafe linked amounts even when the scheduled amount is safe', async () => {
+    holder.db.exec(
+      "UPDATE transactions SET date='2026-04-01', status='posted', amount=9007199254740992"
+    )
+    expect(await report('2026-04-01', '2026-04-01')).toMatchObject({
+      success: false,
+      reason: 'unsafe_amount',
+    })
+  })
+
   it('refuses an unsafe daily total with or without recorded payments', async () => {
     // Three individually safe amounts total 9,007,199,254,740,993 centavos (2^53 + 1).
     holder.db.exec("UPDATE recurring_rules SET frequency = 'daily', amount = 3002399751580331")

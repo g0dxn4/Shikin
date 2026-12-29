@@ -154,7 +154,7 @@ function assertTransactionWrite(
   if (refusal) throw new TransactionWriteRefusalError(refusal)
   for (const [accountId, delta] of facts.balanceDeltas) {
     const balance = facts.accounts.get(accountId)?.balance
-    if (balance != null) checkedBalanceAfterDelta(balance, delta)
+    if (balance !== null && balance !== undefined) checkedBalanceAfterDelta(balance, delta)
   }
 }
 

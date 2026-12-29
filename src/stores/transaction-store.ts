@@ -415,7 +415,7 @@ async function applyBalanceDeltas(
   }
 }
 
-/** Tag labels as the CLI's undo compares and restores them. */
+/** Public audit labels. Stored keys and legacy objects are retained separately for undo. */
 function storedTagLabels(rawTags: unknown): string[] {
   if (typeof rawTags !== 'string' || !rawTags.trim()) return []
   try {
@@ -502,6 +502,7 @@ async function writeFrontendTransactionAudit(
         ? { createdAt: transaction.created_at, isRecurring: transaction.is_recurring === 1 }
         : {}),
     },
+    storedTags: transaction.tags,
     ...(transaction === before && beforeSplits ? { splits: beforeSplits } : {}),
     ...(fxEvidence ? { fxEvidence: evidence } : {}),
     balances: balanceChanges.map((change) => ({

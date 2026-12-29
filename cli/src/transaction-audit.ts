@@ -41,6 +41,8 @@ export type UndoTransactionSnapshot = {
   isRecurring?: boolean
   tags: string[]
   tagDetails?: TransactionTag[]
+  /** Original app storage. SQL NULL is distinct from an older, label-only snapshot. */
+  storedTags?: string | null
   isPlaceholder: boolean
   placeholderStatus: string | null
   resolvedAt: string | null
@@ -87,6 +89,9 @@ export function transactionSnapshotFromAudit(value: unknown): UndoTransactionSna
   ) {
     return null
   }
+  const storedTags = isPlainObject(value) ? value.storedTags : undefined
+  if (storedTags !== undefined && storedTags !== null && typeof storedTags !== 'string')
+    throw new Error(`Invalid stored tag evidence for transaction ${id}.`)
   const tagDetails = Array.isArray(tx.tagDetails)
     ? transactionTagsFromUnknown(tx.tagDetails)
     : undefined
@@ -109,6 +114,7 @@ export function transactionSnapshotFromAudit(value: unknown): UndoTransactionSna
     ...(typeof tx.isRecurring === 'boolean' ? { isRecurring: tx.isRecurring } : {}),
     tags: asStringArray(tx.tags),
     ...(tagDetails ? { tagDetails } : {}),
+    ...(storedTags !== undefined ? { storedTags } : {}),
     isPlaceholder: Boolean(tx.isPlaceholder),
     placeholderStatus: asString(tx.placeholderStatus),
     resolvedAt: asString(tx.resolvedAt),
@@ -292,6 +298,7 @@ export function protectedUndoSemanticsFailure(entry: AuditLogRow) {
 
 export function transactionSnapshotPublic({
   tagDetails: _tagDetails,
+  storedTags: _storedTags,
   ...tx
 }: UndoTransactionSnapshot) {
   return {
@@ -333,7 +340,20 @@ export function transactionBalanceImpacts(tx: UndoTransactionSnapshot): Map<stri
 }
 
 function serializedUndoTags(tx: UndoTransactionSnapshot) {
+  if (tx.storedTags !== undefined) return tx.storedTags
   return tx.tagDetails ? serializeTransactionTags(tx.tagDetails) : JSON.stringify(tx.tags)
+}
+
+function restoredUpdateTags(tx: UndoTransactionSnapshot) {
+  // A label-only edit may still have the original keyed tags on the live row.
+  if (tx.storedTags === undefined && !tx.tagDetails) {
+    const current = query<{ tags: string | null }>(
+      'SELECT tags FROM transactions WHERE id = $1 LIMIT 1',
+      [tx.id]
+    )[0]
+    if (current && currentTagsMatchAudit(current.tags, tx)) return current.tags
+  }
+  return serializedUndoTags(tx)
 }
 
 /** Audits from before subcategory capture keep today's statements, so undo never guesses one. */
@@ -421,7 +441,7 @@ export function updateUndoTransaction(tx: UndoTransactionSnapshot) {
       tx.source,
       tx.note,
       tx.recurringRuleId,
-      serializedUndoTags(tx),
+      restoredUpdateTags(tx),
       tx.isPlaceholder ? 1 : 0,
       tx.placeholderStatus,
       tx.resolvedAt,
@@ -444,6 +464,7 @@ export function deleteUndoTransaction(transactionId: string) {
 }
 
 function currentTagsMatchAudit(rawTags: unknown, expected: UndoTransactionSnapshot) {
+  if (expected.storedTags !== undefined) return rawTags === expected.storedTags
   try {
     const parsed = JSON.parse(asString(rawTags) ?? '[]') as unknown
     if (expected.tagDetails) {

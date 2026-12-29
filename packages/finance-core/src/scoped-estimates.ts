@@ -1,7 +1,7 @@
 import {
   assertFxCurrency,
   assertFxDate,
-  convertCentavosAsOf,
+  createDatedConverter,
   type DatedConversion,
   type DatedExchangeRate,
 } from './fx.js'
@@ -169,6 +169,7 @@ export function projectScopedRecurringEstimate(input: ScopedRecurringEstimateInp
   if (!['category', 'account', 'month', 'none'].includes(groupBy))
     throw new Error('Unsupported estimate grouping.')
   const { dataset } = input
+  const convert = createDatedConverter(dataset.rates)
   const inspected = inspectReportScope(input.scope, dataset)
   const scope = inspected.scope
   function project(source: 'recurring_rule' | 'subscription') {
@@ -228,12 +229,11 @@ export function projectScopedRecurringEstimate(input: ScopedRecurringEstimateInp
         const native = recurringEquivalentCentavos(row.amount, frequency, source)
         let conversion: DatedConversion | null = null
         try {
-          conversion = convertCentavosAsOf({
+          conversion = convert({
             amountCentavos: row.amount,
             fromCurrency: row.currency?.trim().toUpperCase() ?? '',
             toCurrency: input.currency,
             asOfDate: input.asOf,
-            rates: dataset.rates,
           })
           if (!conversion.complete)
             issues.push({ code: 'fx', id: row.id, message: conversion.missingReason })

@@ -467,6 +467,41 @@ describe('pure scoped actual reports', () => {
       ).complete
     ).toBe(false)
   })
+  it('uses an empty period to cover dates but never as the sole proof of an imported row', () => {
+    const scope = { accountIds: ['bank'] }
+    const first = {
+      account_id: 'bank',
+      source_namespace: 'Bank',
+      period_start: '2026-01-01',
+      period_end: '2026-01-10',
+      status: 'verified',
+      zero_rows: 1,
+    }
+    const second = { ...first, period_start: '2026-01-11', period_end: '2026-01-31', zero_rows: 0 }
+    const purchase = (date: string) =>
+      dataset([tx('p', { import_source: 'Bank', date })], {
+        coverage: [first, second],
+        classifications: [classification('p')],
+      })
+    const data = purchase(first.period_end)
+    expect(report(data, scope, 'net_consumption')).toMatchObject({
+      complete: false,
+      coverage: { uncoveredAccountIds: ['bank'] },
+      totals: { consumptionCentavos: null },
+      known: { consumptionCentavos: 25000 },
+      budgetUsage: { complete: false, amountCentavos: null },
+    })
+    expect(report(data, scope).complete).toBe(true)
+    expect(report(purchase(second.period_start), scope, 'net_consumption').complete).toBe(true)
+    expect(
+      report(
+        { ...data, coverage: [first, { ...second, period_start: first.period_end }] },
+        scope,
+        'net_consumption'
+      ).complete
+    ).toBe(true)
+  })
+
   it('requires verified coverage for each import namespace evidenced inside the report window', () => {
     const first = tx('first', { import_source: 'Bank feed' })
     const second = tx('second', { import_source: 'bank feed', category_id: 'rent' })

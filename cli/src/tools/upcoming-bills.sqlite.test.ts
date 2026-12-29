@@ -77,6 +77,44 @@ afterEach(() => {
 })
 
 describe('get-upcoming-bills reads the saved schedule', () => {
+  it.each([true, false])(
+    'distinguishes shared transaction and statement IDs (configured %s)',
+    async (configured) => {
+      if (!configured) holder.db.exec("DELETE FROM settings WHERE key='main_currency'")
+      addRule('rent', 'Rent', 100, '2026-12-10')
+      addOccurrence('shared', 'rent', 'Rent', 100, '2026-12-10', 'pending')
+      addStatement('shared', 'card', '2026-12-10', 200)
+      addRule('gas', 'Gas', 400, '2026-12-11')
+      addOccurrence('statement:shared', 'gas', 'Gas', 400, '2026-12-11', 'pending')
+      const before = holder.db.serialize()
+      const result = await call(2)
+      expect(holder.db.serialize().equals(before)).toBe(true)
+      expect(result.summary).toMatchObject({ count: 3, complete: true })
+      expect(result.bills).toMatchObject([
+        { id: 'shared', ruleId: 'rent' },
+        { id: 'shared', statementId: 'shared' },
+        { id: 'statement:shared', ruleId: 'gas' },
+      ])
+      const ids = result.bills.map(
+        (bill: { id: string; conversionId?: string }) => bill.conversionId ?? bill.id
+      )
+      expect(new Set(ids).size).toBe(3)
+      expect(ids[2]).toBe('statement:shared')
+      expect(result.mainConversion).toMatchObject(
+        configured
+          ? {
+              complete: true,
+              totalCentavos: 700,
+              converted: ids.map((id: string, index: number) => ({
+                id,
+                amountCentavos: [100, 200, 400][index],
+              })),
+            }
+          : { complete: false, reason: 'main_currency_unconfigured', unresolvedIds: ids.sort() }
+      )
+    }
+  )
+
   it.each(['CHF', 'MXN'])(
     'retains individual bills when their %s subtotal overflows',
     async (currency) => {

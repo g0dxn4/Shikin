@@ -1254,30 +1254,20 @@ const recordCardPayment: ToolDefinition = {
       }
     }
 
-    const duplicateCheck = transactionPreview
-      ? findTransactionDuplicate({
-          accountId: transactionPreview.accountId,
-          date: transactionPreview.date,
-          amountCentavos,
-          type: transactionPreview.type,
-          status: transactionPreview.status,
-          transferToAccountId: transactionPreview.transferToAccountId,
-          description: transactionPreview.description,
-        })
-      : null
-    const duplicateWarnings = duplicateCheck ? cardPaymentDuplicateWarnings(duplicateCheck) : []
-    if (duplicateCheck?.match && !allowDuplicate && !dryRun) {
-      return {
-        success: false,
-        reason: transactionDuplicateReason(duplicateCheck.match.kind),
-        duplicate: duplicateCheck.match,
-        duplicateCheck,
-        duplicateWarnings,
-        message:
-          duplicateCheck.match.kind === 'exact_duplicate'
-            ? `Exact duplicate transaction ${duplicateCheck.match.existingTransactionId} already exists. Re-run with allowDuplicate to record it anyway.`
-            : `Potential duplicate transaction ${duplicateCheck.match.existingTransactionId} is within ${duplicateCheck.match.windowDays} days with similar description. Re-run with allowDuplicate to record it anyway.`,
-      }
+    const checkDuplicate = () => {
+      const duplicateCheck = transactionPreview
+        ? findTransactionDuplicate({
+            accountId: transactionPreview.accountId,
+            date: transactionPreview.date,
+            amountCentavos,
+            type: transactionPreview.type,
+            status: transactionPreview.status,
+            transferToAccountId: transactionPreview.transferToAccountId,
+            description: transactionPreview.description,
+          })
+        : null
+      const duplicateWarnings = duplicateCheck ? cardPaymentDuplicateWarnings(duplicateCheck) : []
+      return { duplicateCheck, duplicateWarnings }
     }
 
     const wouldCreateTransactions = transactionPreview ? [transactionPreview] : []
@@ -1360,6 +1350,7 @@ const recordCardPayment: ToolDefinition = {
         : null
 
     if (dryRun) {
+      const { duplicateCheck, duplicateWarnings } = checkDuplicate()
       return {
         success: true,
         action: 'recorded' as const,
@@ -1389,8 +1380,23 @@ const recordCardPayment: ToolDefinition = {
       }
     }
 
-    let appliedPaymentLink = paymentLinkPreview
-    transaction(() => {
+    return transaction(() => {
+      const { duplicateCheck, duplicateWarnings } = checkDuplicate()
+      if (duplicateCheck?.match && !allowDuplicate) {
+        return {
+          success: false,
+          reason: transactionDuplicateReason(duplicateCheck.match.kind),
+          duplicate: duplicateCheck.match,
+          duplicateCheck,
+          duplicateWarnings,
+          message:
+            duplicateCheck.match.kind === 'exact_duplicate'
+              ? `Exact duplicate transaction ${duplicateCheck.match.existingTransactionId} already exists. Re-run with allowDuplicate to record it anyway.`
+              : `Potential duplicate transaction ${duplicateCheck.match.existingTransactionId} is within ${duplicateCheck.match.windowDays} days with similar description. Re-run with allowDuplicate to record it anyway.`,
+        }
+      }
+
+      let appliedPaymentLink = paymentLinkPreview
       const lockedStatement = lockPaymentStatement(
         card.id,
         selectedStatement,
@@ -1513,22 +1519,22 @@ const recordCardPayment: ToolDefinition = {
           note,
         })
       }
-    })
 
-    return {
-      success: true,
-      action: 'recorded' as const,
-      dryRun: false,
-      mode,
-      transactions: wouldCreateTransactions,
-      updatedStatements: wouldUpdateStatements,
-      paymentLinks: appliedPaymentLink ? [appliedPaymentLink] : [],
-      balanceImpact,
-      statementImpact: statementImpact?.preview ?? null,
-      duplicateWarnings,
-      warnings,
-      message: `${mode} card payment for ${card.name} recorded.`,
-    }
+      return {
+        success: true,
+        action: 'recorded' as const,
+        dryRun: false,
+        mode,
+        transactions: wouldCreateTransactions,
+        updatedStatements: wouldUpdateStatements,
+        paymentLinks: appliedPaymentLink ? [appliedPaymentLink] : [],
+        balanceImpact,
+        statementImpact: statementImpact?.preview ?? null,
+        duplicateWarnings,
+        warnings,
+        message: `${mode} card payment for ${card.name} recorded.`,
+      }
+    })
   },
 }
 

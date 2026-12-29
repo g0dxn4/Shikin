@@ -1,4 +1,9 @@
-import { checkedBalanceAfterDelta, archivedBalanceMutationRefusal } from '@shikin/finance-core'
+import {
+  checkedBalanceAfterDelta,
+  archivedBalanceMutationRefusal,
+  recurringRuleRefusal,
+} from '@shikin/finance-core'
+import { readRecurringRule } from '../transaction-mutations.js'
 import {
   z,
   query,
@@ -186,6 +191,16 @@ function buildUndoPlan(entry: AuditLogRow): UndoPlan | ReturnType<typeof failure
         'undo_conflict_transaction_missing',
         `Transaction ${sourceTx.id} no longer exists; audit ${entry.id} cannot be undone safely.`
       )
+    }
+
+    // A detached rule can change accounts or direction before undo restores its link.
+    if (entry.action !== 'create' && beforeTx?.recurringRuleId) {
+      const conflict = recurringRuleRefusal(
+        { account_id: beforeTx.accountId, type: beforeTx.type, currency: beforeTx.currency },
+        beforeTx.recurringRuleId,
+        readRecurringRule(beforeTx.recurringRuleId)
+      )
+      if (conflict) return failure('undo_restore_conflict', conflict.message)
     }
 
     // A delete audit may carry the split parts it removed; they come back with the row or not at all.

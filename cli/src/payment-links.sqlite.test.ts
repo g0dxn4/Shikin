@@ -518,6 +518,44 @@ describe('card statement payment links on real SQLite', () => {
     }
   )
 
+  it('checks for duplicate card payments after concurrent description corrections', async () => {
+    statement('s1')
+    transfer('prior', 200)
+    const payment = {
+      fromAccount: 'bank',
+      cardAccount: 'card',
+      statementId: 's1',
+      amount: 2,
+      date: '2026-02-01',
+      description: 'Credit card payment',
+    }
+    expect(await run('record-card-payment', { ...payment, dryRun: true })).toMatchObject({
+      duplicatePolicy: { applyBlocked: false },
+    })
+    let competingWrite: ReturnType<typeof snapshot> | undefined
+    state.beforeTransaction = () => {
+      state
+        .db!.prepare("UPDATE transactions SET description = ? WHERE id = 'prior'")
+        .run(payment.description)
+      competingWrite = snapshot()
+    }
+    const duplicate = {
+      success: false,
+      reason: 'duplicate_transaction',
+      duplicate: { existingTransactionId: 'prior' },
+    }
+    expect(await run('record-card-payment', payment)).toMatchObject(duplicate)
+    expect(snapshot()).toEqual(competingWrite)
+    expect(await run('record-card-payment', payment)).toMatchObject(duplicate)
+    expect(snapshot()).toEqual(competingWrite)
+    expect(await run('record-card-payment', { ...payment, allowDuplicate: true })).toMatchObject({
+      success: true,
+      duplicateWarnings: [{ type: 'exact_duplicate', existingTransactionId: 'prior' }],
+    })
+    expect(rows('transactions')).toHaveLength(2)
+    expect(rows('credit_card_statements')).toMatchObject([{ paid_amount: 200 }])
+  })
+
   it('refuses to pay a statement moved to another card before taking the lock', async () => {
     statement('s1')
     state.db!.exec("INSERT INTO categories (id,name,type) VALUES ('fees','Fees','expense')")

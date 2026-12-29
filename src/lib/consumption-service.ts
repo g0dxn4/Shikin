@@ -1,6 +1,8 @@
 import {
   projectResolvedNetConsumption,
   projectDatedAmounts,
+  selectReportRepayments,
+  type ScopedReportDataset,
   FX_RATE_SELECT,
   classificationCatalog,
   currentClassificationTypeRevision,
@@ -26,6 +28,7 @@ import {
   auditFrontendCorrection,
   readFrontendConsumptionEvidence,
 } from '@/lib/transaction-evidence'
+import { loadActiveReportPaymentLinks } from '@/lib/scoped-report-read'
 import { generateId } from '@/lib/ulid'
 
 export interface ConsumptionAllocationView {
@@ -335,33 +338,42 @@ export function readNetConsumptionReport(
   if (!isValidNetConsumptionPeriod(start, end))
     return Promise.reject(new Error('A valid report date range is required.'))
   return withTransaction(async (tx) => {
-    const [evidence, accounts, coverage, categories, mainCurrencyRows, rates] = await Promise.all([
-      readFrontendConsumptionEvidence(tx),
-      tx.query<{ id: string }>(
-        "SELECT id FROM accounts WHERE COALESCE(account_mode, 'transactional') = 'transactional'"
-      ),
-      tx.query<{
-        account_id: string
-        source_namespace: string
-        period_start: string
-        period_end: string
-        status: string
-      }>('SELECT * FROM source_coverage'),
-      tx.query<CategoryRow>('SELECT id, name FROM categories'),
-      tx.query<{ value: string }>("SELECT value FROM settings WHERE key = 'main_currency'"),
-      tx.query<DatedExchangeRate>(FX_RATE_SELECT),
-    ])
-    const selected = resolveNetConsumption(evidence, start, end)
+    const [evidence, accounts, activePaymentLinks, coverage, categories, mainCurrencyRows, rates] =
+      await Promise.all([
+        readFrontendConsumptionEvidence(tx),
+        tx.query<ScopedReportDataset['accounts'][number]>('SELECT * FROM accounts'),
+        loadActiveReportPaymentLinks(tx),
+        tx.query<ScopedReportDataset['coverage'][number]>('SELECT * FROM source_coverage'),
+        tx.query<CategoryRow>('SELECT id, name FROM categories'),
+        tx.query<{ value: string }>("SELECT value FROM settings WHERE key = 'main_currency'"),
+        tx.query<DatedExchangeRate>(FX_RATE_SELECT),
+      ])
+    const { repaymentIds, repayments } = selectReportRepayments(
+      { ...evidence, accounts, activePaymentLinks },
+      (row) => row.date !== undefined && row.date >= start && row.date <= end
+    )
+    const ambiguousRepaymentIds = repayments.flatMap(({ transactionId, status }) =>
+      status === 'ambiguous' ? [transactionId] : []
+    )
+    const selected = resolveNetConsumption(
+      evidence,
+      start,
+      end,
+      ({ transaction }) => !transaction || !repaymentIds.has(transaction.id)
+    )
     const { native: result, parents } = selected
     const coverageResult = consumptionCoverage(
-      accounts.map((account) => account.id),
+      accounts
+        .filter((account) => (account.account_mode ?? 'transactional') === 'transactional')
+        .map((account) => account.id),
       coverage,
       start,
       end,
       evidence.transactions
     )
     const categoryNames = new Map(categories.map((row) => [row.id, row.name]))
-    const complete = result.classificationComplete && coverageResult.coverageComplete
+    const classifiedAndCovered = result.classificationComplete && coverageResult.coverageComplete
+    const complete = classifiedAndCovered && ambiguousRepaymentIds.length === 0
     const mainCurrency = mainCurrencyRows[0]?.value ?? null
     const conversion = projectDatedAmounts(
       parents.map((row) => ({
@@ -374,7 +386,9 @@ export function readNetConsumptionReport(
       rates
     )
     const projection = projectResolvedNetConsumption(selected, {
-      conversion,
+      conversion: ambiguousRepaymentIds.length
+        ? { ...conversion, complete: false, reason: conversion.reason ?? 'ambiguous_repayment' }
+        : conversion,
       coverageComplete: coverageResult.coverageComplete,
     })
     return {
@@ -394,7 +408,17 @@ export function readNetConsumptionReport(
       currencyScope: 'all' as const,
       message: complete
         ? 'Explicit net consumption, native currencies; no FX conversion.'
-        : 'Known net consumption subtotals only. Classification or independently verified source coverage is incomplete.',
+        : [
+            'Known net consumption subtotals only.',
+            classifiedAndCovered
+              ? ''
+              : 'Classification or independently verified source coverage is incomplete.',
+            ambiguousRepaymentIds.length
+              ? `Ambiguous card repayments: ${ambiguousRepaymentIds.sort().join(', ')}.`
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' '),
     }
   })
 }

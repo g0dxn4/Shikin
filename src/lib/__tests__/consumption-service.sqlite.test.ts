@@ -196,6 +196,67 @@ describe('frontend consumption service on SQLite', () => {
     })
   })
 
+  it('excludes linked cleanup expenses and distinguishes partial and voided links in NET', async () => {
+    addTransaction('cleanup', 'expense', 10000, '2026-01-12', 'food')
+    state.db!.exec(`
+      INSERT INTO settings (key, value) VALUES ('main_currency', 'USD');
+      INSERT INTO accounts (id, name, type, currency, balance)
+        VALUES ('card', 'Synthetic card', 'credit_card', 'USD', 0);
+      INSERT INTO credit_card_statements
+        (id, account_id, statement_end_date, due_date, statement_balance, paid_amount, currency, status)
+        VALUES ('statement', 'card', '2025-12-31', '2026-01-15', 10000, 10000, 'USD', 'paid');
+      INSERT INTO card_statement_payment_links
+        (id, statement_id, transaction_id, original_statement_id, original_transaction_id, amount, mode)
+        VALUES ('link', 'statement', 'cleanup', 'statement', 'cleanup', 10000, 'apply_to_unpaid');
+      INSERT INTO transaction_consumption_classifications (id, transaction_id, role)
+        VALUES ('classified', 'purchase', 'purchase');
+      INSERT INTO source_coverage (id, account_id, source_namespace, period_start, period_end, status)
+        VALUES ('bank', 'account', 'bank', '2026-01-01', '2026-01-31', 'verified'),
+               ('card', 'card', 'card', '2026-01-01', '2026-01-31', 'verified');
+    `)
+    const read = () => readNetConsumptionReport('2026-01-01', '2026-01-31')
+    expect(await read()).toMatchObject({
+      complete: true,
+      classificationComplete: true,
+      unresolvedIds: [],
+      totalsByCurrency: [{ currency: 'USD', consumptionCentavos: 1000 }],
+      mainConversion: {
+        complete: true,
+        consumptionCentavos: 1000,
+        allocations: [{ transactionId: 'purchase' }],
+      },
+    })
+
+    state.db!.exec(`
+      UPDATE card_statement_payment_links SET amount = 8000 WHERE id = 'link';
+      UPDATE credit_card_statements SET paid_amount = 8000, status = 'partial' WHERE id = 'statement';
+    `)
+    expect(await read()).toMatchObject({
+      complete: false,
+      classificationComplete: true,
+      coverageComplete: true,
+      unresolvedIds: [],
+      message: expect.stringContaining('Ambiguous card repayments: cleanup.'),
+      mainConversion: {
+        complete: false,
+        reason: 'ambiguous_repayment',
+        consumptionCentavos: null,
+        knownConsumptionCentavos: 1000,
+      },
+    })
+
+    state.db!.exec(`
+      UPDATE card_statement_payment_links SET voided_at = '2026-01-13T12:00:00Z' WHERE id = 'link';
+      UPDATE credit_card_statements SET paid_amount = 0, status = 'open' WHERE id = 'statement';
+    `)
+    expect(await read()).toMatchObject({
+      complete: false,
+      classificationComplete: false,
+      unresolvedIds: ['cleanup'],
+      mainConversion: { complete: false, reason: null, knownConsumptionCentavos: 1000 },
+    })
+  })
+
   it('classifies split allocations independently with exact safe parent/category ownership', async () => {
     state.db!.exec(`
       INSERT INTO transaction_splits (id, transaction_id, category_id, amount) VALUES

@@ -249,6 +249,70 @@ export function convertDatedAmounts(
     converted,
   }
 }
+
+const fxCurrencies = new Set<string>(FX_CURRENCIES)
+
+/** Convert eligible rows individually. Ledger codes outside the manual FX list still
+ * carry native amounts, while a missing currency cannot be grouped with any other row. */
+export function projectDatedAmounts(
+  rows: readonly DatedAmount[],
+  targetCurrency: string | null,
+  rates: readonly DatedExchangeRate[]
+) {
+  const supported = rows.filter((row) => fxCurrencies.has(row.currency))
+  const result =
+    targetCurrency === null ? null : convertDatedAmounts(supported, targetCurrency, rates)
+  if (result && supported.length === rows.length)
+    return { ...result, reason: result.complete ? null : 'missing_direct_rate' }
+
+  // The strict converter only sees the supported subset. Check IDs across the whole input.
+  const ids = new Set<string>()
+  const native = new Map<string, bigint>()
+  const unknownCurrencyIds: string[] = []
+  const unsupportedCurrencyIds: string[] = []
+  for (const row of rows) {
+    if (!row.id || ids.has(row.id)) throw new Error('Duplicate or empty amount ID')
+    ids.add(row.id)
+    const amount = cents(row.amountCentavos)
+    if (!fxCurrencies.has(row.currency)) {
+      assertFxDate(row.date)
+      if (!row.currency) {
+        unknownCurrencyIds.push(row.id)
+        continue
+      }
+      unsupportedCurrencyIds.push(row.id)
+    }
+    native.set(row.currency, (native.get(row.currency) ?? 0n) + amount)
+  }
+
+  return {
+    complete: false as const,
+    reason: !result
+      ? 'main_currency_unconfigured'
+      : !result.complete
+        ? 'missing_direct_rate'
+        : unknownCurrencyIds.length
+          ? 'unknown_currency'
+          : 'unsupported_currency',
+    toCurrency: targetCurrency,
+    totalCentavos: null,
+    knownTotalCentavos: result?.knownTotalCentavos ?? null,
+    nativeTotals: [...native]
+      .sort(([a], [b]) => compare(a, b))
+      .map(([currency, amount]) => ({ currency, amountCentavos: safe(amount) })),
+    unresolvedIds: result
+      ? [...result.unresolvedIds, ...unknownCurrencyIds, ...unsupportedCurrencyIds].sort()
+      : [...ids].sort(),
+    converted: result?.converted ?? [],
+    ...(supported.length === rows.length
+      ? {}
+      : {
+          unknownCurrencyIds: unknownCurrencyIds.sort(),
+          unsupportedCurrencyIds: unsupportedCurrencyIds.sort(),
+        }),
+  }
+}
+
 /** Positive native allocation weights must sum exactly to the absolute original parent. */
 export function apportionConvertedAmount(
   parentConvertedCentavos: number,

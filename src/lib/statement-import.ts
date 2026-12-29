@@ -345,7 +345,7 @@ async function createPlan(
   const earlier = new Map<string, PlannedStatementRow>()
 
   // Resolve padded spellings once per plan so each lookup uses the full external-ID index.
-  const padded = parsed.some((row) => row.externalId != null)
+  const padded = parsed.some((row) => row.externalId !== null && row.externalId !== undefined)
     ? await tx.query<{ import_source: string }>(
         `SELECT DISTINCT import_source FROM transactions
          WHERE account_id = ? AND import_external_id IS NOT NULL

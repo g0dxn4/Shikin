@@ -669,6 +669,12 @@ function assertDatabaseIntegrity(db: Database.Database, label: string): void {
   }
 }
 
+function makeStandalone(db: Database.Database) {
+  if (db.pragma('journal_mode = DELETE', { simple: true }) !== 'delete') {
+    throw new Error('Could not make the staged restore database standalone')
+  }
+}
+
 function validateDatabaseFile(
   dbPath: string,
   label: string,
@@ -687,9 +693,7 @@ function validateDatabaseFile(
         assertShikinSchemaReady(db, label)
       }).immediate()
       assertDatabaseIntegrity(db, label)
-      if (db.pragma('journal_mode = DELETE', { simple: true }) !== 'delete') {
-        throw new Error('Could not make the staged restore database standalone')
-      }
+      makeStandalone(db)
     } else {
       assertShikinSchemaReady(db, label)
     }
@@ -782,9 +786,12 @@ async function createRollbackBackup(): Promise<string> {
     assertSqliteHeader(DB_PATH)
     checkpointActiveDatabaseWal()
     await backupDatabasePath(DB_PATH, rollbackPath)
-    const snapshot = new Database(rollbackPath, { readonly: true, fileMustExist: true })
+    // Only the private, healthy backup can be normalized. A WAL-mode snapshot
+    // opened read-only can leave sidecars that make the rollback unrestorable.
+    const snapshot = new Database(rollbackPath, { fileMustExist: true })
     try {
       assertDatabaseIntegrity(snapshot, rollbackPath)
+      makeStandalone(snapshot)
     } finally {
       snapshot.close()
     }
@@ -1465,6 +1472,16 @@ export async function restoreDatabase({
       if (existsSync(legacyPath)) assertNoActiveDatabaseHandles(legacyPath)
     }
     candidate = stageRestoreCandidate(sourcePath, dirname(DB_PATH))
+    // A missing main file does not prove there is no recovery evidence.
+    // Refuse before legacy migration or publication can overwrite that family.
+    if (
+      !existsSync(DB_PATH) &&
+      SQLITE_SIDECAR_SUFFIXES.some((suffix) => existsSync(DB_PATH + suffix))
+    ) {
+      throw new Error(
+        'Restore blocked: SQLite sidecars exist without the main database. Preserve the files for recovery before retrying.'
+      )
+    }
     // Apply is the only restore path that may migrate a legacy ledger.
     // The native binding, restore lock and hosted marker have already been checked.
     prepareStorageContext(storageContext)

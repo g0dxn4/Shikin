@@ -77,6 +77,44 @@ it('opens a writable ledger without marking a hard-linked legacy entry as a rest
   expect(openSync).not.toHaveBeenCalledWith(`${live}.restore.lock`, 'wx', expect.anything())
 })
 
+it('can restore the returned rollback immediately after replacing a WAL ledger', async () => {
+  const live = ledger.getDatabasePath()
+  const sourcePath = join(home, 'candidate.db')
+  seed(live, 'original')
+  seed(sourcePath, 'candidate')
+  const writer = new Database(live)
+  try {
+    expect(writer.pragma('journal_mode = WAL', { simple: true })).toBe('wal')
+    writer.exec("UPDATE accounts SET name = 'last committed edit'")
+  } finally {
+    writer.close()
+  }
+  const result = await ledger.restoreDatabase({ sourcePath, dryRun: false })
+  if (result.dryRun || !result.rollbackPath) throw new Error('Expected a rollback')
+  const rollback = { sourcePath: result.rollbackPath }
+  expect(await ledger.restoreDatabase({ ...rollback, dryRun: true })).toMatchObject({
+    backupValidated: true,
+  })
+  await ledger.restoreDatabase({ ...rollback, dryRun: false })
+  expect(ledger.query('SELECT name FROM accounts')).toEqual([{ name: 'last committed edit' }])
+})
+
+it.each(['-wal', '-shm', '-journal'])(
+  'preserves orphaned %s evidence when the main file is absent',
+  async (suffix) => {
+    const live = ledger.getDatabasePath()
+    const sourcePath = join(home, 'candidate.db')
+    seed(sourcePath, 'candidate')
+    mkdirSync(dirname(live), { recursive: true })
+    const evidence = Buffer.from('synthetic orphaned database evidence')
+    writeFileSync(live + suffix, evidence)
+    await expect(ledger.restoreDatabase({ sourcePath, dryRun: false })).rejects.toThrow(/sidecar/i)
+    expect(existsSync(live)).toBe(false)
+    expect(readFileSync(live + suffix)).toEqual(evidence)
+    expect(existsSync(live + '.restore.lock')).toBe(false)
+  }
+)
+
 it('refuses a competing CLI write after the rollback snapshot and before promotion', async () => {
   const live = ledger.getDatabasePath()
   const sourcePath = join(home, 'candidate.db')

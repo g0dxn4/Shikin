@@ -404,6 +404,34 @@ describe('persisted import review CLI/statement contract', () => {
     }
   )
 
+  it.each(['cli', 'statement'] as const)(
+    'normalizes padded sources once per %s preview across multiple external IDs',
+    async (client) => {
+      const rows = ['statement:ofx', ' statement:ofx ', '\tstatement:ofx\u00a0'].map(
+        (source, index) => {
+          const externalId = `bank-${index}`
+          insertExisting(externalId)
+          state.db
+            .prepare('UPDATE transactions SET import_source=?, import_external_id=? WHERE id=?')
+            .run(source, externalId, externalId)
+          return { ...incoming, externalId }
+        }
+      )
+      const prepare = vi.spyOn(state.db, 'prepare')
+      try {
+        const result = await preview(client, [], rows)
+        expect(result.requiredDecisions.map((d) => d.existingTransactionId)).toEqual([
+          'bank-1',
+          'bank-2',
+        ])
+        const scans = prepare.mock.calls.filter(([sql]) => /TRIM\(import_source/i.test(sql))
+        expect(scans.length).toBeLessThanOrEqual(1)
+      } finally {
+        prepare.mockRestore()
+      }
+    }
+  )
+
   it('refuses ambiguous canonical identities without rewriting either source', async () => {
     insertExisting()
     insertExisting('existing-2')

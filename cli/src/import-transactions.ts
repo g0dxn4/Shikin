@@ -128,16 +128,33 @@ function existingEvidenceFingerprint(row: ExistingImportRow): string {
 function exactIdentityRows(
   row: AtomicImportRow,
   sourceNamespace: string,
-  importFingerprint: string
+  importFingerprint: string,
+  sourceAliasesByAccount: Map<string, string | null>
 ): ExistingImportRow[] {
   if (row.externalId !== null) {
+    // Resolve padded spellings once per plan so each lookup uses the full external-ID index.
+    const accountId = row.input.accountId
+    let aliases = sourceAliasesByAccount.get(accountId)
+    if (aliases === undefined) {
+      const padded = query<{ import_source: string }>(
+        `SELECT DISTINCT import_source FROM transactions
+         WHERE account_id = $1 AND import_external_id IS NOT NULL
+           AND import_source <> $2 AND TRIM(import_source, ${SQL_WHITESPACE}) = $3`,
+        [accountId, sourceNamespace, sourceNamespace]
+      )
+      aliases = padded.length
+        ? JSON.stringify([sourceNamespace, ...padded.map((row) => row.import_source)])
+        : null
+      sourceAliasesByAccount.set(accountId, aliases)
+    }
+    const sourceFilter = aliases ? 'IN (SELECT value FROM json_each($2))' : '= $2'
     return query<ExistingImportRow>(
       `SELECT id, account_id, type, amount, currency, date, description, transfer_to_account_id,
               import_source, import_external_id, import_fingerprint, import_content_fingerprint, updated_at
        FROM transactions
-       WHERE account_id = $1 AND TRIM(import_source, ${SQL_WHITESPACE}) = $2 AND import_external_id = $3
+       WHERE account_id = $1 AND import_source ${sourceFilter} AND import_external_id = $3
        ORDER BY id`,
-      [row.input.accountId, sourceNamespace.trim(), row.externalId]
+      [accountId, aliases ?? sourceNamespace, row.externalId]
     )
   }
   return query<ExistingImportRow>(
@@ -243,6 +260,7 @@ function planImport(request: AtomicImportRequest): ImportPlan {
   const requiredDecisions: Array<Record<string, unknown>> = []
   const usedDecisions = new Set<ImportReviewDecision>()
   const earlierByIdentity = new Map<string, PlannedRow>()
+  const sourceAliasesByAccount = new Map<string, string | null>()
 
   for (const [index, candidate] of request.rows.entries()) {
     const identity = prepared[index]
@@ -272,8 +290,9 @@ function planImport(request: AtomicImportRequest): ImportPlan {
 
     const exact = exactIdentityRows(
       candidate,
-      request.options.sourceNamespace,
-      identity.identity.canonicalMaterial!
+      request.options.sourceNamespace.trim(),
+      identity.identity.canonicalMaterial!,
+      sourceAliasesByAccount
     )
     if (exact.length > 1) {
       conflicts.push({

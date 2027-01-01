@@ -10,11 +10,15 @@ import {
   type ConsumptionAllocationSelection,
 } from '@shikin/finance-core/corrections'
 import { readConsumptionEvidence } from './transaction-corrections.js'
-import { query } from './database.js'
+import { query, transaction } from './database.js'
 import { loadActiveReportPaymentLinks } from './scoped-report-read.js'
 
 /** Explicit coverage only; transaction dates cannot prove statement coverage. */
 export function readNetConsumption(start: string, end: string) {
+  return transaction(() => readNetConsumptionSnapshot(start, end))
+}
+
+function readNetConsumptionSnapshot(start: string, end: string) {
   const evidence = readConsumptionEvidence()
   const accounts = query<ScopedReportDataset['accounts'][number]>('SELECT * FROM accounts')
   const { repaymentIds, repayments } = selectReportRepayments(

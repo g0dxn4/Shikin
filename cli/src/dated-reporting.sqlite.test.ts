@@ -1,16 +1,26 @@
 // @vitest-environment node
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runHostedTestMigrations } from './backend-foundation-test-schema.js'
 
-const state = vi.hoisted(() => ({ db: null as unknown as Database.Database }))
+const state = vi.hoisted(() => ({
+  db: null as unknown as Database.Database,
+  afterTransactionsRead: undefined as (() => void) | undefined,
+}))
 vi.mock('./database.js', () => ({
-  query: (sql: string, params: unknown[] = []) =>
-    state.db.prepare(sql.replace(/\$\d+/g, '?')).all(...params),
+  query: (sql: string, params: unknown[] = []) => {
+    const rows = state.db.prepare(sql.replace(/\$\d+/g, '?')).all(...params)
+    if (sql === 'SELECT * FROM transactions') state.afterTransactionsRead?.()
+    return rows
+  },
   execute: (sql: string, params: unknown[] = []) => ({
     rowsAffected: state.db.prepare(sql.replace(/\$\d+/g, '?')).run(...params).changes,
   }),
-  transaction: (fn: () => unknown) => state.db.transaction(fn).immediate(),
+  transaction: (fn: () => unknown) =>
+    state.db.readonly ? state.db.transaction(fn)() : state.db.transaction(fn).immediate(),
 }))
 import { readConvertedCashFlow, readBudgetSpending } from './reporting-read.js'
 import { readCurrentAmountsWithUnknown, readDatedAmounts } from './dated-read.js'
@@ -301,6 +311,67 @@ describe('dated CLI readers on schema 22 SQLite', () => {
       complete: true,
       mainConversion: { complete: true, consumptionCentavos: 1 },
     })
+  })
+
+  it('keeps known NET amounts but rejects impossible statement dates as coverage', () => {
+    setMainCurrency('USD')
+    tx('purchase', 100, '2026-02-12')
+    state.db.exec(`INSERT INTO transaction_consumption_classifications (id, transaction_id, role)
+      VALUES ('p', 'purchase', 'purchase');
+      INSERT INTO source_coverage (id, account_id, source_namespace, period_start, period_end, status)
+      VALUES ('coverage', 'cash', 'test', '2026-02-01', '2026-02-31', 'verified')`)
+    expect(readNetConsumption('2026-02-01', '2026-02-28')).toMatchObject({
+      complete: false,
+      coverageComplete: false,
+      uncoveredAccountIds: ['cash'],
+      mainConversion: { consumptionCentavos: null, knownConsumptionCentavos: 100 },
+    })
+  })
+
+  it('reads NET purchase amounts and coverage from one snapshot during a concurrent commit', async () => {
+    setMainCurrency('USD')
+    tx('purchase', 100)
+    state.db.exec(`INSERT INTO transaction_consumption_classifications (id, transaction_id, role)
+      VALUES ('p', 'purchase', 'purchase');
+      INSERT INTO source_coverage (id, account_id, source_namespace, period_start, period_end, status)
+      VALUES ('coverage', 'cash', 'test', '2026-09-01', '2026-09-30', 'provisional')`)
+    const recap = () =>
+      run('get-spending-recap', { type: 'monthly', period: '2026-09-14', basis: 'net_consumption' })
+    const directory = mkdtempSync(join(tmpdir(), 'shikin-net-'))
+    const path = join(directory, 'ledger.sqlite')
+    const fixture = state.db
+    let writer: Database.Database | undefined
+    try {
+      writeFileSync(path, fixture.serialize())
+      const db = new Database(path)
+      writer = db
+      expect(db.pragma('journal_mode = WAL', { simple: true })).toBe('wal')
+      state.db = new Database(path, { readonly: true })
+      state.afterTransactionsRead = () => {
+        state.afterTransactionsRead = undefined
+        db.transaction(() =>
+          db.exec(`UPDATE transactions SET amount = 200 WHERE id = 'purchase';
+          UPDATE accounts SET balance = balance - 100 WHERE id = 'cash';
+          UPDATE source_coverage SET status = 'verified' WHERE id = 'coverage'`)
+        )()
+      }
+      expect(await recap()).toMatchObject({
+        complete: false,
+        coverageComplete: false,
+        mainConversion: { consumptionCentavos: null, knownConsumptionCentavos: 100 },
+      })
+      expect(await recap()).toMatchObject({
+        complete: true,
+        coverageComplete: true,
+        mainConversion: { consumptionCentavos: 200, knownConsumptionCentavos: 200 },
+      })
+    } finally {
+      state.afterTransactionsRead = undefined
+      if (state.db !== fixture) state.db.close()
+      state.db = fixture
+      writer?.close()
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 
   it('converts a known NET split when an unclassified transaction has the same ID', () => {

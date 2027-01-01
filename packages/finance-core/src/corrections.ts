@@ -302,7 +302,16 @@ export function consumptionCoverage(
     const sources = byAccount.get(accountId)!
     if (sources.size === 0 || missingEvidence.has(accountId)) return true
     for (const { periods } of sources.values()) {
-      if (periods.some((row) => row.status !== 'verified')) return true
+      if (
+        periods.some(
+          (row) =>
+            row.status !== 'verified' ||
+            !isRealCalendarDate(row.period_start) ||
+            !isRealCalendarDate(row.period_end) ||
+            row.period_start > row.period_end
+        )
+      )
+        return true
       let cursor = start
       let verifiedToEnd = false
       for (const row of periods.sort((a, b) => a.period_start.localeCompare(b.period_start))) {

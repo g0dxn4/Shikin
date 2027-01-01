@@ -31,6 +31,7 @@ async function expectAccessibleClippedTable(panel: Locator, name: string, firstC
 test.describe('accessible chart data tables', () => {
   test('keeps chart tables semantic and clips their wrappers while the dashboard scrolls', async ({
     page,
+    routeReads,
   }) => {
     await page.goto('/')
 
@@ -39,6 +40,8 @@ test.describe('accessible chart data tables', () => {
     const paceName = 'Cumulative spending pace for current month'
     const cashFlowChart = page.getByRole('img', { name: 'Cash flow', exact: true })
 
+    await pace.waitFor()
+    await routeReads.wait()
     await expectAccessibleClippedTable(pace, paceName, 'Day')
     await expect(cashFlowChart).toHaveCount(0)
 

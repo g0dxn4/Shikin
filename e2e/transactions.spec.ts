@@ -71,6 +71,7 @@ function searchFor(value: string) {
 /** Opens the workspace and waits for the settled result of the current scope. */
 async function openTransactions(page: Page, address = '/transactions') {
   await page.goto(address)
+  await page.locator('[data-startup-state]').waitFor()
   await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
   // Published only once the current scope has settled: retained rows cannot satisfy it.
   await expect(page.locator('[data-totals-count]')).toBeVisible()
@@ -536,6 +537,7 @@ test.describe('Transactions', () => {
     await routeReads.wait()
 
     await page.reload()
+    await page.locator('[data-startup-state]').waitFor()
     await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
     await expect.poll(param(page, 'selected')).toBe(id)
     await expect(detail.getByRole('heading', { name: qaName('Lunch Edited') })).toBeVisible()

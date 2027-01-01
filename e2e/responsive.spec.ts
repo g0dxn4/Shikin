@@ -9,6 +9,7 @@ test.describe('mobile viewport', () => {
     routeReads,
   }) => {
     await page.goto('/')
+    await page.locator('[data-summary-strip]').waitFor()
     await routeReads.wait()
     await expect(page.getByRole('complementary', { name: 'Primary navigation' })).not.toBeVisible()
     const bottomNav = page.getByRole('navigation', { name: 'Mobile primary navigation' })
@@ -58,6 +59,12 @@ test.describe('mobile viewport', () => {
 
     await bottomNav.getByRole('link', { name: 'Home' }).click()
     await expect(page).toHaveURL('/')
+    // Returning from Settings remounts Home and starts fresh summary reads.
+    await expect(page.getByRole('region', { name: 'Coming up', exact: true })).toHaveAttribute(
+      'aria-busy',
+      'false'
+    )
+    await routeReads.wait()
   })
 
   test('mobile: the shell stays inside the viewport at narrow, short, large-text sizes', async ({

@@ -102,7 +102,7 @@ describe('CSV balance limits', () => {
         success: true,
         summary: { importedRows: 0, skippedRows: amounts.length },
       })
-      expect(state.db.serialize()).toEqual(after)
+      expect(state.db.serialize().equals(after)).toBe(true)
     }
   )
 
@@ -130,7 +130,7 @@ describe('CSV balance limits', () => {
           message: expect.stringMatching(/safe integer/i),
         })
       }
-      expect(state.db.serialize()).toEqual(before)
+      expect(state.db.serialize().equals(before)).toBe(true)
     }
   )
 
@@ -148,7 +148,7 @@ describe('CSV balance limits', () => {
       })
       expect(() => executeAddTransaction(input)).toThrow(/safe integer centavos/i)
     }
-    expect(state.db.serialize()).toEqual(before)
+    expect(state.db.serialize().equals(before)).toBe(true)
   })
 })
 

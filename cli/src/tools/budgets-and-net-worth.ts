@@ -64,6 +64,7 @@ const fields = {
   budgetId: boundedText('Budget ID', 'Stable budget ID', 128).optional(),
   categoryId: z
     .string()
+    .min(1, 'Category ID is required')
     .max(128, 'Category ID must be 128 characters or fewer')
     .refine((id) => !!id.trim(), 'Category ID is required')
     .describe('Exact category ID')

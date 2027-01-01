@@ -211,6 +211,17 @@ export function existingImportEvidenceFingerprint(evidence: ExistingImportEviden
   )
 }
 
+/**
+ * Older statement parsers trimmed FITIDs. A stored spelling may be evidence of that
+ * earlier import, never proof of a match. Require review before posting a second row.
+ */
+export function legacyStatementId(source: string, externalId: string | null): string | null {
+  const namespace = source.trim()
+  if (namespace !== 'statement:ofx' && namespace !== 'statement:qfx') return null
+  const legacy = externalId?.trim()
+  return legacy && legacy !== externalId ? legacy : null
+}
+
 /** Namespace padding is insignificant, but external IDs remain opaque. */
 export function hasDistinctSameSourceExternalIdentity(
   existingSourceNamespace: string | null,

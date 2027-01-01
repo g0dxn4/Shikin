@@ -166,6 +166,97 @@ beforeEach(() => {
 })
 afterEach(() => state.db.close())
 
+it.each(['cli', 'statement'] as const)(
+  'posts distinct padded FITIDs once on %s and replays through both clients',
+  async (client) => {
+    const bare = { ...incoming, amount: 1, externalId: 'A' }
+    const padded = { ...bare, externalId: ' A ' }
+    const rows = [padded, bare, padded]
+    await apply(client, [], undefined, rows)
+    expect(state.db.prepare('SELECT balance FROM accounts').get()).toEqual({ balance: 9800 })
+    expect(
+      state.db.prepare('SELECT import_external_id FROM transactions ORDER BY rowid').all()
+    ).toEqual([{ import_external_id: ' A ' }, { import_external_id: 'A' }])
+    const before = snapshot()
+    await apply('statement', [], undefined, rows)
+    await apply('cli', [], undefined, rows)
+    expect(snapshot()).toEqual(before)
+  }
+)
+
+it.each(['cli', 'statement'] as const)(
+  'requires an explicit decision on %s before replaying a formerly trimmed FITID',
+  async (client) => {
+    await apply('statement')
+    const before = snapshot()
+    const rows = [{ ...incoming, externalId: ' incoming-id ' }]
+    const pending = await preview(client, [], rows)
+    expect(pending.success).toBe(false)
+    expect(pending.requiredDecisions).toHaveLength(1)
+    expect(snapshot()).toEqual(before)
+    const decisions = [{ ...pending.requiredDecisions[0], decision: 'keep_existing' as const }]
+    const reviewed = await preview(client, decisions, rows)
+    expect(reviewed.success).toBe(true)
+    await apply(client, decisions, reviewed.previewToken!, rows)
+    const after = snapshot()
+    expect(after.transactions).toEqual(before.transactions)
+    expect(after.accounts).toEqual(before.accounts)
+    await apply(client === 'cli' ? 'statement' : 'cli', [], undefined, rows)
+    expect(snapshot()).toEqual(after)
+    // Moving the incoming posting outside the fuzzy date window cannot bypass review.
+    const moved = await preview(client, [], [{ ...rows[0], date: '2026-07-19' }])
+    expect(moved.success).toBe(false)
+    expect(moved.requiredDecisions).toHaveLength(1)
+    expect(snapshot()).toEqual(after)
+  }
+)
+
+it.each(['cli', 'statement'] as const)(
+  'binds every possible legacy FITID to a decision on %s, including archived evidence',
+  async (client) => {
+    insertExisting()
+    insertExisting('existing-2')
+    state.db
+      .prepare(
+        `UPDATE transactions SET import_source=?, import_external_id='incoming-id'
+                      WHERE id='existing-1'`
+      )
+      .run('statement:ofx')
+    state.db
+      .prepare(
+        `UPDATE transactions SET import_source=?, import_external_id='incoming-id',
+                      is_archived=1 WHERE id='existing-2'`
+      )
+      .run('\tstatement:ofx\u00a0')
+    const before = snapshot()
+    const rows = [{ ...incoming, externalId: ' incoming-id ', date: '2026-07-19' }]
+    const pending = await preview(client, [], rows)
+    expect(pending.success).toBe(false)
+    expect(pending.requiredDecisions.map((row) => row.existingTransactionId).sort()).toEqual([
+      'existing-1',
+      'existing-2',
+    ])
+    const decisions = pending.requiredDecisions.map((row) => ({
+      candidateIdentityKey: row.candidateIdentityKey,
+      candidateContentFingerprint: row.candidateContentFingerprint,
+      existingTransactionId: row.existingTransactionId,
+      existingEvidenceFingerprint: row.existingEvidenceFingerprint,
+      decision: 'distinct' as const,
+    }))
+    expect((await preview(client, decisions.slice(0, 1), rows)).success).toBe(false)
+    expect(snapshot()).toEqual(before)
+    const reviewed = await preview(client, decisions, rows)
+    expect(reviewed.success).toBe(true)
+    await apply(client, decisions, reviewed.previewToken!, rows)
+    const after = snapshot()
+    expect(after.transactions.slice(0, 2)).toEqual(before.transactions)
+    expect(after.transactions).toHaveLength(3)
+    expect(after.accounts).toMatchObject([{ balance: 9000 }])
+    await apply(client === 'cli' ? 'statement' : 'cli', [], undefined, rows)
+    expect(snapshot()).toEqual(after)
+  }
+)
+
 const evidenceVectors = [
   {
     label: 'null provenance',

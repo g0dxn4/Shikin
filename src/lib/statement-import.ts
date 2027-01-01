@@ -7,6 +7,7 @@ import {
   canonicalReviewDecisions,
   existingImportEvidenceFingerprint,
   hasDistinctSameSourceExternalIdentity,
+  legacyStatementId,
   importPlanToken,
   matchesImportReviewDecision,
   prepareImportIdentities,
@@ -375,15 +376,17 @@ async function createPlan(
       continue
     }
     const externalId = transaction.externalId ?? null
-    const exact =
-      externalId !== null
-        ? await tx.query<ExistingRow>(
-            `SELECT id, account_id, type, amount, currency, date, description, transfer_to_account_id,
+    const byExternalId = (id: string) =>
+      tx.query<ExistingRow>(
+        `SELECT id, account_id, type, amount, currency, date, description, transfer_to_account_id,
                   import_source, import_external_id, import_fingerprint,
                   import_content_fingerprint, updated_at
            FROM transactions WHERE account_id = ? AND import_source ${sourceFilter} AND import_external_id = ? ORDER BY id`,
-            [accountId, aliases ?? sourceNamespace, externalId]
-          )
+        [accountId, aliases ?? sourceNamespace, id]
+      )
+    const exact =
+      externalId !== null
+        ? await byExternalId(externalId)
         : await tx.query<ExistingRow>(
             `SELECT id, account_id, type, amount, currency, date, description, transfer_to_account_id,
                   import_source, import_external_id, import_fingerprint,
@@ -456,10 +459,16 @@ async function createPlan(
             transaction.date,
           ]
         )
+    const legacyId = legacyStatementId(sourceNamespace, externalId)
+    const legacyRows = !match && legacyId ? await byExternalId(legacyId) : []
+    for (const legacy of legacyRows) {
+      if (!candidates.some((row) => row.id === legacy.id)) candidates.push(legacy)
+    }
     for (const candidate of candidates) {
       // Only distinct IDs issued within the same namespace prove that two physical records differ.
       // Cross-namespace IDs and otherwise unbound legacy rows still require candidate review.
       if (
+        !legacyRows.some((row) => row.id === candidate.id) &&
         hasDistinctSameSourceExternalIdentity(
           candidate.import_source,
           candidate.import_external_id,

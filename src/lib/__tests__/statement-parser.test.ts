@@ -296,3 +296,11 @@ PInvalid
     })
   })
 })
+
+it('preserves the exact XML FITID while trimming ordinary fields', () => {
+  const rows = parseOFX(
+    '<STMTTRN><DTPOSTED>20260713</DTPOSTED><TRNAMT>-1</TRNAMT>' +
+      '<FITID> A </FITID><NAME> Name </NAME></STMTTRN>'
+  )
+  expect(rows).toMatchObject([{ externalId: ' A ', description: 'Name' }])
+})

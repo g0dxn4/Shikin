@@ -3,6 +3,7 @@ import {
   canonicalReviewDecisions,
   existingImportEvidenceFingerprint,
   hasDistinctSameSourceExternalIdentity,
+  legacyStatementId,
   importPlanToken,
   matchesImportReviewDecision,
   prepareImportIdentities,
@@ -372,10 +373,24 @@ function planImport(request: AtomicImportRequest): ImportPlan {
     const candidates = existing
       ? [existing]
       : ambiguousCandidates(candidate, request.options.accountCurrency)
+    const legacyId = legacyStatementId(request.options.sourceNamespace, candidate.externalId)
+    const legacyRows =
+      !existing && legacyId
+        ? exactIdentityRows(
+            { ...candidate, externalId: legacyId },
+            request.options.sourceNamespace.trim(),
+            identity.identity.canonicalMaterial!,
+            sourceAliasesByAccount
+          )
+        : []
+    for (const legacy of legacyRows) {
+      if (!candidates.some((row) => row.id === legacy.id)) candidates.push(legacy)
+    }
     for (const possible of candidates) {
       // Only distinct IDs issued within the same namespace prove that two physical records differ.
       // Cross-namespace IDs and otherwise unbound legacy rows still require candidate review.
       if (
+        !legacyRows.some((row) => row.id === possible.id) &&
         hasDistinctSameSourceExternalIdentity(
           possible.import_source,
           possible.import_external_id,

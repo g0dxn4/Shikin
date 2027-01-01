@@ -129,9 +129,9 @@ export function parseOFX(content: string): ParsedTransaction[] {
 
 function extractOFXField(block: string, tag: string): string | null {
   const xmlMatch = block.match(new RegExp(`<${tag}>([^<]*)</${tag}>`, 'i'))
-  if (xmlMatch) return xmlMatch[1].trim()
-  const sgmlMatch = block.match(new RegExp(`<${tag}>([^<\\r\\n]+)`, 'i'))
-  return sgmlMatch ? sgmlMatch[1].trim() : null
+  const raw = xmlMatch?.[1] ?? block.match(new RegExp(`<${tag}>([^<\\r\\n]+)`, 'i'))?.[1]
+  if (raw === undefined) return null
+  return tag === 'FITID' ? raw : raw.trim()
 }
 
 function parseOFXDate(raw: string, rowIndex: number): string {

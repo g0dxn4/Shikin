@@ -1369,8 +1369,8 @@ describe('Dashboard', () => {
         currency: 'USD',
       }))
       render(<Dashboard />)
-      const card = screen.getByRole('heading', { name: 'goals.title' }).closest('section')!
-      expect(card).toContainElement(screen.getByRole('link', { name: 'goals.viewAll' }))
+      const card = screen.getByRole('heading', { name: 'dashboard.title' }).closest('section')!
+      expect(card).toContainElement(screen.getByRole('link', { name: 'dashboard.viewAll' }))
       expect(card.querySelectorAll('.native-panel')).toHaveLength(0)
       expect(card).toHaveTextContent('Goal 0')
       expect(card).toHaveTextContent('Goal 2')

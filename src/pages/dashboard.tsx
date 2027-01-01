@@ -537,11 +537,11 @@ export function Dashboard() {
               className="flex items-center gap-2 text-base font-semibold"
             >
               <Target size={16} className="text-accent shrink-0" aria-hidden="true" />
-              {t('goals.title', { ns: 'goals', defaultValue: 'Savings Goals' })}
+              {t('dashboard.title', { ns: 'goals', defaultValue: 'Savings Goals' })}
             </h2>
             <Button variant="ghost" size="sm" asChild>
               <Link to="/budgets?tab=goals">
-                {t('goals.viewAll', { ns: 'goals', defaultValue: 'View All' })}
+                {t('dashboard.viewAll', { ns: 'goals', defaultValue: 'View All' })}
                 <ArrowRight size={14} />
               </Link>
             </Button>

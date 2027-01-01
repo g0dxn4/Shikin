@@ -112,7 +112,7 @@ export function GoalHero({ goal, onEdit }: GoalHeroProps) {
           label={progressLabel}
           valueText={valueText}
         />
-        <div className="min-w-0 flex-1">
+        <div className="max-w-full min-w-0 flex-1">
           <p className="text-muted-foreground flex items-center gap-1.5 text-xs font-medium">
             <span
               className="h-2 w-2 shrink-0 rounded-full"

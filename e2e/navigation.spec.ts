@@ -143,6 +143,13 @@ for (const [from, to] of OLD_ADDRESSES) {
   test(`old address ${from} lands on ${to}`, async ({ page, routeReads }) => {
     await page.goto(from)
     await expect(page).toHaveURL(to)
+    if (to === '/') {
+      await page
+        .locator(
+          '[data-summary-strip] > section[aria-labelledby="overview-upcoming-heading"][aria-busy="false"]'
+        )
+        .waitFor()
+    }
     await routeReads.wait()
   })
 }

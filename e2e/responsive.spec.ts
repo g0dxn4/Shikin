@@ -77,6 +77,11 @@ test.describe('mobile viewport', () => {
       await page.evaluate(() => {
         document.documentElement.style.fontSize = '20px'
       })
+      await page
+        .locator(
+          '[data-summary-strip] > section[aria-labelledby="overview-upcoming-heading"][aria-busy="false"]'
+        )
+        .waitFor()
       await expect(page.getByRole('banner').getByRole('link', { name: 'Settings' })).toBeVisible()
       await routeReads.wait()
 

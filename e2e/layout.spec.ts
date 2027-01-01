@@ -1,5 +1,5 @@
-import { test, expect, type Locator, type Page } from '@playwright/test'
-import { test as readTest } from './fixtures/route-read-settlement'
+import { expect, type Locator, type Page } from '@playwright/test'
+import { test, type RouteReadSettlement } from './fixtures/route-read-settlement'
 import {
   WORKSPACE_RULES,
   WS,
@@ -15,13 +15,13 @@ import {
 
 // The shell suite starts on Home and uses the route fixture to settle reads and writes before
 // leaving the document. The workspace suites seed first and then open their own address.
-readTest.describe('desktop layout', () => {
-  readTest.skip(({ isMobile }) => isMobile, 'Rail layout tests require desktop viewport')
-  readTest.beforeEach(async ({ page }) => {
+test.describe('desktop layout', () => {
+  test.skip(({ isMobile }) => isMobile, 'Rail layout tests require desktop viewport')
+  test.beforeEach(async ({ page }) => {
     await page.goto('/')
   })
 
-  readTest('app shell renders a compact rail beside the main content', async ({ page }) => {
+  test('app shell renders a compact rail beside the main content', async ({ page }) => {
     const rail = page.getByRole('complementary', { name: 'Primary navigation' })
     const main = page.getByRole('main')
     await expect(rail).toBeVisible()
@@ -33,11 +33,12 @@ readTest.describe('desktop layout', () => {
     expect(mainBox.x).toBe(railBox.x + railBox.width)
   })
 
-  readTest(
+  test(
     'Home supporting panels fill the ultrawide workspace with aligned edges',
     async ({ page }) => {
       await page.setViewportSize({ width: 3440, height: 1440 })
       const main = page.getByRole('main')
+      await main.locator('[data-summary-strip]').waitFor()
       const panels = ['Outflows', 'Balance sheet', 'Coming up'].map((name) =>
         main.getByRole('region', { name, exact: true })
       )
@@ -72,7 +73,7 @@ readTest.describe('desktop layout', () => {
     }
   )
 
-  readTest(
+  test(
     'the fixed rail retains its width and five places across navigation',
     async ({ page }) => {
       const rail = page.getByRole('complementary', { name: 'Primary navigation' })
@@ -94,7 +95,7 @@ readTest.describe('desktop layout', () => {
     }
   )
 
-  readTest(
+  test(
     'opens Settings directly and keeps its related destinations accessible',
     async ({ page, routeReads }) => {
       const rail = page.getByRole('complementary', { name: 'Primary navigation' })
@@ -110,13 +111,13 @@ readTest.describe('desktop layout', () => {
     }
   )
 
-  readTest('page content renders in scrollable main area', async ({ page }) => {
+  test('page content renders in scrollable main area', async ({ page }) => {
     const main = page.locator('main')
     await expect(main).toBeVisible()
     await expect(main).toHaveClass(/overflow-y-auto/)
   })
 
-  readTest('omits the native topbar and keeps a screen-reader route heading', async ({ page }) => {
+  test('omits the native topbar and keeps a screen-reader route heading', async ({ page }) => {
     await expect(page.locator('.native-topbar')).toHaveCount(0)
     const heading = page.getByRole('heading', { level: 1, name: 'Home' })
     await expect(heading).toHaveClass(/sr-only/)
@@ -125,6 +126,23 @@ readTest.describe('desktop layout', () => {
   })
 })
 
+const allAddress = `/transactions?search=${encodeURIComponent(WS)}`
+
+async function openWorkspace(page: Page) {
+  await page.goto(allAddress)
+  await page.locator('#transactions-all-panel [data-transaction-row]').first().waitFor()
+}
+
+// The fixture's teardown runs after afterEach. Finish the current route's reads
+// before removing the rows they depend on, including after opening a detail.
+async function cleanupAfterReads({ routeReads }: { routeReads: RouteReadSettlement }) {
+  try {
+    await routeReads.wait()
+  } finally {
+    await cleanupWorkspace()
+  }
+}
+
 test.describe('Transactions workspace geometry', () => {
   test.beforeEach(async () => {
     await cleanupWorkspace()
@@ -132,11 +150,8 @@ test.describe('Transactions workspace geometry', () => {
     await seedWorkspaceRules()
   })
 
-  test.afterEach(async () => {
-    await cleanupWorkspace()
-  })
+  test.afterEach(cleanupAfterReads)
 
-  const allAddress = `/transactions?search=${encodeURIComponent(WS)}`
   const listRegion = (page: Page) => page.getByRole('region', { name: 'Transactions', exact: true })
   const totalsRegion = (page: Page) =>
     page.getByRole('region', { name: 'Totals for the matching transactions', exact: true })
@@ -145,11 +160,11 @@ test.describe('Transactions workspace geometry', () => {
   // Each measurement waits for the settled page (startup done, its follow-up reads drained), not
   // the first figures: those reads still re-render the panels being measured.
   for (const width of [1366, 1920, 3440]) {
-    readTest(
+    test(
       `the three totals tabs are equal and aligned at ${width}px`,
       async ({ page, routeReads }) => {
         await page.setViewportSize({ width, height: 1000 })
-        await page.goto(allAddress)
+        await openWorkspace(page)
         await expect(totalsCount(page)).toHaveText('125 transactions')
         await routeReads.wait()
         const [spending, income, matching] = await Promise.all(
@@ -172,7 +187,7 @@ test.describe('Transactions workspace geometry', () => {
       }
     )
 
-    readTest(
+    test(
       `the two Upcoming panels are equal and reach the window bottom at ${width}px`,
       async ({ page, routeReads }) => {
         await page.setViewportSize({ width, height: 1000 })
@@ -202,11 +217,11 @@ test.describe('Transactions workspace geometry', () => {
   }
 
   for (const width of [1920, 3440]) {
-    readTest(
+    test(
       `the docked detail keeps its place while rows scroll at ${width}px`,
       async ({ page, routeReads }) => {
         await page.setViewportSize({ width, height: 1080 })
-        await page.goto(allAddress)
+        await openWorkspace(page)
         const first = workspaceRowsFor()[0]!.id
         await expect(page.locator(`[data-transaction-detail="${first}"]`)).toBeVisible()
         await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)
@@ -254,10 +269,12 @@ test.describe('Transactions workspace geometry', () => {
 
   test('below 1920px the selected record is a sheet, never a second inspector', async ({
     page,
+    routeReads,
   }) => {
     await page.setViewportSize({ width: 1366, height: 800 })
-    await page.goto(allAddress)
+    await openWorkspace(page)
     await expect(page.locator('[data-totals-count]')).toBeVisible()
+    await routeReads.wait()
     await expect(page.locator('[data-transaction-detail]')).toHaveCount(0)
     await page.locator('[data-transaction-row]').first().click()
     await expect(page.getByRole('dialog', { name: 'Transaction', exact: true })).toBeVisible()
@@ -298,9 +315,7 @@ test.describe('Transactions workspace at 320px', () => {
     await page.setViewportSize({ width: 320, height: 640 })
   })
 
-  test.afterEach(async () => {
-    await cleanupWorkspace()
-  })
+  test.afterEach(cleanupAfterReads)
 
   const horizontalOverflow = (page: Page) =>
     page.evaluate(() => ({
@@ -310,11 +325,12 @@ test.describe('Transactions workspace at 320px', () => {
         (document.querySelector('main')?.clientWidth ?? 0),
     }))
 
-  test('All and Upcoming do not scroll the page sideways', async ({ page }) => {
-    await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+  test('All and Upcoming do not scroll the page sideways', async ({ page, routeReads }) => {
+    await openWorkspace(page)
     await expect(totalsCount(page)).toHaveText('125 transactions')
     expect(await horizontalOverflow(page)).toEqual({ page: 0, main: 0 })
 
+    await routeReads.wait()
     await page.goto('/transactions?tab=upcoming')
     await expect(page.locator('#transactions-upcoming-panel dl')).toBeVisible()
     await expect(page.locator('#repeating header p')).toBeVisible()
@@ -332,7 +348,7 @@ test.describe('Transactions workspace at 320px', () => {
         localStorage.setItem('i18nextLng', language)
       }, code)
       await page.setViewportSize({ width: 320, height: 700 })
-      await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+      await openWorkspace(page)
       await expect(page.locator('html')).toHaveAttribute('lang', code)
       await expect(page.locator('[data-totals-count]')).toBeVisible()
       const first = page.locator('[data-transaction-row]').first()
@@ -356,7 +372,7 @@ test.describe('Transactions workspace at 320px', () => {
   test('the three totals stack into full-width rows with the chart behind a button', async ({
     page,
   }) => {
-    await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+    await openWorkspace(page)
     await expect(totalsCount(page)).toBeVisible()
     const region = page.getByRole('region', {
       name: 'Totals for the matching transactions',
@@ -388,7 +404,7 @@ test.describe('Transactions workspace at 320px', () => {
   })
 
   test('phones reach the next page from the list header', async ({ page }) => {
-    await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+    await openWorkspace(page)
     await expect(page.locator('[data-totals-count]')).toBeVisible()
     const quick = page.getByRole('navigation', { name: 'Previous and next page' })
     await expect(quick.getByRole('button', { name: 'Previous page' })).toBeDisabled()
@@ -400,7 +416,7 @@ test.describe('Transactions workspace at 320px', () => {
   test('every filter but search folds behind a Filters button that counts what is active', async ({
     page,
   }) => {
-    await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+    await openWorkspace(page)
     await expect(page.locator('[data-totals-count]')).toBeVisible()
     const toggle = page.getByRole('button', { name: /^Filters/ })
     await expect(page.getByRole('searchbox', { name: /^Search/ })).toBeVisible()
@@ -428,7 +444,7 @@ test.describe('Transactions workspace at 320px', () => {
     expect(new URL(page.url()).searchParams.get('type')).toBe('income')
   })
 
-  test('the editor and rule dialogs keep their footer reachable', async ({ page }) => {
+  test('the editor and rule dialogs keep their footer reachable', async ({ page, routeReads }) => {
     const reachable = async (dialog: Locator) => {
       const save = dialog.getByRole('button', { name: 'Save', exact: true })
       await save.scrollIntoViewIfNeeded()
@@ -442,7 +458,7 @@ test.describe('Transactions workspace at 320px', () => {
       expect(overflow).toBeLessThanOrEqual(1)
     }
 
-    await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+    await openWorkspace(page)
     await expect(page.locator('[data-totals-count]')).toBeVisible()
     await page.getByRole('button', { name: 'New transaction', exact: true }).click()
     const editor = page.getByRole('dialog', { name: 'Add Transaction', exact: true })
@@ -451,6 +467,7 @@ test.describe('Transactions workspace at 320px', () => {
     await page.keyboard.press('Escape')
     await expect(editor).toHaveCount(0)
 
+    await routeReads.wait()
     await page.goto('/transactions?tab=upcoming')
     await expect(page.locator('#repeating header p')).toBeVisible()
     await page.getByRole('button', { name: `Edit ${WORKSPACE_RULES[0]!.name}` }).click()
@@ -459,9 +476,13 @@ test.describe('Transactions workspace at 320px', () => {
     await reachable(rule)
   })
 
-  test('the selected record fills the narrow screen and can be closed', async ({ page }) => {
-    await page.goto(`/transactions?search=${encodeURIComponent(WS)}`)
+  test('the selected record fills the narrow screen and can be closed', async ({
+    page,
+    routeReads,
+  }) => {
+    await openWorkspace(page)
     await expect(page.locator('[data-totals-count]')).toBeVisible()
+    await routeReads.wait()
     await page.locator('[data-transaction-row]').first().click()
     const sheet = transactionDetail(page)
     await expect(sheet).toBeVisible()

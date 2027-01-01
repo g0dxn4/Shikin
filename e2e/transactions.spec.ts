@@ -72,6 +72,7 @@ function searchFor(value: string) {
 async function openTransactions(page: Page, address = '/transactions') {
   await page.goto(address)
   await page.locator('[data-startup-state]').waitFor()
+  await page.locator('#transactions-all-panel').waitFor()
   await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
   // Published only once the current scope has settled: retained rows cannot satisfy it.
   await expect(page.locator('[data-totals-count]')).toBeVisible()

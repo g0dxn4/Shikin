@@ -421,8 +421,9 @@ test.describe('read-only app data preservation', () => {
   }) => {
     const before = await captureProtectedState()
     await page.goto('/settings')
-    await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
     const generalSettings = page.locator('#settings-general')
+    await generalSettings.waitFor()
+    await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
     const appearance = generalSettings.getByRole('radiogroup', {
       name: 'Appearance',
       exact: true,
@@ -451,12 +452,14 @@ test.describe('read-only app data preservation', () => {
 
     // A selected record survives a reload, and the chosen appearance outlives both.
     await page.goto(`/transactions?search=${PREFIX}&selected=${IDS.splitTransaction}`)
+    await page.locator('#transactions-all-panel [data-transaction-row]').first().waitFor()
     await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
     await expect(page.locator(`[data-transaction-detail="${IDS.splitTransaction}"]`)).toBeVisible()
     // The list's own reads must have finished: a reload would abort any still in flight.
     await expect(totalsCount(page)).toHaveText('58 transactions')
     await routeReads.wait()
     await page.reload()
+    await page.locator('#transactions-all-panel [data-transaction-row]').first().waitFor()
     await expect(page.locator('[data-startup-state="ready"]')).toBeVisible()
     await expect(page.locator(`[data-transaction-detail="${IDS.splitTransaction}"]`)).toBeVisible()
     await expect(page.locator('[data-transaction-detail]')).toHaveCount(1)

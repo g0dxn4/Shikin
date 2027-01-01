@@ -556,6 +556,59 @@ describe('card statement payment links on real SQLite', () => {
     expect(rows('credit_card_statements')).toMatchObject([{ paid_amount: 200 }])
   })
 
+  it.each([
+    {
+      command: 'delete-credit-card-statement',
+      input: { statementId: 's1', apply: true },
+      change: `UPDATE credit_card_statements SET paid_amount=125, unattributed_paid_amount=125,
+               status='partial', note='competing receipt' WHERE id='s1'`,
+    },
+    {
+      command: 'update-credit-card-statement',
+      input: { statementId: 's1', minimumPayment: 4.5 },
+      change: "UPDATE credit_card_statements SET minimum_payment=321 WHERE id='s1'",
+    },
+    {
+      command: 'record-card-payment',
+      input: {
+        cardAccount: 'card',
+        statementId: 's1',
+        mode: 'statement-payment-only',
+        amount: 1.75,
+        source: 'operator',
+        note: 'paper payment',
+      },
+      change: "UPDATE credit_card_statements SET statement_end_date='2026-01-30' WHERE id='s1'",
+    },
+    {
+      command: 'create-credit-card-statement',
+      input: {
+        accountId: 'card',
+        statementEndDate: '2026-02-28',
+        dueDate: '2026-03-15',
+        statementBalance: 5,
+      },
+      change: "UPDATE accounts SET currency='EUR' WHERE id='card'",
+    },
+  ])('refuses stale $command even with a tied timestamp', async ({ command, input, change }) => {
+    statement('s1')
+    let competingWrite: ReturnType<typeof snapshot> | undefined
+    state.beforeTransaction = () => {
+      state.db!.exec(change)
+      competingWrite = snapshot()
+    }
+    await expect(run(command, input)).rejects.toThrow(/changed/i)
+    expect(snapshot()).toEqual(competingWrite)
+    if (command === 'delete-credit-card-statement') {
+      expect(await run(command, input)).toMatchObject({ success: true })
+      expect(JSON.parse(String(rows('audit_log')[0].before_json)).statement).toMatchObject({
+        paidAmountCentavos: 125,
+        unattributedPaidAmountCentavos: 125,
+        note: 'competing receipt',
+      })
+    }
+  })
+
   it('refuses to pay a statement moved to another card before taking the lock', async () => {
     statement('s1')
     state.db!.exec("INSERT INTO categories (id,name,type) VALUES ('fees','Fees','expense')")

@@ -984,6 +984,28 @@ function dueSentence(
     : `Statements due (known only; incomplete): ${known}. ${unknownDueSentence(total.cardsWithUnknownDue)}`
 }
 
+// A tied updated_at is possible. Compare the entire stored statement, leaving joined
+// account fields to the separate account and currency checks under the same lock.
+function sameStatement(a: CreditCardStatementRow, b: CreditCardStatementRow) {
+  return (
+    a.id === b.id &&
+    a.account_id === b.account_id &&
+    a.statement_start_date === b.statement_start_date &&
+    a.statement_end_date === b.statement_end_date &&
+    a.due_date === b.due_date &&
+    a.statement_balance === b.statement_balance &&
+    a.minimum_payment === b.minimum_payment &&
+    a.paid_amount === b.paid_amount &&
+    a.unattributed_paid_amount === b.unattributed_paid_amount &&
+    a.currency === b.currency &&
+    a.status === b.status &&
+    a.source === b.source &&
+    a.note === b.note &&
+    a.created_at === b.created_at &&
+    a.updated_at === b.updated_at
+  )
+}
+
 /** Recheck the same target and amounts after taking the write lock, including a missing latest statement. */
 function lockPaymentStatement(
   cardId: string,
@@ -999,15 +1021,8 @@ function lockPaymentStatement(
   if (
     !selected ||
     !current ||
-    current.id !== selected.id ||
     current.account_id !== cardId ||
-    current.currency !== selected.currency ||
-    current.paid_amount !== selected.paid_amount ||
-    (current.unattributed_paid_amount ?? current.paid_amount) !==
-      (selected.unattributed_paid_amount ?? selected.paid_amount) ||
-    current.statement_balance !== selected.statement_balance ||
-    current.due_date !== selected.due_date ||
-    current.updated_at !== selected.updated_at
+    !sameStatement(current, selected)
   ) {
     throw new Error('Credit card statement changed; retry the payment.')
   }
@@ -1786,6 +1801,14 @@ const createCreditCardStatement: ToolDefinition = {
     }
 
     transaction(() => {
+      const locked = resolveCreditCardAccount(accountId, account)
+      if (
+        !locked.success ||
+        locked.account.id !== row.account_id ||
+        locked.account.currency !== resolvedAccount.account.currency
+      ) {
+        throw new Error('Credit card account changed; retry statement creation.')
+      }
       execute(
         `INSERT INTO credit_card_statements
            (id, account_id, statement_start_date, statement_end_date, due_date, statement_balance, minimum_payment, paid_amount, unattributed_paid_amount, currency, status, source, note)
@@ -2071,16 +2094,7 @@ const updateCreditCardStatement: ToolDefinition = {
 
     transaction(() => {
       const locked = getStatement(statementId)
-      if (
-        !locked ||
-        locked.paid_amount !== existing.paid_amount ||
-        (locked.unattributed_paid_amount ?? locked.paid_amount) !==
-          (existing.unattributed_paid_amount ?? existing.paid_amount) ||
-        locked.statement_balance !== existing.statement_balance ||
-        locked.account_id !== existing.account_id ||
-        locked.currency !== existing.currency ||
-        locked.updated_at !== existing.updated_at
-      ) {
+      if (!locked || !sameStatement(locked, existing)) {
         throw new Error(`Credit card statement ${statementId} changed; retry the update.`)
       }
       const writable = ensureStatementWritable(locked)
@@ -2301,7 +2315,11 @@ const deleteCreditCardStatement: ToolDefinition = {
 
     transaction(() => {
       const locked = getStatement(statementId)
-      if (!locked) throw new Error(`Credit card statement ${statementId} disappeared.`)
+      if (!locked || !sameStatement(locked, existing)) {
+        throw new Error(`Credit card statement ${statementId} changed; retry the deletion.`)
+      }
+      const writable = ensureStatementWritable(locked)
+      if (!writable.success) throw new Error(writable.message)
       if (assertStatementPaymentInvariant(locked) > 0)
         throw new Error('Unlink active payments before deleting this statement.')
       const deleteResult = execute('DELETE FROM credit_card_statements WHERE id = $1', [
@@ -2315,7 +2333,7 @@ const deleteCreditCardStatement: ToolDefinition = {
         entity: 'credit_card_statement',
         entityId: statementId,
         action: 'delete',
-        before: { statement: statementAuditSnapshot(existing) },
+        before: { statement: statementAuditSnapshot(locked) },
         after: null,
         source,
         note,

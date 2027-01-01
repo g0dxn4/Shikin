@@ -56,7 +56,7 @@ export function normalizeReportScope(value: unknown = {}): NormalizedReportScope
       if (category && item === null) return null
       if (typeof item !== 'string' || !item.trim())
         throw new Error(`${key} requires non-empty strings${category ? ' or null' : ''}.`)
-      return tags ? normalizeReportTag(item) : item.trim()
+      return tags ? normalizeReportTag(item) : item
     })
     Object.assign(result, { [key]: [...new Set(normalized)].sort(compare) })
   }
@@ -110,8 +110,8 @@ export function resolveBudgetScope(input: {
     scope = normalizeReportScope({ ...scope, categoryIds: [input.storedCategoryId] })
   }
   if (input.categoryId !== undefined) {
-    const categories = input.categoryId === null ? [] : [input.categoryId.trim()]
-    if (input.categoryId !== null && !categories[0])
+    const categories = input.categoryId === null ? [] : [input.categoryId]
+    if (input.categoryId !== null && !input.categoryId.trim())
       throw new Error('categoryId must not be empty.')
     if (
       explicitScope &&

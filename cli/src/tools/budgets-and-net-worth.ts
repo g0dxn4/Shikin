@@ -61,7 +61,13 @@ const scopeSchema = z
   .strict()
 const fields = {
   budgetId: boundedText('Budget ID', 'Stable budget ID', 128).optional(),
-  categoryId: boundedText('Category ID', 'Exact category ID', 128).nullable().optional(),
+  categoryId: z
+    .string()
+    .max(128, 'Category ID must be 128 characters or fewer')
+    .refine((id) => !!id.trim(), 'Category ID is required')
+    .describe('Exact category ID')
+    .nullable()
+    .optional(),
   categoryName: boundedText('Category name', 'Category name', 120).optional(),
   scope: scopeSchema
     .optional()

@@ -212,6 +212,32 @@ afterEach(() => {
 })
 
 describe('scoped CLI/frontend adapter parity', () => {
+  it('does not redirect exact account or category IDs to their unpadded neighbors', async () => {
+    state.db.exec(`
+      INSERT INTO accounts (id,name,type,currency,account_mode)
+      VALUES (' bank ','Other','checking','MXN','transactional');
+      INSERT INTO categories (id,name,type) VALUES (' food ','Other food','expense');
+      INSERT INTO transactions (id,account_id,category_id,type,amount,currency,date,description)
+      VALUES ('padded',' bank ',' food ','expense',70,'MXN','2026-01-09','Padded');
+    `)
+    for (const [scope, expenseCentavos] of [
+      [{ accountIds: [' bank '] }, 70],
+      [{ categoryIds: [' food '] }, 70],
+      [{ excludeAccountIds: [' bank '] }, 25000],
+      [{ excludeCategoryIds: [' food '] }, 25000],
+    ] as const) {
+      const { cli, frontend } = await actuals({ scope })
+      expectActualParity(frontend, cli)
+      expect(cli.report.totals.expenseCentavos).toBe(expenseCentavos)
+    }
+    expect(await run('upsert-budget', { budgetId: 'plan', categoryId: ' food ' })).toMatchObject({
+      success: true,
+    })
+    expect(state.db.prepare("SELECT category_id FROM budgets WHERE id='plan'").get()).toEqual({
+      category_id: ' food ',
+    })
+  })
+
   it('projects the same MXN 250/750 actuals and stored budget remaining without writes', async () => {
     const omitted = await actuals({ currency: undefined })
     expectActualParity(omitted.frontend, omitted.cli)

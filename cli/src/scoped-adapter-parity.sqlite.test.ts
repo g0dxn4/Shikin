@@ -252,6 +252,25 @@ describe('scoped CLI/frontend adapter parity', () => {
     ])
   })
 
+  it('keeps missing currency evidence without pooling it into a native subtotal', async () => {
+    state.db.exec(`INSERT INTO transactions
+      (id,account_id,category_id,type,amount,currency,date,description) VALUES
+      ('blank1','bank','food','expense',100,'','2026-01-10','First'),
+      ('blank2','bank','food','expense',200,' ','2026-01-10','Second')`)
+    const { cli, frontend } = await actuals()
+    expectActualParity(frontend, cli)
+    expect(cli.complete).toBe(false)
+    expect(cli.totalExpenses).toBeNull()
+    expect(cli.known.expenseCentavos).toBe(25000)
+    expect(cli.issues).toMatchObject([{ id: 'blank1' }, { id: 'blank2' }])
+    expect(cli.report.allocations).toHaveLength(3)
+    expect(cli.byCategory).toMatchObject([{ currency: 'MXN', amount: 250, percentage: 100 }])
+    const { cli: summary } = await actuals({ detail: 'summary', groupBy: 'account' })
+    expect(summary.groups[0].nativeTotals).toMatchObject([
+      { currency: 'MXN', expenseCentavos: 25000 },
+    ])
+  })
+
   it('preserves a single centavo of savings between adjacent large balances', async () => {
     state.db.exec(`
       UPDATE transactions SET amount=9007199254740990 WHERE id='expense';

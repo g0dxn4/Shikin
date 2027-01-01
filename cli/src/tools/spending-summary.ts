@@ -311,9 +311,12 @@ export const getSpendingSummary: ToolDefinition = {
         principalRecoveryCentavos: known.principalRecoveryCentavos ?? 0,
         assetAcquisitionCentavos: known.assetAcquisitionCentavos ?? 0,
       }))
+      // A missing currency cannot identify a common unit. Keep those allocations
+      // in the report and issues, outside every native subtotal.
+      const nativeRows = result.allocations.filter((row) => row.currency)
       const nativeCategories = [
         ...new Set(
-          result.allocations
+          nativeRows
             .filter(
               (row) =>
                 row.nativeAmounts.consumptionCentavos !== null &&
@@ -326,13 +329,13 @@ export const getSpendingSummary: ToolDefinition = {
         .map((key) => {
           const [nativeCurrency, categoryId] = JSON.parse(key) as [string, string | null]
           const amountCentavos = sumScopedCentavos(
-            result.allocations
+            nativeRows
               .filter((row) => row.currency === nativeCurrency && row.categoryId === categoryId)
               .map((row) => row.nativeAmounts.consumptionCentavos ?? 0)
           )
           return { currency: nativeCurrency, categoryId, amountCentavos }
         })
-      const expenseRows = result.allocations.filter(
+      const expenseRows = nativeRows.filter(
         (row) =>
           row.nativeAmounts.expenseCentavos !== null && row.nativeAmounts.expenseCentavos !== 0
       )
@@ -458,7 +461,7 @@ export const getSpendingSummary: ToolDefinition = {
         input.groupBy === 'category'
           ? []
           : result.groups.map((group) => {
-              const rows = result.allocations.filter((row) => groupKeyOf(row) === group.key)
+              const rows = nativeRows.filter((row) => groupKeyOf(row) === group.key)
               return {
                 key: group.key,
                 label:

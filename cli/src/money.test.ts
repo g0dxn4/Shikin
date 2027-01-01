@@ -14,3 +14,8 @@ describe('CLI money text', () => {
     expect(formatMoney(-50, 'USDT')).toBe('-0.50 USDT')
   })
 })
+
+it('formats the last centavo exactly in both directions', () => {
+  expect(formatMoney(Number.MAX_SAFE_INTEGER, 'USD')).toBe('$90,071,992,547,409.91')
+  expect(formatMoney(Number.MIN_SAFE_INTEGER, 'USDT')).toBe('-90,071,992,547,409.91 USDT')
+})

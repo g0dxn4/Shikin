@@ -1,5 +1,7 @@
+/// <reference lib="es2023.intl" />
+
 import { isIsoCurrencyCode, moneyFractionDigits } from '@shikin/finance-core'
-import { decimalFromNumber } from '@shikin/finance-core/valuation'
+import { decimalFromCentavos, decimalFromNumber } from '@shikin/finance-core/valuation'
 
 /**
  * Nearest centavo of the decimal the number was written as (1.005 is 1.01, although the binary
@@ -42,7 +44,9 @@ export function fromCentavos(centavos: number): number {
  * writes non-ISO asset codes (USDT) after the figure instead of handing them to Intl as currencies.
  */
 export function formatMoney(centavos: number, currency: string): string {
-  const amount = fromCentavos(centavos)
+  const amount = Number.isSafeInteger(centavos)
+    ? (decimalFromCentavos(centavos) as `${number}`)
+    : fromCentavos(centavos)
   if (!isIsoCurrencyCode(currency)) {
     const figure = new Intl.NumberFormat('en-US', {
       minimumFractionDigits: 2,

@@ -154,6 +154,19 @@ describe('goal presentation', () => {
     ).toBe(false)
   })
 
+  it.each([
+    [8, 40, 20],
+    [9, 40, 23],
+    [10, 40, 25],
+    [28, 200, 14],
+    [29, 200, 15],
+    [30, 200, 15],
+    [201, 200, 101],
+  ])('reports aggregate funding for %i of %i centavos', (saved, target, progress) => {
+    const goals = [{ mainConversion: conversion(true, 'USD', saved, target) }]
+    expect(summarizeGoalAuthority(goals, 'USD')).toMatchObject({ complete: true, progress })
+  })
+
   it('sums only a fully authoritative conversion and ignores native stand-ins', () => {
     const summary = summarizeGoalAuthority(
       [

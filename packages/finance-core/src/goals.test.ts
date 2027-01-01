@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { goalFundingPercent, goalProgressPercent, sumGoalCentavos } from './goals'
+import {
+  goalFundingPercent,
+  goalMonthlyCentavos,
+  goalProgressPercent,
+  sumGoalCentavos,
+} from './goals'
 
 describe('goalFundingPercent', () => {
   it('rounds centavo ties once and preserves excess funding', () => {
@@ -70,5 +75,22 @@ describe('sumGoalCentavos', () => {
 
   it('rejects a zero target even when other goals have positive targets', () => {
     expect(sumGoalCentavos([row(10, 2), row(0, 0)])).toBeNull()
+  })
+})
+
+describe('goalMonthlyCentavos', () => {
+  it('rounds only once across month ends and leap days', () => {
+    expect(goalMonthlyCentavos(23, 40, '2028-01-01', '2028-01-18')).toBe(31)
+    expect(goalMonthlyCentavos(9, 40, '2028-01-31', '2028-02-29')).toBe(31)
+    expect(goalMonthlyCentavos(9, 40, '2028-01-31', '2028-03-31')).toBe(16)
+    expect(goalMonthlyCentavos(0, 29, '2028-01-31', '2028-02-28')).toBe(31)
+    // March 30 anchors to February 29. The remaining 29 days span 29/30 of that month.
+    expect(goalMonthlyCentavos(0, 29, '2028-03-01', '2028-03-30')).toBe(30)
+  })
+
+  it('distinguishes no pace, due now and an unrepresentable pace', () => {
+    expect(goalMonthlyCentavos(0, 40, '2028-01-01', null)).toBe(0)
+    expect(goalMonthlyCentavos(9, 40, '2028-01-01', '2028-01-01')).toBe(31)
+    expect(goalMonthlyCentavos(0, Number.MAX_SAFE_INTEGER, '2028-01-01', '2028-01-02')).toBeNull()
   })
 })

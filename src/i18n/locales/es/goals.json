@@ -74,6 +74,7 @@
     "currentAmount": "Importe actual",
     "targetAmount": "Objetivo",
     "monthlyPace": "Ritmo mensual",
+    "paceUnavailable": "Ritmo mensual no disponible",
     "noMonthlyPace": "Sin ritmo mensual",
     "statusCompleted": "El ahorro registrado alcanza este objetivo.",
     "statusOverdue": "La fecha límite ya pasó y el objetivo sigue sin cumplirse.",

@@ -65,7 +65,7 @@ export function GoalCollection({
                 <div
                   className="bg-chart-1 h-full rounded-full"
                   data-goal-summary-track-fill=""
-                  style={{ width: `${summary.progress}%` }}
+                  style={{ width: `${Math.min(100, summary.progress)}%` }}
                 />
               ) : null}
             </div>

@@ -1,4 +1,4 @@
-import { goalProgressPercent, sumGoalCentavos } from '@shikin/finance-core'
+import { goalMonthlyCentavos, goalProgressPercent, sumGoalCentavos } from '@shikin/finance-core'
 import { assertFxCurrency } from '@shikin/finance-core/fx'
 import dayjs from 'dayjs'
 import { create } from 'zustand'
@@ -29,7 +29,7 @@ export interface GoalWithProgress extends Goal {
   /** 0–100; 100 only when the saved amount reaches the target. */
   progress: number
   daysRemaining: number | null
-  monthlyNeeded: number
+  monthlyNeeded: number | null
   mainConversion: GoalMainConversion
 }
 
@@ -96,15 +96,6 @@ function computeDaysRemaining(deadline: string | null): number | null {
   return dayjs(deadline).startOf('day').diff(dayjs().startOf('day'), 'day')
 }
 
-function computeMonthlyNeeded(current: number, target: number, deadline: string | null): number {
-  const remaining = target - current
-  if (remaining <= 0) return 0
-  if (!deadline) return 0
-  const monthsLeft = dayjs(deadline).startOf('day').diff(dayjs().startOf('day'), 'month', true)
-  if (monthsLeft <= 0) return remaining
-  return Math.ceil(remaining / monthsLeft)
-}
-
 async function readMainCurrencyInTransaction(tx: TransactionClient): Promise<string> {
   const row = (
     await tx.query<{ value: string }>("SELECT value FROM settings WHERE key = 'main_currency'")
@@ -158,9 +149,10 @@ export const useGoalStore = create<GoalState>((set, get) => ({
           accountName: goal.account_name,
           progress: goalProgressPercent(goal.current_amount, goal.target_amount),
           daysRemaining: computeDaysRemaining(goal.deadline),
-          monthlyNeeded: computeMonthlyNeeded(
+          monthlyNeeded: goalMonthlyCentavos(
             goal.current_amount,
             goal.target_amount,
+            dayjs().format('YYYY-MM-DD'),
             goal.deadline
           ),
           mainConversion: {

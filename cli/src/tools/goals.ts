@@ -1,4 +1,9 @@
-import { goalFundingPercent, goalProgressPercent, sumGoalCentavos } from '@shikin/finance-core'
+import {
+  goalFundingPercent,
+  goalMonthlyCentavos,
+  goalProgressPercent,
+  sumGoalCentavos,
+} from '@shikin/finance-core'
 import { getCurrencySettings } from '../fx-service.js'
 import { belowOneCentavoFailure } from '../money.js'
 import {
@@ -396,8 +401,7 @@ const getGoalStatus: ToolDefinition = {
       }
     }
 
-    const now = dayjs()
-    const today = now.startOf('day')
+    const today = dayjs().startOf('day')
     const remainingByCurrency = new Map<string, number[]>()
     const statuses = goals.map((goal) => {
       const targetAmount = fromCentavos(goal.target_amount)
@@ -411,18 +415,16 @@ const getGoalStatus: ToolDefinition = {
       const isCompleted = goal.current_amount >= goal.target_amount
 
       let daysRemaining: number | null = null
-      let monthlyNeeded = 0
-
       if (goal.deadline) {
         const deadline = dayjs(goal.deadline).startOf('day')
         daysRemaining = Math.max(0, deadline.diff(today, 'day'))
-        const monthsLeft = deadline.diff(now, 'month', true)
-        if (monthsLeft > 0 && remaining > 0) {
-          monthlyNeeded = Math.ceil(remaining / monthsLeft)
-        } else if (remaining > 0) {
-          monthlyNeeded = remaining
-        }
       }
+      const pace = goalMonthlyCentavos(
+        goal.current_amount,
+        goal.target_amount,
+        today.format('YYYY-MM-DD'),
+        goal.deadline
+      )
 
       return {
         id: goal.id,
@@ -445,7 +447,7 @@ const getGoalStatus: ToolDefinition = {
         isCompleted,
         deadline: goal.deadline,
         daysRemaining,
-        monthlyNeeded,
+        monthlyNeeded: pace === null ? null : fromCentavos(pace),
         accountName: goal.account_name,
         notes: goal.notes,
       }

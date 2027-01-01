@@ -75,9 +75,11 @@ export function GoalHero({ goal, onEdit }: GoalHeroProps) {
   const currentText = displayGoalAmount(goal.current_amount, currency, locale)
   const targetText = displayGoalAmount(goal.target_amount, currency, locale)
   const monthlyText =
-    goal.monthlyNeeded > 0
-      ? displayGoalAmount(goal.monthlyNeeded, currency, locale)
-      : t('hero.noMonthlyPace')
+    goal.monthlyNeeded === null
+      ? t('hero.paceUnavailable')
+      : goal.monthlyNeeded > 0
+        ? displayGoalAmount(goal.monthlyNeeded, currency, locale)
+        : t('hero.noMonthlyPace')
   const remainingText = displayGoalAmount(
     Math.max(0, goal.target_amount - goal.current_amount),
     currency,
@@ -198,12 +200,14 @@ export function GoalHero({ goal, onEdit }: GoalHeroProps) {
         <div className="text-muted-foreground mt-2 space-y-2 text-xs leading-relaxed">
           {detailKey ? <p>{t(detailKey)}</p> : null}
           <p>
-            {goal.monthlyNeeded > 0
-              ? t('automation.monthlyMove', {
-                  amount: displayGoalAmount(goal.monthlyNeeded, currency, locale),
-                  goal: goal.name,
-                })
-              : t('automation.keepPace', { goal: goal.name })}
+            {goal.monthlyNeeded === null
+              ? t('hero.paceUnavailable')
+              : goal.monthlyNeeded > 0
+                ? t('automation.monthlyMove', {
+                    amount: displayGoalAmount(goal.monthlyNeeded, currency, locale),
+                    goal: goal.name,
+                  })
+                : t('automation.keepPace', { goal: goal.name })}
           </p>
           <p>{t('contributions.note')}</p>
         </div>

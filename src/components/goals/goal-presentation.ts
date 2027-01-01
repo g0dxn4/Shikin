@@ -1,3 +1,4 @@
+import { goalFundingPercent } from '@shikin/finance-core'
 import dayjs from 'dayjs'
 import { formatMoney } from '@/lib/money'
 
@@ -185,7 +186,7 @@ export function summarizeGoalAuthority(
     currency: authority,
     current,
     target,
-    progress: target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 0,
+    progress: goalFundingPercent(current, target),
   }
 }
 

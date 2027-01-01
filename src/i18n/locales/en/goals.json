@@ -74,6 +74,7 @@
     "currentAmount": "Current amount",
     "targetAmount": "Target",
     "monthlyPace": "Monthly pace",
+    "paceUnavailable": "Monthly pace unavailable",
     "noMonthlyPace": "No monthly pace",
     "statusCompleted": "Recorded savings meet this target.",
     "statusOverdue": "The deadline has passed and the target is still unmet.",

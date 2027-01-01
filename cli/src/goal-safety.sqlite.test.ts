@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { close, execute, query } from './database.js'
 import { seedMcpFixtureLedger } from './mcp-ledger.sqlite-test-helper.js'
 import { parseToolInput } from './tool-input.js'
@@ -159,4 +159,26 @@ it('compares stored centavos when adjacent balances share a major-unit float', a
     goals: [{ progress: 99, remaining: 0.01, isCompleted: false }],
     summary: { completedGoals: 0 },
   })
+})
+
+it('rounds the monthly shortfall up to a centavo from the local calendar day', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(new Date(2028, 0, 10, 12))
+    execute(`INSERT INTO goals (id, name, target_amount, current_amount, deadline, currency)
+             VALUES ('tiny', 'Tiny', 40, 9, '2028-02-10', 'USD')`)
+    const before = snapshot()
+    expect(await run('get-goal-status')).toMatchObject({
+      goals: [{ remaining: 0.31, monthlyNeeded: 0.31, daysRemaining: 31 }],
+    })
+    expect(snapshot()).toEqual(before)
+    vi.setSystemTime(new Date(2028, 0, 1, 12))
+    execute("UPDATE goals SET current_amount=23, deadline='2028-01-18' WHERE id='tiny'")
+    // 17 centavos over 17/31 of a month is exactly 31 centavos per month.
+    expect(await run('get-goal-status')).toMatchObject({
+      goals: [{ remaining: 0.17, monthlyNeeded: 0.31, daysRemaining: 17 }],
+    })
+  } finally {
+    vi.useRealTimers()
+  }
 })

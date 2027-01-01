@@ -1,3 +1,6 @@
+import { isRealCalendarDate } from './transaction-write-policy.js'
+import { centavoPercent } from './decimal-money.js'
+
 /** Progress of one goal. Aggregate funding ratios have different semantics. */
 export function goalProgressPercent(current: number, target: number): number {
   if (target <= 0 || current <= 0) return 0
@@ -11,9 +14,7 @@ export function goalFundingPercent(current: number, target: number): number {
   // Legacy fractional rows still need a renderable progress indicator.
   if (!Number.isSafeInteger(current) || !Number.isSafeInteger(target))
     return Math.round((current / target) * 100)
-  // Round the exact fraction once. Floating point can put 29/200 just below 14.5%.
-  const denominator = BigInt(target)
-  return Number((BigInt(current) * 100n + denominator / 2n) / denominator)
+  return centavoPercent(current, target)
 }
 
 /** Sum goals in one recorded currency. Nonnegative amounts can never cancel an overflow. */
@@ -35,4 +36,45 @@ export function sumGoalCentavos(
     if (!Number.isSafeInteger(targetCentavos) || !Number.isSafeInteger(savedCentavos)) return null
   }
   return { targetCentavos, savedCentavos }
+}
+
+/**
+ * Monthly pace in centavos. Anchor the interval on the larger day of the month,
+ * clamping at month end as in a calendar month difference. Keep the partial
+ * month as a ratio of civil days until rounding the required contribution up.
+ */
+export function goalMonthlyCentavos(
+  current: number,
+  target: number,
+  today: string,
+  deadline: string | null
+): number | null {
+  if (!deadline || current >= target) return 0
+  const remaining = target - current
+  if (
+    !Number.isSafeInteger(remaining) ||
+    !isRealCalendarDate(today) ||
+    !isRealCalendarDate(deadline)
+  )
+    return null
+  if (deadline <= today) return remaining
+
+  const start = new Date(today)
+  const end = new Date(deadline)
+  const months =
+    (end.getUTCFullYear() - start.getUTCFullYear()) * 12 + end.getUTCMonth() - start.getUTCMonth()
+  const forward = end.getUTCDate() >= start.getUTCDate()
+  const base = forward ? start : end
+  const day = Math.max(start.getUTCDate(), end.getUTCDate())
+  function anchor(offset: number) {
+    const last = new Date(base)
+    last.setUTCMonth(base.getUTCMonth() + offset + 1, 0)
+    return last.setUTCDate(Math.min(day, last.getUTCDate()))
+  }
+  const boundary = anchor(0)
+  const span = BigInt(boundary - anchor(-1))
+  const partial = BigInt(boundary - base.getTime())
+  const duration = BigInt(months) * span + (forward ? partial : -partial)
+  const pace = Number((BigInt(remaining) * span + duration - 1n) / duration)
+  return Number.isSafeInteger(pace) ? pace : null
 }

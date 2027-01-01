@@ -137,6 +137,16 @@ test.describe('Transactions and its Upcoming tab', () => {
   })
 })
 
+// Each retired address is an independent cold entry point. Start every redirect
+// from the same settled Home instead of leaving history from another redirect.
+for (const [from, to] of OLD_ADDRESSES) {
+  test(`old address ${from} lands on ${to}`, async ({ page, routeReads }) => {
+    await page.goto(from)
+    await expect(page).toHaveURL(to)
+    await routeReads.wait()
+  })
+}
+
 test.describe('desktop native navigation', () => {
   test.skip(({ isMobile }) => isMobile, 'Desktop rail is hidden on mobile')
 
@@ -189,19 +199,6 @@ test.describe('desktop native navigation', () => {
         await page.goto(path)
         await expect(page).toHaveURL(path)
         await expectDesktopRoute(page, title, place)
-        await routeReads.wait()
-      })
-    }
-  })
-
-  test('old addresses of moved and retired pages land on their new home', async ({
-    page,
-    routeReads,
-  }) => {
-    for (const [from, to] of OLD_ADDRESSES) {
-      await test.step(from, async () => {
-        await page.goto(from)
-        await expect(page).toHaveURL(to)
         await routeReads.wait()
       })
     }

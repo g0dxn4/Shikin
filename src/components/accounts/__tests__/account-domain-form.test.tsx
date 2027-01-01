@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AccountForm } from '../account-form'
 import { useCurrencyStore } from '@/stores/currency-store'
@@ -31,7 +31,8 @@ const account: Account = {
 async function select(label: string, option: string) {
   const user = userEvent.setup()
   await user.click(screen.getByLabelText(label))
-  await user.click(await screen.findByRole('option', { name: option }))
+  const listbox = await screen.findByRole('listbox')
+  await user.click(await within(listbox).findByRole('option', { name: option }))
 }
 describe('account ownership and observed-date form wiring', () => {
   it('demands an explicit informed ownership choice for a new portfolio', async () => {

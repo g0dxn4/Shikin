@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { PageToolbar } from '@/components/ui/native-layout'
@@ -47,8 +47,16 @@ export function ReportsPage() {
     )
   }, [rawTab, tab, setSearchParams])
 
+  // Keyboard focus can move twice before the router renders the first navigation.
+  // Compare against the latest request, then resync on committed Back/Forward changes.
+  const requestedTab = useRef(tab)
+  useLayoutEffect(() => {
+    requestedTab.current = tab
+  }, [tab])
+
   const selectTab = (next: ReportsTab) => {
-    if (next === tab) return
+    if (next === requestedTab.current) return
+    requestedTab.current = next
     setSearchParams((current) => {
       const params = new URLSearchParams(current)
       if (next === 'overview') params.delete('tab')

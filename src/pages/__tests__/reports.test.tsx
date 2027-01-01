@@ -423,6 +423,26 @@ describe('Reports tabs', () => {
     expect(router.state.location.search).toBe('?tab=net-worth')
   })
 
+  it('keeps the last keyboard selection when End and Home arrive before a render', async () => {
+    const router = renderReportsAt('/reports?filter=kept')
+    await screen.findAllByText('Complete')
+    const overview = screen.getByRole('tab', { name: 'Overview' })
+    const heatmap = screen.getByRole('tab', { name: 'Heatmap' })
+    overview.focus()
+    await act(async () => {
+      fireEvent.keyDown(overview, { key: 'End' })
+      expect(heatmap).toHaveFocus()
+      fireEvent.keyDown(heatmap, { key: 'Home' })
+    })
+    expect(router.state.location.search).toBe('?filter=kept')
+    expect(overview).toHaveFocus()
+    expect(overview).toHaveAttribute('aria-selected', 'true')
+    await act(async () => {
+      await router.navigate(-1)
+    })
+    expect(router.state.location.search).toBe('?filter=kept&tab=heatmap')
+  })
+
   it('replaces an unknown tab with Overview without adding a history entry', async () => {
     const router = renderReportsAt('/reports?tab=goals')
     await waitFor(() => expect(router.state.location.search).toBe(''))

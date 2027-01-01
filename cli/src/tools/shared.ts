@@ -370,7 +370,7 @@ export function writeAuditLog(input: AuditLogInput): { id: string; createdAt: st
     [
       id,
       requireNonEmptyText(input.entity, 'Audit entity'),
-      optionalText(input.entityId),
+      input.entityId?.trim() ? input.entityId : null,
       requireNonEmptyText(input.action, 'Audit action'),
       input.before === undefined ? null : safeJsonStringify(input.before),
       input.after === undefined ? null : safeJsonStringify(input.after),

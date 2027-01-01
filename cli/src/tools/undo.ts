@@ -145,6 +145,15 @@ function undoGuidance(entry: AuditLogRow) {
   return 'Review this change with audit-show and correct the item directly.'
 }
 
+// Older writers could trim the audit key while leaving the snapshot untouched.
+// An update also needs both versions to refer to the same stored row.
+function matchesUndoTarget(entry: AuditLogRow, sourceId: string, beforeId?: string) {
+  return (
+    (entry.entity_id === null || entry.entity_id === sourceId) &&
+    (entry.action !== 'update' || beforeId === sourceId)
+  )
+}
+
 function buildUndoPlan(entry: AuditLogRow): UndoPlan | ReturnType<typeof failure> {
   if (!supportedAuditEntity(entry.entity) || !supportedAuditAction(entry.action)) {
     return failure(
@@ -172,7 +181,7 @@ function buildUndoPlan(entry: AuditLogRow): UndoPlan | ReturnType<typeof failure
     const beforeTx = transactionSnapshotFromAudit(before)
     const afterTx = transactionSnapshotFromAudit(after)
     const sourceTx = entry.action === 'delete' ? beforeTx : afterTx
-    if (!sourceTx) {
+    if (!sourceTx || !matchesUndoTarget(entry, sourceTx.id, beforeTx?.id)) {
       return failure(
         'unsupported_undo_snapshot',
         `Audit entry ${entry.id} does not contain the transaction snapshot required for undo.`
@@ -274,7 +283,7 @@ function buildUndoPlan(entry: AuditLogRow): UndoPlan | ReturnType<typeof failure
   const beforeStatement = statementSnapshotFromAudit(before)
   const afterStatement = statementSnapshotFromAudit(after)
   const sourceStatement = entry.action === 'delete' ? beforeStatement : afterStatement
-  if (!sourceStatement) {
+  if (!sourceStatement || !matchesUndoTarget(entry, sourceStatement.id, beforeStatement?.id)) {
     return failure(
       'unsupported_undo_snapshot',
       `Audit entry ${entry.id} does not contain the credit-card statement snapshot required for undo.`

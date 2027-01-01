@@ -78,6 +78,34 @@ beforeEach(() => {
 afterEach(() => state.db?.close())
 
 describe('CLI undo restores subcategories and split parts of CLI entries', () => {
+  it('records and undoes a padded transaction without affecting its neighbor', async () => {
+    state.db!.exec(`INSERT INTO transactions (id,account_id,type,amount,currency,description,date,status)
+      VALUES (' t ','a','expense',15,'USD','Other','2026-01-02','posted')`)
+    const before = ledgerDump()
+    const transactionId = ' t '
+    expect(await run(deleteTransaction, { transactionId, apply: true })).toMatchObject({
+      success: true,
+    })
+    expect(dump('audit_log')).toMatchObject([{ entity_id: transactionId }])
+    expect(await run(undo, { transactionId, apply: true })).toMatchObject({ success: true })
+    expect(ledgerDump()).toEqual(before)
+  })
+
+  it('rejects an older deletion whose audit key and saved transaction disagree', async () => {
+    expect(await run(deleteTransaction, { transactionId: 't', apply: true })).toMatchObject({
+      success: true,
+    })
+    state.db!.exec("UPDATE audit_log SET entity_id='other' WHERE action='delete'")
+    const before = state.db!.serialize()
+    for (const apply of [false, true]) {
+      expect(await run(undo, { transactionId: 'other', apply })).toMatchObject({
+        success: false,
+        reason: 'unsupported_undo_snapshot',
+      })
+      expect(state.db!.serialize().equals(before)).toBe(true)
+    }
+  })
+
   it('restores the recurring marker and balance after deleting a generated bill', async () => {
     state.db!
       .exec(`INSERT INTO recurring_rules (id, description, amount, currency, type, frequency, next_date, end_date, account_id)

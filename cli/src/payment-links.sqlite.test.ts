@@ -31,11 +31,12 @@ vi.mock('./notebook.js', () => ({
   listNotes: vi.fn(),
 }))
 
+import { undo } from './tools/undo.js'
 import { creditCardsTools } from './tools/credit-cards.js'
 import { accountsTools } from './tools/accounts.js'
 import { correctTransactionMetadata } from './transaction-corrections.js'
 
-const tools = [...creditCardsTools, ...accountsTools, correctTransactionMetadata]
+const tools = [...creditCardsTools, ...accountsTools, correctTransactionMetadata, undo]
 const run = (name: string, input: Record<string, unknown>) => {
   const tool = tools.find((item) => item.name === name)!
   return tool.execute(tool.schema.parse(input))
@@ -113,6 +114,26 @@ describe('card statement payment links on real SQLite', () => {
       { id: 's1', paid_amount: 0 },
       { id: ' s1 ', paid_amount: 175 },
     ])
+  })
+
+  it('refuses a trimmed statement audit even if the other ID exists', async () => {
+    statement('s1')
+    statement('s2')
+    state.db!.exec("UPDATE credit_card_statements SET id=' s1 ' WHERE id='s2'")
+    expect(
+      await run('update-credit-card-statement', { statementId: ' s1 ', minimumPayment: 4.5 })
+    ).toMatchObject({ success: true })
+    expect.soft(rows('audit_log')).toMatchObject([{ entity_id: ' s1 ' }])
+    // An older writer stripped whitespace on the audit key alone.
+    state.db!.exec("UPDATE audit_log SET entity_id='s1' WHERE action='update'")
+    const before = snapshot()
+    for (const apply of [false, true]) {
+      expect(await run('undo', { statementId: 's1', apply })).toMatchObject({
+        success: false,
+        reason: 'unsupported_undo_snapshot',
+      })
+      expect(snapshot()).toEqual(before)
+    }
   })
 
   it('declares exact trigger-maintained effects and read-only listing', () => {

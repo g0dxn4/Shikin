@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { test } from './fixtures/route-read-settlement'
+import { test, type RouteReadSettlement } from './fixtures/route-read-settlement'
 
 interface SurveyRoute {
   path: string
@@ -60,12 +60,22 @@ async function expectDesktopRoute(page: Page, title: string, link: string) {
   ).toBeVisible()
 }
 
-test.beforeEach(async ({ page, routeReads }) => {
+// Register inside each suite after its device check. Excluded cases must
+// never start the application or leave Home reads behind.
+async function openSettledHome({
+  page,
+  routeReads,
+}: {
+  page: Page
+  routeReads: RouteReadSettlement
+}) {
   await page.goto('/')
+  await page.locator('[data-summary-strip]').waitFor()
   await routeReads.wait()
-})
+}
 
 test.describe('Transactions and its Upcoming tab', () => {
+  test.beforeEach(openSettledHome)
   for (const legacy of ['/bills', '/bill-calendar']) {
     test(`${legacy} replaces itself with the Upcoming tab and keeps focus and history`, async ({
       page,
@@ -139,23 +149,27 @@ test.describe('Transactions and its Upcoming tab', () => {
 
 // Each retired address is an independent cold entry point. Start every redirect
 // from the same settled Home instead of leaving history from another redirect.
-for (const [from, to] of OLD_ADDRESSES) {
-  test(`old address ${from} lands on ${to}`, async ({ page, routeReads }) => {
-    await page.goto(from)
-    await expect(page).toHaveURL(to)
-    if (to === '/') {
-      await page
-        .locator(
-          '[data-summary-strip] > section[aria-labelledby="overview-upcoming-heading"][aria-busy="false"]'
-        )
-        .waitFor()
-    }
-    await routeReads.wait()
-  })
-}
+test.describe('retired addresses', () => {
+  test.beforeEach(openSettledHome)
+  for (const [from, to] of OLD_ADDRESSES) {
+    test(`old address ${from} lands on ${to}`, async ({ page, routeReads }) => {
+      await page.goto(from)
+      await expect(page).toHaveURL(to)
+      if (to === '/') {
+        await page
+          .locator(
+            '[data-summary-strip] > section[aria-labelledby="overview-upcoming-heading"][aria-busy="false"]'
+          )
+          .waitFor()
+      }
+      await routeReads.wait()
+    })
+  }
+})
 
 test.describe('desktop native navigation', () => {
   test.skip(({ isMobile }) => isMobile, 'Desktop rail is hidden on mobile')
+  test.beforeEach(openSettledHome)
 
   test('shows the five places and Settings, with no More pages menu', async ({ page }) => {
     const rail = page.getByRole('complementary', { name: 'Primary navigation' })
@@ -244,6 +258,7 @@ test.describe('desktop native navigation', () => {
 
 test.describe('mobile native navigation', () => {
   test.skip(({ isMobile }) => !isMobile, 'Mobile navigation is hidden on desktop')
+  test.beforeEach(openSettledHome)
 
   test('indicates the proper place on in-place tabs', async ({ page, routeReads }) => {
     const bottomNav = page.getByRole('navigation', { name: 'Mobile primary navigation' })

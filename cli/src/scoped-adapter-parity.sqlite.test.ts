@@ -238,6 +238,17 @@ describe('scoped CLI/frontend adapter parity', () => {
     })
   })
 
+  it('rounds budget usage once from the stored centavos', async () => {
+    state.db.exec(`
+      UPDATE transactions SET amount=29 WHERE id='expense';
+      UPDATE budgets SET amount=200 WHERE id='plan';
+    `)
+    const { cli, projected } = await budgets()
+    expect(projected).toMatchObject({ spent: 29, remaining: 171, percentUsed: 15 })
+    expect(cli.budgets[0]).toMatchObject({ spentAmount: 0.29, remaining: 1.71, percentUsed: 15 })
+    expect(projected.result).toEqual(cli.budgets[0].spending)
+  })
+
   it('projects the same MXN 250/750 actuals and stored budget remaining without writes', async () => {
     const omitted = await actuals({ currency: undefined })
     expectActualParity(omitted.frontend, omitted.cli)

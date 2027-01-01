@@ -17,3 +17,15 @@ export function parseDecimalCentavos(token: string): DecimalCentavosResult {
   if (!Number.isSafeInteger(centavos)) return { ok: false, reason: 'unsafe_centavos' }
   return { ok: true, centavos: sign === '-' && centavos !== 0 ? -centavos : centavos }
 }
+
+/** Round the signed ratio once, with half-percent ties toward positive infinity. */
+export function centavoPercent(amount: number, limit: number): number {
+  if (!Number.isSafeInteger(amount) || !Number.isSafeInteger(limit) || limit <= 0)
+    throw new RangeError('Expected integer centavos and a positive limit')
+  const denominator = BigInt(limit)
+  const numerator = BigInt(Math.abs(amount)) * 100n
+  // For negative amounts an exact tie rounds toward zero.
+  const offset = (denominator - (amount < 0 ? 1n : 0n)) / 2n
+  const rounded = Number((numerator + offset) / denominator)
+  return amount < 0 ? -rounded : rounded
+}

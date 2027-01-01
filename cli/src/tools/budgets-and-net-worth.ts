@@ -1,4 +1,5 @@
 import {
+  centavoPercent,
   budgetAuditSnapshot,
   BudgetDefinitionError,
   MAX_BUDGET_AMOUNT,
@@ -581,7 +582,7 @@ const getBudgetStatus: ToolDefinition = {
           percentUsed:
             spent === null || limitCentavos === null || limitCentavos === 0
               ? null
-              : Math.round((spent / limitCentavos) * 100),
+              : centavoPercent(spent, limitCentavos),
           isOverBudget: remaining === null ? null : remaining < 0,
           periodStart: result.window.start,
           periodEnd: result.window.end,

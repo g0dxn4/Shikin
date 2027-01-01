@@ -1,4 +1,5 @@
 import {
+  centavoPercent,
   FX_CURRENCIES,
   FX_RATE_SELECT,
   resolveBudgetScope,
@@ -172,7 +173,7 @@ export function projectBudget(
     remaining:
       limitCentavos !== null && spent !== null ? sumScopedCentavos([limitCentavos, -spent]) : null,
     percentUsed:
-      limitCentavos !== null && spent !== null ? Math.round((spent / limitCentavos) * 100) : null,
+      limitCentavos !== null && spent !== null ? centavoPercent(spent, limitCentavos) : null,
   }
 }
 export interface ScopedReadInput {

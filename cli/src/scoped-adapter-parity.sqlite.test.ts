@@ -238,6 +238,20 @@ describe('scoped CLI/frontend adapter parity', () => {
     })
   })
 
+  it('changes only the budget identified by the exact status key', async () => {
+    state.db.exec(`INSERT INTO budgets (id,name,amount,currency,period)
+      VALUES (' plan ','Other plan',2300,'MXN','monthly')`)
+    const input = { budgetId: ' plan ' }
+    expect((await run('get-budget-status', input)).budgets).toMatchObject([
+      { id: ' plan ', budgetAmount: 23 },
+    ])
+    expect(await run('upsert-budget', { ...input, amount: 31 })).toMatchObject({ success: true })
+    expect(state.db.prepare('SELECT id,amount FROM budgets ORDER BY id').all()).toEqual([
+      { id: ' plan ', amount: 3100 },
+      { id: 'plan', amount: 100000 },
+    ])
+  })
+
   it('preserves a single centavo of savings between adjacent large balances', async () => {
     state.db.exec(`
       UPDATE transactions SET amount=9007199254740990 WHERE id='expense';

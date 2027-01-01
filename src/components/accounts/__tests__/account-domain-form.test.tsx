@@ -38,7 +38,9 @@ describe('account ownership and observed-date form wiring', () => {
     const submit = vi.fn(),
       user = userEvent.setup()
     render(<AccountForm onSubmit={submit} />)
-    await user.type(screen.getByLabelText('form.name'), 'Synthetic portfolio')
+    fireEvent.change(screen.getByLabelText('form.name'), {
+      target: { value: 'Synthetic portfolio' },
+    })
     await select('form.type', 'types.investment')
     await user.click(screen.getByRole('button', { name: 'actions.save' }))
     expect(submit).not.toHaveBeenCalled()
@@ -48,6 +50,7 @@ describe('account ownership and observed-date form wiring', () => {
     await waitFor(() =>
       expect(submit).toHaveBeenCalledWith(
         expect.objectContaining({
+          name: 'Synthetic portfolio',
           type: 'investment',
           valuationMode: 'portfolio_snapshot',
           accountMode: 'transactional',

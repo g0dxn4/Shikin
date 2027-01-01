@@ -321,6 +321,13 @@ test.describe('look', () => {
           }, language)
           await page.setViewportSize(VIEWPORTS[1])
           await page.goto(route.path)
+          // At 1366px the detail sheet lives outside the main route. Its monthly
+          // table is rendered only after the selected budget's history arrives.
+          const history =
+            route.name === 'budget selection'
+              ? page.locator(`[data-budget-pane="${BUDGET_ID}"]`).getByRole('table')
+              : null
+          if (history) await history.waitFor()
           await routeReads.wait()
           await expect(page.locator('html')).toHaveAttribute('lang', language)
           await applyAppearance(page, appearance)
@@ -328,6 +335,11 @@ test.describe('look', () => {
           for (const viewport of VIEWPORTS) {
             await test.step(`${viewport.width}px`, async () => {
               await settleLayout(page, viewport)
+              // Moving between sheet and dock can remount the detail.
+              if (history) {
+                await expect(history).toBeVisible()
+                await routeReads.wait()
+              }
               const findings = await readLayoutFindings(page)
               expect(findings.overflow, 'document scrolls sideways').toBeLessThanOrEqual(0)
               expect(findings.truncatedFigures, 'figures are clipped').toEqual([])

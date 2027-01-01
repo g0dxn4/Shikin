@@ -1649,9 +1649,12 @@ describe('Transactions', () => {
     await act(async () => {
       window.history.back()
     })
-    await waitFor(() => expect(params().get('type')).toBeNull())
+    // Back changes window.location before the router commits the new selection.
+    await waitFor(() => {
+      expect(params().get('type')).toBeNull()
+      expect(screen.getByLabelText('filters.type')).toHaveValue('all')
+    })
     expect(push).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('filters.type')).toHaveValue('all')
 
     replace.mockClear()
     await user.type(screen.getByLabelText('filters.search'), 'a')

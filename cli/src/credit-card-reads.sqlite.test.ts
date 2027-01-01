@@ -185,6 +185,77 @@ describe('credit card reads', () => {
 })
 
 describe('automation context reads', () => {
+  it.each(['summary', 'full'])('withholds only unsafe currency totals in %s', async (detail) => {
+    state.db.exec(`
+      DELETE FROM credit_card_statements;
+      UPDATE accounts SET balance = -9007199254740991 WHERE id = 'card';
+      INSERT INTO accounts (id, name, type, currency, balance)
+      VALUES ('other', 'Second', 'credit_card', 'USD', -2),
+             ('third', 'Third', 'credit_card', 'USD', -1),
+             ('safe', 'Safe', 'credit_card', 'EUR', -701);
+      INSERT INTO credit_card_statements
+        (id, account_id, statement_end_date, due_date, statement_balance, currency)
+      SELECT id, id, '2026-12-10', '2026-12-25', -balance, currency FROM accounts;
+      INSERT INTO investments
+        (id, symbol, name, type, shares, quantity_decimal, avg_cost_basis, avg_cost_basis_decimal,
+         cost_basis_known, currency)
+      VALUES ('a', 'A', 'First', 'stock', 1, '1', 9007199254740991, '90071992547409.91', 1, 'USD'),
+             ('b', 'B', 'Second', 'stock', 1, '1', 2, '0.02', 1, 'USD'),
+             ('c', 'C', 'Third', 'stock', 1, '1', 1, '0.01', 1, 'USD'),
+             ('d', 'D', 'Safe', 'stock', 1, '1', 701, '7.01', 1, 'EUR');
+    `)
+    const before = state.db.serialize()
+    const result = await run('automation-context', { detail })
+    expect(state.db.serialize().equals(before)).toBe(true)
+    const safe = { currency: 'EUR', amount: 7.01, amountCentavos: 701 }
+    const unsafe = { currency: 'USD', amount: null, amountCentavos: null }
+    expect(result.creditCards.summary).toMatchObject({
+      dueCount: 4,
+      dueComplete: false,
+      totalDueByCurrency: [
+        { ...safe, dueComplete: true },
+        { ...unsafe, dueComplete: false },
+      ],
+    })
+    expect(result.support.debt.summary.totalDebtByCurrency).toMatchObject([
+      safe,
+      { ...unsafe, reason: 'unsafe_amount' },
+    ])
+    expect(result.support.investments.summary.costBasisByCurrency).toMatchObject([
+      { ...safe, complete: true },
+      { ...unsafe, complete: false, unknownHoldingCount: 0 },
+    ])
+    for (const section of ['creditCards', 'support.debt', 'support.investments']) {
+      expect(result.gaps).toContainEqual(
+        expect.objectContaining({ section, message: expect.stringMatching(/USD.*safe centavo/) })
+      )
+    }
+    if (detail === 'full') {
+      expect(result.creditCards.dues).toHaveLength(4)
+      expect(result.support.debt.debts).toHaveLength(4)
+      expect(result.support.investments.holdings[0].costBasisCentavos).toBe(Number.MAX_SAFE_INTEGER)
+    }
+  })
+
+  it('retains the known subtotal when one position exceeds safe centavos', async () => {
+    state.db.exec(`
+      INSERT INTO investments
+        (id, symbol, name, type, shares, quantity_decimal, avg_cost_basis, avg_cost_basis_decimal,
+         cost_basis_known, currency)
+      VALUES ('a', 'A', 'Large', 'stock', 2, '2', 9007199254740991, '90071992547409.91', 1, 'USD'),
+             ('b', 'B', 'Other', 'stock', 1, '1', 2, '0.02', 1, 'USD');
+    `)
+    const result = await run('automation-context', { detail: 'full' })
+    expect(result.support.investments.summary.costBasisByCurrency).toMatchObject([
+      { currency: 'USD', amountCentavos: 2, complete: false, unknownHoldingCount: 1 },
+    ])
+    expect(result.support.investments.holdings).toMatchObject([
+      { id: 'a', costBasisCentavos: null },
+      { id: 'b', costBasisCentavos: 2 },
+    ])
+    expect(result.gaps).toContainEqual(expect.objectContaining({ section: 'support.investments' }))
+  })
+
   it('reports all 51 dues and status counts before either presentation cap', async () => {
     state.db.exec(`
       DELETE FROM credit_card_statements;

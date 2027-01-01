@@ -1,4 +1,5 @@
 import {
+  checkedBalanceAfterDelta,
   goalFundingPercent,
   goalProgressPercent,
   recurringEquivalentCentavos,
@@ -155,18 +156,39 @@ function stableJsonValue(value: unknown): unknown {
   )
 }
 
-function currencyTotalsSnapshot(totals: Map<string, number>) {
+type ContextTotals = Map<string, number | null>
+
+function currencyTotalsSnapshot(totals: ContextTotals) {
   return [...totals.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([currency, amountCentavos]) => ({
       currency,
-      amount: fromCentavos(amountCentavos),
+      amount: amountCentavos === null ? null : fromCentavos(amountCentavos),
       amountCentavos,
+      ...(amountCentavos === null ? { reason: 'unsafe_amount' } : {}),
     }))
 }
 
-function addCurrencyTotal(totals: Map<string, number>, currency: string, amountCentavos: number) {
-  totals.set(currency, (totals.get(currency) ?? 0) + amountCentavos)
+function addCurrencyTotal(
+  totals: ContextTotals,
+  currency: string,
+  amountCentavos: number,
+  section: string,
+  warnings: ContextWarning[]
+) {
+  const previous = totals.get(currency)
+  if (previous === null) return // A later row cannot restart an unsafe subtotal.
+  try {
+    totals.set(currency, checkedBalanceAfterDelta(previous ?? 0, amountCentavos))
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    totals.set(currency, null)
+    warnings.push({
+      section,
+      severity: 'gap',
+      message: `${currency} total unavailable because it exceeds the safe centavo range.`,
+    })
+  }
 }
 
 function getAccountsContext(redacted: boolean) {
@@ -261,8 +283,9 @@ function getBudgetsContext(redacted: boolean, summary: boolean, warnings: Contex
      WHERE b.is_active = 1
      ORDER BY b.period ASC, b.name ASC, b.id ASC`
   )
-  const totals = new Map<string, number>()
-  if (budgets.length === 1) addCurrencyTotal(totals, budgets[0].currency, budgets[0].amount)
+  const totals: ContextTotals = new Map()
+  if (budgets.length === 1)
+    addCurrencyTotal(totals, budgets[0].currency, budgets[0].amount, 'budgets', warnings)
 
   return {
     available: true,
@@ -479,7 +502,7 @@ function getCreditCardsContext(redacted: boolean, warnings: ContextWarning[]) {
     cardRows.filter((row) => row.dueReason === null).map((row) => row.card.id)
   )
 
-  const dueTotals = new Map<string, number>()
+  const dueTotals: ContextTotals = new Map()
   const dueCurrencies = new Set(cardRows.map((row) => row.currency).filter(Boolean))
   const paymentStatusCounts = { open: 0, partial: 0, paid: 0, overdue: 0 }
   let dueCount = 0
@@ -491,7 +514,7 @@ function getCreditCardsContext(redacted: boolean, warnings: ContextWarning[]) {
     if (dueCurrency) {
       dueCurrencies.add(dueCurrency)
       if (knownDueAccountIds.has(statement.account_id))
-        addCurrencyTotal(dueTotals, dueCurrency, due)
+        addCurrencyTotal(dueTotals, dueCurrency, due, 'creditCards', warnings)
     }
   }
 
@@ -561,7 +584,7 @@ function getCreditCardsContext(redacted: boolean, warnings: ContextWarning[]) {
       currency,
       amount: total === null ? null : fromCentavos(total),
       amountCentavos: total,
-      dueComplete: unknown.length === 0,
+      dueComplete: unknown.length === 0 && dueTotals.get(currency) !== null,
       cardsWithUnknownDue: unknown.map(({ id, name, reason }) => ({ id, name, reason })),
     }
   })
@@ -602,7 +625,7 @@ function getCreditCardsContext(redacted: boolean, warnings: ContextWarning[]) {
       cardCount: cards.length,
       statementCount: closedStatements.length,
       dueCount,
-      dueComplete: cardsWithUnknownDue.length === 0,
+      dueComplete: cardsWithUnknownDue.length === 0 && ![...dueTotals.values()].includes(null),
       cardsWithUnknownDue,
       totalDueByCurrency,
       paymentStatusCounts,
@@ -808,15 +831,16 @@ function getGoalsSupport(redacted: boolean, warnings: ContextWarning[]) {
   }
 }
 
-function getDebtSupport(redacted: boolean) {
+function getDebtSupport(redacted: boolean, warnings: ContextWarning[]) {
   const debts = query<CreditCardAccountContextRow>(
     `SELECT id, name, currency, balance, credit_limit, statement_closing_day, payment_due_day
      FROM accounts
      WHERE type = 'credit_card' AND is_archived = 0 AND balance < 0
      ORDER BY ABS(balance) DESC, name ASC, id ASC`
   )
-  const totals = new Map<string, number>()
-  for (const debt of debts) addCurrencyTotal(totals, debt.currency, Math.abs(debt.balance))
+  const totals: ContextTotals = new Map()
+  for (const debt of debts)
+    addCurrencyTotal(totals, debt.currency, Math.abs(debt.balance), 'support.debt', warnings)
 
   return {
     available: true,
@@ -893,7 +917,7 @@ function getInvestmentSupport(redacted: boolean, summary: boolean, warnings: Con
      FROM investments
      ORDER BY symbol ASC, id ASC`
   )
-  const costBasisTotals = new Map<string, number>()
+  const costBasisTotals: ContextTotals = new Map()
   const countByType = new Map<string, number>()
   const availableTools = [
     'list-investments',
@@ -907,16 +931,32 @@ function getInvestmentSupport(redacted: boolean, summary: boolean, warnings: Con
       holding.cost_basis_known === 1
         ? holding.avg_cost_basis_decimal?.trim() || decimalFromCentavos(holding.avg_cost_basis)
         : null
-    const costBasisCentavos =
-      avgCostBasisDecimal === null
-        ? null
-        : multiplyDecimalsToCentavos([
-            holding.quantity_decimal?.trim() || decimalFromNumber(holding.shares),
-            avgCostBasisDecimal,
-          ])
+    let costBasisCentavos: number | null = null
+    if (avgCostBasisDecimal !== null) {
+      try {
+        costBasisCentavos = multiplyDecimalsToCentavos([
+          holding.quantity_decimal?.trim() || decimalFromNumber(holding.shares),
+          avgCostBasisDecimal,
+        ])
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error
+        warnings.push({
+          section: 'support.investments',
+          severity: 'gap',
+          message: `Holding ${holding.id} cost basis exceeds the supported range.`,
+        })
+      }
+    }
     if (costBasisCentavos === null)
       unknownCosts.set(holding.currency, (unknownCosts.get(holding.currency) ?? 0) + 1)
-    else addCurrencyTotal(costBasisTotals, holding.currency, costBasisCentavos)
+    else
+      addCurrencyTotal(
+        costBasisTotals,
+        holding.currency,
+        costBasisCentavos,
+        'support.investments',
+        warnings
+      )
     countByType.set(holding.type, (countByType.get(holding.type) ?? 0) + 1)
     if (!summary && holdingDetails.length < ASSISTANT_CONTEXT_ITEM_LIMIT) {
       holdingDetails.push({
@@ -959,7 +999,7 @@ function getInvestmentSupport(redacted: boolean, summary: boolean, warnings: Con
             currency,
             amount: amountCentavos === null ? null : fromCentavos(amountCentavos),
             amountCentavos,
-            complete: unknownHoldingCount === 0,
+            complete: unknownHoldingCount === 0 && amountCentavos !== null,
             unknownHoldingCount,
           }
         }),
@@ -1104,7 +1144,7 @@ export const automationContext: ToolDefinition = {
     const recurring = await getRecurringContext(redacted, warnings)
     const support = {
       goals: getGoalsSupport(redacted, warnings),
-      debt: getDebtSupport(redacted),
+      debt: getDebtSupport(redacted, warnings),
       investments: getInvestmentSupport(redacted, summary, warnings),
     }
     const supportSummary = getSupportSummary(support)

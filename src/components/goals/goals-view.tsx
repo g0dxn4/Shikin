@@ -9,7 +9,7 @@ import { usePageReady } from '@/hooks/use-page-ready'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { ErrorState } from '@/components/ui/error-state'
 import { useUIStore } from '@/stores/ui-store'
-import { useGoalStore } from '@/stores/goal-store'
+import { GoalChangedError, useGoalStore, type GoalWithProgress } from '@/stores/goal-store'
 import { useCurrencyStore } from '@/stores/currency-store'
 import { getErrorMessage } from '@/lib/errors'
 import { GoalCollection } from '@/components/goals/goal-collection'
@@ -63,7 +63,7 @@ export function GoalsView({ panel }: { panel?: HTMLAttributes<HTMLDivElement> })
   const { openGoalDialog } = useUIStore()
   const { goals, isLoading, loaded, fetchError, fetch, remove } = useGoalStore()
   const mainCurrency = useCurrencyStore((state) => state.mainCurrency)
-  const [deleteId, setDeleteId] = useState<string | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<GoalWithProgress | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
   const [visibleGoalCount, setVisibleGoalCount] = useState(GOALS_PAGE_SIZE)
   const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null)
@@ -78,14 +78,19 @@ export function GoalsView({ panel }: { panel?: HTMLAttributes<HTMLDivElement> })
   const summary = summarizeGoalAuthority(goals, mainCurrency)
 
   const handleDelete = async () => {
-    if (!deleteId) return
+    if (!pendingDelete) return
     setIsDeleting(true)
     try {
-      await remove(deleteId)
+      await remove(pendingDelete.id, pendingDelete)
       toast.success(t('toast.deleted'))
-      setDeleteId(null)
+      setPendingDelete(null)
     } catch (error) {
-      toast.error(getErrorMessage(error, t('toast.error')))
+      if (error instanceof GoalChangedError) {
+        setPendingDelete(null)
+        toast.error(t('error.deleteChanged'))
+      } else {
+        toast.error(getErrorMessage(error, t('toast.error')))
+      }
     } finally {
       setIsDeleting(false)
     }
@@ -153,7 +158,7 @@ export function GoalsView({ panel }: { panel?: HTMLAttributes<HTMLDivElement> })
             pageSize={GOALS_PAGE_SIZE}
             onSelect={setSelectedGoalId}
             onEdit={openGoalDialog}
-            onDelete={setDeleteId}
+            onDelete={setPendingDelete}
             onShowMore={() => setVisibleGoalCount((count) => count + GOALS_PAGE_SIZE)}
           />
         </div>
@@ -161,8 +166,8 @@ export function GoalsView({ panel }: { panel?: HTMLAttributes<HTMLDivElement> })
 
       <Suspense fallback={null}>
         <ConfirmDialog
-          open={!!deleteId}
-          onOpenChange={(open) => !open && setDeleteId(null)}
+          open={!!pendingDelete}
+          onOpenChange={(open) => !open && setPendingDelete(null)}
           title={t('deleteGoal')}
           description={t('deleteConfirm')}
           confirmLabel={t('deleteGoal')}

@@ -22,7 +22,7 @@ interface GoalCollectionProps {
   summary: GoalSummary
   onSelect: (id: string) => void
   onEdit: (id: string) => void
-  onDelete: (id: string) => void
+  onDelete: (goal: GoalWithProgress) => void
   onShowMore: () => void
   pageSize: number
 }
@@ -164,7 +164,7 @@ export function GoalCollection({
                     variant="ghost"
                     size="icon"
                     className="text-destructive hover:text-destructive h-11 w-11"
-                    onClick={() => onDelete(goal.id)}
+                    onClick={() => onDelete(goal)}
                     aria-label={`${tCommon('actions.delete')} ${goal.name}`}
                   >
                     <Trash2 aria-hidden="true" />

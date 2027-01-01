@@ -2,7 +2,7 @@ import { goalProgressPercent, sumGoalCentavos } from '@shikin/finance-core'
 import { assertFxCurrency } from '@shikin/finance-core/fx'
 import dayjs from 'dayjs'
 import { create } from 'zustand'
-import { query, execute, withTransaction, type TransactionClient } from '@/lib/database'
+import { query, withTransaction, type TransactionClient } from '@/lib/database'
 import { getErrorMessage } from '@/lib/errors'
 import { generateId } from '@/lib/ulid'
 import { toCentavos } from '@/lib/money'
@@ -55,13 +55,23 @@ interface GoalState {
   fetch: () => Promise<void>
   add: (data: GoalFormData) => Promise<void>
   update: (id: string, data: GoalFormData, opened: Goal) => Promise<void>
-  remove: (id: string) => Promise<void>
+  remove: (id: string, opened: Goal) => Promise<void>
   getById: (id: string) => GoalWithProgress | undefined
 }
 
 export class GoalChangedError extends Error {
   constructor() {
     super('The goal changed or was deleted. Nothing was saved.')
+  }
+}
+
+async function assertGoalUnchanged(tx: TransactionClient, id: string, opened: Goal) {
+  // Compare every stored field with the opening snapshot. Timestamps may be blank or tied.
+  const [stored] = await tx.query<Goal>('SELECT * FROM goals WHERE id = $1', [id])
+  if (!stored || !opened) throw new GoalChangedError()
+  stored.currency = requiredGoalCurrency(stored)
+  for (const key of Object.keys(stored) as (keyof Goal)[]) {
+    if (opened[key] !== stored[key]) throw new GoalChangedError()
   }
 }
 
@@ -235,13 +245,8 @@ export const useGoalStore = create<GoalState>((set, get) => ({
     try {
       const now = new Date().toISOString()
       await withTransaction(async (tx) => {
-        // Compare every stored field with the opening snapshot. Timestamps may be blank or tied.
-        const [stored] = await tx.query<Goal>('SELECT * FROM goals WHERE id = $1', [id])
-        if (!stored || !opened || data.currency !== opened.currency) throw new GoalChangedError()
-        stored.currency = requiredGoalCurrency(stored)
-        for (const key of Object.keys(stored) as (keyof Goal)[]) {
-          if (opened[key] !== stored[key]) throw new GoalChangedError()
-        }
+        await assertGoalUnchanged(tx, id, opened)
+        if (data.currency !== opened.currency) throw new GoalChangedError()
         const { target, current } = await checkedGoalAmounts(tx, data, id)
         const { rowsAffected } = await tx.execute(
           `UPDATE goals SET name = ?, target_amount = ?, current_amount = ?, deadline = ?, account_id = ?, icon = ?, color = ?, notes = ?, updated_at = ? WHERE id = ?`,
@@ -277,10 +282,14 @@ export const useGoalStore = create<GoalState>((set, get) => ({
     }
   },
 
-  remove: async (id) => {
+  remove: async (id, opened) => {
     set({ error: null })
     try {
-      await execute('DELETE FROM goals WHERE id = ?', [id])
+      await withTransaction(async (tx) => {
+        await assertGoalUnchanged(tx, id, opened)
+        const { rowsAffected } = await tx.execute('DELETE FROM goals WHERE id = $1', [id])
+        if (rowsAffected !== 1) throw new GoalChangedError()
+      })
       try {
         await get().fetch()
       } catch {
@@ -288,6 +297,11 @@ export const useGoalStore = create<GoalState>((set, get) => ({
       }
     } catch (error) {
       set({ error: getErrorMessage(error) })
+      if (error instanceof GoalChangedError) {
+        await get()
+          .fetch()
+          .catch(() => {})
+      }
       throw error
     }
   },

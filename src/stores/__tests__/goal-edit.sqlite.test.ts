@@ -101,3 +101,19 @@ it('accepts a fresh edit after reviewing another client’s contribution', async
   await store().update('g', { ...draft, currentAmount: 110 }, opened)
   expect(snapshot().goals).toMatchObject([{ name: 'Renamed', current_amount: 11000 }])
 })
+
+it.each([false, true])(
+  'keeps a contribution made during delete confirmation (store refreshed: %s)',
+  async (refresh) => {
+    const opened = store().getById('g')!
+    other.exec("UPDATE goals SET current_amount = current_amount + 1 WHERE id = 'g'")
+    if (refresh) await store().fetch()
+    const before = snapshot()
+    await expect(store().remove('g', opened)).rejects.toThrow(/changed or was deleted/i)
+    expect(snapshot()).toEqual(before)
+    const reviewed = store().getById('g')!
+    expect(reviewed.current_amount).toBe(10001)
+    await store().remove('g', reviewed)
+    expect(snapshot().goals).toEqual([])
+  }
+)

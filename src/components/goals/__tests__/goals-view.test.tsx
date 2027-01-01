@@ -38,6 +38,7 @@ vi.mock('@/stores/ui-store', () => ({
 }))
 
 vi.mock('@/stores/goal-store', () => ({
+  GoalChangedError: class extends Error {},
   useGoalStore: () => ({
     goals: mockGoals,
     isLoading: mockIsLoading,
@@ -496,13 +497,15 @@ describe('GoalsView', () => {
       },
     ]
 
-    render(<GoalsView />)
-
+    const { rerender } = render(<GoalsView />)
+    const original = mockGoals[0]
     await user.click(screen.getByLabelText('actions.delete Emergency Fund'))
+    mockGoals = [{ ...original, current_amount: 5001 }]
+    rerender(<GoalsView />)
     await user.click(screen.getByText('Confirm'))
 
     await waitFor(() => {
-      expect(mockRemove).toHaveBeenCalledWith('goal-delete-fail')
+      expect(mockRemove).toHaveBeenCalledWith('goal-delete-fail', original)
       expect(toast.error).toHaveBeenCalledWith('Goal delete DB error')
     })
     expect(toast.success).not.toHaveBeenCalled()
@@ -590,6 +593,7 @@ describe('GoalsView', () => {
       }),
     ]
 
+    const original = mockGoals[1]
     render(<GoalsView />)
     await user.click(screen.getByRole('button', { name: /^Later/ }))
     await user.click(screen.getByLabelText('actions.delete Later'))
@@ -600,7 +604,7 @@ describe('GoalsView', () => {
     })
     expect(screen.queryByRole('heading', { name: 'Later' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('actions.delete Later')).not.toBeInTheDocument()
-    expect(mockRemove).toHaveBeenCalledWith('later')
+    expect(mockRemove).toHaveBeenCalledWith('later', original)
   })
 
   it('falls back safely when refresh removes the selection and when no goals remain', async () => {

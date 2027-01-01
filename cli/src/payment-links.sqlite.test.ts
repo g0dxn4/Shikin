@@ -95,6 +95,26 @@ beforeEach(() => {
 afterEach(() => state.db?.close())
 
 describe('card statement payment links on real SQLite', () => {
+  it('credits only the exact statement selected by ID', async () => {
+    statement('s1')
+    statement('s2')
+    state.db!.exec("UPDATE credit_card_statements SET id=' s1 ' WHERE id='s2'")
+    expect(
+      await run('record-card-payment', {
+        cardAccount: 'card',
+        statementId: ' s1 ',
+        mode: 'statement-payment-only',
+        amount: 1.75,
+        source: 'fixture',
+        note: 'paid by receipt',
+      })
+    ).toMatchObject({ success: true })
+    expect(rows('credit_card_statements')).toMatchObject([
+      { id: 's1', paid_amount: 0 },
+      { id: ' s1 ', paid_amount: 175 },
+    ])
+  })
+
   it('declares exact trigger-maintained effects and read-only listing', () => {
     for (const name of ['link-card-statement-payment', 'unlink-card-statement-payment']) {
       expect(tools.find((tool) => tool.name === name)?.effects?.writesTo).toEqual([

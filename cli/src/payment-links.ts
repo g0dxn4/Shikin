@@ -15,7 +15,7 @@ import type { ClassificationTypeRevision } from '@shikin/finance-core'
 import {
   applyGateFields,
   applyGatePreview,
-  boundedText,
+  boundedIdentifier,
   dayjs,
   execute,
   fromCentavos,
@@ -344,8 +344,8 @@ const linkCardStatementPayment: ToolDefinition = {
   description:
     'Allocate an existing eligible posted payment transaction to a credit-card statement without creating transactions or changing account balances.',
   schema: z.object({
-    statementId: boundedText('Statement ID', 'Credit card statement receiving evidence', 128),
-    transactionId: boundedText(
+    statementId: boundedIdentifier('Statement ID', 'Credit card statement receiving evidence', 128),
+    transactionId: boundedIdentifier(
       'Transaction ID',
       'Existing repayment transaction or validated matched alias',
       128
@@ -447,7 +447,7 @@ const unlinkCardStatementPayment: ToolDefinition = {
   description:
     'Void a statement payment allocation while retaining immutable historical IDs. Does not delete or change its transaction or account balances. Previews by default; pass apply:true to void. This cannot be undone; link the payment again to re-allocate it.',
   schema: z.object({
-    linkId: boundedText('Payment link ID', 'Active payment link to void', 128),
+    linkId: boundedIdentifier('Payment link ID', 'Active payment link to void', 128),
     auditSource: z.string().trim().min(1).max(120),
     auditNote: z.string().trim().min(1).max(1000),
     ...applyGateFields('unlink'),
@@ -544,12 +544,12 @@ const listCardStatementPaymentLinks: ToolDefinition = {
   description:
     'List active or historical credit-card statement payment evidence. This is a read-only operation.',
   schema: z.object({
-    statementId: boundedText(
+    statementId: boundedIdentifier(
       'Statement ID',
       'Filter by current or original statement ID',
       128
     ).optional(),
-    transactionId: boundedText(
+    transactionId: boundedIdentifier(
       'Transaction ID',
       'Filter by current or original canonical transaction ID',
       128

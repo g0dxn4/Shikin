@@ -15,6 +15,7 @@ import {
   fromCentavos,
   dayjs,
   nextDateForDay,
+  boundedIdentifier,
   boundedText,
   positiveMoneyAmount,
   nonNegativeMoneyAmount,
@@ -1034,16 +1035,16 @@ const recordCardPayment: ToolDefinition = {
   description:
     'Record or preview a credit-card payment as an accounting transfer, cleanup expense, or statement-only payment update.',
   schema: z.object({
-    fromAccount: boundedText(
+    fromAccount: boundedIdentifier(
       'Source account reference',
       'Paying account alias, ID, or exact name. Required unless mode is statement-payment-only',
       128
     ).optional(),
-    cardAccount: boundedText('Card account reference', 'Credit card alias, ID, or exact name', 128),
+    cardAccount: boundedIdentifier('Card account reference', 'Credit card alias, ID, or exact name', 128),
     amount: positiveMoneyAmount('Payment amount in the card currency unit'),
     date: isoDate('Payment date').optional(),
     mode: cardPaymentModeSchema.optional().default('transfer'),
-    statementId: boundedText('Statement ID', 'Statement to mark as paid', 128).optional(),
+    statementId: boundedIdentifier('Statement ID', 'Statement to mark as paid', 128).optional(),
     applyToLatestStatement: z
       .boolean()
       .optional()
@@ -1558,8 +1559,8 @@ const creditCardCycleExplain: ToolDefinition = {
   description:
     'Explain a credit-card statement cycle, due-date status, next upcoming due date, and optional purchase-date classification.',
   schema: z.object({
-    accountId: boundedText('Account ID', 'Credit card account ID', 128).optional(),
-    account: boundedText(
+    accountId: boundedIdentifier('Account ID', 'Credit card account ID', 128).optional(),
+    account: boundedIdentifier(
       'Account reference',
       'Credit card account alias, ID, or exact name',
       128
@@ -1678,8 +1679,8 @@ const createCreditCardStatement: ToolDefinition = {
   description:
     'Create a persisted credit-card statement with closing/due dates, statement balance, minimum payment, paid amount, status, source, and note.',
   schema: z.object({
-    accountId: boundedText('Account ID', 'Credit card account ID', 128).optional(),
-    account: boundedText(
+    accountId: boundedIdentifier('Account ID', 'Credit card account ID', 128).optional(),
+    account: boundedIdentifier(
       'Account reference',
       'Credit card account alias, ID, or exact name',
       128
@@ -1854,13 +1855,13 @@ const updateCreditCardStatement: ToolDefinition = {
   description:
     'Update a persisted credit-card statement, including paid amount and payment status.',
   schema: z.object({
-    statementId: boundedText('Statement ID', 'Credit card statement ID to update', 128),
-    accountId: boundedText(
+    statementId: boundedIdentifier('Statement ID', 'Credit card statement ID to update', 128),
+    accountId: boundedIdentifier(
       'Account ID',
       'Move statement to this credit card account ID',
       128
     ).optional(),
-    account: boundedText(
+    account: boundedIdentifier(
       'Account reference',
       'Move statement to this credit card account alias, ID, or exact name',
       128
@@ -2155,8 +2156,8 @@ const listCreditCardStatements: ToolDefinition = {
   name: 'list-credit-card-statements',
   description: 'List persisted credit-card statements with payment amounts and statuses.',
   schema: z.object({
-    accountId: boundedText('Account ID', 'Filter by credit card account ID', 128).optional(),
-    account: boundedText(
+    accountId: boundedIdentifier('Account ID', 'Filter by credit card account ID', 128).optional(),
+    account: boundedIdentifier(
       'Account reference',
       'Filter by credit card account alias, ID, or exact name',
       128
@@ -2263,7 +2264,7 @@ const deleteCreditCardStatement: ToolDefinition = {
   description:
     'Delete a persisted credit-card statement. Previews by default; pass apply:true to delete. The undo tool can restore it.',
   schema: z.object({
-    statementId: boundedText('Statement ID', 'Credit card statement ID to delete', 128),
+    statementId: boundedIdentifier('Statement ID', 'Credit card statement ID to delete', 128),
     source: z.string().trim().max(120).optional().describe('Optional source identifier'),
     note: z.string().trim().max(1000).optional().describe('Optional note'),
     ...applyGateFields('statement deletion'),

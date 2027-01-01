@@ -18,6 +18,7 @@ import {
   fromCentavos,
   dayjs,
   calendarDayDistance,
+  boundedIdentifier,
   boundedText,
   isoDate,
   positiveMoneyAmount,
@@ -379,7 +380,7 @@ export const bindTransactionImportIdentity: ToolDefinition = {
   description:
     'Preview and explicitly bind verified source/external-ID identity to one legacy transaction without inferring original financial content.',
   schema: z.object({
-    transactionId: boundedText('Transaction ID', 'Legacy transaction to bind', 128),
+    transactionId: boundedIdentifier('Transaction ID', 'Legacy transaction to bind', 128),
     sourceNamespace: boundedText(
       'Source namespace',
       'Case-sensitive source namespace; surrounding whitespace is ignored',
@@ -566,7 +567,7 @@ export const updateTransaction: ToolDefinition = {
   description:
     'Update an existing transaction. Use this when the user wants to change the amount, description, category, date, or other details of a transaction.',
   schema: z.object({
-    transactionId: boundedText('Transaction ID', 'The ID of the transaction to update', 128),
+    transactionId: boundedIdentifier('Transaction ID', 'The ID of the transaction to update', 128),
     amount: positiveMoneyAmount('Re-entered original amount in inputCurrency units').optional(),
     inputCurrency: z
       .string()
@@ -623,12 +624,12 @@ export const updateTransaction: ToolDefinition = {
       .max(128)
       .optional()
       .describe('New linked recurring rule ID. Pass an empty string to clear.'),
-    accountId: boundedText(
+    accountId: boundedIdentifier(
       'Account ID',
       'New account ID to move the transaction to',
       128
     ).optional(),
-    transferToAccountId: boundedText(
+    transferToAccountId: boundedIdentifier(
       'Transfer destination account ID',
       'Destination account ID for transfer transactions',
       128
@@ -1172,12 +1173,12 @@ export const matchTransferTransactions: ToolDefinition = {
   description:
     'Preview or atomically link an exact expense/income pair as one transfer while preserving the imported mirror as archived provenance.',
   schema: z.object({
-    sourceTransactionId: boundedText(
+    sourceTransactionId: boundedIdentifier(
       'Source transaction ID',
       'Expense transaction from the funding account',
       128
     ),
-    mirrorTransactionId: boundedText(
+    mirrorTransactionId: boundedIdentifier(
       'Mirror transaction ID',
       'Income transaction imported on the destination account',
       128
@@ -1458,7 +1459,7 @@ export const unmatchTransferTransactions: ToolDefinition = {
   description:
     'Preview or atomically reverse a matched transfer, restoring the source expense and archived income mirror without deleting statement provenance.',
   schema: z.object({
-    sourceTransactionId: boundedText(
+    sourceTransactionId: boundedIdentifier(
       'Source transaction ID',
       'Matched source transfer transaction ID',
       128
@@ -1712,7 +1713,7 @@ export const tagTransaction: ToolDefinition = {
   name: 'tag-transaction',
   description: 'Add a tag to an existing transaction using the transaction tags JSON field.',
   schema: z.object({
-    transactionId: boundedText('Transaction ID', 'Transaction ID to tag', 128),
+    transactionId: boundedIdentifier('Transaction ID', 'Transaction ID to tag', 128),
     tag: boundedText('Tag', 'Tag label to add', 120),
     source: boundedText('Source', 'Automation source or origin label', 120).optional(),
     note: boundedText('Note', 'Workflow changelog note', 500).optional(),
@@ -1798,7 +1799,7 @@ export const untagTransaction: ToolDefinition = {
   name: 'untag-transaction',
   description: 'Remove a tag from an existing transaction.',
   schema: z.object({
-    transactionId: boundedText('Transaction ID', 'Transaction ID to untag', 128),
+    transactionId: boundedIdentifier('Transaction ID', 'Transaction ID to untag', 128),
     tag: boundedText('Tag', 'Tag label or key to remove', 120),
     source: boundedText('Source', 'Automation source or origin label', 120).optional(),
     note: boundedText('Note', 'Workflow changelog note', 500).optional(),
@@ -1890,8 +1891,8 @@ export const createPlaceholderTransaction: ToolDefinition = {
     description: boundedText('Description', 'Placeholder description', 500)
       .optional()
       .default('Unknown transaction'),
-    accountId: boundedText('Account ID', 'Account ID to attach the placeholder to', 128).optional(),
-    account: boundedText(
+    accountId: boundedIdentifier('Account ID', 'Account ID to attach the placeholder to', 128).optional(),
+    account: boundedIdentifier(
       'Account reference',
       'Account alias, ID, or exact account name',
       200
@@ -2044,7 +2045,7 @@ export const resolvePlaceholderTransaction: ToolDefinition = {
   description:
     'Resolve an unresolved placeholder by updating the original transaction with final known details while preserving placeholder audit metadata.',
   schema: z.object({
-    transactionId: boundedText('Transaction ID', 'Placeholder transaction ID', 128),
+    transactionId: boundedIdentifier('Transaction ID', 'Placeholder transaction ID', 128),
     amount: positiveMoneyAmount('Resolved amount').optional(),
     type: z.enum(['expense', 'income']).optional(),
     description: boundedText('Description', 'Resolved transaction description', 500).optional(),
@@ -2199,7 +2200,7 @@ export const splitPlaceholderTransaction: ToolDefinition = {
   description:
     'Resolve an unresolved placeholder into multiple concrete transactions whose amounts exactly equal the original placeholder amount.',
   schema: z.object({
-    transactionId: boundedText('Transaction ID', 'Placeholder transaction ID', 128),
+    transactionId: boundedIdentifier('Transaction ID', 'Placeholder transaction ID', 128),
     splits: z
       .array(
         z.object({

@@ -12,6 +12,7 @@ import {
   transaction,
   fromCentavos,
   dayjs,
+  boundedIdentifier,
   boundedText,
   isoDateTimeWithOffset,
   resolveAccountId,
@@ -538,24 +539,24 @@ export const undo: ToolDefinition = {
     )
       .optional()
       .describe('Optional audit action filter. Currently maps to audit_log.action.'),
-    account: boundedText(
+    account: boundedIdentifier(
       'Account reference',
       'Optional account alias, ID, or exact name filter',
       128
     )
       .optional()
       .describe('Filter transaction/statement audit snapshots by account'),
-    transactionId: boundedText(
+    transactionId: boundedIdentifier(
       'Transaction ID',
       'Undo the latest audit entry for this transaction',
       128
     ).optional(),
-    statementId: boundedText(
+    statementId: boundedIdentifier(
       'Statement ID',
       'Undo the latest audit entry for this credit-card statement',
       128
     ).optional(),
-    auditId: boundedText('Audit ID', 'Undo this exact audit entry', 160).optional(),
+    auditId: boundedIdentifier('Audit ID', 'Undo this exact audit entry', 160).optional(),
     dryRun: z
       .boolean()
       .optional()

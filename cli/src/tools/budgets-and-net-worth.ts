@@ -32,6 +32,7 @@ import {
   generateId,
   toCentavos,
   fromCentavos,
+  boundedIdentifier,
   boundedText,
   dayjs,
   positiveMoneyAmount,
@@ -60,17 +61,9 @@ const scopeSchema = z
     excludeTags: z.array(z.string()).optional(),
   })
   .strict()
-function budgetIdentifier(label: string) {
-  return z
-    .string()
-    .min(1, `${label} is required`)
-    .max(128, `${label} must be 128 characters or fewer`)
-    .refine((id) => !!id.trim(), `${label} is required`)
-}
-
 const fields = {
-  budgetId: budgetIdentifier('Budget ID').describe('Stable budget ID').optional(),
-  categoryId: budgetIdentifier('Category ID').describe('Exact category ID').nullable().optional(),
+  budgetId: boundedIdentifier('Budget ID', 'Stable budget ID', 128).optional(),
+  categoryId: boundedIdentifier('Category ID', 'Exact category ID', 128).nullable().optional(),
   categoryName: boundedText('Category name', 'Category name', 120).optional(),
   scope: scopeSchema
     .optional()

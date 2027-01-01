@@ -155,9 +155,10 @@ export function validateCategory(
   )
     throw new Error(subcategoryMismatch)
 }
+const categoryIdentifier = () => z.string().min(1).refine((id) => !!id.trim())
 const splitSchema = z
   .object({
-    categoryId: z.string().trim().min(1),
+    categoryId: categoryIdentifier(),
     subcategoryId: z.string().nullable().optional(),
     amountCentavos: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     notes: z.string().max(1000).nullable().optional(),
@@ -170,8 +171,8 @@ const correctTransactionMetadataSchema = z
     clearCategory: z.boolean().optional(),
     clearSubcategory: z.boolean().optional(),
     clearNotes: z.boolean().optional(),
-    categoryId: z.string().trim().min(1).nullable().optional(),
-    subcategoryId: z.string().trim().min(1).nullable().optional(),
+    categoryId: categoryIdentifier().nullable().optional(),
+    subcategoryId: categoryIdentifier().nullable().optional(),
     notes: z.string().max(1000).nullable().optional(),
     reportingTreatment: z.enum(['normal', 'exclude_from_cashflow']).optional(),
     splits: z.array(splitSchema).min(2).optional(),

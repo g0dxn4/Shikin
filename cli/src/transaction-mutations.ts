@@ -26,6 +26,7 @@ import {
   toCentavos,
   fromCentavos,
   dayjs,
+  boundedIdentifier,
   boundedText,
   isoDate,
   positiveMoneyAmount,
@@ -789,17 +790,17 @@ export const addTransactionInputSchema = z.object({
     'Optional recurring rule ID linked to this transaction',
     128
   ).optional(),
-  accountId: boundedText(
+  accountId: boundedIdentifier(
     'Account ID',
     'Optional account ID to apply the transaction to. Required when multiple accounts exist.',
     128
   ).optional(),
-  account: boundedText(
+  account: boundedIdentifier(
     'Account alias',
     'Optional account alias, exact account ID, or exact account name. Required when multiple accounts exist.',
     128
   ).optional(),
-  transferToAccountId: boundedText(
+  transferToAccountId: boundedIdentifier(
     'Transfer destination account ID',
     'Destination account ID for transfer transactions. Required when type is transfer.',
     128

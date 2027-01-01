@@ -238,6 +238,61 @@ describe('scoped CLI/frontend adapter parity', () => {
     })
   })
 
+  it('uses the report IDs unchanged for contributor and transaction queries', async () => {
+    state.db.exec(`
+        INSERT INTO accounts (id,name,type,currency) VALUES (' bank ','Other','checking','MXN');
+        INSERT INTO categories (id,name,type) VALUES (' food ','Other food','expense');
+        INSERT INTO transactions (id,account_id,category_id,type,amount,currency,date,description)
+        VALUES ('other-expense',' bank ',' food ','expense',70,'MXN','2026-01-09','Other');
+        INSERT INTO budgets (id,name,category_id,amount,currency,period)
+        VALUES (' plan ','Other plan',' food ',200,'MXN','monthly');
+      `)
+    const before = snapshot()
+    const status = await run('get-budget-status', { ...context, budgetId: ' plan ', detail: 'full' })
+    expect(status.budgets[0]).toMatchObject({ id: ' plan ', spentAmount: 0.7 })
+    await expectBudgetContributors(status.budgets[0].contributorQuery, 'other-expense', 70)
+    for (const input of [{ accountId: ' bank ' }, { categoryId: ' food ' }]) {
+      expect((await run('query-transactions', input)).transactions).toMatchObject([
+        { id: 'other-expense' },
+      ])
+    }
+    expect(snapshot()).toEqual(before)
+  })
+
+  it.each(['split-transaction', 'correct-transaction-metadata'])(
+    '%s keeps the exact split parent and allocation IDs',
+    async (command) => {
+      state.db.exec(`
+        INSERT INTO categories (id,name,type) VALUES (' food ','Other food','expense');
+        INSERT INTO transactions (id,account_id,category_id,type,amount,currency,date,description)
+        VALUES (' expense ','bank','pet','expense',25000,'MXN','2026-01-09','Other');
+      `)
+      expect(
+        await run(command, {
+          transactionId: ' expense ',
+          splits:
+            command === 'split-transaction'
+              ? [
+                  { categoryId: ' food ', amount: 10 },
+                  { categoryId: 'pet', amount: 240 },
+                ]
+              : [
+                  { categoryId: ' food ', amountCentavos: 1000 },
+                  { categoryId: 'pet', amountCentavos: 24000 },
+                ],
+        })
+      ).toMatchObject({ success: true })
+      expect(
+        state.db
+          .prepare('SELECT transaction_id,category_id,amount FROM transaction_splits ORDER BY amount')
+          .all()
+      ).toEqual([
+        { transaction_id: ' expense ', category_id: ' food ', amount: 1000 },
+        { transaction_id: ' expense ', category_id: 'pet', amount: 24000 },
+      ])
+    }
+  )
+
   it('changes only the budget identified by the exact status key', async () => {
     state.db.exec(`INSERT INTO budgets (id,name,amount,currency,period)
       VALUES (' plan ','Other plan',2300,'MXN','monthly')`)

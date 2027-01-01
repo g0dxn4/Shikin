@@ -2,6 +2,7 @@ import {
   z,
   query,
   dayjs,
+  boundedIdentifier,
   boundedText,
   isoDateTimeWithOffset,
   type ToolDefinition,
@@ -32,7 +33,7 @@ export const auditList: ToolDefinition = {
       'Filter by audit entity, e.g. transaction or budget',
       120
     ).optional(),
-    entityId: boundedText('Audit entity ID', 'Filter by audited entity ID', 160).optional(),
+    entityId: boundedIdentifier('Audit entity ID', 'Filter by audited entity ID', 160).optional(),
     action: boundedText(
       'Audit action',
       'Filter by audit action, e.g. create/update/delete',
@@ -78,7 +79,7 @@ export const auditShow: ToolDefinition = {
   effects: { readOnly: true, writesTo: [] },
   description: 'Show one audit history entry by ID with optional free-text redaction.',
   schema: z.object({
-    id: boundedText('Audit ID', 'Audit log entry ID to fetch', 160),
+    id: boundedIdentifier('Audit ID', 'Audit log entry ID to fetch', 160),
     redacted: z
       .boolean()
       .optional()

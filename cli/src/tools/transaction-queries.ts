@@ -16,6 +16,7 @@ import {
   transaction,
   fromCentavos,
   assetCode,
+  boundedIdentifier,
   boundedText,
   isoDate,
   resolveAccountId,
@@ -195,8 +196,8 @@ export const queryTransactions: ToolDefinition = {
   description:
     'Search transactions with a snapshot-consistent keyset cursor. With categoryId, categoryMatchedAmount is the matched share, not the whole amount. For totals use get-spending-summary with scope.categoryIds.',
   schema: z.object({
-    accountId: boundedText('Account ID', 'Filter by account ID', 128).optional(),
-    categoryId: boundedText(
+    accountId: boundedIdentifier('Account ID', 'Filter by account ID', 128).optional(),
+    categoryId: boundedIdentifier(
       'Category ID',
       'Match category allocations, including splits',
       128
@@ -217,7 +218,7 @@ export const queryTransactions: ToolDefinition = {
       4096
     ).optional(),
     limit: z.number().int().min(1).max(100).optional().default(20),
-    budgetId: boundedText('Budget ID', 'Select contributors to this stored budget', 128).optional(),
+    budgetId: boundedIdentifier('Budget ID', 'Select contributors to this stored budget', 128).optional(),
     scope: z
       .object({
         accountIds: z.array(z.string()).optional(),
@@ -752,8 +753,8 @@ export const listPlaceholderTransactions: ToolDefinition = {
     'List transactions marked as placeholders, optionally filtered by placeholder status.',
   schema: z.object({
     status: placeholderStatusSchema.optional().describe('Filter by placeholder status'),
-    accountId: boundedText('Account ID', 'Filter by account ID', 128).optional(),
-    account: boundedText(
+    accountId: boundedIdentifier('Account ID', 'Filter by account ID', 128).optional(),
+    account: boundedIdentifier(
       'Account reference',
       'Account alias, ID, or exact account name',
       200

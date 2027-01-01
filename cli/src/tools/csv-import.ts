@@ -5,6 +5,7 @@ import {
   z,
   query,
   fromCentavos,
+  boundedIdentifier,
   boundedText,
   resolveAccountId,
   normalizeCurrencyCode,
@@ -978,8 +979,8 @@ export const importTransactions: ToolDefinition = {
       'Path to a regular UTF-8 CSV file up to 20 MB with a header row',
       4096
     ),
-    accountId: boundedText('Account ID', 'Account ID to import transactions into', 128).optional(),
-    account: boundedText(
+    accountId: boundedIdentifier('Account ID', 'Account ID to import transactions into', 128).optional(),
+    account: boundedIdentifier(
       'Account reference',
       'Account alias, exact account ID, or exact account name to import transactions into',
       128
@@ -1015,7 +1016,7 @@ export const importTransactions: ToolDefinition = {
             'Preview candidate financial content',
             128
           ),
-          existingTransactionId: boundedText(
+          existingTransactionId: boundedIdentifier(
             'Existing transaction ID',
             'Candidate existing transaction',
             128

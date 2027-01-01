@@ -153,6 +153,22 @@ describe('CSV balance limits', () => {
 })
 
 describe('CSV import plan and apply', () => {
+  it.each(['account', 'accountId'])('applies CSV postings to the exact supplied %s', async (key) => {
+    writeFileSync(file, 'date,description,amount,externalId\n2026-05-13,Purchase,-1.25,xyz\n')
+    const input = { account: undefined, [key]: ' bank ' }
+    const preview = await run(input)
+    expect(await run({ ...input, apply: true, previewToken: preview.previewToken })).toMatchObject({
+      success: true,
+    })
+    expect(state.db.prepare('SELECT id,balance FROM accounts ORDER BY id').all()).toEqual([
+      { id: ' bank ', balance: 19875 },
+      { id: 'bank', balance: 10000 },
+    ])
+    expect(state.db.prepare('SELECT account_id,amount FROM transactions').all()).toEqual([
+      { account_id: ' bank ', amount: 125 },
+    ])
+  })
+
   it('binds preview identities, stored evidence and balance changes to the exact resolved account', async () => {
     writeFileSync(
       file,

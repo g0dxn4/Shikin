@@ -238,6 +238,49 @@ describe('scoped CLI/frontend adapter parity', () => {
     })
   })
 
+  it('preserves a single centavo of savings between adjacent large balances', async () => {
+    state.db.exec(`
+      UPDATE transactions SET amount=9007199254740990 WHERE id='expense';
+      INSERT INTO transactions (id,account_id,type,amount,currency,date,description)
+      VALUES ('in','bank','income',9007199254740991,'MXN','2026-01-09','Income');
+    `)
+    const { cli, frontend } = await actuals()
+    expectActualParity(frontend, cli)
+    expect(cli).toMatchObject({
+      netSavings: 0.01,
+      totalsByCurrency: [{ currency: 'MXN', netSavings: 0.01 }],
+    })
+  })
+
+  it('uses the exact native total for the gross category share', async () => {
+    state.db.exec(`
+      UPDATE transactions SET amount=29 WHERE id='expense';
+      INSERT INTO transactions (id,account_id,category_id,type,amount,currency,date,description)
+      VALUES ('rest','bank','pet','expense',171,'MXN','2026-01-09','Pet');
+    `)
+    const { cli, frontend } = await actuals()
+    expectActualParity(frontend, cli)
+    expect(cli.byCategory).toContainEqual(
+      expect.objectContaining({ categoryId: 'food', amount: 0.29, percentage: 15 })
+    )
+  })
+
+  it('rounds the summary remainder as one share of its currency', async () => {
+    state.db.exec("UPDATE transactions SET amount=31 WHERE id='expense'")
+    for (const [index, amount] of [31, 30, 30, 30, 29, 19].entries()) {
+      const id = 'extra-' + index
+      state.db.prepare("INSERT INTO categories (id,name,type) VALUES (?,?,'expense')").run(id, id)
+      state.db.prepare(`INSERT INTO transactions
+        (id,account_id,category_id,type,amount,currency,date,description)
+        VALUES (?,'bank',?,'expense',?,'MXN','2026-01-09','Other')`).run(id, id, amount)
+    }
+    const { cli } = await actuals({ detail: 'summary' })
+    // 29 and 19 centavos are 48/200 together, even though the two shares round to 15 and 10.
+    expect(cli.byCategory).toContainEqual(
+      expect.objectContaining({ isRemainder: true, amount: 0.48, percentage: 24 })
+    )
+  })
+
   it('rounds budget usage once from the stored centavos', async () => {
     state.db.exec(`
       UPDATE transactions SET amount=29 WHERE id='expense';

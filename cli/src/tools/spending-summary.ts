@@ -6,7 +6,12 @@ import {
   flatDatedConversions,
 } from '../scoped-report-read.js'
 import { getCurrencySettings } from '../fx-service.js'
-import { normalizeReportScope, resolveReportWindow, sumScopedCentavos } from '@shikin/finance-core'
+import {
+  centavoPercent,
+  normalizeReportScope,
+  resolveReportWindow,
+  sumScopedCentavos,
+} from '@shikin/finance-core'
 import {
   z,
   query,
@@ -40,8 +45,7 @@ function topPerCurrency<T extends { currency: string }>(
 interface CategoryRow {
   currency: string
   categoryId: string | null
-  amount?: number
-  amountCentavos?: number
+  amountCentavos: number
   transactionCount?: number
   percentage?: number
 }
@@ -51,8 +55,12 @@ interface CategoryRow {
  * currency's total: `categoryId: null` with `isRemainder: true` is "the other categories", not
  * the uncategorized bucket.
  */
-function topWithRemainder<T extends CategoryRow>(rows: readonly T[], perCurrency: number) {
-  const amountOf = (row: T) => row.amountCentavos ?? Math.round((row.amount ?? 0) * 100)
+function topWithRemainder<T extends CategoryRow>(
+  rows: readonly T[],
+  perCurrency: number,
+  grossTotals: ReadonlyMap<string, number | null> | null
+) {
+  const amountOf = (row: T) => row.amountCentavos
   const top = topPerCurrency(rows, amountOf, perCurrency)
   const shown = new Set<T>(top)
   const rest = new Map<string, T[]>()
@@ -60,21 +68,22 @@ function topWithRemainder<T extends CategoryRow>(rows: readonly T[], perCurrency
     if (!shown.has(row)) rest.set(row.currency, [...(rest.get(row.currency) ?? []), row])
   const remainders = [...rest].map(([currency, hidden]) => {
     const centavos = sumScopedCentavos(hidden.map(amountOf))
+    const denominator = grossTotals?.get(currency)
     const label = `${hidden.length} other ${hidden.length === 1 ? 'category' : 'categories'}`
     return {
       currency,
       categoryId: null,
       isRemainder: true,
       categoryCount: hidden.length,
-      ...(rows[0]?.amountCentavos === undefined
+      amountCentavos: centavos,
+      ...(grossTotals
         ? {
             category: label,
             categoryKey: '__other_categories__',
-            amount: fromCentavos(centavos),
             transactionCount: sumScopedCentavos(hidden.map((row) => row.transactionCount ?? 0)),
-            percentage: sumScopedCentavos(hidden.map((row) => row.percentage ?? 0)),
+            percentage: denominator ? centavoPercent(centavos, denominator) : 0,
           }
-        : { amountCentavos: centavos }),
+        : {}),
     }
   })
   return { rows: [...top, ...remainders], truncated: remainders.length > 0 }
@@ -291,7 +300,7 @@ export const getSpendingSummary: ToolDefinition = {
           currency: nativeCurrency,
           totalExpenses,
           totalIncome,
-          netSavings: totalIncome - totalExpenses,
+          netSavings: fromCentavos((known.incomeCentavos ?? 0) - (known.expenseCentavos ?? 0)),
         }
       })
       const nativeNet = result.nativeTotals.map(({ currency: nativeCurrency, known }) => ({
@@ -327,6 +336,9 @@ export const getSpendingSummary: ToolDefinition = {
         (row) =>
           row.nativeAmounts.expenseCentavos !== null && row.nativeAmounts.expenseCentavos !== 0
       )
+      const grossTotals = new Map(
+        result.nativeTotals.map((row) => [row.currency, row.known.expenseCentavos] as const)
+      )
       const legacyGrossCategories =
         input.groupBy === 'category'
           ? [...new Set(expenseRows.map((row) => JSON.stringify([row.currency, row.categoryId])))]
@@ -336,11 +348,10 @@ export const getSpendingSummary: ToolDefinition = {
                 const rows = expenseRows.filter(
                   (row) => row.currency === nativeCurrency && row.categoryId === categoryId
                 )
-                const amount = fromCentavos(
-                  sumScopedCentavos(rows.map((row) => row.nativeAmounts.expenseCentavos ?? 0))
+                const amountCentavos = sumScopedCentavos(
+                  rows.map((row) => row.nativeAmounts.expenseCentavos ?? 0)
                 )
-                const denominator =
-                  nativeGross.find((row) => row.currency === nativeCurrency)?.totalExpenses ?? 0
+                const denominator = grossTotals.get(nativeCurrency)
                 const categoryName =
                   categoryId === null
                     ? 'Uncategorized'
@@ -353,9 +364,9 @@ export const getSpendingSummary: ToolDefinition = {
                   currency: nativeCurrency,
                   categoryId,
                   ...getCategoryIdentity(categoryId, categoryName),
-                  amount,
+                  amountCentavos,
                   transactionCount: new Set(rows.map((row) => row.transactionId)).size,
-                  percentage: denominator > 0 ? Math.round((amount / denominator) * 100) : 0,
+                  percentage: denominator ? centavoPercent(amountCentavos, denominator) : 0,
                 }
               })
           : []
@@ -413,7 +424,11 @@ export const getSpendingSummary: ToolDefinition = {
         input.basis === 'net_consumption' ? nativeCategories : legacyGrossCategories
       const shownCategories = full
         ? { rows: categories, truncated: false }
-        : topWithRemainder(categories, SUMMARY_TOP_CATEGORIES)
+        : topWithRemainder(
+            categories,
+            SUMMARY_TOP_CATEGORIES,
+            input.basis === 'net_consumption' ? null : grossTotals
+          )
       const accountNames = new Map(
         input.groupBy === 'account'
           ? query<{ id: string; name: string }>('SELECT id, name FROM accounts').map((row) => [
@@ -489,14 +504,23 @@ export const getSpendingSummary: ToolDefinition = {
         window,
         totalExpenses: expense,
         totalIncome: income,
-        netSavings: expense === null || income === null ? null : income - expense,
+        netSavings:
+          result.totals.expenseCentavos === null || result.totals.incomeCentavos === null
+            ? null
+            : fromCentavos(result.totals.incomeCentavos - result.totals.expenseCentavos),
         totalsByCurrency: input.basis === 'net_consumption' ? nativeNet : nativeGross,
         nativeTotalsComplete: result.complete,
         nativeTotalsReason: result.complete
           ? null
           : 'Known native subtotals only; unresolved selected evidence may affect any currency.',
         mixedCurrency: result.nativeTotals.length > 1,
-        byCategory: shownCategories.rows,
+        byCategory:
+          input.basis === 'net_consumption'
+            ? shownCategories.rows
+            : shownCategories.rows.map(({ amountCentavos, ...row }) => ({
+                ...row,
+                amount: fromCentavos(amountCentavos),
+              })),
         byCategoryCount: categories.length,
         byCategoryTruncated: shownCategories.truncated,
         ...(shownCategories.truncated

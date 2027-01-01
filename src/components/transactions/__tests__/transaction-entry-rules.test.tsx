@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { TransactionWriteRefusalError, classificationCatalog } from '@shikin/finance-core'
 import { toast } from 'sonner'
@@ -113,7 +113,7 @@ const storedSplits = [
 
 async function openEditor(transaction: TransactionPageRow) {
   mocks.getTransactionById.mockResolvedValue(transaction)
-  render(<TransactionDialog />)
+  await act(async () => render(<TransactionDialog />))
   // Edit mode shows while the original FX input is still being read; Save waits for that.
   return waitFor(() => {
     const save = screen.getByRole('button', { name: 'actions.save' })

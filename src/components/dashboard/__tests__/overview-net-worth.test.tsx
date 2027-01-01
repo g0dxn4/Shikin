@@ -385,27 +385,38 @@ describe('OverviewNetWorth comparison controls', () => {
   it('keeps comparison accounts, range, and mode across Summary and History', async () => {
     const user = userEvent.setup()
     renderOverview()
+    const views = within(screen.getByRole('tablist', { name: 'overview.viewsLabel' }))
+    function comparisonControls() {
+      const panel = screen.getByRole('tabpanel')
+      expect(panel).toHaveAttribute('id', 'overview-comparison-panel')
+      const controls = within(panel)
+      return {
+        period: within(controls.getByRole('group', { name: 'overview.comparison.period' })),
+        display: within(controls.getByRole('group', { name: 'overview.comparison.display' })),
+      }
+    }
 
-    await user.click(screen.getByRole('tab', { name: 'overview.views.comparison' }))
+    await user.click(views.getByRole('tab', { name: 'overview.views.comparison' }))
+    let comparison = comparisonControls()
     expect(screen.getByLabelText('overview.comparison.firstAccount')).toHaveTextContent('Nu Card')
     expect(screen.getByLabelText('overview.comparison.secondAccount')).toHaveTextContent('BBVA')
 
     await user.click(screen.getByLabelText('overview.comparison.secondAccount'))
-    await user.click(await screen.findByRole('option', { name: 'Savings' }))
-    await user.click(screen.getByRole('button', { name: 'overview.period.ytd' }))
-    await user.click(screen.getByRole('button', { name: 'overview.comparison.change' }))
+    const listbox = await screen.findByRole('listbox')
+    await user.click(await within(listbox).findByRole('option', { name: 'Savings' }))
+    await user.click(comparison.period.getByRole('button', { name: 'overview.period.ytd' }))
+    await user.click(comparison.display.getByRole('button', { name: 'overview.comparison.change' }))
 
     expect(screen.getByLabelText('overview.comparison.secondAccount')).toHaveTextContent('Savings')
-    expect(screen.getByRole('button', { name: 'overview.period.ytd' })).toHaveAttribute(
+    expect(comparison.period.getByRole('button', { name: 'overview.period.ytd' })).toHaveAttribute(
       'aria-pressed',
       'true'
     )
-    expect(screen.getByRole('button', { name: 'overview.comparison.change' })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
+    expect(
+      comparison.display.getByRole('button', { name: 'overview.comparison.change' })
+    ).toHaveAttribute('aria-pressed', 'true')
 
-    await user.click(screen.getByRole('tab', { name: 'overview.views.summary' }))
+    await user.click(views.getByRole('tab', { name: 'overview.views.summary' }))
     expect(
       screen.queryByRole('combobox', { name: 'overview.comparison.firstAccount' })
     ).not.toBeInTheDocument()
@@ -416,36 +427,35 @@ describe('OverviewNetWorth comparison controls', () => {
     expect(document.getElementById('overview-summary-panel')).not.toHaveAttribute('inert')
     expect(document.getElementById('overview-summary-panel')).not.toHaveAttribute('hidden')
 
-    await user.click(screen.getByRole('tab', { name: 'overview.views.history' }))
+    await user.click(views.getByRole('tab', { name: 'overview.views.history' }))
     expect(screen.getByText('overview.netWorthHistory')).toBeInTheDocument()
     expect(document.getElementById('overview-history-panel')).not.toHaveAttribute('inert')
 
-    await user.click(screen.getByRole('tab', { name: 'overview.views.comparison' }))
+    await user.click(views.getByRole('tab', { name: 'overview.views.comparison' }))
+    comparison = comparisonControls()
     expect(screen.getByLabelText('overview.comparison.firstAccount')).toHaveTextContent('Nu Card')
     expect(screen.getByLabelText('overview.comparison.secondAccount')).toHaveTextContent('Savings')
-    expect(screen.getByRole('button', { name: 'overview.period.ytd' })).toHaveAttribute(
+    expect(comparison.period.getByRole('button', { name: 'overview.period.ytd' })).toHaveAttribute(
       'aria-pressed',
       'true'
     )
-    expect(screen.getByRole('button', { name: 'overview.comparison.change' })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
-    expect(screen.getByRole('button', { name: 'overview.period.6m' })).toHaveAttribute(
-      'aria-pressed',
-      'false'
-    )
-    expect(screen.getByRole('button', { name: 'overview.comparison.balance' })).toHaveAttribute(
+    expect(
+      comparison.display.getByRole('button', { name: 'overview.comparison.change' })
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(comparison.period.getByRole('button', { name: 'overview.period.6m' })).toHaveAttribute(
       'aria-pressed',
       'false'
     )
+    expect(
+      comparison.display.getByRole('button', { name: 'overview.comparison.balance' })
+    ).toHaveAttribute('aria-pressed', 'false')
     expect(document.getElementById('overview-comparison-panel')).not.toHaveAttribute('inert')
-    await user.click(screen.getByRole('button', { name: 'overview.period.1y' }))
-    expect(screen.getByRole('button', { name: 'overview.period.1y' })).toHaveAttribute(
+    await user.click(comparison.period.getByRole('button', { name: 'overview.period.1y' }))
+    expect(comparison.period.getByRole('button', { name: 'overview.period.1y' })).toHaveAttribute(
       'aria-pressed',
       'true'
     )
-    await user.click(screen.getByRole('tab', { name: 'overview.views.history' }))
+    await user.click(views.getByRole('tab', { name: 'overview.views.history' }))
     expect(screen.getByRole('button', { name: 'overview.period.1y' })).toBeVisible()
   })
 })
